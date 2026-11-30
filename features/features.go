@@ -174,9 +174,9 @@ func (l *List) States() ([]State, error) {
 	if err := l.wired(); err != nil {
 		return nil, err
 	}
-	free := map[string]bool{}
+	byID := map[string]Feature{}
 	for _, f := range l.all {
-		free[f.ID] = !f.Enterprise()
+		byID[f.ID] = f
 	}
 	by := map[string]string{}
 	for _, c := range l.closers {
@@ -185,7 +185,7 @@ func (l *List) States() ([]State, error) {
 			return nil, err
 		}
 		for _, id := range ids {
-			if _, named := by[id]; !named && !(c.By == License && free[id]) {
+			if _, named := by[id]; !named && closes(c, byID[id]) {
 				by[id] = c.By
 			}
 		}
@@ -212,6 +212,9 @@ func (l *List) States() ([]State, error) {
 	return out, nil
 }
 
+// closes reports whether the closer c may close the feature f: a closer by License closes enterprise features only, any other closer closes any.
+func closes(c Closer, f Feature) bool { return c.By != License || f.Enterprise() }
+
 // Locked reports whether a license keeps the feature id closed whatever the owner switches: id is enterprise and any closer by License closes it, whatever the order of the closers;
 // a door refuses to switch on what stays locked before it asks.
 func (l *List) Locked(id string) (bool, error) {
@@ -222,11 +225,8 @@ func (l *List) Locked(id string) (bool, error) {
 	if err := l.wired(); err != nil {
 		return false, err
 	}
-	if !f.Enterprise() {
-		return false, nil
-	}
 	for _, c := range l.closers {
-		if c.By != License {
+		if !closes(c, f) || c.By != License {
 			continue
 		}
 		ids, err := c.Closed()
