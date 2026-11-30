@@ -354,6 +354,29 @@ func told(h http.HandlerFunc, rt Route, list *features.List, parts []part, log i
 	}
 }
 
+// statusWriter sees the status the handler answered; zero is none written yet, which net/http sends as 200.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the real writer, for Flush and the like.
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 // gate answers 428 with a Question to a change that asks and came without the user's yes, unless the user picked never for its type; the yes is confirm=<id> for the Question asked, once, or a program's confirm=yes with Bearer.
 func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) http.Handler {
 	if !writing[rt.method()] {
@@ -364,17 +387,21 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		log = os.Stderr
 	}
 	rt.Handler = told(rt.Handler, rt, site.Features, parts, log)
-	remember := func(w http.ResponseWriter, r *http.Request, action ask.Action) bool {
-		// A change to the system itself is never remembered (G-STACK-6); without Site.Remember the app keeps no answer, so remember is a yes.
-		if site.Remember == nil || action.System {
-			return true
+	// A change to the system itself is never remembered (G-STACK-6); without Site.Remember the app keeps no answer, so remember is a yes.
+	// The answer is kept once the change worked (a 2xx), never before; a save that fails then is logged and the change stays.
+	run := func(w http.ResponseWriter, r *http.Request, action ask.Action, remember bool) {
+		if !remember || site.Remember == nil || action.System {
+			rt.Handler(w, r)
+			return
+		}
+		sw := &statusWriter{ResponseWriter: w}
+		rt.Handler(sw, r)
+		if sw.status != 0 && (sw.status < 200 || sw.status > 299) {
+			return
 		}
 		if err := site.Remember(action.Type); err != nil {
-			WriteError(w, r, http.StatusInternalServerError, problem.Fail(problem.TypeFailed, ReasonConfigUnreadable, fmt.Sprintf(
-				"nothing was changed: the answer for %s could not be saved: %v; send the request again and answer its question", action.Type, err)))
-			return false
+			fmt.Fprintf(log, "%s %s: the change was made, but the answer for %s could not be saved: %v\n", r.Method, r.URL.Path, action.Type, err)
 		}
-		return true
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		action, asks, err := rt.actionOf(r, log)
@@ -400,9 +427,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 			rt.Handler(w, r)
 			return
 		case ConfirmRemember:
-			if remember(w, r, action) {
-				rt.Handler(w, r)
-			}
+			run(w, r, action, true)
 			return
 		}
 		// The yes to the Question asked: taken once, for the same request; any other id asks again, as the token, not the id, is the guard.
@@ -413,10 +438,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 				return
 			}
 			if asked, ok := questions.Take(confirm, req); ok {
-				if r.URL.Query().Get(RememberParam) == RememberYes && !remember(w, r, asked) {
-					return
-				}
-				rt.Handler(w, r)
+				run(w, r, asked, r.URL.Query().Get(RememberParam) == RememberYes)
 				return
 			}
 		}
