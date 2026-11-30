@@ -56,7 +56,9 @@ type world struct {
 	today string
 	asked string // what the last question said
 	app   serve.App
-	line  int // the product line the build is stamped with (V-10)
+	// between, when set, runs after serve asks a route's ActionFor and before its handler, as another request landing in that gap would.
+	between func()
+	line    int // the product line the build is stamped with (V-10)
 }
 
 func newWorld(t *testing.T, today string) *world {

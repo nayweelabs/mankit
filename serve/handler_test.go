@@ -622,6 +622,76 @@ func actionForWith(t *testing.T, styles func() (map[ask.Type]ask.Style, error), 
 	return h, &changed
 }
 
+// A Gated change asks by UserStyles and never by Styles; any other change asks by Styles and never by UserStyles. Forgetting UserStyles asks.
+func TestAGatedChangeAsksByUserStylesAlone(t *testing.T) {
+	never := func() (map[ask.Type]ask.Style, error) { return map[ask.Type]ask.Style{ask.Settings: ask.Never}, nil }
+	for _, c := range []struct {
+		name          string
+		gated         bool
+		styles, user  func() (map[ask.Type]ask.Style, error)
+		wantsQuestion bool
+	}{
+		{"not gated, user nil, styles never", false, never, nil, false},
+		{"not gated, user never, styles nil", false, nil, never, true},
+		{"not gated, user never, styles never", false, never, never, false},
+		{"not gated, user nil, styles nil", false, nil, nil, true},
+		{"gated, user nil, styles never", true, never, nil, true},
+		{"gated, user never, styles nil", true, nil, never, false},
+		{"gated, user never, styles never", true, never, never, false},
+		{"gated, user nil, styles nil", true, nil, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			changed := false
+			rt := serve.Route{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Settings}, Gated: c.gated, Handler: func(w http.ResponseWriter, r *http.Request) {
+				changed = true
+				serve.Write(w, r, http.StatusOK, "X", nil)
+			}}
+			h, err := serveHandler(t, app, serve.Site{Name: "shop", Routes: []serve.Route{rt}, Styles: c.styles, UserStyles: c.user}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := call(t, h, "POST", "/api/x", "", nil)
+			if c.wantsQuestion {
+				asked(t, w)
+				if changed {
+					t.Fatal("changed without a yes")
+				}
+			} else if w.Code != http.StatusOK || !changed {
+				t.Fatalf("status %d, changed %v: %s", w.Code, changed, w.Body)
+			}
+		})
+	}
+}
+
+// Asked is false for a request ActionFor said asks nothing, and true for one asked and answered, or resolved by the user's style.
+func TestAskedSaysWhetherTheGateAskedTheRequest(t *testing.T) {
+	never := func() (map[ask.Type]ask.Style, error) { return map[ask.Type]ask.Style{ask.Edit: ask.Never}, nil }
+	for _, c := range []struct {
+		target string
+		styles func() (map[ask.Type]ask.Style, error)
+		want   bool
+	}{{"/api/x?quiet=1", nil, false}, {"/api/x?confirm=yes", nil, true}, {"/api/x", never, true}} {
+		var got *bool
+		rt := serve.Route{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) {
+			asked := serve.Asked(r)
+			got = &asked
+			serve.Write(w, r, http.StatusOK, "X", nil)
+		}, ActionFor: func(r *http.Request) (ask.Action, bool) {
+			return ask.Action{Type: ask.Edit}, r.URL.Query().Get("quiet") != "1"
+		}}
+		h, err := serveHandler(t, app, serve.Site{Name: "shop", Routes: []serve.Route{rt}, Styles: c.styles}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := call(t, h, "POST", c.target, "", nil); w.Code != http.StatusOK || got == nil || *got != c.want {
+			t.Fatalf("%s: status %d, asked %v, want %v", c.target, w.Code, got, c.want)
+		}
+	}
+	if err := serve.Unasked("the x", nil); !problem.Is(err, problem.TypeRefused) {
+		t.Fatalf("Unasked of a check that passes = %v", err)
+	}
+}
+
 func TestARequestThatDoesNotAskNeedsNoYes(t *testing.T) {
 	h, changed := actionFor(t, nil, false)
 	if w := call(t, h, "POST", "/api/x?follows=1", "", nil); w.Code != http.StatusOK || !*changed {

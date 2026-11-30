@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,11 +15,13 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
+	"github.com/tugbayatilla/mankit/v4/ask"
 	"github.com/tugbayatilla/mankit/v4/home"
 	"github.com/tugbayatilla/mankit/v4/licenses"
 	"github.com/tugbayatilla/mankit/v4/licenses/cli"
 	"github.com/tugbayatilla/mankit/v4/problem"
 	"github.com/tugbayatilla/mankit/v4/serve"
+	"github.com/tugbayatilla/mankit/v4/store"
 )
 
 const token = "s3cret"
@@ -35,7 +39,19 @@ func (w *world) server() http.Handler {
 		w.t.Fatal(err)
 	}
 	c, list := w.door()
-	h, err := w.app.Handler(serve.Site{Routes: cli.Routes(c, list)}, nil)
+	routes := cli.Routes(c, list)
+	for i, rt := range routes {
+		if rt.ActionFor != nil {
+			routes[i].ActionFor = func(r *http.Request) (ask.Action, bool) {
+				a, asks := rt.ActionFor(r)
+				if w.between != nil {
+					w.between()
+				}
+				return a, asks
+			}
+		}
+	}
+	h, err := w.app.Handler(serve.Site{Routes: routes}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -346,4 +362,55 @@ func TestHTTPChangeWithAnotherFailureWritesNothing(t *testing.T) {
 	if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, kept) {
 		t.Fatalf("the license changed: %q, %v", got, err)
 	}
+}
+
+// A license arriving between serve's look at a use or remove of a license not there and the handler changes nothing: the request was never asked, so it is refused, reason changed, and sending it again asks.
+func TestHTTPUnaskedChangeIsRefusedWhenTheLicenseArrivesMeanwhile(t *testing.T) {
+	w := newWorld(t, "2026-12-07")
+	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	h := w.server()
+	ada := w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06")
+	for _, c := range []struct{ method, target string }{{http.MethodPost, cli.ListPath + "/ada-2026/use"}, {http.MethodDelete, cli.ListPath + "/ada-2026"}} {
+		w.between = func() { w.putApp(ada) }
+		if p := refusal(t, call(t, h, c.method, c.target, nil), http.StatusBadRequest); p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+			t.Fatalf("%s %s: %+v", c.method, c.target, p)
+		}
+		w.between = nil
+		l := w.list()
+		if len(l.Licenses) != 2 {
+			t.Fatalf("%s %s removed without a yes: %+v", c.method, c.target, l.Licenses)
+		}
+		for _, f := range l.Licenses {
+			if f.ID == "ada-2026" && f.Active {
+				t.Fatalf("%s %s chose without a yes: %+v", c.method, c.target, l.Licenses)
+			}
+		}
+		question(t, call(t, h, c.method, c.target, nil))
+		if err := os.Remove(filepath.Join(w.appDir(), "licenses", "ada-2026.license")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A license file refused when serve looks at an add and accepted by the time the handler reads it is kept by nothing: the request was never asked, so it is refused, reason changed, and sending it again asks.
+func TestHTTPUnaskedAddIsRefusedWhenTheFileIsAcceptedMeanwhile(t *testing.T) {
+	w := newWorld(t, "2026-12-07")
+	h := w.server()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.keys["late-2026"] = priv
+	raw := w.signed(licenses.License{ID: "late-2026", For: "Ada", Kind: licenses.KindLicense, Products: map[string][]string{"designer": {"sync"}}, Issued: day("2026-11-06"), Until: day("2027-11-06"), KeyID: "late-2026"})
+	w.between = func() { w.trust.Prod["late-2026"] = pub }
+	if p := refusal(t, call(t, h, http.MethodPost, cli.ListPath, raw), http.StatusBadRequest); p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+		t.Fatalf("%+v", p)
+	}
+	w.between = nil
+	for _, d := range []string{filepath.Join(w.org, "licenses"), filepath.Join(w.appDir(), "licenses")} {
+		if _, err := os.Stat(filepath.Join(d, "late-2026.license")); !os.IsNotExist(err) {
+			t.Fatal("kept without a yes")
+		}
+	}
+	question(t, call(t, h, http.MethodPost, cli.ListPath, raw))
 }
