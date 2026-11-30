@@ -100,6 +100,11 @@ func (w *world) run(words ...string) (string, error) {
 
 // server is the app's server with the thing feature mounted by cli.Routes, behind serve's guard with a token of the test's own; styles are the app's Styles and user its UserStyles.
 func (w *world) server(styles, user func() (map[ask.Type]ask.Style, error)) http.Handler {
+	return w.serverOf(w.list(), styles, user)
+}
+
+// serverOf is server over the feature list list.
+func (w *world) serverOf(list *features.List, styles, user func() (map[ask.Type]ask.Style, error)) http.Handler {
 	w.t.Helper()
 	data := w.t.TempDir()
 	w.t.Setenv("XDG_DATA_HOME", data)
@@ -110,7 +115,7 @@ func (w *world) server(styles, user func() (map[ask.Type]ask.Style, error)) http
 	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
-	routes := cli.Routes(w.app, w.list())
+	routes := cli.Routes(w.app, list)
 	for i, rt := range routes {
 		if rt.ActionFor != nil {
 			routes[i].ActionFor = func(r *http.Request) (ask.Action, bool) {
@@ -278,6 +283,22 @@ func TestSwitchOnWithoutItsValuesFails(t *testing.T) {
 	var p *problem.Problem
 	if err := root.Execute(); !errors.As(err, &p) || p.Type != problem.TypeFailed || p.Reason != features.ReasonNeedsValues || kept != 0 {
 		t.Fatalf("err %v, kept %d", err, kept)
+	}
+}
+
+// Switching on over HTTP without the values the feature needs answers 503, type failed and reason feature_needs_values, as serve answers a feature on but broken; nothing is kept.
+func TestHTTPSwitchOnWithoutItsValuesIs503(t *testing.T) {
+	w := newWorld(t)
+	kept := 0
+	store := features.Store{Off: func() ([]string, error) { return []string{"mail"}, nil }, Keep: func(string, bool) error { kept++; return nil }}
+	list := features.New([]features.Feature{{ID: "mail", Title: "Mail", Covers: "mail", Needs: []features.Value{{Name: "SMTP_HOST", Purpose: "where mail goes"}}}}, store).
+		WithLookup(func(string) bool { return false })
+	h := w.serverOf(list, nil, nil)
+	if p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/mail/enable?confirm=yes"), http.StatusServiceUnavailable); p.Type != problem.TypeFailed || p.Reason != features.ReasonNeedsValues {
+		t.Fatalf("problem = %+v", p)
+	}
+	if kept != 0 {
+		t.Fatalf("kept %d", kept)
 	}
 }
 

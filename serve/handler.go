@@ -194,7 +194,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, status int, err error) {
 	WriteErrorNamed(w, r, "", status, err)
 }
 
-// StatusOf is the HTTP status of err: not_found 404, refused 400, anything else the server's own failure.
+// StatusOf is the HTTP status of err: not_found 404, refused 400, failed with reason feature_needs_values 503, anything else the server's own failure.
 func StatusOf(err error) int {
 	var p *problem.Problem
 	if errors.As(err, &p) {
@@ -203,6 +203,10 @@ func StatusOf(err error) int {
 			return http.StatusNotFound
 		case problem.TypeRefused:
 			return http.StatusBadRequest
+		case problem.TypeFailed:
+			if p.Reason == features.ReasonNeedsValues {
+				return http.StatusServiceUnavailable
+			}
 		}
 	}
 	return http.StatusInternalServerError
@@ -306,7 +310,8 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 		on, err := list.On(id)
 		var nv *features.NeedsValues
 		if errors.As(err, &nv) {
-			WriteError(w, r, http.StatusServiceUnavailable, problem.Fail(problem.TypeFailed, features.ReasonNeedsValues, nv.Error()))
+			err := problem.Fail(problem.TypeFailed, features.ReasonNeedsValues, nv.Error())
+			WriteError(w, r, StatusOf(err), err)
 			return
 		}
 		if err != nil {
