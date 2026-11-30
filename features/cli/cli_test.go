@@ -95,8 +95,8 @@ func (w *world) run(words ...string) (string, error) {
 	return out.String(), err
 }
 
-// server is the app's server with the thing feature mounted by cli.Routes, behind serve's guard with a token of the test's own; styles are the app's Styles and gated its GatedStyles.
-func (w *world) server(styles, gated func() (map[ask.Type]ask.Style, error)) http.Handler {
+// server is the app's server with the thing feature mounted by cli.Routes, behind serve's guard with a token of the test's own; styles are the app's Styles and user its UserStyles.
+func (w *world) server(styles, user func() (map[ask.Type]ask.Style, error)) http.Handler {
 	w.t.Helper()
 	data := w.t.TempDir()
 	w.t.Setenv("XDG_DATA_HOME", data)
@@ -107,7 +107,7 @@ func (w *world) server(styles, gated func() (map[ask.Type]ask.Style, error)) htt
 	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
-	h, err := w.app.Handler(serve.Site{Routes: cli.Routes(w.app, w.list()), Styles: styles, GatedStyles: gated}, nil)
+	h, err := w.app.Handler(serve.Site{Routes: cli.Routes(w.app, w.list()), Styles: styles, UserStyles: user}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -324,22 +324,22 @@ func TestHTTPSwitchRefusesUnasked(t *testing.T) {
 	}
 }
 
-// The switches are Gated: an app whose Styles say Never, as its own routes ask themselves, still has serve ask them once it sets GatedStyles; without it, Never stands.
+// The switches are Gated: serve asks them by UserStyles, never by Styles, so an app whose Styles say Never, as its own routes ask themselves, still has them asked;
+// forgetting UserStyles asks in every default, and the user's own never, handed to UserStyles, is still theirs.
 func TestHTTPGatedAsksWhenStylesSayNever(t *testing.T) {
 	w := newWorld(t)
-	defaults := func() (map[ask.Type]ask.Style, error) { return nil, nil }
-	question(t, call(t, w.server(never, defaults), http.MethodPost, cli.Path+"/export/disable"))
+	question(t, call(t, w.server(never, nil), http.MethodPost, cli.Path+"/export/disable"))
 	if w.writes != 0 {
 		t.Fatal("switched without a yes")
 	}
-	// The user's own never for settings, read through GatedStyles, is still theirs.
 	rec := call(t, w.server(never, never), http.MethodPost, cli.Path+"/export/disable")
 	if rec.Code != http.StatusOK || w.writes != 1 {
 		t.Fatalf("status %d, writes %d:\n%s", rec.Code, w.writes, rec.Body)
 	}
-	rec = call(t, w.server(never, nil), http.MethodPost, cli.Path+"/export/enable")
-	if rec.Code != http.StatusOK || w.writes != 2 {
-		t.Fatalf("status %d, writes %d:\n%s", rec.Code, w.writes, rec.Body)
+	// Styles alone never lowers a Gated question.
+	question(t, call(t, w.server(never, nil), http.MethodPost, cli.Path+"/export/enable"))
+	if w.writes != 1 {
+		t.Fatal("switched without a yes")
 	}
 }
 

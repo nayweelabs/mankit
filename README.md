@@ -612,10 +612,12 @@ not_found; switching on a feature a license keeps closed (`List.Locked`) is
 refused, reason `feature_locked`, before anything is asked.
 
 The switches and the license routes are `serve.Route.Gated`: serve's
-question is their only one. An app whose `Site.Styles` say never because
-each of its own routes asks itself sets `Site.GatedStyles` once, to the
-user's real styles, so serve still asks these routes; without it a Gated
-route asks by `Styles`, as any other.
+question is their only one, so serve asks them by `Site.UserStyles`, the
+user's real styles, and never by `Site.Styles`. An app whose `Styles` say
+never because each of its own routes asks itself may keep them so: a Gated
+route still asks. Without `UserStyles` a Gated route asks in every default
+style, so forgetting the field asks more, never less; an app hands the
+user's styles to `UserStyles` so their own never is kept.
 
 ## Release or dev build
 
