@@ -16,7 +16,7 @@ const Path = "/api/features"
 // GET Path answers FeatureList as `feature list` does; POST Path/<id>/enable and POST Path/<id>/disable switch the feature as `feature enable <id>` and `feature disable <id>` do, and answer the list again.
 // There is one pair of switches per feature the list holds, so an unknown id is serve's not_found.
 // A switch asks first, as serve asks every change (a Question, then confirm=<id>, or confirm=yes with Bearer), with the words the CLI asks; only a feature a license keeps closed (refused) or one not there (not_found) is answered without a question,
-// and any other failure asks with the route's own words, so nothing is written without a yes (ADR-S04). Each switch is Gated: serve asks it even where the app's Styles say Never because the app's own routes ask themselves.
+// and any other failure asks with the route's own words, so nothing is written without a yes (ADR-S04); a request answered without a question switches nothing, refused with reason changed when switching would now go through. Each switch is Gated: serve asks it even where the app's Styles say Never because the app's own routes ask themselves.
 func Routes(a serve.App, list *features.List) []serve.Route {
 	show := func(w http.ResponseWriter, r *http.Request) {
 		states, err := list.States()
@@ -42,8 +42,12 @@ func Routes(a serve.App, list *features.List) []serve.Route {
 					return action, true
 				},
 				Handler: func(w http.ResponseWriter, r *http.Request) {
-					// A yes covers the request, so what switching refuses is refused here too, as the CLI refuses it before asking.
+					// A yes covers the request, so what switching refuses is refused here too, as the CLI refuses it before asking;
+					// a request that was not asked, as switching refused it then, switches nothing even when switching would now go through.
 					_, err := switching(a, list, id, on)
+					if !serve.Asked(r) {
+						err = serve.Unasked("the feature "+id, err)
+					}
 					if err == nil {
 						err = set(list, id, on)
 					}

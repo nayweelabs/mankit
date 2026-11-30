@@ -16,6 +16,7 @@ import (
 	"github.com/tugbayatilla/mankit/v4/features"
 	"github.com/tugbayatilla/mankit/v4/logs"
 	"github.com/tugbayatilla/mankit/v4/problem"
+	"github.com/tugbayatilla/mankit/v4/store"
 )
 
 // The words of a request: the header a reader asks a contract with, and the query that carries the user's yes to a change.
@@ -380,6 +381,8 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 			rt.Handler(w, r)
 			return
 		}
+		// From here the request is asked, or resolved by the user's style; the handler reads it with Asked.
+		r = r.WithContext(context.WithValue(r.Context(), askedKey{}, true))
 		confirm := r.URL.Query().Get(ConfirmParam)
 		switch confirm {
 		case ConfirmYes:
@@ -440,6 +443,26 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		e.APIVersion = QuestionAPIVersion
 		writeEnvelope(w, http.StatusPreconditionRequired, e)
 	})
+}
+
+// askedKey marks in a request's context that serve's gate asked it, or resolved it by the user's style.
+type askedKey struct{}
+
+// Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran: false for a request ActionFor said asks nothing, and for a read.
+// ActionFor and the handler run apart, so what ActionFor saw may have changed by then: a handler whose request was not asked never writes, and answers Unasked.
+func Asked(r *http.Request) bool {
+	asked, _ := r.Context().Value(askedKey{}).(bool)
+	return asked
+}
+
+// Unasked is the answer to a change serve did not ask, from err, the check ActionFor made run again now: the check's own Problem while it still refuses,
+// else refused with reason changed, since what was refused when the request came would now go through without a yes; nothing is changed either way, and sending the request again asks.
+// what names the thing, such as "the feature sync".
+func Unasked(what string, err error) error {
+	if err != nil {
+		return err
+	}
+	return problem.Fail(problem.TypeRefused, store.ReasonChanged, what+" changed after the request came: it was not asked then, so nothing is changed; send the request again to be asked")
 }
 
 // readBody is r's body, read once within serve's cap and handed on whole; one past the cap is too_large.

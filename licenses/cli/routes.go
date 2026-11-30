@@ -19,7 +19,7 @@ const ListPath = "/api/licenses"
 
 // Routes are the thing license on the app's server, which every app adds to its Site's routes beside mounting Command, with the same c and list; each calls the Checker as the CLI does (ADR-L8):
 // GET Path answers LicenseShow as `license show` does; GET ListPath answers LicenseList as `license list` does; GET ListPath/{id} answers License as `license show <id>` does; POST ListPath takes a license file as its body and keeps it as `license add <file>` does, with org=true for --org; POST ListPath/{id}/use makes the license active as `license use <id>` does; DELETE ListPath/{id} takes it away as `license remove <id>` does.
-// A change asks first, as serve asks every change (a Question, then confirm=<id>, or confirm=yes with Bearer), with the words the CLI asks; only a file refused, or a license that is not there, is answered without a question, and any other failure asks with the route's own words, so nothing is written without a yes (ADR-S04). Each change is Gated: serve asks it even where the app's Styles say Never because the app's own routes ask themselves.
+// A change asks first, as serve asks every change (a Question, then confirm=<id>, or confirm=yes with Bearer), with the words the CLI asks; only a file refused, or a license that is not there, is answered without a question, and any other failure asks with the route's own words, so nothing is written without a yes (ADR-S04); a request answered without a question writes nothing, refused with reason changed when the change would now go through. Each change is Gated: serve asks it even where the app's Styles say Never because the app's own routes ask themselves.
 // The yes covers the request, not what was shown: a license file replaced between the question and the yes is removed as it is then.
 func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 	show := func(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +86,10 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 			},
 			Handler: func(w http.ResponseWriter, r *http.Request) {
 				raw, err := io.ReadAll(r.Body)
+				if err == nil && !serve.Asked(r) {
+					_, err = adding(c, raw, org(r))
+					err = serve.Unasked("the license file", err)
+				}
 				if err == nil {
 					_, err = c.Add(r.Context(), raw, org(r))
 				}
@@ -104,7 +108,14 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 				return asks(use, action, err, problem.TypeRefused)
 			},
 			Handler: func(w http.ResponseWriter, r *http.Request) {
-				_, err := c.Use(r.Context(), r.PathValue("id"))
+				var err error
+				if !serve.Asked(r) {
+					_, err = using(c, r.PathValue("id"))
+					err = serve.Unasked("the license "+r.PathValue("id"), err)
+				}
+				if err == nil {
+					_, err = c.Use(r.Context(), r.PathValue("id"))
+				}
 				changed(w, r, "made active", err)
 			},
 		},
@@ -118,6 +129,9 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 			},
 			Handler: func(w http.ResponseWriter, r *http.Request) {
 				shown, err := c.Removing(r.PathValue("id"))
+				if !serve.Asked(r) {
+					err = serve.Unasked("the license "+r.PathValue("id"), err)
+				}
 				if err == nil {
 					err = c.Remove(r.Context(), shown)
 				}

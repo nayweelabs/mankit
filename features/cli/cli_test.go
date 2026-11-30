@@ -21,6 +21,7 @@ import (
 	"github.com/tugbayatilla/mankit/v4/home"
 	"github.com/tugbayatilla/mankit/v4/problem"
 	"github.com/tugbayatilla/mankit/v4/serve"
+	"github.com/tugbayatilla/mankit/v4/store"
 )
 
 // schema is the contracts mankit/v3 schema every feature answer meets.
@@ -45,6 +46,8 @@ type world struct {
 	writes int      // how many switches were kept
 	asked  string   // what the last CLI question said
 	app    serve.App
+	// between, when set, runs after serve asks a route's ActionFor and before its handler, as another request landing in that gap would.
+	between func()
 }
 
 func newWorld(t *testing.T) *world {
@@ -72,7 +75,7 @@ func (w *world) list() *features.List {
 			return nil
 		},
 	}
-	return features.New(all, store, features.Closer{By: features.License, Closed: func() ([]string, error) { return w.locked, nil }})
+	return features.New(all, store, features.Closer{By: features.License, Closed: func() ([]string, error) { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.locked), nil }})
 }
 
 // run runs `feature` words as an app mounts the thing; the question is answered yes only with --yes.
@@ -107,7 +110,19 @@ func (w *world) server(styles, user func() (map[ask.Type]ask.Style, error)) http
 	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
-	h, err := w.app.Handler(serve.Site{Routes: cli.Routes(w.app, w.list()), Styles: styles, UserStyles: user}, nil)
+	routes := cli.Routes(w.app, w.list())
+	for i, rt := range routes {
+		if rt.ActionFor != nil {
+			routes[i].ActionFor = func(r *http.Request) (ask.Action, bool) {
+				a, asks := rt.ActionFor(r)
+				if w.between != nil {
+					w.between()
+				}
+				return a, asks
+			}
+		}
+	}
+	h, err := w.app.Handler(serve.Site{Routes: routes, Styles: styles, UserStyles: user}, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -322,6 +337,21 @@ func TestHTTPSwitchRefusesUnasked(t *testing.T) {
 	if w.writes != 0 {
 		t.Fatalf("writes %d", w.writes)
 	}
+}
+
+// A license arriving between serve's look at a locked enable and its handler switches nothing: the request was never asked, so it is refused, reason changed, and sending it again asks.
+func TestHTTPUnaskedSwitchIsRefusedWhenTheLicenseArrivesMeanwhile(t *testing.T) {
+	w := newWorld(t)
+	h := w.server(nil, nil)
+	w.between = func() { w.mu.Lock(); w.locked = nil; w.mu.Unlock() }
+	if p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/sync/enable"), http.StatusBadRequest); p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+		t.Fatalf("problem = %+v", p)
+	}
+	if w.writes != 0 {
+		t.Fatalf("switched without a yes: writes %d", w.writes)
+	}
+	w.between = nil
+	question(t, call(t, h, http.MethodPost, cli.Path+"/sync/enable"))
 }
 
 // The switches are Gated: serve asks them by UserStyles, never by Styles, so an app whose Styles say Never, as its own routes ask themselves, still has them asked;
