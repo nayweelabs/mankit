@@ -25,6 +25,7 @@ import (
 	"github.com/tugbayatilla/mankit/v4/ask"
 	"github.com/tugbayatilla/mankit/v4/features"
 	"github.com/tugbayatilla/mankit/v4/helpout"
+	"github.com/tugbayatilla/mankit/v4/home"
 	"github.com/tugbayatilla/mankit/v4/logs"
 	"github.com/tugbayatilla/mankit/v4/problem"
 )
@@ -318,7 +319,7 @@ func (a App) detach(cmd *cobra.Command, out *printing, dir, addr string) error {
 	if err != nil {
 		return err
 	}
-	logPath, err := logs.Path(a.folder(), logName(addr))
+	logPath, err := logs.Path(home.Folder(a.folder()), logName(addr))
 	if err != nil {
 		return err
 	}
