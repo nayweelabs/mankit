@@ -634,6 +634,7 @@ func TestAGatedChangeAsksByUserStylesAlone(t *testing.T) {
 		{"not gated, user nil, styles never", false, never, nil, false},
 		{"not gated, user never, styles nil", false, nil, never, true},
 		{"not gated, user never, styles never", false, never, never, false},
+		{"not gated, user nil, styles nil", false, nil, nil, true},
 		{"gated, user nil, styles never", true, never, nil, true},
 		{"gated, user never, styles nil", true, nil, never, false},
 		{"gated, user never, styles never", true, never, never, false},
