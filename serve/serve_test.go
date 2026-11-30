@@ -359,8 +359,8 @@ func TestADetachedServerLogsToItsFileInTheLogsFolder(t *testing.T) {
 	machine(t)
 	rec := detached(t)
 	path, _ := rec["spec"].(map[string]any)["log"].(string)
-	folder, err := home.ProductLogs("designer")
-	if err != nil || filepath.Dir(path) != folder {
+	folder, err := home.ProductLogs(home.Folder("designer"))
+	if err != nil || filepath.Dir(path) != folder || !strings.HasSuffix(folder, "-dev") {
 		t.Fatalf("the record's log %q is not in the logs folder %q (%v)", path, folder, err)
 	}
 	var raw []byte
