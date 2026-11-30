@@ -82,12 +82,12 @@ func switching(a serve.App, list *features.List, id string, on bool) (ask.Action
 	return ask.Action{Type: ask.Settings, Name: id, What: "switch the feature " + id + " " + word(on) + " in " + a.Name() + "'s config"}, nil
 }
 
-// set switches the feature id; switching on without the values it needs is refused, reason feature_needs_values, and nothing is kept.
+// set switches the feature id; switching on without the values it needs fails, type failed and reason feature_needs_values as everywhere else, and nothing is kept.
 func set(list *features.List, id string, on bool) error {
 	err := list.Set(id, on)
 	var nv *features.NeedsValues
 	if errors.As(err, &nv) {
-		return problem.Fail(problem.TypeRefused, features.ReasonNeedsValues, nv.Error())
+		return problem.Fail(problem.TypeFailed, features.ReasonNeedsValues, nv.Error())
 	}
 	return err
 }

@@ -249,6 +249,23 @@ func TestSwitchRefusesUnasked(t *testing.T) {
 	}
 }
 
+// Switching on a feature without the values it needs fails as everywhere a feature misses values: type failed, reason feature_needs_values; nothing is kept.
+func TestSwitchOnWithoutItsValuesFails(t *testing.T) {
+	w := newWorld(t)
+	kept := 0
+	store := features.Store{Off: func() ([]string, error) { return []string{"mail"}, nil }, Keep: func(string, bool) error { kept++; return nil }}
+	list := features.New([]features.Feature{{ID: "mail", Title: "Mail", Covers: "mail", Needs: []features.Value{{Name: "SMTP_HOST", Purpose: "where mail goes"}}}}, store).
+		WithLookup(func(string) bool { return false })
+	root := &cobra.Command{Use: "e-designer", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(cli.Command(w.app, list, func(*cobra.Command, ask.Action) error { return nil }))
+	root.SetOut(&bytes.Buffer{})
+	root.SetArgs([]string{"feature", "enable", "mail", "--yes"})
+	var p *problem.Problem
+	if err := root.Execute(); !errors.As(err, &p) || p.Type != problem.TypeFailed || p.Reason != features.ReasonNeedsValues || kept != 0 {
+		t.Fatalf("err %v, kept %d", err, kept)
+	}
+}
+
 // GET /api/features is `feature list -o json`, byte for byte.
 func TestHTTPListIsTheCLIAnswer(t *testing.T) {
 	w := newWorld(t)
