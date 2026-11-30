@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -388,4 +390,27 @@ func TestHTTPUnaskedChangeIsRefusedWhenTheLicenseArrivesMeanwhile(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
+}
+
+// A license file refused when serve looks at an add and accepted by the time the handler reads it is kept by nothing: the request was never asked, so it is refused, reason changed, and sending it again asks.
+func TestHTTPUnaskedAddIsRefusedWhenTheFileIsAcceptedMeanwhile(t *testing.T) {
+	w := newWorld(t, "2026-12-07")
+	h := w.server()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.keys["late-2026"] = priv
+	raw := w.signed(licenses.License{ID: "late-2026", For: "Ada", Kind: licenses.KindLicense, Products: map[string][]string{"designer": {"sync"}}, Issued: day("2026-11-06"), Until: day("2027-11-06"), KeyID: "late-2026"})
+	w.between = func() { w.trust.Prod["late-2026"] = pub }
+	if p := refusal(t, call(t, h, http.MethodPost, cli.ListPath, raw), http.StatusBadRequest); p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+		t.Fatalf("%+v", p)
+	}
+	w.between = nil
+	for _, d := range []string{filepath.Join(w.org, "licenses"), filepath.Join(w.appDir(), "licenses")} {
+		if _, err := os.Stat(filepath.Join(d, "late-2026.license")); !os.IsNotExist(err) {
+			t.Fatal("kept without a yes")
+		}
+	}
+	question(t, call(t, h, http.MethodPost, cli.ListPath, raw))
 }
