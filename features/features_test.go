@@ -384,3 +384,19 @@ func TestTierOrFreeNamesAnEmptyTierFree(t *testing.T) {
 		}
 	}
 }
+
+// Kept names the closer that keeps a feature closed whatever the owner switches: a license on an enterprise feature, never on a free one, nor the switch or the default.
+func TestKeptNamesWhatSwitchingCannotOpen(t *testing.T) {
+	feats := []features.Feature{{ID: "edit"}, {ID: "sync", StartsOff: true, Tier: features.Enterprise}}
+	store := memory("edit")
+	store.On = func() ([]string, error) { return nil, nil }
+	list := features.New(feats, store, features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"edit", "sync"}, nil }})
+	for id, want := range map[string]string{"edit": "", "sync": features.License} {
+		if by, err := list.Kept(id); err != nil || by != want {
+			t.Fatalf("%s: %q, %v; want %q", id, by, err, want)
+		}
+	}
+	if _, err := list.Kept("nope"); err == nil {
+		t.Fatal("an unknown id was taken")
+	}
+}

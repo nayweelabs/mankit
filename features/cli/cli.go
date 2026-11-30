@@ -1,0 +1,115 @@
+// Package cli is the thing feature every app mounts at its root: `feature list`, `feature enable <id>` and `feature disable <id>`, and the same over HTTP, above features, so features imports neither serve nor ask.
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tugbayatilla/mankit/v4/ask"
+	"github.com/tugbayatilla/mankit/v4/features"
+	"github.com/tugbayatilla/mankit/v4/problem"
+	"github.com/tugbayatilla/mankit/v4/serve"
+)
+
+// ListKind is the kind of the `<app> feature list` answer, which enable and disable answer too; contracts mankit/v3 feature-list says what it holds.
+const ListKind = "FeatureList"
+
+// ReasonLocked is the reason of the refusal to switch on a feature a license keeps closed: no switch opens it, so nothing is asked and nothing kept (ADR-L2).
+const ReasonLocked = "feature_locked"
+
+// Command is the thing feature of app a, printed through serve's Printer so every app answers alike: list is the app's features, and enable and disable ask with confirm before they switch one.
+func Command(a serve.App, list *features.List, confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "feature",
+		Short: "List the switchable features, and switch one on or off on this machine",
+		Long: "A feature is on unless something closes it: the owner's switch, its start (a feature that starts off is on only once switched on), or a closer such as a license. Nothing opens what another closed.\n" +
+			"`feature list` lists every feature, on or off, what closed it (BY) and what it covers;\n" +
+			"`feature enable <id>` and `feature disable <id>` switch one on or off in " + a.Name() + "'s config, asking first, and print the list again.\n" +
+			"An unknown feature is refused, with the list; a feature a license keeps closed cannot be switched on.",
+	}
+	ls := &cobra.Command{Use: "list", Short: "List the features: each one on or off, what closed it, and what it covers", Args: cobra.NoArgs}
+	lsOut := a.Printer(ls)
+	ls.RunE = func(cc *cobra.Command, _ []string) error {
+		if err := lsOut.Check(); err != nil {
+			return err
+		}
+		return answer(cc, lsOut, list)
+	}
+	cmd.AddCommand(ls, switchCmd(a, list, confirm, true), switchCmd(a, list, confirm, false))
+	return cmd
+}
+
+// switchCmd is `feature enable <id>`, or `feature disable <id>` when on is false.
+func switchCmd(a serve.App, list *features.List, confirm func(*cobra.Command, ask.Action) error, on bool) *cobra.Command {
+	c := &cobra.Command{Use: verb(on) + " <id>", Short: "Switch the feature id " + word(on), Args: cobra.ExactArgs(1)}
+	out := a.Printer(c)
+	ask.Flag(c)
+	c.RunE = func(cc *cobra.Command, args []string) error {
+		if err := out.Check(); err != nil {
+			return err
+		}
+		action, err := switching(a, list, args[0], on)
+		if err != nil {
+			return err
+		}
+		if err := confirm(cc, action); err != nil {
+			return err
+		}
+		if err := set(list, args[0], on); err != nil {
+			return err
+		}
+		return answer(cc, out, list)
+	}
+	return c
+}
+
+// switching is the question enable or disable asks before it switches the feature id, from the CLI and over HTTP alike, or the Problem why it cannot:
+// not_found for an id the list does not hold, naming the ones it does, and refused for switching on a feature a license keeps closed.
+func switching(a serve.App, list *features.List, id string, on bool) (ask.Action, error) {
+	if err := list.Known(id); err != nil {
+		return ask.Action{}, problem.Fail(problem.TypeNotFound, "", err.Error())
+	}
+	if on {
+		by, err := list.Kept(id)
+		if err != nil {
+			return ask.Action{}, err
+		}
+		if by == features.License {
+			return ask.Action{}, problem.Fail(problem.TypeRefused, ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
+		}
+	}
+	return ask.Action{Type: ask.Settings, Name: id, What: "switch the feature " + id + " " + word(on) + " in " + a.Name() + "'s config"}, nil
+}
+
+// set switches the feature id; switching on without the values it needs is refused, reason feature_needs_values, and nothing is kept.
+func set(list *features.List, id string, on bool) error {
+	err := list.Set(id, on)
+	var nv *features.NeedsValues
+	if errors.As(err, &nv) {
+		return problem.Fail(problem.TypeRefused, features.ReasonNeedsValues, nv.Error())
+	}
+	return err
+}
+
+func verb(on bool) string { return map[bool]string{true: "enable", false: "disable"}[on] }
+func word(on bool) string { return map[bool]string{true: "on", false: "off"}[on] }
+
+// answer prints the feature list answer: the envelope with -o json or yaml, else its table.
+func answer(cc *cobra.Command, out serve.Printer, list *features.List) error {
+	states, err := list.States()
+	if err != nil {
+		return err
+	}
+	return out.Print(cc.OutOrStdout(), "", ListKind, states, func(w io.Writer) {
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "FEATURE\tTIER\tON\tBY\tCOVERS")
+		for _, s := range states {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.ID, s.TierOrFree(), word(s.On), s.By, s.Covers)
+		}
+		_ = tw.Flush()
+	})
+}

@@ -171,21 +171,9 @@ func (l *List) States() ([]State, error) {
 	if err := l.wired(); err != nil {
 		return nil, err
 	}
-	free := map[string]bool{}
-	for _, f := range l.all {
-		free[f.ID] = !f.Enterprise()
-	}
-	by := map[string]string{}
-	for _, c := range l.closers {
-		ids, err := c.Closed()
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			if _, named := by[id]; !named && !(c.By == License && free[id]) {
-				by[id] = c.By
-			}
-		}
+	by, err := l.closedBy(l.closers)
+	if err != nil {
+		return nil, err
 	}
 	var on []string
 	if l.store.On != nil {
@@ -207,6 +195,43 @@ func (l *List) States() ([]State, error) {
 		out[i] = s
 	}
 	return out, nil
+}
+
+// closedBy is the first of closers that closes each feature, by its id; a closer by License closes enterprise features only.
+func (l *List) closedBy(closers []Closer) (map[string]string, error) {
+	free := map[string]bool{}
+	for _, f := range l.all {
+		free[f.ID] = !f.Enterprise()
+	}
+	by := map[string]string{}
+	for _, c := range closers {
+		ids, err := c.Closed()
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if _, named := by[id]; !named && !(c.By == License && free[id]) {
+				by[id] = c.By
+			}
+		}
+	}
+	return by, nil
+}
+
+// Kept is the closer that keeps the feature id closed whatever the owner switches, such as License, or empty when switching it on would open it;
+// a door refuses to switch on what stays closed before it asks, as State.By names the owner's switch or the default first.
+func (l *List) Kept(id string) (string, error) {
+	if err := l.Known(id); err != nil {
+		return "", err
+	}
+	if err := l.wired(); err != nil {
+		return "", err
+	}
+	by, err := l.closedBy(l.closers[1:])
+	if err != nil {
+		return "", err
+	}
+	return by[id], nil
 }
 
 // Broken is every feature that is on but misses values it needs, with the missing values, for the app to log at start.
@@ -257,11 +282,16 @@ func (l *List) feature(id string) (Feature, error) {
 	if i := slices.IndexFunc(l.all, func(f Feature) bool { return f.ID == id }); i >= 0 {
 		return l.all[i], nil
 	}
+	return Feature{}, fmt.Errorf("unknown feature %q; the features are %s", id, strings.Join(l.IDs(), ", "))
+}
+
+// IDs is the id of every feature in the list, in its order, such as for a door with one route per feature.
+func (l *List) IDs() []string {
 	ids := make([]string, len(l.all))
 	for i, f := range l.all {
 		ids[i] = f.ID
 	}
-	return Feature{}, fmt.Errorf("unknown feature %q; the features are %s", id, strings.Join(ids, ", "))
+	return ids
 }
 
 // On reports whether the feature id is on now, for a part of the app that asks before each use; on but broken, it is not, and the error is NeedsValues.

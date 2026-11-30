@@ -51,6 +51,8 @@ type Route struct {
 	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so confirm=remember on it remembers nothing; one that asks remembers the type ActionFor gave.
 	// The confirm is a question to the person, never a guard: the token is the guard, so a client sending a request that does not ask only skips a question.
 	ActionFor func(*http.Request) (a ask.Action, asks bool)
+	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.GatedStyles gives, when the app sets it, rather than Site.Styles.
+	Gated bool
 }
 
 // Change is the thing a change route changes: its kind, and its id in the data the change answers with.
@@ -91,6 +93,9 @@ type Site struct {
 	Log      io.Writer                              // the app's log, for what goes wrong after an answer is sent; nil is standard error
 	// Telemetry, when set, starts what also sends the server's log records elsewhere, such as otlp.For(list, id, version) for the telemetry feature (ADR-E5); nil sends nothing, and the server links no OpenTelemetry.
 	Telemetry logs.Exporter
+	// GatedStyles is the user's asking style per type for a Gated route; nil is Styles. An app whose Styles say Never because each of its own routes asks itself sets it once,
+	// so serve still asks mankit's own routes, which have no question of their own.
+	GatedStyles func() (map[ask.Type]ask.Style, error)
 }
 
 // VersionData is the data of the GET /api/version answer (contracts version/v1): the app, its build and the contract the answer is in are in its ran.
@@ -406,9 +411,12 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 				return
 			}
 		}
-		styles := map[ask.Type]ask.Style{}
-		if site.Styles != nil {
-			read, err := site.Styles()
+		styles, read := map[ask.Type]ask.Style{}, site.Styles
+		if rt.Gated && site.GatedStyles != nil {
+			read = site.GatedStyles
+		}
+		if read != nil {
+			read, err := read()
 			if err != nil {
 				WriteError(w, r, http.StatusInternalServerError, problem.Fail(problem.TypeFailed, ReasonConfigUnreadable, err.Error()))
 				return
@@ -515,6 +523,8 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: change %q needs its action type, one of %v", rt.Pattern, ask.Types())
 	case !writing[method] && rt.Action.Type != "":
 		return fmt.Errorf("serve: read %q never asks, so it takes no action type", rt.Pattern)
+	case !writing[method] && rt.Gated:
+		return fmt.Errorf("serve: read %q never asks, so it is not Gated", rt.Pattern)
 	case !writing[method] && rt.ActionFor != nil:
 		return fmt.Errorf("serve: read %q never asks, so it takes no ActionFor", rt.Pattern)
 	case !writing[method] && rt.Changes.Thing != "":
