@@ -453,7 +453,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 // askedKey marks in a request's context that serve's gate asked it, or resolved it by the user's style.
 type askedKey struct{}
 
-// Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran: false for a request ActionFor said asks nothing, and for a read.
+// Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran; a request that came with its yes counts as asked, whether confirm=<id>, confirm=yes with Bearer, or the old cookie form confirm=yes (and confirm=remember); it is false for a request ActionFor said asks nothing, and for a read.
 // ActionFor and the handler run apart, so what ActionFor saw may have changed by then: a handler whose request was not asked never writes, and answers Unasked.
 func Asked(r *http.Request) bool {
 	asked, _ := r.Context().Value(askedKey{}).(bool)
