@@ -69,6 +69,9 @@ const License = "license"
 // ReasonNeedsValues is the reason of NeedsValues, with the type failed; a program decides by type and reason, never by the message (G-STACK-15).
 const ReasonNeedsValues = "feature_needs_values"
 
+// ReasonLocked is the reason of the refusal to switch on a feature a license keeps closed (Locked), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-L2).
+const ReasonLocked = "feature_locked"
+
 // NeedsValues is a feature switched on, or on, without values it needs; Missing names every one.
 type NeedsValues struct {
 	ID      string

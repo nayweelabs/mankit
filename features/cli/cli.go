@@ -18,9 +18,6 @@ import (
 // ListKind is the kind of the `<app> feature list` answer, which enable and disable answer too; contracts mankit/v3 feature-list says what it holds.
 const ListKind = "FeatureList"
 
-// ReasonLocked is the reason of the refusal to switch on a feature a license keeps closed: no switch opens it, so nothing is asked and nothing kept (ADR-L2).
-const ReasonLocked = "feature_locked"
-
 // Command is the thing feature of app a, printed through serve's Printer so every app answers alike: list is the app's features, and enable and disable ask with confirm before they switch one.
 func Command(a serve.App, list *features.List, confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	cmd := &cobra.Command{
@@ -79,7 +76,7 @@ func switching(a serve.App, list *features.List, id string, on bool) (ask.Action
 			return ask.Action{}, err
 		}
 		if locked {
-			return ask.Action{}, problem.Fail(problem.TypeRefused, ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
+			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
 		}
 	}
 	return ask.Action{Type: ask.Settings, Name: id, What: "switch the feature " + id + " " + word(on) + " in " + a.Name() + "'s config"}, nil

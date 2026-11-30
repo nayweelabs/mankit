@@ -231,7 +231,7 @@ func TestSwitchRefusesUnasked(t *testing.T) {
 	w := newWorld(t)
 	_, err := w.run("enable", "sync", "--yes")
 	var p *problem.Problem
-	if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != cli.ReasonLocked || w.asked != "" || w.writes != 0 {
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != features.ReasonLocked || w.asked != "" || w.writes != 0 {
 		t.Fatalf("err %v, asked %q, writes %d", err, w.asked, w.writes)
 	}
 	// Switched on by the owner and still locked, it is answered by license, and refused alike.
@@ -240,7 +240,7 @@ func TestSwitchRefusesUnasked(t *testing.T) {
 	if err != nil || states(t, []byte(out))[3].By != features.License {
 		t.Fatalf("%v:\n%s", err, out)
 	}
-	if _, err := w.run("enable", "sync", "--yes"); !errors.As(err, &p) || p.Reason != cli.ReasonLocked || w.asked != "" {
+	if _, err := w.run("enable", "sync", "--yes"); !errors.As(err, &p) || p.Reason != features.ReasonLocked || w.asked != "" {
 		t.Fatalf("err %v, asked %q", err, w.asked)
 	}
 	_, err = w.run("disable", "nope", "--yes")
@@ -296,7 +296,7 @@ func TestHTTPSwitchAsksAndSwitches(t *testing.T) {
 func TestHTTPSwitchRefusesUnasked(t *testing.T) {
 	w := newWorld(t)
 	h := w.server(nil, nil)
-	if p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/sync/enable"), http.StatusBadRequest); p.Type != problem.TypeRefused || p.Reason != cli.ReasonLocked {
+	if p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/sync/enable"), http.StatusBadRequest); p.Type != problem.TypeRefused || p.Reason != features.ReasonLocked {
 		t.Fatalf("problem = %+v", p)
 	}
 	if p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/nope/enable"), http.StatusNotFound); p.Type != problem.TypeNotFound {
