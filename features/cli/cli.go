@@ -79,7 +79,12 @@ func switching(a serve.App, list *features.List, id string, on bool) (ask.Action
 			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
 		}
 	}
-	return ask.Action{Type: ask.Settings, Name: id, What: "switch the feature " + id + " " + word(on) + " in " + a.Name() + "'s config"}, nil
+	return switchAction(a, id, on), nil
+}
+
+// switchAction is the one question switching the feature id asks, from the CLI and over HTTP alike, and the route's own when switching cannot make it.
+func switchAction(a serve.App, id string, on bool) ask.Action {
+	return ask.Action{Type: ask.Settings, Name: id, What: "switch the feature " + id + " " + word(on) + " in " + a.Name() + "'s config"}
 }
 
 // set switches the feature id; switching on without the values it needs fails, type failed and reason feature_needs_values as everywhere else, and nothing is kept.

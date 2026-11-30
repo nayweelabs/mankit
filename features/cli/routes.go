@@ -29,7 +29,7 @@ func Routes(a serve.App, list *features.List) []serve.Route {
 	routes := []serve.Route{{Pattern: http.MethodGet + " " + Path, Handler: show}}
 	for _, id := range list.IDs() {
 		for _, on := range []bool{true, false} {
-			fallback := ask.Action{Type: ask.Settings, Name: id, What: "switch the feature " + id + " " + word(on)}
+			fallback := switchAction(a, id, on)
 			routes = append(routes, serve.Route{
 				Pattern: http.MethodPost + " " + Path + "/" + id + "/" + verb(on),
 				Action:  fallback,
