@@ -948,6 +948,61 @@ func TestServeRemembersOnlyAfterTheChangeWorked(t *testing.T) {
 	}
 }
 
+// A handler that writes nothing sends 200 through net/http, so it counts as 2xx and the answer is kept.
+func TestServeRemembersAfterAHandlerThatWritesNothing(t *testing.T) {
+	var saved []ask.Type
+	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) {}}},
+		Remember: func(t ask.Type) error { saved = append(saved, t); return nil }}
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	if len(saved) != 1 || saved[0] != ask.Edit {
+		t.Fatalf("remembered %v, want edit", saved)
+	}
+}
+
+// A change to the system itself is never remembered, even with a worked 2xx and a yes that asks to remember.
+func TestServeNeverRemembersASystemChange(t *testing.T) {
+	var saved []ask.Type
+	changed := false
+	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit, System: true}, Handler: func(w http.ResponseWriter, r *http.Request) {
+		changed = true
+		serve.Write(w, r, http.StatusOK, "X", nil)
+	}}}, Remember: func(t ask.Type) error { saved = append(saved, t); return nil }}
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := asked(t, call(t, h, "POST", "/api/x", "", nil))
+	if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != http.StatusOK || !changed {
+		t.Fatalf("status %d, changed %t: %s", w.Code, changed, w.Body)
+	}
+	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("old form status %d: %s", w.Code, w.Body)
+	}
+	if len(saved) != 0 {
+		t.Fatalf("remembered %v, want nothing", saved)
+	}
+}
+
+// Without Site.Remember the app keeps no answer, and the handler still runs.
+func TestServeRunsTheHandlerWithoutARememberFunc(t *testing.T) {
+	changed := false
+	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) { changed = true }}}}
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := asked(t, call(t, h, "POST", "/api/x", "", nil))
+	if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != http.StatusOK || !changed {
+		t.Fatalf("status %d, changed %t: %s", w.Code, changed, w.Body)
+	}
+}
+
 // More errors and codes
 
 func TestServeRefusesASameSiteRequest(t *testing.T) {

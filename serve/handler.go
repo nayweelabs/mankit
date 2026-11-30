@@ -336,6 +336,7 @@ func told(h http.HandlerFunc, rt Route, list *features.List, parts []part, log i
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := &Answered{Request: r, Route: rt}
 		h(w, r.WithContext(context.WithValue(r.Context(), answeredKey{}, c)))
+		// Status 0 here means the handler never called Write, so no module is told; statusWriter counts 0 as 200 because net/http sends 200 when nothing is written.
 		if c.Status < 200 || c.Status > 299 {
 			return
 		}
@@ -355,6 +356,7 @@ func told(h http.HandlerFunc, rt Route, list *features.List, parts []part, log i
 }
 
 // statusWriter sees the status the handler answered; zero is none written yet, which net/http sends as 200.
+// Handlers must reach Flush and Hijack through http.ResponseController: the wrapper hides direct interface assertions on the writer.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
