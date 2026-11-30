@@ -608,7 +608,7 @@ feature in the app's config and answer the list again. `Routes` gives
 GET `/api/features` (the CLI's `-o json`, byte for byte) and POST
 `/api/features/<id>/enable` and `/disable`, one pair per feature on the
 list, asking the CLI's question through serve's gate. An unknown id is
-not_found; switching on a feature a license keeps closed (`List.Kept`) is
+not_found; switching on a feature a license keeps closed (`List.Locked`) is
 refused, reason `feature_locked`, before anything is asked.
 
 The switches and the license routes are `serve.Route.Gated`: serve's

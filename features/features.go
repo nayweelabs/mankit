@@ -171,9 +171,21 @@ func (l *List) States() ([]State, error) {
 	if err := l.wired(); err != nil {
 		return nil, err
 	}
-	by, err := l.closedBy(l.closers)
-	if err != nil {
-		return nil, err
+	free := map[string]bool{}
+	for _, f := range l.all {
+		free[f.ID] = !f.Enterprise()
+	}
+	by := map[string]string{}
+	for _, c := range l.closers {
+		ids, err := c.Closed()
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if _, named := by[id]; !named && !(c.By == License && free[id]) {
+				by[id] = c.By
+			}
+		}
 	}
 	var on []string
 	if l.store.On != nil {
@@ -197,41 +209,32 @@ func (l *List) States() ([]State, error) {
 	return out, nil
 }
 
-// closedBy is the first of closers that closes each feature, by its id; a closer by License closes enterprise features only.
-func (l *List) closedBy(closers []Closer) (map[string]string, error) {
-	free := map[string]bool{}
-	for _, f := range l.all {
-		free[f.ID] = !f.Enterprise()
-	}
-	by := map[string]string{}
-	for _, c := range closers {
-		ids, err := c.Closed()
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			if _, named := by[id]; !named && !(c.By == License && free[id]) {
-				by[id] = c.By
-			}
-		}
-	}
-	return by, nil
-}
-
-// Kept is the closer that keeps the feature id closed whatever the owner switches, such as License, or empty when switching it on would open it;
-// a door refuses to switch on what stays closed before it asks, as State.By names the owner's switch or the default first.
-func (l *List) Kept(id string) (string, error) {
-	if err := l.Known(id); err != nil {
-		return "", err
+// Locked reports whether a license keeps the feature id closed whatever the owner switches: id is enterprise and any closer by License closes it, whatever the order of the closers;
+// a door refuses to switch on what stays locked before it asks.
+func (l *List) Locked(id string) (bool, error) {
+	f, err := l.feature(id)
+	if err != nil {
+		return false, err
 	}
 	if err := l.wired(); err != nil {
-		return "", err
+		return false, err
 	}
-	by, err := l.closedBy(l.closers[1:])
-	if err != nil {
-		return "", err
+	if !f.Enterprise() {
+		return false, nil
 	}
-	return by[id], nil
+	for _, c := range l.closers {
+		if c.By != License {
+			continue
+		}
+		ids, err := c.Closed()
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(ids, id) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Broken is every feature that is on but misses values it needs, with the missing values, for the app to log at start.

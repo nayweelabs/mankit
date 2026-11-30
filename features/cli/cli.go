@@ -74,11 +74,11 @@ func switching(a serve.App, list *features.List, id string, on bool) (ask.Action
 		return ask.Action{}, problem.Fail(problem.TypeNotFound, "", err.Error())
 	}
 	if on {
-		by, err := list.Kept(id)
+		locked, err := list.Locked(id)
 		if err != nil {
 			return ask.Action{}, err
 		}
-		if by == features.License {
+		if locked {
 			return ask.Action{}, problem.Fail(problem.TypeRefused, ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
 		}
 	}

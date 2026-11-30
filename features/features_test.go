@@ -385,18 +385,22 @@ func TestTierOrFreeNamesAnEmptyTierFree(t *testing.T) {
 	}
 }
 
-// Kept names the closer that keeps a feature closed whatever the owner switches: a license on an enterprise feature, never on a free one, nor the switch or the default.
-func TestKeptNamesWhatSwitchingCannotOpen(t *testing.T) {
-	feats := []features.Feature{{ID: "edit"}, {ID: "sync", StartsOff: true, Tier: features.Enterprise}}
-	store := memory("edit")
-	store.On = func() ([]string, error) { return nil, nil }
-	list := features.New(feats, store, features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"edit", "sync"}, nil }})
-	for id, want := range map[string]string{"edit": "", "sync": features.License} {
-		if by, err := list.Kept(id); err != nil || by != want {
-			t.Fatalf("%s: %q, %v; want %q", id, by, err, want)
+// Locked is true only for an enterprise feature a closer by License closes, never a free one, nor the switch or the default, whatever the order of the closers.
+func TestLockedIsWhatNoSwitchOpensInAnyOrderOfClosers(t *testing.T) {
+	feats := []features.Feature{{ID: "edit"}, {ID: "sync", StartsOff: true, Tier: features.Enterprise}, {ID: "events", Tier: features.Enterprise}}
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"edit", "sync"}, nil }}
+	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"sync", "events"}, nil }}
+	for name, closers := range map[string][]features.Closer{"license first": {license, public}, "license last": {public, license}} {
+		store := memory("edit", "sync")
+		store.On = func() ([]string, error) { return nil, nil }
+		list := features.New(feats, store, closers...)
+		for id, want := range map[string]bool{"edit": false, "sync": true, "events": false} {
+			if locked, err := list.Locked(id); err != nil || locked != want {
+				t.Fatalf("%s: %s locked %v, %v; want %v", name, id, locked, err, want)
+			}
 		}
-	}
-	if _, err := list.Kept("nope"); err == nil {
-		t.Fatal("an unknown id was taken")
+		if _, err := list.Locked("nope"); err == nil {
+			t.Fatalf("%s: an unknown id was taken", name)
+		}
 	}
 }
