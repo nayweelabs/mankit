@@ -1,6 +1,8 @@
 // Package problem is a Problem, one thing that went wrong (contracts problem/v1), with the types a program decides by; it sits below everything that makes one, so the storage port and the server say what went wrong the same way.
 package problem
 
+import "errors"
+
 // The types of a Problem, a few general words a program decides by, never by detail (problem/v1, G-STACK-15).
 const (
 	TypeRefused             = "refused"
@@ -52,4 +54,10 @@ func FailAt(typ, reason, file, detail string) *Problem {
 		p.At = []Place{{File: file}}
 	}
 	return p
+}
+
+// Is reports whether err is, or wraps, a Problem of type typ.
+func Is(err error, typ string) bool {
+	var p *Problem
+	return errors.As(err, &p) && p.Type == typ
 }

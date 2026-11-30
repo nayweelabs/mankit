@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"io"
 	"net/http"
 
@@ -47,7 +46,7 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 	// asks is the action a change asks, from the CLI's words, or the route's own when they cannot be made: no question at all for a refused file or a license not there (quiet).
 	asks := func(fallback ask.Action, action ask.Action, err error, quiet string) (ask.Action, bool) {
 		if err != nil {
-			return fallback, !is(err, quiet)
+			return fallback, !problem.Is(err, quiet)
 		}
 		return action, true
 	}
@@ -99,7 +98,7 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 			Gated:   true,
 			ActionFor: func(r *http.Request) (ask.Action, bool) {
 				action, err := using(c, r.PathValue("id"))
-				if is(err, problem.TypeNotFound) {
+				if problem.Is(err, problem.TypeNotFound) {
 					return use, false
 				}
 				return asks(use, action, err, problem.TypeRefused)
@@ -126,10 +125,4 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 			},
 		},
 	}
-}
-
-// is reports whether err is a Problem of type typ.
-func is(err error, typ string) bool {
-	var p *problem.Problem
-	return errors.As(err, &p) && p.Type == typ
 }

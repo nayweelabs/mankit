@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/tugbayatilla/mankit/v4/ask"
@@ -38,7 +37,7 @@ func Routes(a serve.App, list *features.List) []serve.Route {
 				ActionFor: func(*http.Request) (ask.Action, bool) {
 					action, err := switching(a, list, id, on)
 					if err != nil {
-						return fallback, !is(err, problem.TypeRefused) && !is(err, problem.TypeNotFound)
+						return fallback, !problem.Is(err, problem.TypeRefused) && !problem.Is(err, problem.TypeNotFound)
 					}
 					return action, true
 				},
@@ -58,10 +57,4 @@ func Routes(a serve.App, list *features.List) []serve.Route {
 		}
 	}
 	return routes
-}
-
-// is reports whether err is a Problem of type typ.
-func is(err error, typ string) bool {
-	var p *problem.Problem
-	return errors.As(err, &p) && p.Type == typ
 }
