@@ -904,17 +904,47 @@ func TestServeRemembersTheAnswerInTheAppsConfig(t *testing.T) {
 	}
 }
 
-func TestServeChangesNothingWhenTheAnswerCannotBeSaved(t *testing.T) {
+func TestServeKeepsTheChangeWhenTheAnswerCannotBeSaved(t *testing.T) {
 	changed := false
-	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(http.ResponseWriter, *http.Request) { changed = true }}},
+	var log bytes.Buffer
+	s := serve.Site{Log: &log, Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) { changed = true }}},
 		Remember: func(ask.Type) error { return errors.New("config.yaml: read-only") }}
 	h, err := serveHandler(t, app, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := call(t, h, "POST", "/api/x?confirm=remember", "", nil)
-	if w.Code != http.StatusInternalServerError || changed || !strings.Contains(w.Body.String(), "config_unreadable") {
-		t.Fatalf("status %d, changed %t: %s", w.Code, changed, w.Body)
+	if w.Code != http.StatusOK || !changed || !strings.Contains(log.String(), "config.yaml: read-only") {
+		t.Fatalf("status %d, changed %t, log %q: %s", w.Code, changed, log.String(), w.Body)
+	}
+}
+
+// The answer is kept only after the change worked: a refused or failed change keeps nothing.
+func TestServeRemembersOnlyAfterTheChangeWorked(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   int
+	}{{"2xx", http.StatusCreated, 1}, {"refused", http.StatusBadRequest, 0}, {"failed", http.StatusInternalServerError, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var saved []ask.Type
+			s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status) }}},
+				Remember: func(t ask.Type) error { saved = append(saved, t); return nil }}
+			h, err := serveHandler(t, app, s, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := asked(t, call(t, h, "POST", "/api/x", "", nil))
+			if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != tc.status {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != tc.status {
+				t.Fatalf("old form status %d: %s", w.Code, w.Body)
+			}
+			if len(saved) != 2*tc.want {
+				t.Fatalf("saved %v, want %d", saved, 2*tc.want)
+			}
+		})
 	}
 }
 
