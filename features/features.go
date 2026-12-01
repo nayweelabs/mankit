@@ -8,12 +8,13 @@ import (
 )
 
 // Feature is one part of an app that can be switched off, what it covers, the values it needs, whether it starts off and its tier.
+// An enterprise feature starts on whatever StartsOff says: the license keeps it off while locked, and the trial or a license opens it at once (ADR-E9).
 type Feature struct {
 	ID        string  `json:"id" yaml:"id"`
 	Title     string  `json:"title" yaml:"title"`
 	Covers    string  `json:"covers" yaml:"covers"`
 	Needs     []Value `json:"needs,omitempty" yaml:"needs,omitempty"`
-	StartsOff bool    `json:"startsOff,omitempty" yaml:"startsOff,omitempty"`
+	StartsOff bool    `json:"startsOff,omitempty" yaml:"startsOff,omitempty"` // read only for a free feature
 	Tier      Tier    `json:"tier,omitempty" yaml:"tier,omitempty"`
 }
 
@@ -28,6 +29,9 @@ const (
 
 // Enterprise reports whether the feature's tier is enterprise, the only tier a license can lock.
 func (f Feature) Enterprise() bool { return f.Tier == Enterprise }
+
+// startsOff is whether the feature waits off for the owner's on, the one home of "an enterprise feature never starts off".
+func (f Feature) startsOff() bool { return f.StartsOff && !f.Enterprise() }
 
 // TierOrFree is the feature's tier as an answer names it, the one home of "an empty tier is free".
 func (f Feature) TierOrFree() Tier {
@@ -161,7 +165,7 @@ func (l *List) wired() error {
 		if len(f.Needs) > 0 && l.lookup == nil {
 			return fmt.Errorf("features: %s needs values, and the list has no lookup (WithLookup)", f.ID)
 		}
-		if f.StartsOff && l.store.On == nil {
+		if f.startsOff() && l.store.On == nil {
 			return fmt.Errorf("features: %s starts off, and the store keeps no on (Store.On)", f.ID)
 		}
 	}
@@ -200,7 +204,8 @@ func (l *List) States() ([]State, error) {
 	out := make([]State, len(l.all))
 	for i, f := range l.all {
 		s := State{Feature: f, By: by[f.ID]}
-		if s.By != Switch && f.StartsOff && !slices.Contains(on, f.ID) {
+		s.StartsOff = f.startsOff()
+		if s.By != Switch && s.StartsOff && !slices.Contains(on, f.ID) {
 			s.By = Default
 		}
 		s.On = s.By == ""
