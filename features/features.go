@@ -14,7 +14,7 @@ type Feature struct {
 	Title     string  `json:"title" yaml:"title"`
 	Covers    string  `json:"covers" yaml:"covers"`
 	Needs     []Value `json:"needs,omitempty" yaml:"needs,omitempty"`
-	StartsOff bool    `json:"startsOff,omitempty" yaml:"startsOff,omitempty"`
+	StartsOff bool    `json:"startsOff,omitempty" yaml:"startsOff,omitempty"` // read only for a free feature
 	Tier      Tier    `json:"tier,omitempty" yaml:"tier,omitempty"`
 }
 

@@ -565,7 +565,9 @@ broken, err := list.Broken() // for the start log
 ```
 
 A feature is on or off by its own switch, never because a value is set. It
-starts on unless it says `StartsOff`. A feature that starts off is on only
+starts on unless it says `StartsOff`; an enterprise feature starts on whatever
+`StartsOff` says, as the license keeps it off while locked and the trial or a
+license opens it at once (ADR-E9). A feature that starts off is on only
 while the owner's on is kept, so a list holding one needs `Store.On`, and its
 `Keep(id, false)` keeps the id there as well as taking it out of `Off`;
 `Keep(id, true)` takes it out of `On`. Off by the owner's switch is named

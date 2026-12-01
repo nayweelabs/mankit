@@ -345,6 +345,16 @@ func TestAFeatureThatStartsOffIsOffByItsDefaultBeforeACloser(t *testing.T) {
 	}
 }
 
+// An enterprise feature that says StartsOff needs no Store.On, as it starts on once unlocked (ADR-E9).
+func TestAnEnterpriseFeatureThatSaysStartsOffNeedsNoStoreOn(t *testing.T) {
+	feats := []features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", StartsOff: true, Tier: features.Enterprise}}
+	store := memory()
+	store.On = nil
+	if _, err := features.New(feats, store).States(); err != nil {
+		t.Fatalf("States() = %v, want no wiring error", err)
+	}
+}
+
 // An enterprise feature starts on once unlocked, whatever StartsOff says (ADR-E9): the license keeps it off while locked, the owner's off is kept, and a free one still starts off.
 func TestAnUnlockedEnterpriseFeatureStartsOn(t *testing.T) {
 	feats := []features.Feature{
