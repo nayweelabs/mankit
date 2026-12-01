@@ -167,9 +167,9 @@ func (k *keeping) store() features.Store {
 	}
 }
 
-// needy is an enterprise feature that needs two values and starts off, beside one that needs a value and starts on.
+// needy is a free feature that needs two values and starts off, beside one that needs a value and starts on.
 var needy = []features.Feature{
-	{ID: "telemetry", Title: "Telemetry", Covers: "traces", StartsOff: true, Tier: features.Enterprise, Needs: []features.Value{
+	{ID: "telemetry", Title: "Telemetry", Covers: "traces", StartsOff: true, Needs: []features.Value{
 		{Name: "OTEL_EXPORTER_OTLP_ENDPOINT", Purpose: "where traces go"},
 		{Name: "OTEL_SERVICE_NAME", Purpose: "the name traces carry"},
 	}},
@@ -285,13 +285,13 @@ func TestAFeatureClosedAndMissingAValueIsOffByTheCloserNotBroken(t *testing.T) {
 }
 
 func TestACloserStillClosesAFeatureSwitchedOnWithItsValues(t *testing.T) {
-	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"telemetry"}, nil }}
-	l := features.New(needy, (&keeping{}).store(), license).WithLookup(set(everyValue))
+	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"telemetry"}, nil }}
+	l := features.New(needy, (&keeping{}).store(), public).WithLookup(set(everyValue))
 	if err := l.Set("telemetry", true); err != nil {
 		t.Fatal(err)
 	}
-	if got := states(t, l); got[0].On || got[0].By != features.License {
-		t.Fatalf("telemetry = %+v, want off by license", got[0])
+	if got := states(t, l); got[0].On || got[0].By != "public" {
+		t.Fatalf("telemetry = %+v, want off by public", got[0])
 	}
 }
 
@@ -339,9 +339,50 @@ func TestAFeatureInBothOffAndOnIsOff(t *testing.T) {
 }
 
 func TestAFeatureThatStartsOffIsOffByItsDefaultBeforeACloser(t *testing.T) {
-	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"telemetry"}, nil }}
-	if got := states(t, features.New(needy, (&keeping{}).store(), license).WithLookup(set(everyValue))); got[0].On || got[0].By != features.Default {
+	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"telemetry"}, nil }}
+	if got := states(t, features.New(needy, (&keeping{}).store(), public).WithLookup(set(everyValue))); got[0].On || got[0].By != features.Default {
 		t.Fatalf("telemetry = %+v, want off by default", got[0])
+	}
+}
+
+// An enterprise feature starts on once unlocked, whatever StartsOff says (ADR-E9): the license keeps it off while locked, the owner's off is kept, and a free one still starts off.
+func TestAnUnlockedEnterpriseFeatureStartsOn(t *testing.T) {
+	feats := []features.Feature{
+		{ID: "sync", Title: "Sync", Covers: "copies", StartsOff: true, Tier: features.Enterprise, Needs: []features.Value{{Name: "SYNC_URL", Purpose: "where copies go"}}},
+		{ID: "tracing", Title: "Tracing", Covers: "traces", StartsOff: true},
+	}
+	unlocked := features.Closer{By: features.License, Closed: func() ([]string, error) { return nil, nil }}
+	locked := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"sync"}, nil }}
+	cases := map[string]struct {
+		off    []string
+		closer features.Closer
+		values map[string]bool
+		on     bool
+		by     string
+		miss   bool
+	}{
+		"trial or license, no switch":     {closer: unlocked, values: map[string]bool{"SYNC_URL": true}, on: true},
+		"unlocked without its values":     {closer: unlocked, values: map[string]bool{}, on: true, miss: true},
+		"locked":                          {closer: locked, values: map[string]bool{"SYNC_URL": true}, by: features.License},
+		"unlocked, switched off by owner": {off: []string{"sync"}, closer: unlocked, values: map[string]bool{"SYNC_URL": true}, by: features.Switch},
+	}
+	for name, c := range cases {
+		store := memory(c.off...)
+		store.On = func() ([]string, error) { return nil, nil }
+		got := states(t, features.New(feats, store, c.closer).WithLookup(set(c.values)))
+		if got[0].On != c.on || got[0].By != c.by || got[0].Broken() != c.miss || got[0].StartsOff {
+			t.Errorf("%s: sync = %+v, want on %v by %q, missing %v, and not starting off", name, got[0], c.on, c.by, c.miss)
+		}
+		if got[1].On || got[1].By != features.Default || !got[1].StartsOff {
+			t.Errorf("%s: tracing = %+v, want off by default", name, got[1])
+		}
+	}
+	raw, err := json.Marshal(states(t, features.New(feats[:1], memory(), unlocked).WithLookup(set(everyValue))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "startsOff") {
+		t.Fatalf("answer = %s, want no startsOff for a feature that starts on", raw)
 	}
 }
 

@@ -213,7 +213,7 @@ func TestListAnswersTheContract(t *testing.T) {
 		}
 		if o == "json" {
 			ss := states(t, []byte(out))
-			if len(ss) != len(all) || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.Default {
+			if len(ss) != len(all) || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.License {
 				t.Fatalf("states = %+v", ss)
 			}
 		} else if !bytes.Contains([]byte(out), []byte("kind: FeatureList")) {
@@ -221,7 +221,7 @@ func TestListAnswersTheContract(t *testing.T) {
 		}
 	}
 	out, err := w.run("list")
-	if err != nil || !bytes.Contains([]byte(out), []byte("FEATURE")) || !bytes.Contains([]byte(out), []byte("default")) {
+	if err != nil || !bytes.Contains([]byte(out), []byte("FEATURE")) || !bytes.Contains([]byte(out), []byte("license")) {
 		t.Fatalf("table %v:\n%s", err, out)
 	}
 }

@@ -578,20 +578,20 @@ func TestSwitchesThatCannotBeReadAreSaid(t *testing.T) {
 
 // The feature off
 
-func TestTheFeatureStartsOffUntilTheOwnerSwitchesItOn(t *testing.T) {
+func TestTheFeatureStartsOnUntilTheOwnerSwitchesItOff(t *testing.T) {
 	sw := &switches{}
 	list := features.New([]features.Feature{events.Feature}, sw.store())
 	if err := events.Attach(list, events.Config{Product: "shop"}); err != nil {
 		t.Fatal(err)
 	}
-	if on, err := list.On(events.Feature.ID); err != nil || on {
-		t.Fatalf("events on = %v, %v before the owner switched it on", on, err)
+	if on, err := list.On(events.Feature.ID); err != nil || !on {
+		t.Fatalf("events on = %v, %v before the owner switched it off", on, err)
 	}
-	if err := list.Set(events.Feature.ID, true); err != nil {
+	if err := list.Set(events.Feature.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if on, err := list.On(events.Feature.ID); err != nil || !on {
-		t.Fatalf("events on = %v, %v after the owner switched it on", on, err)
+	if on, err := list.On(events.Feature.ID); err != nil || on {
+		t.Fatalf("events on = %v, %v after the owner switched it off", on, err)
 	}
 }
 
