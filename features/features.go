@@ -69,6 +69,9 @@ const License = "license"
 // ReasonNeedsValues is the reason of NeedsValues, with the type failed; a program decides by type and reason, never by the message (G-STACK-15).
 const ReasonNeedsValues = "feature_needs_values"
 
+// ReasonLocked is the reason of the refusal to switch on a feature a license keeps closed (Locked), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-L2).
+const ReasonLocked = "feature_locked"
+
 // NeedsValues is a feature switched on, or on, without values it needs; Missing names every one.
 type NeedsValues struct {
 	ID      string
@@ -171,9 +174,9 @@ func (l *List) States() ([]State, error) {
 	if err := l.wired(); err != nil {
 		return nil, err
 	}
-	free := map[string]bool{}
+	byID := map[string]Feature{}
 	for _, f := range l.all {
-		free[f.ID] = !f.Enterprise()
+		byID[f.ID] = f
 	}
 	by := map[string]string{}
 	for _, c := range l.closers {
@@ -182,7 +185,7 @@ func (l *List) States() ([]State, error) {
 			return nil, err
 		}
 		for _, id := range ids {
-			if _, named := by[id]; !named && !(c.By == License && free[id]) {
+			if _, named := by[id]; !named && closes(c, byID[id]) {
 				by[id] = c.By
 			}
 		}
@@ -207,6 +210,34 @@ func (l *List) States() ([]State, error) {
 		out[i] = s
 	}
 	return out, nil
+}
+
+// closes reports whether the closer c may close the feature f: a closer by License closes enterprise features only, any other closer closes any.
+func closes(c Closer, f Feature) bool { return c.By != License || f.Enterprise() }
+
+// Locked reports whether a license keeps the feature id closed whatever the owner switches: id is enterprise and any closer by License closes it, whatever the order of the closers;
+// a door refuses to switch on what stays locked before it asks.
+func (l *List) Locked(id string) (bool, error) {
+	f, err := l.feature(id)
+	if err != nil {
+		return false, err
+	}
+	if err := l.wired(); err != nil {
+		return false, err
+	}
+	for _, c := range l.closers {
+		if !closes(c, f) || c.By != License {
+			continue
+		}
+		ids, err := c.Closed()
+		if err != nil {
+			return false, err
+		}
+		if slices.Contains(ids, id) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Broken is every feature that is on but misses values it needs, with the missing values, for the app to log at start.
@@ -257,11 +288,16 @@ func (l *List) feature(id string) (Feature, error) {
 	if i := slices.IndexFunc(l.all, func(f Feature) bool { return f.ID == id }); i >= 0 {
 		return l.all[i], nil
 	}
+	return Feature{}, fmt.Errorf("unknown feature %q; the features are %s", id, strings.Join(l.IDs(), ", "))
+}
+
+// IDs is the id of every feature in the list, in its order, such as for a door with one route per feature.
+func (l *List) IDs() []string {
 	ids := make([]string, len(l.all))
 	for i, f := range l.all {
 		ids[i] = f.ID
 	}
-	return Feature{}, fmt.Errorf("unknown feature %q; the features are %s", id, strings.Join(ids, ", "))
+	return ids
 }
 
 // On reports whether the feature id is on now, for a part of the app that asks before each use; on but broken, it is not, and the error is NeedsValues.

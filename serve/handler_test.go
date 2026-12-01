@@ -622,6 +622,76 @@ func actionForWith(t *testing.T, styles func() (map[ask.Type]ask.Style, error), 
 	return h, &changed
 }
 
+// A Gated change asks by UserStyles and never by Styles; any other change asks by Styles and never by UserStyles. Forgetting UserStyles asks.
+func TestAGatedChangeAsksByUserStylesAlone(t *testing.T) {
+	never := func() (map[ask.Type]ask.Style, error) { return map[ask.Type]ask.Style{ask.Settings: ask.Never}, nil }
+	for _, c := range []struct {
+		name          string
+		gated         bool
+		styles, user  func() (map[ask.Type]ask.Style, error)
+		wantsQuestion bool
+	}{
+		{"not gated, user nil, styles never", false, never, nil, false},
+		{"not gated, user never, styles nil", false, nil, never, true},
+		{"not gated, user never, styles never", false, never, never, false},
+		{"not gated, user nil, styles nil", false, nil, nil, true},
+		{"gated, user nil, styles never", true, never, nil, true},
+		{"gated, user never, styles nil", true, nil, never, false},
+		{"gated, user never, styles never", true, never, never, false},
+		{"gated, user nil, styles nil", true, nil, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			changed := false
+			rt := serve.Route{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Settings}, Gated: c.gated, Handler: func(w http.ResponseWriter, r *http.Request) {
+				changed = true
+				serve.Write(w, r, http.StatusOK, "X", nil)
+			}}
+			h, err := serveHandler(t, app, serve.Site{Name: "shop", Routes: []serve.Route{rt}, Styles: c.styles, UserStyles: c.user}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := call(t, h, "POST", "/api/x", "", nil)
+			if c.wantsQuestion {
+				asked(t, w)
+				if changed {
+					t.Fatal("changed without a yes")
+				}
+			} else if w.Code != http.StatusOK || !changed {
+				t.Fatalf("status %d, changed %v: %s", w.Code, changed, w.Body)
+			}
+		})
+	}
+}
+
+// Asked is false for a request ActionFor said asks nothing, and true for one asked and answered, or resolved by the user's style.
+func TestAskedSaysWhetherTheGateAskedTheRequest(t *testing.T) {
+	never := func() (map[ask.Type]ask.Style, error) { return map[ask.Type]ask.Style{ask.Edit: ask.Never}, nil }
+	for _, c := range []struct {
+		target string
+		styles func() (map[ask.Type]ask.Style, error)
+		want   bool
+	}{{"/api/x?quiet=1", nil, false}, {"/api/x?confirm=yes", nil, true}, {"/api/x", never, true}} {
+		var got *bool
+		rt := serve.Route{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) {
+			asked := serve.Asked(r)
+			got = &asked
+			serve.Write(w, r, http.StatusOK, "X", nil)
+		}, ActionFor: func(r *http.Request) (ask.Action, bool) {
+			return ask.Action{Type: ask.Edit}, r.URL.Query().Get("quiet") != "1"
+		}}
+		h, err := serveHandler(t, app, serve.Site{Name: "shop", Routes: []serve.Route{rt}, Styles: c.styles}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := call(t, h, "POST", c.target, "", nil); w.Code != http.StatusOK || got == nil || *got != c.want {
+			t.Fatalf("%s: status %d, asked %v, want %v", c.target, w.Code, got, c.want)
+		}
+	}
+	if err := serve.Unasked("the x", nil); !problem.Is(err, problem.TypeRefused) {
+		t.Fatalf("Unasked of a check that passes = %v", err)
+	}
+}
+
 func TestARequestThatDoesNotAskNeedsNoYes(t *testing.T) {
 	h, changed := actionFor(t, nil, false)
 	if w := call(t, h, "POST", "/api/x?follows=1", "", nil); w.Code != http.StatusOK || !*changed {
@@ -834,16 +904,101 @@ func TestServeRemembersTheAnswerInTheAppsConfig(t *testing.T) {
 	}
 }
 
-func TestServeChangesNothingWhenTheAnswerCannotBeSaved(t *testing.T) {
+func TestServeKeepsTheChangeWhenTheAnswerCannotBeSaved(t *testing.T) {
 	changed := false
-	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(http.ResponseWriter, *http.Request) { changed = true }}},
+	var log bytes.Buffer
+	s := serve.Site{Log: &log, Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) { changed = true }}},
 		Remember: func(ask.Type) error { return errors.New("config.yaml: read-only") }}
 	h, err := serveHandler(t, app, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := call(t, h, "POST", "/api/x?confirm=remember", "", nil)
-	if w.Code != http.StatusInternalServerError || changed || !strings.Contains(w.Body.String(), "config_unreadable") {
+	if w.Code != http.StatusOK || !changed || !strings.Contains(log.String(), "config.yaml: read-only") {
+		t.Fatalf("status %d, changed %t, log %q: %s", w.Code, changed, log.String(), w.Body)
+	}
+}
+
+// The answer is kept only after the change worked: a refused or failed change keeps nothing.
+func TestServeRemembersOnlyAfterTheChangeWorked(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   int
+	}{{"2xx", http.StatusCreated, 1}, {"refused", http.StatusBadRequest, 0}, {"failed", http.StatusInternalServerError, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var saved []ask.Type
+			s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status) }}},
+				Remember: func(t ask.Type) error { saved = append(saved, t); return nil }}
+			h, err := serveHandler(t, app, s, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := asked(t, call(t, h, "POST", "/api/x", "", nil))
+			if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != tc.status {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != tc.status {
+				t.Fatalf("old form status %d: %s", w.Code, w.Body)
+			}
+			if len(saved) != 2*tc.want {
+				t.Fatalf("saved %v, want %d", saved, 2*tc.want)
+			}
+		})
+	}
+}
+
+// A handler that writes nothing sends 200 through net/http, so it counts as 2xx and the answer is kept.
+func TestServeRemembersAfterAHandlerThatWritesNothing(t *testing.T) {
+	var saved []ask.Type
+	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) {}}},
+		Remember: func(t ask.Type) error { saved = append(saved, t); return nil }}
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	if len(saved) != 1 || saved[0] != ask.Edit {
+		t.Fatalf("remembered %v, want edit", saved)
+	}
+}
+
+// A change to the system itself is never remembered, even with a worked 2xx and a yes that asks to remember.
+func TestServeNeverRemembersASystemChange(t *testing.T) {
+	var saved []ask.Type
+	changed := false
+	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit, System: true}, Handler: func(w http.ResponseWriter, r *http.Request) {
+		changed = true
+		serve.Write(w, r, http.StatusOK, "X", nil)
+	}}}, Remember: func(t ask.Type) error { saved = append(saved, t); return nil }}
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := asked(t, call(t, h, "POST", "/api/x", "", nil))
+	if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != http.StatusOK || !changed {
+		t.Fatalf("status %d, changed %t: %s", w.Code, changed, w.Body)
+	}
+	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("old form status %d: %s", w.Code, w.Body)
+	}
+	if len(saved) != 0 {
+		t.Fatalf("remembered %v, want nothing", saved)
+	}
+}
+
+// Without Site.Remember the app keeps no answer, and the handler still runs.
+func TestServeRunsTheHandlerWithoutARememberFunc(t *testing.T) {
+	changed := false
+	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) { changed = true }}}}
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := asked(t, call(t, h, "POST", "/api/x", "", nil))
+	if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != http.StatusOK || !changed {
 		t.Fatalf("status %d, changed %t: %s", w.Code, changed, w.Body)
 	}
 }

@@ -27,7 +27,7 @@ three, instead of being made three times.
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
 | `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server token renew` (see [Serve](#serve)) |
-| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free or enterprise; the owner's switch first, then each closer handed in (public mode, a license); it knows no app (see [Features](#features)) |
+| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free or enterprise; the owner's switch first, then each closer handed in (public mode, a license); it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
@@ -594,6 +594,30 @@ the app runs. A program acts on the reason `feature_needs_values` and reads the
 missing names from the feature listing (`missing`), never from the message,
 which is for people. `Set` refuses an id the list does not hold, naming the ones it
 does, and a store that cannot be read is an error, never an empty list.
+
+`features/cli` is the thing `feature` every app mounts, and the same over HTTP:
+
+```go
+root.AddCommand(featurecli.Command(app, list, asker.Ask))
+site.Routes = append(site.Routes, featurecli.Routes(app, list)...)
+```
+
+`feature list` answers `FeatureList` (contracts mankit/v3 `feature-list`);
+`feature enable <id>` and `feature disable <id>` ask first, switch the
+feature in the app's config and answer the list again. `Routes` gives
+GET `/api/features` (the CLI's `-o json`, byte for byte) and POST
+`/api/features/<id>/enable` and `/disable`, one pair per feature on the
+list, asking the CLI's question through serve's gate. An unknown id is
+not_found; switching on a feature a license keeps closed (`List.Locked`) is
+refused, reason `feature_locked`, before anything is asked.
+
+The switches and the license routes are `serve.Route.Gated`: serve's
+question is their only one, so serve asks them by `Site.UserStyles`, the
+user's real styles, and never by `Site.Styles`. An app whose `Styles` say
+never because each of its own routes asks itself may keep them so: a Gated
+route still asks. Without `UserStyles` a Gated route asks in every default
+style, so forgetting the field asks more, never less; an app hands the
+user's styles to `UserStyles` so their own never is kept.
 
 ## Release or dev build
 
