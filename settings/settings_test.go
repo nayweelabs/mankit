@@ -42,7 +42,7 @@ func TestPathTakesADirOverride(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("HOME", t.TempDir())
-	if got := settings.Path("app", ""); got != filepath.Join(xdg, "elderlygate", home.Folder("app"), "config.yaml") {
+	if got := settings.Path("app", ""); got != filepath.Join(xdg, "naywee", home.Folder("app"), "config.yaml") {
 		t.Fatal(got)
 	}
 }

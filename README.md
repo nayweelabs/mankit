@@ -122,12 +122,12 @@ but for its logs (G-STACK-8):
 
 | What | Where | `home` |
 |---|---|---|
-| the org's config folder | `$XDG_CONFIG_HOME/elderlygate`, else `~/.config/elderlygate` | `home.Dir()` |
-| the org's own files (the org's licenses and its queue) | the org's config folder; in a dev build `elderlygate-dev` beside it | `home.OrgDir()` |
+| the org's config folder | `$XDG_CONFIG_HOME/naywee`, else `~/.config/naywee` | `home.Dir()` |
+| the org's own files (the org's licenses and its queue) | the org's config folder; in a dev build `naywee-dev` beside it | `home.OrgDir()` |
 | one app's config (the app folder) | `<config folder>/<product id>/`, `<product id>-dev/` in a dev build | `home.Product(id)` |
-| the org's data folder | `$XDG_DATA_HOME/elderlygate`, else `~/.local/share/elderlygate` | `home.Data()` |
+| the org's data folder | `$XDG_DATA_HOME/naywee`, else `~/.local/share/naywee` | `home.Data()` |
 | one app's data | `<data folder>/<product id>/`, `<product id>-dev/` in a dev build | `home.ProductData(id)` |
-| the org's logs folder | Linux: `$XDG_STATE_HOME/elderlygate`, else `~/.local/state/elderlygate`; macOS: `~/Library/Logs/elderlygate` | `home.Logs()` |
+| the org's logs folder | Linux: `$XDG_STATE_HOME/naywee`, else `~/.local/state/naywee`; macOS: `~/Library/Logs/naywee` | `home.Logs()` |
 | one app's logs | `<logs folder>/<product id>/` | `home.ProductLogs(id)` |
 
 The folder name is the one constant `home.Org`, so the org's rename changes one
@@ -136,8 +136,34 @@ line. A relative `XDG_*` value is ignored, as the XDG rules say.
 ID in a release, `<product id>-dev` in a dev build (ADR-L5), so a dev build
 never reads or writes a release's config and data. The org's own files, the
 org's licenses among them, are in `home.OrgDir()`: the org's config folder in a
-release, `elderlygate-dev` beside it in a dev build. The logs folders are the
-same in both.
+release, `naywee-dev` beside it in a dev build. The logs folders are the
+same in both. The apiVersions mankit writes start with `home.Forms`, which
+contracts names and which does not follow the folders.
+
+Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
+The first time anything asks for an app's config, data or logs folder
+(`home.Product`, `ProductData`, `ProductLogs`, and so `File` and `Config`),
+mankit moves the app's config, data and logs folders and its Migrate marks
+(`home.Moves(id)`) to their `naywee` places, by itself, once per process, and
+says each move on stderr: `moved <from> to <to>`. Another ask for the same
+app while the move runs waits for it. No app calls anything; the move is
+`store.MoveOld`, which store hands to home (`home.MoveWith`), so it runs in
+every app that links the store, as every app that keeps a file does.
+
+Since v5 an app's folders are named by its product ID. An app whose old
+folders had another name says so once, in an init, before anything asks for
+its folders: `home.Renamed("designer", "e-designer")` moves
+`elderlygate/e-designer` to `naywee/designer` in the same one step.
+
+A folder moves only while it holds something and its new place does not (a
+cut-short copy's `.queue` or `.store` aside), so it moves once and never over a
+folder made since; when both hold files it moves nothing and warns once,
+naming both. Once the config folder moved, the app's licenses, its choice and
+its trial note (`store.KeepBack`, which licenses calls) are copied back to the
+old folder, so a rollback to a v4 build keeps them; the settings stay moved.
+The org's licenses (the `licenses` folder and v4's old single `license` file)
+are copied, not moved, as apps still on v4 read them in the old place. The
+`-dev` folders move the same way, a dev build's to the dev places.
 
 `home.File(id, name)` is `<app folder>/<name>`, a path and nothing more: it
 never copies or makes a file, so a read-only verb changes nothing.
@@ -170,15 +196,16 @@ not copied it and the old one exists. It never touches a file, so a read-only
 verb shows the value in use before the first change.
 
 `store.CopyOnce(from, to)` does the same for anything else: when `to` is missing
-and `from` exists, it copies the file or the whole folder, and leaves `from`
-as it was. A folder appears whole or not at all, and a `to` another process
+and `from` exists, it copies the file or the whole folder, leaves `from` as it
+was, and reports whether it copied; the store's own `.queue` and `.store`
+folders inside `from` are not copied. A folder appears whole or not at all, and a `to` another process
 made while the copy ran is kept: the copy is placed only where nothing is.
 
 ```go
 dir, _ := home.ProductData("control-room")
 h, _ := os.UserHomeDir()
 old := filepath.Join(h, ".local", "share", "control-room", "github.json")
-if err := store.CopyOnce(old, filepath.Join(dir, "github.json")); err != nil {
+if _, err := store.CopyOnce(old, filepath.Join(dir, "github.json")); err != nil {
 	return err
 }
 ```
@@ -513,9 +540,8 @@ running server's output may be its log), `serve --detach`, `server link` and
 A server logs records (see [Logs](#logs)): to stdout in the foreground, and
 detached to `<logs folder>/<folder>/<address>.log`, which its record names.
 
-`<folder>` is `App.Folder`, else `App.ID`: an app whose folders are named apart
-from its ID until the rename (e-designer answers as `designer`) sets it, and the
-ID still names its answers, cookie and command.
+`<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
+(an old folder of another name moves there by itself, `home.Renamed`).
 
 The token is the machine's, one per app, in `<data folder>/<folder>/servers/token`
 (only the user's, 0600), and it stays there: `Handler` reads it itself, an app
@@ -680,7 +706,7 @@ build stamped with none. Only a stamp of the form `vX.Y.Z` makes a release. A bu
 `go build`, `go install` or `go test`, is dev, so an app that moves to this
 mankit adds the line in the same change, or its releases keep their files in
 the `-dev` folders. A dev build keeps its config and data in
-`<product id>-dev/` (`home.Folder`), the org's licenses in `elderlygate-dev/`
+`<product id>-dev/` (`home.Folder`), the org's licenses in `naywee-dev/`
 (`home.OrgDir`), and takes licenses signed by a dev key only.
 
 ## Licenses
@@ -704,13 +730,13 @@ c.StartTrial(ctx, exe) // at start, with os.Executable()'s path
 An app builds its Checker with `licenses/cli.Checker(app, trust)`, so its title
 comes from its `serve.App` and its line from the build stamp (`build.Line()`).
 
-The files, in a release (a dev build uses `elderlygate-dev/` and
+The files, in a release (a dev build uses `naywee-dev/` and
 `<product id>-dev/`, ADR-L5):
 
 ```text
-~/.config/elderlygate/            home.OrgDir()
+~/.config/naywee/                 home.OrgDir()
   licenses/<id>.license           org licenses, shared by every app they name
-~/.config/elderlygate/<product id>/  home.Product(id)
+~/.config/naywee/<product id>/    home.Product(id)
   licenses/<id>.license           the app's own licenses
   license-active                  the id license use or add chose in this app
   trial                           the trial note
@@ -985,7 +1011,7 @@ s, err := store.Served(app, filepath.Join(repo, ".designer"), func(thing store.K
 	}
 	return filepath.Join(repo, ".designer", ".queue", "design", string(thing))
 })
-cfg, err := store.Config(app) // ~/.config/elderlygate/<app>, made private; store.Data likewise
+cfg, err := store.Config(app) // ~/.config/naywee/<app>, made private; store.Data likewise
 defer s.Close()
 
 item, there, err := s.Get(key)              // never waits; Item{Body, Sum "sha256:…"}

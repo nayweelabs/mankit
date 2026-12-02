@@ -99,7 +99,7 @@ func TestFileIsInTheOrgConfigFolder(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("HOME", t.TempDir())
-	if got := File("gitman"); got != filepath.Join(xdg, "elderlygate", home.Folder("gitman"), "favorites") {
+	if got := File("gitman"); got != filepath.Join(xdg, "naywee", home.Folder("gitman"), "favorites") {
 		t.Fatal(got)
 	}
 }

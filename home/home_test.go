@@ -25,14 +25,14 @@ func TestPaths(t *testing.T) {
 		config, data             func(home string) string
 	}{
 		{"XDG folders", filepath.Join(xdg, "config"), filepath.Join(xdg, "data"),
-			func(string) string { return filepath.Join(xdg, "config", "elderlygate") },
-			func(string) string { return filepath.Join(xdg, "data", "elderlygate") }},
+			func(string) string { return filepath.Join(xdg, "config", "naywee") },
+			func(string) string { return filepath.Join(xdg, "data", "naywee") }},
 		{"no XDG folders", "", "",
-			func(h string) string { return filepath.Join(h, ".config", "elderlygate") },
-			func(h string) string { return filepath.Join(h, ".local", "share", "elderlygate") }},
+			func(h string) string { return filepath.Join(h, ".config", "naywee") },
+			func(h string) string { return filepath.Join(h, ".local", "share", "naywee") }},
 		{"relative XDG folders are ignored", "rel", "rel",
-			func(h string) string { return filepath.Join(h, ".config", "elderlygate") },
-			func(h string) string { return filepath.Join(h, ".local", "share", "elderlygate") }},
+			func(h string) string { return filepath.Join(h, ".config", "naywee") },
+			func(h string) string { return filepath.Join(h, ".local", "share", "naywee") }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,16 +61,16 @@ func TestTheLogsFolder(t *testing.T) {
 	h := env(t, "")
 	xdg := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", xdg)
-	want := filepath.Join(xdg, "elderlygate", "e-designer")
+	want := filepath.Join(xdg, "naywee", "e-designer")
 	if runtime.GOOS == "darwin" {
-		want = filepath.Join(h, "Library", "Logs", "elderlygate", "e-designer")
+		want = filepath.Join(h, "Library", "Logs", "naywee", "e-designer")
 	}
 	if got, err := home.ProductLogs("e-designer"); err != nil || got != want {
 		t.Errorf("ProductLogs = %q, %v; want %q", got, err, want)
 	}
 	if runtime.GOOS != "darwin" {
 		t.Setenv("XDG_STATE_HOME", "")
-		if got, _ := home.Logs(); got != filepath.Join(h, ".local", "state", "elderlygate") {
+		if got, _ := home.Logs(); got != filepath.Join(h, ".local", "state", "naywee") {
 			t.Errorf("Logs with no XDG_STATE_HOME = %q", got)
 		}
 	}

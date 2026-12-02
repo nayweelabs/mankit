@@ -31,7 +31,7 @@ func org(t *testing.T) string {
 	t.Helper()
 	base := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", base)
-	return filepath.Join(base, "elderlygate-dev")
+	return filepath.Join(base, "naywee-dev")
 }
 
 // orgFile is the license file of the id in the org's licenses folder.
@@ -619,7 +619,7 @@ func TestALinkToALicenseIsReadAndToAFolderRefused(t *testing.T) {
 // A dev build keeps its licenses in <Org>-dev and <app>-dev (ADR-L5): it never reads the release's, and license add never writes over them.
 func TestADevBuildNeverTouchesTheReleasesLicenses(t *testing.T) {
 	dir := org(t)
-	releases := filepath.Join(filepath.Dir(dir), "elderlygate", "licenses", "acme-2026.license")
+	releases := filepath.Join(filepath.Dir(dir), "naywee", "licenses", "acme-2026.license")
 	k, _, dev := signer(t)
 	prodRaw := sign(t, k, license)
 	put(t, releases, prodRaw)

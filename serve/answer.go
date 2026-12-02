@@ -21,7 +21,6 @@ type App struct {
 	ID        string     // the product ID: source.app, apiVersion, the cookie name
 	Command   string     // the CLI's name, such as e-designer; empty is ID
 	Title     string     // the app's name people read, such as Designer; empty is ID
-	Folder    string     // its folder under the org's config and data folders, where an app's folders are named apart from its ID until the rename; empty is ID
 	Version   string     // the app's version
 	Contracts []Contract // the contract versions it answers, each with its envelope, oldest first; the last is the default
 	Addr      string     // the address serve binds by default, such as 127.0.0.1:7480
@@ -96,7 +95,7 @@ type Envelope struct {
 }
 
 // APIVersion is the apiVersion of the app's answers in contract: <org>/<id>/app/<contract>.
-func (a App) APIVersion(contract string) string { return home.Org + "/" + a.ID + "/app/" + contract }
+func (a App) APIVersion(contract string) string { return home.Forms + "/" + a.ID + "/app/" + contract }
 
 // Contract is the contract to answer when a reader asks for asked (--contract or Accept-Contract): the default when asked is empty, else asked if the app answers it.
 func (a App) Contract(asked string) (string, error) {
@@ -258,12 +257,8 @@ func Encode(w io.Writer, e Envelope) error {
 	return enc.Encode(e)
 }
 
-func (a App) folder() string {
-	if a.Folder != "" {
-		return a.Folder
-	}
-	return a.ID
-}
+// folder is the name of the app's folders under the org's: its product ID, as everywhere (an app's folders under the old org name may differ, home.Renamed).
+func (a App) folder() string { return a.ID }
 
 // Name is the app's name people read in its texts: its Title, else its ID.
 func (a App) Name() string {
