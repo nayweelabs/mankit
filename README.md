@@ -78,6 +78,36 @@ any path, and `usercmd/cli.CommandAt` serves `<app> command` for any path.
 instead of working around it. `settings.Next` is the value after the current one, for a dashboard
 that changes a key with `enter`.
 
+### The config door
+
+`settings.Door` is the one way to write `config.yaml` whole, for both doors:
+`GET` and `PUT /api/config` (`settings/cli.Routes(door)`, added to the Site's
+routes) and the app's own `config apply <file>`, which calls
+`door.Write(ctx, text, settings.AnyVersion)` after it asks. mankit reads,
+checks and writes the file; the app plugs in what only it knows:
+
+- `Keys`: a key with `Secret: true` is shown as `settings.Hidden`, in
+  `config list` too; sent back as it is, the value is kept.
+- `Check(path, text)`: the app's reading of a whole config, on the text as it
+  would be written. mankit first checks it is YAML with keys at the top.
+- `Apply(ctx, text, write)`: the app's `config apply`, which makes what the
+  text lists and calls `write`, mankit's one writer, last. Nil writes the text.
+
+`GET` answers a `ConfigFile` (contracts mankit/v3 config-file): the text with
+secrets hidden and its `version`. `PUT` takes `{"text", "version"}`. A refusal
+is answered before anything is asked, and nothing is written: 400 at its line
+(`at[].line`) for text the check refuses, 409 with reason `changed` when the
+file is no longer at `version`, so a page offers to reload. Every other `PUT`
+asks as a change to the system itself: the user's `never` does not silence it
+and the answer is never remembered, because the config holds those styles
+itself. The file is replaced in one step, in the config folder's turn
+(ADR-S14), and only if it is still at `version` then.
+
+```go
+door := settings.Door{Path: func() string { return settings.Path("hubman", "") }, Keys: keys, Check: check, Apply: apply}
+site.Routes = append(site.Routes, cli.Routes(door)...)
+```
+
 ## Where the files are
 
 Every app of the org keeps its files in one place, the same on Linux and macOS

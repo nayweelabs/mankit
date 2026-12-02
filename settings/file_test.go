@@ -1,0 +1,285 @@
+package settings_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tugbayatilla/mankit/v4/problem"
+	"github.com/tugbayatilla/mankit/v4/settings"
+	"github.com/tugbayatilla/mankit/v4/store"
+)
+
+// token is a secret key of the door's app.
+var token = settings.Key{Name: "token", Help: "the sync server's token", Secret: true}
+
+// door is the config door of an app whose config.yaml is at path, with the secret token.
+func door(path string) settings.Door {
+	return settings.Door{Path: func() string { return path }, Keys: settings.Keys("app", token)}
+}
+
+// configAt writes text as the config.yaml in a folder of the test's own and gives its path.
+func configAt(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "app", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if text != "" {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+func content(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// refusedAtLine checks err is a refusal at line n of path.
+func refusedAtLine(t *testing.T, err error, path string, n int) {
+	t.Helper()
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].File != path || p.At[0].Line != n {
+		t.Fatalf("want refused at %s line %d, got %#v (%v)", path, n, p, err)
+	}
+}
+
+const withSecret = "# the sync\ntheme: nord\ntoken: \"abc,123\" # keep me\nserver: example.test\n"
+
+// Read shows the file as it is, but for the secret, hidden in place with its comment, and names the version of the bytes on disk.
+func TestReadHidesSecretsInPlace(t *testing.T) {
+	path := configAt(t, withSecret)
+	f, err := door(path).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# the sync\ntheme: nord\ntoken: \"<hidden>\" # keep me\nserver: example.test\n"
+	if f.Text != want || f.Path != path || f.Hidden != settings.Hidden || f.Version != store.SumOf([]byte(withSecret)) {
+		t.Fatalf("read %#v", f)
+	}
+}
+
+// A secret that cannot be hidden in place, a block, has the file shown anew from its keys, never the secret.
+func TestReadNeverShowsABlockSecret(t *testing.T) {
+	path := configAt(t, "token: |\n  s3cret-block\n")
+	f, err := door(path).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(f.Text, "s3cret-block") || !strings.Contains(f.Text, settings.Hidden) {
+		t.Fatalf("shown:\n%s", f.Text)
+	}
+}
+
+// No file reads as empty text at version "", and a first write must find none there still.
+func TestReadOfNoFileAndFirstWrite(t *testing.T) {
+	path := configAt(t, "")
+	f, err := door(path).Read()
+	if err != nil || f.Text != "" || f.Version != "" {
+		t.Fatalf("read %#v %v", f, err)
+	}
+	if err := door(path).Write(context.Background(), []byte("theme: nord\n"), f.Version); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, path); got != "theme: nord\n" {
+		t.Fatalf("file %q", got)
+	}
+}
+
+// What Read shows, changed and sent back, is written whole, the hidden secret kept as it was, in its own quotes.
+func TestWriteKeepsTheHiddenSecret(t *testing.T) {
+	path := configAt(t, withSecret)
+	d := door(path)
+	f, _ := d.Read()
+	text := strings.Replace(f.Text, "theme: nord", "theme: dracula", 1)
+	if err := d.Write(context.Background(), []byte(text), f.Version); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(withSecret, "theme: nord", "theme: dracula", 1)
+	if got := content(t, path); got != want {
+		t.Fatalf("file:\n%s\nwant:\n%s", got, want)
+	}
+	// A new value for the secret is written as sent.
+	f, _ = d.Read()
+	if err := d.Write(context.Background(), []byte(strings.Replace(f.Text, `"<hidden>"`, "new", 1)), f.Version); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, path); !strings.Contains(got, "token: new # keep me") {
+		t.Fatalf("file:\n%s", got)
+	}
+}
+
+// A Hidden for a secret the file holds no value for, or away from its key's line, is refused at its line, and nothing is written.
+func TestWriteRefusesAHiddenWithNothingToKeep(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	d := door(path)
+	f, _ := d.Read()
+	err := d.Write(context.Background(), []byte("theme: nord\ntoken: <hidden>\n"), f.Version)
+	refusedAtLine(t, err, path, 2)
+	if got := content(t, path); got != "theme: nord\n" {
+		t.Fatalf("written: %q", got)
+	}
+
+	path = configAt(t, withSecret)
+	d = door(path)
+	f, _ = d.Read()
+	refusedAtLine(t, d.Write(context.Background(), []byte("token:\n  <hidden>\n"), f.Version), path, 2)
+}
+
+// Text that is not YAML, or not keys at the top, is refused at its line before anything is written; where YAML cannot read a piece, the line is the one YAML names, where that piece's section starts.
+func TestWriteRefusesBadYAMLAtItsLine(t *testing.T) {
+	path := configAt(t, withSecret)
+	d := door(path)
+	f, _ := d.Read()
+	for _, c := range []struct {
+		text string
+		line int
+	}{
+		{"theme: nord\nsync:\n  token: x\n\tserver: tab\n", 3},
+		{"theme: nord\n  bad: indent\n", 2},
+		{"- a list\n", 1},
+		{"theme: nord\n---\ntheme: other\n", 2},
+	} {
+		refusedAtLine(t, d.Write(context.Background(), []byte(c.text), f.Version), path, c.line)
+		if got := content(t, path); got != withSecret {
+			t.Fatalf("%q written: %q", c.text, got)
+		}
+	}
+}
+
+// The app's Check sees the text as it would be written, secrets kept; its refusal is answered at the line its message names, or as its own Problem.
+func TestWriteAsksTheAppsCheck(t *testing.T) {
+	path := configAt(t, withSecret)
+	d := door(path)
+	var seen string
+	d.Check = func(_ string, text []byte) error {
+		seen = string(text)
+		if strings.Contains(seen, "theme: bad") {
+			return errors.New("line 2: theme: bad is no theme")
+		}
+		if strings.Contains(seen, "theme: own") {
+			return problem.FailAt(problem.TypeRefused, "unknown_key", path, "own")
+		}
+		return nil
+	}
+	f, _ := d.Read()
+	refusedAtLine(t, d.Write(context.Background(), []byte(strings.Replace(f.Text, "theme: nord", "theme: bad", 1)), f.Version), path, 2)
+	if !strings.Contains(seen, `"abc,123"`) {
+		t.Fatalf("check saw the placeholder, not the secret:\n%s", seen)
+	}
+	var p *problem.Problem
+	if err := d.Write(context.Background(), []byte(strings.Replace(f.Text, "theme: nord", "theme: own", 1)), f.Version); !errors.As(err, &p) || p.Reason != "unknown_key" {
+		t.Fatalf("own problem lost: %v", err)
+	}
+	if got := content(t, path); got != withSecret {
+		t.Fatalf("written: %q", got)
+	}
+}
+
+// A file changed since it was read is refused with reason changed, before the app makes anything, and nothing is written.
+func TestWriteRefusesAFileChangedSinceRead(t *testing.T) {
+	path := configAt(t, withSecret)
+	d := door(path)
+	applied := false
+	d.Apply = func(_ context.Context, text []byte, write func([]byte) error) error {
+		applied = true
+		return write(text)
+	}
+	f, _ := d.Read()
+	if err := os.WriteFile(path, []byte("theme: other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := d.Write(context.Background(), []byte("theme: mine\n"), f.Version)
+	if p := (*problem.Problem)(nil); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+		t.Fatalf("want changed, got %v", err)
+	}
+	if applied || content(t, path) != "theme: other\n" {
+		t.Fatal("written over a change")
+	}
+}
+
+// The app's Apply runs with the text to write and mankit's writer, which still refuses a file changed while Apply ran; AnyVersion, as `config apply <file>` writes, replaces whatever is there.
+func TestWriteGoesThroughTheAppsApply(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	d := door(path)
+	var made []string
+	d.Apply = func(_ context.Context, text []byte, write func([]byte) error) error {
+		made = append(made, "projects")
+		if strings.Contains(string(text), "race") {
+			if err := os.WriteFile(path, []byte("theme: meanwhile\n"), 0o600); err != nil {
+				return err
+			}
+		}
+		return write(text)
+	}
+	f, _ := d.Read()
+	err := d.Write(context.Background(), []byte("theme: race\n"), f.Version)
+	if p := (*problem.Problem)(nil); !errors.As(err, &p) || p.Reason != store.ReasonChanged || content(t, path) != "theme: meanwhile\n" {
+		t.Fatalf("written over a change made while Apply ran: %v %q", err, content(t, path))
+	}
+	if err := d.Write(context.Background(), []byte("theme: applied\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if len(made) != 2 || content(t, path) != "theme: applied\n" {
+		t.Fatalf("made %v, file %q", made, content(t, path))
+	}
+}
+
+// A write waits for the config folder's turn, which every write of the folder takes (ADR-S14), and replaces the file in one step, leaving no file of its own beside it.
+func TestReplaceTakesTheFoldersTurnAndLeavesNothingBeside(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	dir := filepath.Dir(path)
+	scope, err := store.Own(store.App{ID: "app"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scope.Close()
+	holding, release, done := make(chan struct{}), make(chan struct{}), make(chan error)
+	go func() {
+		_ = scope.Change(context.Background(), "", "hold", func(store.Tx) error {
+			close(holding)
+			<-release
+			return nil
+		})
+	}()
+	<-holding
+	go func() { done <- settings.Replace(path, []byte("theme: dracula\n"), settings.AnyVersion) }()
+	select {
+	case err := <-done:
+		t.Fatalf("written while another change held the turn: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, path); got != "theme: dracula\n" {
+		t.Fatalf("file %q", got)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() != "config.yaml" && e.Name() != ".queue" {
+			t.Fatalf("left beside the config: %s", e.Name())
+		}
+	}
+}
+
+// config list shows a secret Hidden too, as the door does.
+func TestLoadHidesASecret(t *testing.T) {
+	path := configAt(t, "secret: abc\n")
+	rows, err := settings.Load(path, []settings.Key{{Name: "secret", Secret: true}})
+	if err != nil || rows[0].Value != settings.Hidden || !rows[0].Set {
+		t.Fatalf("rows %#v %v", rows, err)
+	}
+}
