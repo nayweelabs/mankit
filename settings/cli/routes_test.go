@@ -27,6 +27,12 @@ const (
 	putSchema  = "mankit/v3/config-file-put.schema.json"
 )
 
+// The contracts schemas every refusal of the config door meets.
+const (
+	envelopeSchema = "envelope/v2/envelope.schema.json"
+	problemSchema  = "problem/v1/problem.schema.json"
+)
+
 const token = "s3cret"
 
 const original = "theme: nord\ntoken: abc # the sync token\n"
@@ -352,5 +358,44 @@ func TestAFailingConfigIsAnsweredWithoutAQuestion(t *testing.T) {
 	}
 	if p := refusal(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: x\n", f.Version)), http.StatusInternalServerError); p.Type != problem.TypeFailed {
 		t.Fatalf("problem %#v", p)
+	}
+}
+
+// onV2 is the one Problem of a failed answer, which must be on envelope/v2 and a problem/v1.
+func onV2(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.Problem {
+	t.Helper()
+	if err := contracts.Validate(envelopeSchema, rec.Body.Bytes()); err != nil {
+		t.Fatalf("not on envelope/v2: %v\n%s", err, rec.Body)
+	}
+	var e struct{ Errors []json.RawMessage }
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Errors) != 1 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	if err := contracts.Validate(problemSchema, e.Errors[0]); err != nil {
+		t.Fatalf("not a problem/v1: %v\n%s", err, e.Errors[0])
+	}
+	return refusal(t, rec, status)
+}
+
+// A refusal of the door meets problem/v1 on envelope/v2: 400 at its line, its file named config.yaml, never the machine path, and 409 with reason changed.
+func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+
+	p := onV2(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: nord\n  bad: indent\n", f.Version)), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 || p.At[0].File != "config.yaml" || !strings.HasPrefix(p.Detail, s.path) {
+		t.Fatalf("problem %#v", p)
+	}
+
+	if err := os.WriteFile(s.path, []byte("theme: other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p = onV2(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text, f.Version)), http.StatusConflict)
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != "theme: other\n" {
+		t.Fatal("written")
 	}
 }

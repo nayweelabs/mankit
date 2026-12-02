@@ -49,11 +49,11 @@ func content(t *testing.T, path string) string {
 	return string(b)
 }
 
-// refusedAtLine checks err is a refusal at line n of path.
+// refusedAtLine checks err is a refusal at line n of path, its place naming the file by its name (problem/v1 takes no machine path) and its detail the path.
 func refusedAtLine(t *testing.T, err error, path string, n int) {
 	t.Helper()
 	var p *problem.Problem
-	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].File != path || p.At[0].Line != n {
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].File != filepath.Base(path) || p.At[0].Line != n || !strings.HasPrefix(p.Detail, path) {
 		t.Fatalf("want refused at %s line %d, got %#v (%v)", path, n, p, err)
 	}
 }
