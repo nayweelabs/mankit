@@ -31,7 +31,7 @@ func Migrate(id string, names ...string) error {
 		}
 		to, err := home.File(id, name)
 		if err == nil {
-			err = CopyOnce(from, to)
+			_, err = CopyOnce(from, to)
 		}
 		if err == nil {
 			err = EditFile(mark, func([]byte, bool) ([]byte, error) { return []byte{}, nil }) // the empty mark
@@ -41,21 +41,22 @@ func Migrate(id string, names ...string) error {
 	return errors.Join(errs...)
 }
 
-// CopyOnce copies the file or folder from to to when to is missing and from exists, and leaves from as it was; otherwise it does nothing.
+// CopyOnce copies the file or folder from to to when to is missing and from exists, and leaves from as it was, and reports whether it copied; otherwise it does nothing and reports false.
 // The copy goes through the store: a file in the turn of the folder it goes into, a folder in its own turn, made by the copy, so nothing beside to is touched. It is whole or not at all, a to made meanwhile is kept, never overwritten, a file that may be run stays so, and a link inside from is refused, as the store writes no link (ADR-S22).
-func CopyOnce(from, to string) error { return copyOnce(from, to, "") }
+// The store's own folders inside from (.queue, .store) are not copied.
+func CopyOnce(from, to string) (bool, error) { return copyOnce(from, to, "") }
 
 // copyOnce is CopyOnce in a scope of the app id, or of the app the folder it copies into names when id is "".
-func copyOnce(from, to, id string) error {
+func copyOnce(from, to, id string) (bool, error) {
 	if copied(to) {
-		return nil
+		return false, nil
 	}
 	fi, err := os.Stat(from)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	type file struct {
 		body []byte
@@ -66,7 +67,7 @@ func copyOnce(from, to, id string) error {
 	if !fi.IsDir() {
 		b, err := os.ReadFile(from)
 		if err != nil {
-			return err
+			return false, err
 		}
 		root, prefix = filepath.Dir(to), filepath.Base(to)
 		files[Key(prefix)] = file{b, fi.Mode()&0o111 != 0}
@@ -76,6 +77,8 @@ func copyOnce(from, to, id string) error {
 			return err
 		case d.Type()&fs.ModeSymlink != 0:
 			return problem.FailAt(problem.TypeRefused, ReasonOutside, p, fmt.Sprintf("%s is a link, and the store writes no link, so %s is not copied", p, from))
+		case d.IsDir() && p != from && reserved[d.Name()]:
+			return fs.SkipDir // the store's own folder, never copied
 		case d.IsDir():
 			return nil
 		}
@@ -95,7 +98,7 @@ func copyOnce(from, to, id string) error {
 		files[k] = file{b, info.Mode()&0o111 != 0}
 		return err
 	}); err != nil {
-		return err
+		return false, err
 	}
 	var s *Scope
 	if id == "" {
@@ -104,9 +107,10 @@ func copyOnce(from, to, id string) error {
 		s, err = Own(App{ID: id, Version: version()}, root)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer s.Close()
+	did := false
 	err = s.Change(context.Background(), "", "copy "+from, func(tx Tx) error {
 		// Made meanwhile: the newer one stays.
 		var at Key
@@ -125,13 +129,14 @@ func copyOnce(from, to, id string) error {
 				return err
 			}
 		}
+		did = true
 		return nil
 	})
-	if err != nil || prefix != "" {
-		return err
+	if err != nil || prefix != "" || !did {
+		return did && err == nil, err
 	}
 	// A folder copied took its turn inside itself; once made, its .queue goes, so the copy holds what from held and nothing more. A copy cut short keeps it, for the next run to put back.
-	return os.RemoveAll(filepath.Join(to, ".queue"))
+	return true, os.RemoveAll(filepath.Join(to, ".queue"))
 }
 
 // copied says whether to holds something already: a file, or a folder with anything in it but the store's own .queue, which only a copy cut short leaves, for the next run to put back.

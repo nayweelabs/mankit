@@ -196,15 +196,16 @@ not copied it and the old one exists. It never touches a file, so a read-only
 verb shows the value in use before the first change.
 
 `store.CopyOnce(from, to)` does the same for anything else: when `to` is missing
-and `from` exists, it copies the file or the whole folder, and leaves `from`
-as it was. A folder appears whole or not at all, and a `to` another process
+and `from` exists, it copies the file or the whole folder, leaves `from` as it
+was, and reports whether it copied; the store's own `.queue` and `.store`
+folders inside `from` are not copied. A folder appears whole or not at all, and a `to` another process
 made while the copy ran is kept: the copy is placed only where nothing is.
 
 ```go
 dir, _ := home.ProductData("control-room")
 h, _ := os.UserHomeDir()
 old := filepath.Join(h, ".local", "share", "control-room", "github.json")
-if err := store.CopyOnce(old, filepath.Join(dir, "github.json")); err != nil {
+if _, err := store.CopyOnce(old, filepath.Join(dir, "github.json")); err != nil {
 	return err
 }
 ```
