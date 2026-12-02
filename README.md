@@ -54,7 +54,9 @@ spec:                 # the keys: mankit's (theme, background, confirm, commands
 A bare `config.yaml`, the form before it with the keys at the top, is moved
 into `spec` once, by itself (built from yaml.v3's node tree, its comments kept
 where yaml.v3 keeps them; a file that would not read back as exactly the same
-keys, or holds more than one document, stays bare and the move warns), when the app first asks for its folders (with the
+keys, or holds more than one document, stays bare and the move warns; a file
+of comments and no key stays bare until a key is written; blank lines between
+keys and CRLF line ends are not kept), when the app first asks for its folders (with the
 folder move below), and the move is said on stderr. Every reader takes both
 forms, every write keeps the file's form, and a new file is written as a
 Resource. The config door and `config apply` take the Resource form, and a bare

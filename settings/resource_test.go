@@ -120,3 +120,21 @@ func TestWrittenFilesMeetTheAppConfigSchema(t *testing.T) {
 		}
 	}
 }
+
+// A config of comments and no key keeps its comments when the first key is written: it stays bare, so nothing is dropped.
+func TestTheFirstKeyKeepsACommentOnlyFilesComments(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("# my settings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, path); got != "# my settings\ntheme: nord\n" {
+		t.Fatalf("file:\n%s", got)
+	}
+}

@@ -34,7 +34,7 @@ func TestWrapPutsTheKeysUnderSpecAndReadsTheSameKeys(t *testing.T) {
 }
 
 func TestWrapOfAnEmptyFileIsAnEmptySpec(t *testing.T) {
-	for _, bare := range []string{"", "\n", "# nothing yet\n"} {
+	for _, bare := range []string{"", "\n"} {
 		got, err := Wrap([]byte(bare), "example")
 		if err != nil {
 			t.Fatal(err)
@@ -117,5 +117,19 @@ func TestKeysTextKeepsTheLines(t *testing.T) {
 	lines := strings.Split(string(got), "\n")
 	if lines[5] != "theme: nord" || lines[8] != "    bogus: 1" {
 		t.Fatalf("lines moved:\n%q", got)
+	}
+}
+
+// A file of comments and no key stays bare, so no comment is dropped; once a key is written, the next move wraps it with its comments.
+func TestACommentOnlyFileStaysBare(t *testing.T) {
+	bare := "# my settings go here\n# theme: nord\n"
+	got, err := Wrap([]byte(bare), "example")
+	if err != nil || string(got) != bare {
+		t.Fatalf("%v:\n%s", err, got)
+	}
+	withKey := bare + "background: dark\n"
+	got, err = Wrap([]byte(withKey), "example")
+	if err != nil || !strings.Contains(string(got), "# my settings go here") || !strings.Contains(string(got), "# theme: nord") || !strings.HasPrefix(string(got), "apiVersion: naywee/example/config/v1\n") {
+		t.Fatalf("with a key: %v\n%s", err, got)
 	}
 }

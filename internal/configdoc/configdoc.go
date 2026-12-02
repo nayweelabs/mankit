@@ -147,6 +147,9 @@ func Wrap(b []byte, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if doc == nil && len(bytes.TrimSpace(b)) > 0 {
+		return b, nil // comments and no key: yaml.v3 has no node to keep them on, so the file stays bare until a key is written
+	}
 	header := []*yaml.Node{
 		scalar("apiVersion"), scalar(APIVersion(id)),
 		scalar("kind"), scalar(Kind),
