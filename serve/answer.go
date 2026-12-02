@@ -258,6 +258,9 @@ func Encode(w io.Writer, e Envelope) error {
 	return enc.Encode(e)
 }
 
+// HomeFolder is the name of the app's folders under the org's config, data and logs folders: its Folder, else its ID; home and store take it as the app's id.
+func (a App) HomeFolder() string { return a.folder() }
+
 func (a App) folder() string {
 	if a.Folder != "" {
 		return a.Folder

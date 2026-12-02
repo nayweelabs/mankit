@@ -211,7 +211,7 @@ func refusal(path string, err error) Refused {
 	return r
 }
 
-// moveOld moves the place's old single file (mankit v4's <OrgDir>/license and <app>/license) to licenses/<id>.license, through the store, once, and says so on Config.Said; the id is its metadata.id, as nothing else names it.
+// moveOld moves the place's old single file (mankit v4's <OrgDir>/license and <app>/license) to licenses/<id>.license, through the store, once, and says so on Config.Said: the id is the signed one, else, for a file that does not verify, its metadata.id. A licenses/<id>.license with the same bytes already there only takes the old file away.
 // A file it cannot move stays, and is Refused, its detail naming license add. It fails only when the place's folder cannot be found.
 func (c *Checker) moveOld(f *Found, pl Place) error {
 	dir, err := c.dir(pl)
@@ -231,29 +231,47 @@ func (c *Checker) moveOld(f *Found, pl Place) error {
 	if err != nil {
 		return refuse(fmt.Sprintf("it cannot be read (%v)", err))
 	}
-	var head struct {
-		Metadata struct {
-			ID string `json:"id"`
-		} `json:"metadata"`
-	}
 	id := ""
-	if decode(raw, &head, false) == nil {
-		id = head.Metadata.ID
+	if l, err := Verify(raw, c.c.Trust); err == nil {
+		id = l.ID // the signed id
+	} else {
+		var head struct {
+			Metadata struct {
+				ID string `json:"id"`
+			} `json:"metadata"`
+		}
+		if decode(raw, &head, false) == nil {
+			id = head.Metadata.ID // a file that does not verify is named as it says, and refused in the folder
+		}
 	}
 	key, err := store.ParseKey(folder + "/" + id + ext)
 	if id == "" || err != nil || strings.ContainsAny(id, `/\`) || string(key) != folder+"/"+id+ext {
 		return refuse("it names no id a license file can be named by")
 	}
+	to := filepath.Join(dir, folder, id+ext)
+	errTaken := errors.New("taken")
 	s, err := c.scope(pl == PlaceOrg)
 	if err == nil {
 		err = s.Change(context.Background(), "", "license move", func(tx store.Tx) error {
-			if err := tx.Put(key, raw, store.Absent()); err != nil {
+			there, ok, err := tx.Get(key)
+			switch {
+			case err != nil:
 				return err
+			case ok && there.Sum != store.SumOf(raw):
+				return errTaken
+			case !ok:
+				if err := tx.Put(key, raw, store.Absent()); err != nil {
+					return err
+				}
 			}
 			return tx.Remove(old, store.Holds(store.SumOf(raw)))
 		})
 	}
-	to := filepath.Join(dir, folder, id+ext)
+	if errors.Is(err, errTaken) {
+		f.Refused = append(f.Refused, Refused{File: from, Reason: ReasonUnreadable,
+			Detail: fmt.Sprintf("%s already holds another license; compare the two and remove one", folder+"/"+id+ext)})
+		return nil
+	}
 	if err != nil {
 		return refuse(fmt.Sprintf("it is not moved to %s (%v)", to, err))
 	}

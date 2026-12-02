@@ -1,4 +1,5 @@
 // Package home is where the org's apps keep their files: one config folder, one data folder and one logs folder for the org, and a folder per product in each.
+// It names paths and writes nothing itself; the first ask for an app's folders runs the move of its old ones that store sets (MoveWith).
 package home
 
 import (
@@ -6,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"go.naywee.com/mankit/v5/build"
 )
@@ -46,7 +49,10 @@ func logs(org string) (string, error) {
 }
 
 // ProductLogs is <Logs>/<id>, the logs folder of the product with that ID.
-func ProductLogs(id string) (string, error) { return under(Logs, id) }
+func ProductLogs(id string) (string, error) {
+	moveOnce(id)
+	return under(Logs, id)
+}
 
 // dev ends the name of a dev build's own folders (ADR-L5).
 const dev = "-dev"
@@ -79,10 +85,16 @@ func ID(folder string) string {
 }
 
 // Product is <Dir>/<Folder(id)>, the config folder of the product with that ID.
-func Product(id string) (string, error) { return under(Dir, Folder(id)) }
+func Product(id string) (string, error) {
+	moveOnce(id)
+	return under(Dir, Folder(id))
+}
 
 // ProductData is <Data>/<Folder(id)>, the data folder of the product with that ID.
-func ProductData(id string) (string, error) { return under(Data, Folder(id)) }
+func ProductData(id string) (string, error) {
+	moveOnce(id)
+	return under(Data, Folder(id))
+}
 
 // File is <Product(id)>/<name>; it only names the path and never touches a file (Migrate copies the old ones).
 func File(id, name string) (string, error) {
@@ -140,6 +152,36 @@ func Moves(id string) ([]Move, error) {
 		out = append(out, Move{From: filepath.Join(from, place.name), To: filepath.Join(to, place.name)})
 	}
 	return out, nil
+}
+
+// The move of an app's old folders (Moves), run by itself the first time anything asks for the app's config, data or logs folder: once per id in a process, by the mover store sets (store.MoveOld), so no app has to call it.
+var (
+	mover    func(id string)
+	moveMu   sync.Mutex
+	moveDone = map[string]*sync.Once{}
+	moving   atomic.Int32 // the moves running: a folder asked for during one, as the store's own writes ask, starts none
+)
+
+// MoveWith makes move the mover of an app's old folders; store sets it to store.MoveOld when it is linked in, and nothing else does.
+func MoveWith(move func(id string)) { mover = move }
+
+// moveOnce runs the mover for id the first time its folders are asked for in this process; a call made while a move runs moves nothing, so the move never asks for itself.
+func moveOnce(id string) {
+	if mover == nil || moving.Load() > 0 {
+		return
+	}
+	moveMu.Lock()
+	once := moveDone[id]
+	if once == nil {
+		once = new(sync.Once)
+		moveDone[id] = once
+	}
+	moveMu.Unlock()
+	once.Do(func() {
+		moving.Add(1)
+		defer moving.Add(-1)
+		mover(id)
+	})
 }
 
 // OldOrgDir is OrgDir under OldOrg: the folder of the org's own files, the org licenses among them, up to mankit v4.

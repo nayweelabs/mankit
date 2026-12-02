@@ -62,11 +62,11 @@ out, and the link is never replaced. Change the file it leads to instead.
 
 ```go
 keys := settings.Keys("hubman", settings.Key{Name: "github", Default: "https", Values: []string{"https", "ssh"}, Help: "how to reach GitHub"})
-cli.AddTo(root, keys, func() string { return settings.Path("hubman", "") })
+cli.AddTo(root, app, keys, func() string { return settings.Path("hubman", "") }) // app: the serve.App its answers go through
 ```
 
 ```sh
-hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml
+hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml: ConfigList (contracts mankit/v3 config-list)
 hubman config set theme nord
 hubman config set theme ""   # back to the default
 ```
@@ -141,9 +141,13 @@ same in both. The apiVersions mankit writes start with `home.Forms`, which
 contracts names and which does not follow the folders.
 
 Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
-`store.MoveOld(os.Stderr, id)`, called once at an app's start before it reads
-its folders, moves the app's config, data and logs folders and its Migrate
-marks (`home.Moves(id)`) to their `naywee` places, and says each move. A
+The first time anything asks for an app's config, data or logs folder
+(`home.Product`, `ProductData`, `ProductLogs`, and so `File` and `Config`),
+mankit moves the app's config, data and logs folders and its Migrate marks
+(`home.Moves(id)`) to their `naywee` places, by itself, once per process, and
+says each move on stderr: `moved <from> to <to>`. No app calls anything; the
+move is `store.MoveOld`, which store hands to home (`home.MoveWith`), so it runs
+in every app that links the store, as every app that keeps a file does. A
 folder moves only while it is there and its new place is not, so it moves
 once and never over a folder made since. The org's licenses (the `licenses`
 folder and v4's old single `license` file) are copied, not moved, as apps
@@ -363,7 +367,17 @@ app's config, asks with `ask.Change`, and saves `never` when the user asks to
 stop asking. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data and the app's `Extra` places) and makes
-`config set` ask first and take `confirm.<type>`.
+`config set` ask first and take `confirm.<type>` (`default` puts the type
+back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
+`-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
+mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
+
+`prefs.Routes(o)` is the same over HTTP, added to the Site's routes: `GET
+/api/confirm` and `GET /api/locations` answer as `confirm list` and `location
+list` do, and `PUT /api/confirm/<type>/<style>` is `config set
+confirm.<type> <style>`, asked first with the CLI's words and answered with the
+list again; a style that is not one is refused 400 (`out_of_range`) unasked. A
+page reads and changes the styles there, with no code of its own.
 
 Nothing is copied or written before the yes. Until the first change the styles
 are read from `Read`, the old file in place (`home.Current`), so `confirm list`
@@ -380,7 +394,9 @@ mark, no remembered answer, and `config set` only says what it would change.
 ```go
 read := func() string { p, _ := home.Current("gitman", "config.yaml"); return p }
 asker := prefs.Asker{Config: configFile, Read: read, Migrate: migrate}
-err := prefs.AddTo(root, prefs.Options{App: "gitman", Config: configFile, Types: confirmTypes, Asker: asker})
+o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: asker}
+err := prefs.AddTo(root, o)
+site.Routes = append(site.Routes, prefs.Routes(o)...)
 // in a verb:
 if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}); err != nil {
 	return err

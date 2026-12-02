@@ -12,10 +12,19 @@ import (
 	"go.naywee.com/mankit/v5/home"
 )
 
+// init makes MoveOld run by itself, saying its moves on stderr, the first time an app's folders are asked for (home.MoveWith); an app never calls it.
+func init() {
+	home.MoveWith(func(id string) {
+		if err := MoveOld(os.Stderr, id); err != nil {
+			fmt.Fprintln(os.Stderr, "warning:", err)
+		}
+	})
+}
+
 // MoveOld moves the folders the app named id kept under home.OldOrg to their places under home.Org, and says each move on w: its config, data and logs folders and its Migrate marks (home.Moves).
 // A folder moves only while it is there and its new place is not, so it moves once and never over a folder made since; one that cannot move is left whole where it was, and the error names it.
 // The org's own licenses (home.OldOrgDir) are copied, not moved, as apps still on mankit v4 read them where they are.
-// An app calls it once at start, before it reads any of its folders.
+// It runs by itself, once per app, the first time anything asks for the app's folders (init).
 func MoveOld(w io.Writer, id string) error {
 	moves, err := home.Moves(id)
 	if err != nil {

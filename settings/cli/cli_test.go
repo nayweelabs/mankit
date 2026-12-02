@@ -10,7 +10,9 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/cli"
 )
@@ -25,10 +27,13 @@ func run(t *testing.T, root *cobra.Command, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// testApp is the app the commands answer as, on envelope/v2.
+var testApp = serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Envelope: "v2"}}}
+
 func app(path string) *cobra.Command {
 	root := &cobra.Command{Use: "app"}
 	root.AddCommand(&cobra.Command{Use: "get", Short: "the app's own get"})
-	cli.AddTo(root, settings.Keys("app"), func() string { return path })
+	cli.AddTo(root, testApp, settings.Keys("app"), func() string { return path })
 	return root
 }
 
@@ -50,14 +55,21 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 		t.Fatalf("columns not aligned:\n%s", out)
 	}
 
-	var rows []settings.Row
+	var answer struct {
+		Kind string
+		Data cli.List
+	}
 	out, _ = run(t, app(path), "config", "list", "-o", "json")
-	if err := json.Unmarshal([]byte(out), &rows); err != nil || rows[0].Key != "theme" || rows[0].Value != "nord" || !rows[0].Set || len(rows[0].Values) == 0 {
+	if err := contracts.Validate("mankit/v3/config-list.schema.json", []byte(out)); err != nil {
+		t.Fatalf("not a ConfigList: %v\n%s", err, out)
+	}
+	rows := func() []settings.Row { return answer.Data.Rows }
+	if err := json.Unmarshal([]byte(out), &answer); err != nil || answer.Kind != cli.ListKind || answer.Data.File != path || rows()[0].Key != "theme" || rows()[0].Value != "nord" || !rows()[0].Set || len(rows()[0].Values) == 0 {
 		t.Fatalf("json: %q %v", out, err)
 	}
-	rows = nil
+	answer.Data = cli.List{}
 	out, _ = run(t, app(path), "config", "list", "-o", "yaml")
-	if err := yaml.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 3 || rows[1].Key != "background" || rows[1].Set {
+	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != 3 || rows()[1].Key != "background" || rows()[1].Set {
 		t.Fatalf("yaml: %q %v", out, err)
 	}
 	if _, err := run(t, app(path), "config", "list", "-o", "xml"); err == nil {
@@ -77,10 +89,10 @@ func TestAddToEWithAnExistingConfigCommandFails(t *testing.T) {
 	config := &cobra.Command{Use: "config"}
 	config.AddCommand(&cobra.Command{Use: "list"})
 	root.AddCommand(config)
-	if err := cli.AddToE(root, settings.Keys("app"), func() string { return "" }); err == nil {
+	if err := cli.AddToE(root, testApp, settings.Keys("app"), func() string { return "" }); err == nil {
 		t.Fatal("a second config list was added")
 	}
-	cli.AddTo(root, settings.Keys("app"), func() string { return "" })
+	cli.AddTo(root, testApp, settings.Keys("app"), func() string { return "" })
 	if n := len(config.Commands()); n != 2 {
 		t.Fatalf("config has %d commands, want the app's list and mankit's set", n)
 	}
@@ -89,13 +101,13 @@ func TestAddToEWithAnExistingConfigCommandFails(t *testing.T) {
 func TestAddToLeavesOutATakenShorthand(t *testing.T) {
 	root := &cobra.Command{Use: "app"}
 	root.PersistentFlags().StringP("org", "o", "", "")
-	if err := cli.AddToE(root, settings.Keys("app"), func() string { return "" }); err == nil {
+	if err := cli.AddToE(root, testApp, settings.Keys("app"), func() string { return "" }); err == nil {
 		t.Fatal("-o clash not reported")
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	cli.AddTo(root, settings.Keys("app"), func() string { return path })
+	cli.AddTo(root, testApp, settings.Keys("app"), func() string { return path })
 	out, err := run(t, root, "config", "list", "--output", "json")
-	if err != nil || !strings.HasPrefix(out, "[") {
+	if err != nil || !strings.Contains(out, `"kind": "ConfigList"`) {
 		t.Fatalf("%q %v", out, err)
 	}
 }

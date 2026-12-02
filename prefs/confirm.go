@@ -70,32 +70,48 @@ func (k Asker) read() string {
 	return k.Config()
 }
 
-// Row is one type's style in use, where it comes from, and how a change to the system itself of that type asks, when it differs.
+// ConfirmKind is the kind of the `confirm list` answer; contracts mankit/v3 confirm-list says what each field of Confirm and Row means.
+const ConfirmKind = "ConfirmList"
+
+// Confirm is the `confirm list` answer: the file the styles are read from, and one row per type.
+type Confirm struct {
+	File string `json:"file" yaml:"file"`
+	Rows []Row  `json:"rows" yaml:"rows"`
+}
+
+// Row is one type's style in use, where it comes from, its default, and how a change of that type to the system itself asks.
 type Row struct {
-	Type   ask.Type   `json:"type" yaml:"type"`
-	Style  ask.Style  `json:"style" yaml:"style"`
-	Source ask.Source `json:"source" yaml:"source"`
-	Note   string     `json:"note,omitempty" yaml:"note,omitempty"`
+	Type    ask.Type   `json:"type" yaml:"type"`
+	Style   ask.Style  `json:"style" yaml:"style"`
+	Source  ask.Source `json:"source" yaml:"source"`
+	Default ask.Style  `json:"default" yaml:"default"`
+	System  ask.Style  `json:"system,omitempty" yaml:"system,omitempty"` // only for a type in Options.System
+	Note    string     `json:"note,omitempty" yaml:"note,omitempty"`
 }
 
 // Rows is the style in use for each of types: the app's config at path, else the default; system are the types some verb of which changes the system itself.
 func Rows(path string, types, system []ask.Type) ([]Row, error) {
+	product, err := ask.Load(path)
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]Row, 0, len(types))
 	for _, t := range types {
-		s, src, err := resolve(path, ask.Action{Type: t})
-		if err != nil {
-			return nil, err
+		a := ask.Action{Type: t}
+		s, src := ask.Resolve(a, product)
+		r := Row{Type: t, Style: s, Source: src, Default: ask.Default(a)}
+		if slices.Contains(system, t) {
+			r.System, _ = ask.Resolve(ask.Action{Type: t, System: true}, product)
+			r.Note = systemNote(s, src)
 		}
-		rows = append(rows, Row{Type: t, Style: s, Source: src, Note: systemNote(slices.Contains(system, t), s, src)})
+		rows = append(rows, r)
 	}
 	return rows, nil
 }
 
 // systemNote is how a change to the system itself asks when the type's style does not hold for it: by default, and over a never.
-func systemNote(system bool, s ask.Style, src ask.Source) string {
+func systemNote(s ask.Style, src ask.Source) string {
 	switch {
-	case !system:
-		return ""
 	case s == ask.Never:
 		return "a change to the system itself still asks for the name"
 	case src == ask.FromDefault:
