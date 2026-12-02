@@ -36,6 +36,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -100,17 +101,21 @@ func Migrate(path string) (string, error) {
 			return tx.Move(oldFile, "config.yaml", store.Holds(b.Sum))
 		}
 		var f file
-		if err := yaml.Unmarshal(cur.Body, &f); err != nil {
+		if err := configdoc.Decode(cur.Body, &f); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		if len(f.Commands) > 0 {
 			return nil // config.yaml already has its own commands
 		}
-		if bytes.Contains(cur.Body, []byte("\ncommands:")) || bytes.HasPrefix(cur.Body, []byte("commands:")) {
+		var keys map[string]any
+		_ = yaml.Unmarshal(cur.Body, &keys)
+		if _, there := configdoc.Map(keys)["commands"]; there {
 			return nil // an empty commands: key; leave both files to the user
 		}
-		merged := append(bytes.TrimRight(cur.Body, "\n"), '\n', '\n')
-		merged = append(merged, b.Body...)
+		merged, ok := configdoc.AppendKeys(cur.Body, b.Body)
+		if !ok {
+			return nil // config.yaml's spec is not its last part; leave both files to the user
+		}
 		if err := tx.Put("config.yaml", merged, store.Holds(cur.Sum)); err != nil {
 			return err
 		}
@@ -157,6 +162,9 @@ func Load(path string, s Spec) ([]Command, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if b, err = configdoc.KeysText(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)

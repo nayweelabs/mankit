@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -23,7 +24,10 @@ func Load(path string) (map[Type]Style, error) {
 		return nil, err
 	}
 	set := map[Type]Style{}
-	confirm := lookup(doc.Content[0], Section)
+	var confirm *yaml.Node
+	if keys := configdoc.Keys(doc.Content[0]); keys != nil {
+		confirm = lookup(keys, Section)
+	}
 	if confirm == nil || confirm.Tag == "!!null" {
 		return set, nil
 	}
@@ -47,7 +51,7 @@ func Load(path string) (map[Type]Style, error) {
 // Remember saves never for t in the config file at path, after the user asked to stop asking for it.
 func Remember(path string, t Type) error { return Set(path, t, Never) }
 
-// Set writes style s for t into path's confirm: section, keeping every other key; an empty s removes t, so its default holds.
+// Set writes style s for t into path's confirm: section, in either form of the file (spec's in the Resource form), keeping every other key; an empty s removes t, so its default holds.
 // It goes through the store (store.EditFile): inside a change that holds the folder's turn, such as remembering an answer in an app's change of its config folder, it joins that change.
 func Set(path string, t Type, s Style) error {
 	if !ValidType(string(t)) {
@@ -67,7 +71,8 @@ func Set(path string, t Type, s Style) error {
 		if err != nil {
 			return nil, err
 		}
-		root := doc.Content[0]
+		resource := configdoc.IsResource(doc.Content[0])
+		root := configdoc.Writable(doc.Content[0])
 		confirm := lookup(root, Section)
 		switch {
 		case confirm == nil && s == "":
@@ -94,7 +99,7 @@ func Set(path string, t Type, s Style) error {
 			i := slices.Index(root.Content, confirm)
 			root.Content = slices.Delete(root.Content, i-1, i+1)
 		}
-		if len(root.Content) == 0 {
+		if len(root.Content) == 0 && !resource {
 			return []byte{}, nil
 		}
 		return encode.YAML(doc)

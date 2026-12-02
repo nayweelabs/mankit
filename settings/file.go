@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
@@ -277,7 +278,10 @@ func secretsIn(b []byte, keys []Key) []string {
 			continue
 		}
 		// Every value set for the key counts, the key written twice too.
-		m := doc.Content[0]
+		m := configdoc.Keys(doc.Content[0])
+		if m == nil {
+			continue
+		}
 		if t, ok := strings.CutPrefix(k.Name, ask.Section+"."); ok {
 			if _, m = pair(&doc, ask.Section); m == nil || m.Kind != yaml.MappingNode {
 				continue

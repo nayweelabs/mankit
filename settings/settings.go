@@ -14,6 +14,7 @@ import (
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/theme"
 )
@@ -219,12 +220,15 @@ func value(doc *yaml.Node, key string) *yaml.Node {
 	return v
 }
 
-// pair is the key and value nodes of key in doc, nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
+// pair is the key and value nodes of key in doc, in either form of the file (spec's in the Resource form), nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
 func pair(doc *yaml.Node, key string) (k, v *yaml.Node) {
 	if doc == nil {
 		return nil, nil
 	}
-	m := doc.Content[0]
+	m := configdoc.Keys(doc.Content[0])
+	if m == nil {
+		return nil, nil
+	}
 	if t, ok := strings.CutPrefix(key, ask.Section+"."); ok {
 		if _, m = pair(doc, ask.Section); m == nil || m.Kind != yaml.MappingNode {
 			return nil, nil
