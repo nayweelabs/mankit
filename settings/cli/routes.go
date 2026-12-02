@@ -8,11 +8,11 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/settings"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // ConfigPath is the app's config.yaml over HTTP, the config door (ADR-S04).

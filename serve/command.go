@@ -22,12 +22,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/helpout"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/logs"
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/helpout"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/logs"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // The kinds of the answers the commands print with -o json or yaml.
@@ -361,16 +361,11 @@ func childArgs(cmd *cobra.Command) []string {
 	return args
 }
 
-// serverCommand is the thing server: list, stop, link and token renew, each with its old form under servers for one release (G-STACK-5).
+// serverCommand is the thing server: list, stop, link and token renew.
 func (a App) serverCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	server := &cobra.Command{Use: "server", Short: "The servers of this app on this machine"}
 	token := a.tokenCommand(confirm)
-	server.AddCommand(
-		helpout.Old(a.listCommand(), "servers"),
-		helpout.Old(a.stopCommand(confirm), "servers stop"),
-		helpout.Old(a.linkCommand(), "servers link"),
-		helpout.Old(token, "servers token"),
-	)
+	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(), token)
 	return server
 }
 

@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/licenses"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/licenses"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store"
 )
 
 var all = []features.Feature{
@@ -60,7 +60,7 @@ func appPath(t *testing.T, app, name string) string {
 	return path
 }
 
-// oldOrgFile and oldAppFile are the old single files, read as candidates for one release.
+// oldOrgFile and oldAppFile are the old single files of mankit v4, which Read moves into the licenses folder.
 func oldOrgFile(t *testing.T) string {
 	t.Helper()
 	dir, err := home.OrgDir()
@@ -287,22 +287,75 @@ func TestTheChosenLicenseNeverSwitchesByItself(t *testing.T) {
 	}
 }
 
-// The old single files and the old form are read for one release as candidates, in their places (ADR-L8); an old trial there is refused as retired_kind and opens nothing.
-func TestTheOldPlacesAndFormAreReadForOneRelease(t *testing.T) {
+// The old single files of mankit v4 move into their place's licenses folder once, by themselves, through the store, and the move is said; then they are read as licenses there.
+func TestTheOldSingleFilesMoveIntoTheLicensesFolderOnce(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
-	put(t, oldOrgFile(t), signOld(t, k, oldOrg))
-	put(t, oldAppFile(t), signOld(t, k, oldProduct))
+	put(t, oldOrgFile(t), sign(t, k, license))
+	put(t, oldAppFile(t), sign(t, k, named("acme-designer", "2026-11-01", "sync")))
+	var said bytes.Buffer
+	c, err := licenses.New(licenses.Config{ID: "designer", Line: 1, Trust: release, Said: &said, Now: func() time.Time { return day("2026-11-19").Add(15 * time.Hour) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.Read()
+	if err != nil || len(f.Taken) != 2 || len(f.Refused) != 0 || f.Taken[0].File != appFile(t, "designer", "acme-designer") || f.Taken[1].File != orgFile(t, "acme-2026") {
+		t.Fatalf("found = %+v, %v", f, err)
+	}
+	for _, old := range []string{oldOrgFile(t), oldAppFile(t)} {
+		if _, err := os.Stat(old); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there", old)
+		}
+		if !strings.Contains(said.String(), "moved the old license file "+old+" to ") {
+			t.Fatalf("the move of %s is not said: %q", old, said.String())
+		}
+	}
+	said.Reset()
+	if _, err := c.Read(); err != nil || said.Len() != 0 {
+		t.Fatalf("a second read: %v, said %q", err, said.String())
+	}
+}
+
+// An old single file that cannot move stays where it is and is refused: one with no id, its detail naming license add, and one whose id another license holds, its detail saying to compare the two.
+func TestAnOldSingleFileThatCannotMoveIsRefused(t *testing.T) {
+	org(t)
+	k, release, _ := signer(t)
+	put(t, oldOrgFile(t), []byte("not a license"))
+	put(t, appFile(t, "designer", "acme-2026"), sign(t, k, license))
+	put(t, oldAppFile(t), sign(t, k, named("acme-2026", "2026-11-01", "sync")))
 	f := found(t, release, "2026-11-19")
-	if len(f.Taken) != 2 || f.Taken[0].ID != "acme-designer" || f.Taken[0].Place != licenses.PlaceApp || f.Taken[1].ID != "acme-2026" || f.Taken[1].Place != licenses.PlaceOrg || active(f) != "acme-2026" {
+	if len(f.Taken) != 1 || len(f.Refused) != 2 {
 		t.Fatalf("found = %+v", f)
 	}
-	for _, trial := range [][]byte{signOld(t, k, oldReleaseTrial), signAs(t, k, licenses.FileAPIVersion, oldTrial)} {
-		put(t, oldAppFile(t), trial)
-		f = found(t, release, "2026-11-19")
-		if len(f.Taken) != 1 || len(f.Refused) != 1 || f.Refused[0].Reason != licenses.ReasonRetiredKind || f.Refused[0].File != oldAppFile(t) || f.Trial != nil {
-			t.Fatalf("found = %+v", f)
+	for i, want := range []string{"licenses/acme-2026.license already holds another license; compare the two and remove one", "license add " + oldOrgFile(t)} {
+		old := []string{oldAppFile(t), oldOrgFile(t)}[i]
+		if r := f.Refused[i]; r.File != old || r.Reason != licenses.ReasonUnreadable || !strings.Contains(r.Detail, want) {
+			t.Fatalf("refused = %+v, want a detail with %q", r, want)
 		}
+		if _, err := os.Stat(old); err != nil {
+			t.Fatalf("%s moved: %v", old, err)
+		}
+	}
+}
+
+// An old single file whose license is already in the folder, byte for byte, is only taken away, and the move is said.
+func TestAnOldSingleFileAlreadyInTheFolderIsTakenAway(t *testing.T) {
+	org(t)
+	k, release, _ := signer(t)
+	raw := sign(t, k, license)
+	put(t, appFile(t, "designer", "acme-2026"), raw)
+	put(t, oldAppFile(t), raw)
+	var said bytes.Buffer
+	c, err := licenses.New(licenses.Config{ID: "designer", Line: 1, Trust: release, Said: &said, Now: func() time.Time { return day("2026-11-19").Add(15 * time.Hour) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.Read()
+	if err != nil || len(f.Taken) != 1 || f.Taken[0].ID != "acme-2026" {
+		t.Fatalf("found = %+v, %v", f, err)
+	}
+	if _, err := os.Stat(oldAppFile(t)); !os.IsNotExist(err) || !strings.Contains(said.String(), "moved the old license file "+oldAppFile(t)+" to "+appFile(t, "designer", "acme-2026")) {
+		t.Fatalf("the old file stays or is not said: %v, %q", err, said.String())
 	}
 }
 
@@ -350,11 +403,11 @@ func TestAddWritesNothingItCannotTake(t *testing.T) {
 	other.Products = map[string][]string{"kanban": {"sync"}}
 	slash := named("acme/2026", "2026-11-01", "events")
 	for raw, want := range map[string]string{
-		string(signOld(t, k, oldOrg)):         licenses.ReasonUnreadable,
-		string(sign(t, k, other)):             licenses.ReasonWrongPlace,
-		string(sign(t, k, slash)):             licenses.ReasonUnreadable,
-		"garbage":                             licenses.ReasonUnreadable,
-		string(signOld(t, k, oldPersonTrial)): licenses.ReasonRetiredKind,
+		string(signAs(t, k, oldAPIVersion, oldOrg)):             licenses.ReasonUnreadable,
+		string(sign(t, k, other)):                               licenses.ReasonWrongPlace,
+		string(sign(t, k, slash)):                               licenses.ReasonUnreadable,
+		"garbage":                                               licenses.ReasonUnreadable,
+		string(signAs(t, k, licenses.FileAPIVersion, oldTrial)): licenses.ReasonUnreadable,
 	} {
 		for _, inOrg := range []bool{true, false} {
 			if _, err := checker(t, release, "2026-11-19").Add(context.Background(), []byte(raw), inOrg); reason(err) != want {
@@ -471,12 +524,12 @@ func TestRemoveTakesOneLicenseAndClearsItsChoice(t *testing.T) {
 	}
 }
 
-// remove takes away a refused file by the id it names, an old trial in the old place among them, and every copy of one id.
+// remove takes away a refused file by the id it names, an old trial key among them, and every copy of one id.
 func TestRemoveTakesRefusedFilesAndEveryCopy(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	ctx := context.Background()
-	put(t, oldAppFile(t), signAs(t, k, licenses.FileAPIVersion, oldTrial))
+	put(t, appFile(t, "designer", "designer-1-trial"), signAs(t, k, licenses.FileAPIVersion, oldTrial))
 	put(t, orgFile(t, "acme-2026"), sign(t, k, license))
 	put(t, appFile(t, "designer", "acme-2026"), sign(t, k, license))
 	c := checker(t, release, "2026-11-19")
@@ -700,15 +753,14 @@ func refusesByHand(t *testing.T, c *licenses.Checker, path string, raw []byte) {
 	}
 }
 
-// A file in a licenses folder is named by its id: one named otherwise is refused as id_mismatch under its file's name, in the app's folder and the org's; the old single file is not named by its id.
+// A file in a licenses folder is named by its id: one named otherwise is refused as id_mismatch under its file's name, in the app's folder and the org's.
 func TestAFileNotNamedByItsIDIsRefused(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	put(t, appFile(t, "designer", "other"), sign(t, k, license))
 	put(t, orgFile(t, "elsewhere"), sign(t, k, named("ada-2026", "2026-11-01", "sync")))
-	put(t, oldAppFile(t), sign(t, k, named("old-2026", "2026-11-01", "sync")))
 	f := found(t, release, "2026-11-19")
-	if len(f.Taken) != 1 || f.Taken[0].ID != "old-2026" || len(f.Refused) != 2 {
+	if len(f.Taken) != 0 || len(f.Refused) != 2 {
 		t.Fatalf("found = %+v", f)
 	}
 	for _, r := range f.Refused {
@@ -718,15 +770,15 @@ func TestAFileNotNamedByItsIDIsRefused(t *testing.T) {
 	}
 }
 
-// A refused file in a licenses folder is known by its file's name, never by the metadata.id nothing signed; the old single file, which has no name of its own, by its metadata.id.
+// A refused file is known by its file's name, never by the metadata.id nothing signed.
 func TestARefusedFileIsKnownByItsName(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	bad := edit(t, sign(t, k, license), func(f map[string]any) { f["spec"].(map[string]any)["signature"] = "AAAA" })
 	put(t, appFile(t, "designer", "mine"), bad)
-	put(t, oldOrgFile(t), bad)
+	put(t, orgFile(t, "theirs"), bad)
 	f := found(t, release, "2026-11-19")
-	if len(f.Refused) != 2 || f.Refused[0].ID != "mine" || f.Refused[1].ID != "acme-2026" {
+	if len(f.Refused) != 2 || f.Refused[0].ID != "mine" || f.Refused[1].ID != "theirs" {
 		t.Fatalf("refused = %+v", f.Refused)
 	}
 }
@@ -764,30 +816,5 @@ func TestAChoiceThatIsAnUnreadableLinkNamesNothing(t *testing.T) {
 				t.Fatalf("the link changed: %q, %v", link, err)
 			}
 		})
-	}
-}
-
-// An old single file too broken to name an id is known as old-org or old-app, by its place, so license remove still takes it away.
-func TestAnOldFileWithNoIDIsKnownByItsPlace(t *testing.T) {
-	org(t)
-	_, release, _ := signer(t)
-	put(t, oldOrgFile(t), []byte("not a license"))
-	put(t, oldAppFile(t), []byte(`{"metadata":{}}`))
-	c := checker(t, release, "2026-11-19")
-	f, err := c.Read()
-	if err != nil || len(f.Refused) != 2 || f.Refused[0].ID != "old-app" || f.Refused[1].ID != "old-org" {
-		t.Fatalf("refused = %+v, %v", f.Refused, err)
-	}
-	for id, file := range map[string]string{"old-org": oldOrgFile(t), "old-app": oldAppFile(t)} {
-		shown, err := c.Removing(id)
-		if err != nil || len(shown) != 1 || shown[0].File != file {
-			t.Fatalf("%s: removing = %+v, %v", id, shown, err)
-		}
-		if err := c.Remove(context.Background(), shown); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Lstat(file); err == nil {
-			t.Fatalf("%s is still there", file)
-		}
 	}
 }

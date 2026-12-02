@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/helpout"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/helpout"
 )
 
 // confirmKey starts a key of `config set` that sets a type's style.
@@ -26,16 +26,16 @@ type Options struct {
 	Extra  func() []Location // places the app keeps besides its config and data; nil for none
 }
 
-// AddTo adds `location list` and `confirm list`, each with its old form for one release (G-STACK-5), and makes mankit's `config set` (added first) ask and take `confirm.<type>`.
+// AddTo adds `location list` and `confirm list`, and makes mankit's `config set` (added first) ask and take `confirm.<type>`.
 func AddTo(root *cobra.Command, o Options) error {
 	config := child(root, "config")
 	if config == nil || child(config, "set") == nil {
 		return errors.New("prefs: add mankit's settings verbs first")
 	}
 	location := &cobra.Command{Use: "location", Short: "Where " + o.App + " keeps things"}
-	location.AddCommand(helpout.Old(locationsCmd(o), "get locations"))
+	location.AddCommand(locationsCmd(o))
 	confirm := &cobra.Command{Use: "confirm", Short: "How each type of change asks"}
-	confirm.AddCommand(helpout.Old(confirmCmd(o), "get confirm"))
+	confirm.AddCommand(confirmCmd(o))
 	root.AddCommand(location, confirm)
 	wrapSetConfig(child(config, "set"), o)
 	return nil

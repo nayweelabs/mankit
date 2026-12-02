@@ -12,13 +12,13 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/settings"
-	"github.com/tugbayatilla/mankit/v4/settings/cli"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/settings/cli"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // The contracts mankit/v3 schemas of the config door: what it answers, and what a PUT sends.
@@ -235,11 +235,8 @@ func TestPutAlwaysAsksAndIsNeverRemembered(t *testing.T) {
 	// The next PUT asks again.
 	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 	question(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text+"# more\n", f.Version)))
-	// The old form confirm=remember is a yes in v4, as on every route, and still remembers nothing.
-	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
-	if len(s.remembered) != 0 {
-		t.Fatalf("remembered %v", s.remembered)
-	}
+	// confirm=remember, v4's old form, is no yes: it asks.
+	question(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
 }
 
 // Text the door refuses is answered 400 at its line, without a question, and nothing is written.

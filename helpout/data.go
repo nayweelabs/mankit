@@ -27,7 +27,7 @@ type (
 		Commands []HelpCommand `json:"commands"`
 		Flags    []HelpFlag    `json:"flags"`
 		More     string        `json:"more"`
-		Old      []OldForm     `json:"old"` // always there, empty when there is none: once the old forms go at the next major it stays an empty list, as mankit/v1 requires it
+		Old      []OldForm     `json:"old"` // always an empty list: mankit has no old forms since v5, and contracts mankit/v1 requires the field
 	}
 	HelpCommand struct {
 		Name     string        `json:"name"`
@@ -36,7 +36,7 @@ type (
 		Commands []HelpCommand `json:"commands"`
 		Flags    []HelpFlag    `json:"flags"`
 	}
-	// OldForm is one old form and the full form it runs, each as the words after the app's name; Args come first after the full form's words.
+	// OldForm is the shape mankit/v1 gives an old form; HelpData.Old holds none since v5, and the type leaves with the field at mankit/v2 of contracts.
 	OldForm struct {
 		Words string   `json:"words"`
 		Now   string   `json:"now"`
@@ -90,20 +90,15 @@ func answerHelp(root *cobra.Command, info Info) {
 				return err
 			}
 			data.Commands = []HelpCommand{command(root, topic)}
-			data.Old = oldUnder(data.Old, words(root, topic))
 		}
 		return out.Print(c.OutOrStdout(), "", HelpKind, data, func(io.Writer) {})
 	}
 }
 
-// helpData is root's help as data: what the layout shows, and the old forms.
+// helpData is root's help as data: what the layout shows.
 func helpData(root *cobra.Command, info Info) HelpData {
-	d := HelpData{Name: root.Name(), What: info.What, Start: append([]string{}, info.Start...), More: info.More,
-		Commands: commands(root), Flags: flags(root), Old: OldForms(root)}
-	if d.Old == nil {
-		d.Old = []OldForm{}
-	}
-	return d
+	return HelpData{Name: root.Name(), What: info.What, Start: append([]string{}, info.Start...), More: info.More,
+		Commands: commands(root), Flags: flags(root), Old: []OldForm{}}
 }
 
 // commands are c's commands people see, as the layout lists them.

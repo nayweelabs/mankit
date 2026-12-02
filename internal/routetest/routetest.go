@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // Commands fails t for each route whose Command is not exactly a command under root, word for word, and for routes that name no command at all.

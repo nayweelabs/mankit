@@ -11,11 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tugbayatilla/mankit/v4/helpout"
-	"github.com/tugbayatilla/mankit/v4/usercmd"
+	"go.naywee.com/mankit/v5/usercmd"
 )
 
-// Command builds the thing `<app> command`, each verb with its old form under commands for one release (G-STACK-5). starter is the file the app ships; taken
+// Command builds the thing `<app> command`. starter is the file the app ships; taken
 // is the app's own keys per view, to report the ones a user command loses.
 func Command(app string, starter []byte, spec usercmd.Spec, taken func() map[string][]string) *cobra.Command {
 	return CommandAt(app, func() string { return usercmd.Path(app) }, starter, spec, taken)
@@ -38,8 +37,7 @@ the command stays in the palette. An old commands.yaml is moved in.`, path(), ap
 			}
 		},
 	}
-	helpout.Old(root, "commands")
-	root.AddCommand(helpout.Old(&cobra.Command{
+	root.AddCommand(&cobra.Command{
 		Use:   "path",
 		Short: "Print where the config file with the commands is",
 		Args:  cobra.NoArgs,
@@ -50,7 +48,7 @@ the command stays in the palette. An old commands.yaml is moved in.`, path(), ap
 			}
 			return nil
 		},
-	}, "commands path"))
+	})
 	var force bool
 	create := &cobra.Command{
 		Use:   "create",
@@ -75,16 +73,16 @@ the command stays in the palette. An old commands.yaml is moved in.`, path(), ap
 		},
 	}
 	create.Flags().BoolVar(&force, "force", false, "replace an existing file, keeping it as config.yaml.bak")
-	root.AddCommand(helpout.Old(create, "commands init"))
-	root.AddCommand(helpout.Old(&cobra.Command{
+	root.AddCommand(create)
+	root.AddCommand(&cobra.Command{
 		Use:   "check",
 		Short: "Check the commands in the config file and list what they add",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return check(cmd.OutOrStdout(), app, path(), spec, taken())
 		},
-	}, "commands check"))
-	root.AddCommand(helpout.Old(&cobra.Command{
+	})
+	root.AddCommand(&cobra.Command{
 		Use:   "edit",
 		Short: "Open the config file in $VISUAL or $EDITOR, writing the starter one first if it is missing",
 		Args:  cobra.NoArgs,
@@ -100,7 +98,7 @@ the command stays in the palette. An old commands.yaml is moved in.`, path(), ap
 			}
 			return check(cmd.OutOrStdout(), app, p, spec, taken())
 		},
-	}, "commands edit"))
+	})
 	return root
 }
 

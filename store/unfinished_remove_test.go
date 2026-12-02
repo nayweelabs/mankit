@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,11 +13,11 @@ import (
 	"github.com/ElderlyGate/contracts"
 	"github.com/spf13/cobra"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/store"
-	storecli "github.com/tugbayatilla/mankit/v4/store/cli"
-	"github.com/tugbayatilla/mankit/v4/store/internal/asking"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store"
+	storecli "go.naywee.com/mankit/v5/store/cli"
+	"go.naywee.com/mankit/v5/store/internal/asking"
 )
 
 // The tests of <app> store unfinished remove, in ADR-S19's six parts.
@@ -215,8 +216,12 @@ func TestUnfinishedClearOverHTTPAsksAndAnswersAsTheCLI(t *testing.T) {
 		}
 	}
 	target := storecli.UnfinishedPath + "/shop?id=" + mine
-	if w := call(t, h, http.MethodDelete, target); w.Code != http.StatusPreconditionRequired {
-		t.Fatalf("DELETE without a yes = %d %s, want 428", w.Code, w.Body)
+	asked := call(t, h, http.MethodDelete, target)
+	var q struct {
+		Data struct{ ID string }
+	}
+	if asked.Code != http.StatusPreconditionRequired || json.Unmarshal(asked.Body.Bytes(), &q) != nil || q.Data.ID == "" {
+		t.Fatalf("DELETE without a yes = %d %s, want 428 with a Question", asked.Code, asked.Body)
 	}
 	if w := call(t, h, http.MethodDelete, storecli.UnfinishedPath+"/shop"); w.Code != http.StatusBadRequest {
 		t.Fatalf("DELETE naming no mark, unasked = %d %s, want 400 before 428", w.Code, w.Body)
@@ -227,7 +232,7 @@ func TestUnfinishedClearOverHTTPAsksAndAnswersAsTheCLI(t *testing.T) {
 	if got := idsOf(t, s, "shop"); len(got) != 2 {
 		t.Fatalf("a refused DELETE cleared a mark: %v", got)
 	}
-	w := call(t, h, http.MethodDelete, target+"&confirm=remember")
+	w := call(t, h, http.MethodDelete, target+"&confirm="+q.Data.ID+"&remember=yes")
 	if w.Code != http.StatusOK {
 		t.Fatalf("DELETE = %d %s", w.Code, w.Body)
 	}

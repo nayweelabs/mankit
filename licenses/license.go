@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // Kind is the kind a license file's payload names; contracts mankit/v3 license-payload says what it means. There is one, KindLicense (ADR-L8).
@@ -20,18 +20,6 @@ type Kind string
 
 // KindLicense is the one kind of license (ADR-L8).
 const KindLicense Kind = "license"
-
-// The kinds of an old file, read for one release: an org or product license is taken as a KindLicense, and a trial or release-trial is refused with ReasonRetiredKind (ADR-L8, L9).
-const (
-	// Deprecated: an org license is read as a KindLicense; mankit signs KindLicense only.
-	Org Kind = "org"
-	// Deprecated: a product license is read as a KindLicense; mankit signs KindLicense only.
-	Product Kind = "product"
-	// Deprecated: the trial is a rule in mankit, not a license (ADR-L9); a file of this kind is refused with ReasonRetiredKind.
-	Trial Kind = "trial"
-	// Deprecated: the trial is a rule in mankit, not a license (ADR-L9); a file of this kind is refused with ReasonRetiredKind.
-	ReleaseTrial Kind = "release-trial"
-)
 
 // The reasons a license file is refused, Problem reasons of type refused (contracts problem/v1).
 const (
@@ -41,7 +29,6 @@ const (
 	ReasonUnreadable   = "unreadable"
 	ReasonWrongPlace   = "wrong_place"
 	ReasonIDMismatch   = "id_mismatch"
-	ReasonRetiredKind  = "retired_kind"
 )
 
 // License is what a license file says, all of it signed; contracts mankit/v3 license-payload says what each field means, license-file the file around it.
@@ -53,12 +40,7 @@ type License struct {
 	Lines    map[string][]int
 	Issued   time.Time
 	Until    time.Time // zero when the payload has none
-	// Deprecated: a license has no days; the trial's length is mankit's one constant (ADR-L9). Ignored.
-	TrialDays int
-	KeyID     string
-	// Deprecated: a license file holds no trial; the trial's note is the app's own (ADR-L9). Always nil, and ignored by Sign.
-	Started *Started
-	old     Kind // the kind an old file named; empty for a file of FileAPIVersion
+	KeyID    string
 }
 
 // Started is when and on which install the app's trial started, as its trial note says (contracts mankit/v3 trial-started, ADR-L9).
@@ -109,7 +91,7 @@ func (t Trust) check() error {
 	return nil
 }
 
-// file is a license file on disk (contracts mankit/v3 license-file, and mankit/v1's for an old one).
+// file is a license file on disk (contracts mankit/v3 license-file).
 type file struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -122,13 +104,14 @@ type file struct {
 	} `json:"spec"`
 }
 
-// The license file's form and kind (ADR-S15, contracts apiversion/v1 forms.yaml): Sign writes FileAPIVersion, Verify reads it and, for one release, APIVersion.
+// The license file's form and kind (ADR-S15, contracts apiversion/v1 forms.yaml): Sign writes FileAPIVersion and Verify reads it.
 const (
 	FileAPIVersion = "elderlygate/mankit/license/v2"
 	FileKind       = "License"
-	// Deprecated: the old form, read for one release (ADR-L8); Sign writes FileAPIVersion.
-	APIVersion = "elderlygate/mankit/license/v1"
 )
+
+// oldFileAPIVersion is the form mankit v4 still read; Verify refuses it, saying so, so its holder asks for a new file.
+const oldFileAPIVersion = "elderlygate/mankit/license/v1"
 
 // payload is what is signed.
 type payload struct {
@@ -170,7 +153,7 @@ func Sign(l License, s Signer) ([]byte, error) {
 	return append(out, '\n'), err
 }
 
-// Verify is the license raw holds once its signature over the payload's stored bytes checks against a key t trusts for this build; otherwise a Problem refused with the reason why. An old file (APIVersion) of an org or product license is taken as a KindLicense, and a trial of either form is refused with ReasonRetiredKind (ADR-L8, L9).
+// Verify is the license raw holds once its signature over the payload's stored bytes checks against a key t trusts for this build; otherwise a Problem refused with the reason why.
 func Verify(raw []byte, t Trust) (License, error) {
 	if err := t.check(); err != nil {
 		return License{}, err
@@ -185,16 +168,16 @@ func Verify(raw []byte, t Trust) (License, error) {
 		} `json:"metadata"`
 		Spec json.RawMessage `json:"spec"`
 	}
-	if err := decode(raw, &head, true); err != nil || (head.APIVersion != FileAPIVersion && head.APIVersion != APIVersion) || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
+	if err := decode(raw, &head, false); err == nil && head.APIVersion == oldFileAPIVersion {
+		return License{}, refused(ReasonUnreadable, fmt.Sprintf("it is a license of the old form %s, which mankit v5 no longer reads; ask for a new license file", oldFileAPIVersion))
+	}
+	if err := decode(raw, &head, true); err != nil || head.APIVersion != FileAPIVersion || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
 		return License{}, refused(ReasonUnreadable, "it is not a license file")
 	}
 	f.Metadata.ID = head.Metadata.ID
 	var p payload
 	if err := decode(f.Spec.Payload, &p, false); err != nil {
 		return License{}, refused(ReasonUnreadable, "its license cannot be read")
-	}
-	if p.Kind == Trial || p.Kind == ReleaseTrial {
-		return License{}, refused(ReasonRetiredKind, fmt.Sprintf("it is an old %s file; the trial is a rule in every app now, not a license, so the file plays no part (ADR-L9)", p.Kind))
 	}
 	key, err := t.key(p.KeyID)
 	if err != nil {
@@ -209,31 +192,16 @@ func Verify(raw []byte, t Trust) (License, error) {
 	issued, ierr := time.Parse(day, p.Issued)
 	var until time.Time
 	var uerr error
-	if p.Until != "" || head.APIVersion == APIVersion {
+	if p.Until != "" {
 		until, uerr = time.Parse(day, p.Until)
 	}
 	if ierr != nil || uerr != nil {
 		return License{}, refused(ReasonUnreadable, "its days are not dates")
 	}
 	l := License{ID: p.ID, Kind: p.Kind, For: p.For, Products: p.Products, Lines: p.Lines, Issued: issued, Until: until, KeyID: p.KeyID}
-	if head.APIVersion == APIVersion {
-		return fromOld(l)
-	}
 	if err := l.Check(); err != nil {
 		return License{}, refused(ReasonUnreadable, err.Error())
 	}
-	return l, nil
-}
-
-// fromOld is the license an old file (APIVersion) holds, checked by that form's rules and taken as a KindLicense (ADR-L8).
-func fromOld(l License) (License, error) {
-	if len(l.Lines) > 0 {
-		return License{}, refused(ReasonUnreadable, "it names lines, which the old license form has not")
-	}
-	if err := l.checkOld(); err != nil {
-		return License{}, refused(ReasonUnreadable, err.Error())
-	}
-	l.old, l.Kind = l.Kind, KindLicense
 	return l, nil
 }
 
@@ -255,14 +223,9 @@ func (t Trust) key(id string) (ed25519.PublicKey, error) {
 // ErrNotTaken is the code of every error Check gives: the license says something no app takes.
 var ErrNotTaken = errors.New("licenses: no app takes this license")
 
-// Check refuses, with ErrNotTaken, a license Sign would not write: anything contracts mankit/v3 license-payload refuses, an old kind or a trial, or a license whose lines name other products than its products (ADR-L10); it needs no signer, so a tool checks a license before it reads a key.
+// Check refuses, with ErrNotTaken, a license Sign would not write: anything contracts mankit/v3 license-payload refuses, any kind but KindLicense, or a license whose lines name other products than its products (ADR-L10); it needs no signer, so a tool checks a license before it reads a key.
 func (l License) Check() error {
-	switch {
-	case l.Kind == Trial || l.Kind == ReleaseTrial:
-		return fmt.Errorf("%w: the kind %q is retired: the trial is a rule in every app, not a license (ADR-L9)", ErrNotTaken, l.Kind)
-	case l.Kind == Org || l.Kind == Product:
-		return fmt.Errorf("%w: the kind %q is of the old license form, which mankit reads for one release and never signs; it is %s now", ErrNotTaken, l.Kind, KindLicense)
-	case l.Kind != KindLicense:
+	if l.Kind != KindLicense {
 		return fmt.Errorf("%w: the kind %q is not %s", ErrNotTaken, l.Kind, KindLicense)
 	}
 	if err := l.checkCommon(); err != nil {
@@ -288,13 +251,11 @@ func (l License) Check() error {
 	return nil
 }
 
-// checkCommon refuses what no kind takes, in today's form and the old one: no id or one with a space, nobody named, no key, or a last day before its first.
+// checkCommon refuses what no license takes: no id or one with a space, nobody named, no key, or a last day before its first.
 func (l License) checkCommon() error {
 	switch {
 	case l.ID == "" || strings.ContainsFunc(l.ID, unicode.IsSpace):
 		return fmt.Errorf("%w: its id %q is empty or holds a space", ErrNotTaken, l.ID)
-	case l.ID == oldID(PlaceOrg) || l.ID == oldID(PlaceApp):
-		return fmt.Errorf("%w: its id %q is kept for an old file too broken to name one", ErrNotTaken, l.ID)
 	case strings.TrimSpace(l.For) == "":
 		return fmt.Errorf("%w: it names nobody it is for", ErrNotTaken)
 	case l.KeyID == "":
@@ -323,26 +284,6 @@ func checkLines(lines map[string][]int) error {
 		}
 	}
 	return nil
-}
-
-// checkOld refuses what the old form (APIVersion) did not take of an org or product license; contracts mankit/v1 license-payload and license-file say what that is (CT-RULE-5).
-func (l License) checkOld() error {
-	switch {
-	case l.Kind != Org && l.Kind != Product:
-		return fmt.Errorf("%w: the kind %q is not %s or %s", ErrNotTaken, l.Kind, Org, Product)
-	case l.Until.IsZero():
-		return fmt.Errorf("%w: it has no last day", ErrNotTaken)
-	}
-	if err := l.checkCommon(); err != nil {
-		return err
-	}
-	switch {
-	case l.Kind == Product && len(l.Products) != 1:
-		return fmt.Errorf("%w: a product license names one product, not %d", ErrNotTaken, len(l.Products))
-	case l.Kind == Org && len(l.Products) == 0:
-		return fmt.Errorf("%w: an org license names its products", ErrNotTaken)
-	}
-	return checkFeatures(l.Products)
 }
 
 // decode decodes raw into v, refusing anything after it, and a field v does not have when closed.
