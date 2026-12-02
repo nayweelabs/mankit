@@ -69,3 +69,20 @@ func TestSetAndLoadRefuseWhatIsNotAStyle(t *testing.T) {
 		t.Errorf("Load = %v, want an error naming confirm.delete", err)
 	}
 }
+
+// SetAll writes every pick in one edit of the file, or none when one is no style.
+func TestSetAllWritesEveryPickOrNone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := ask.SetAll(path, []ask.Pick{{ask.Delete, ask.Never}, {ask.Edit, ask.Name}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ask.Load(path); got[ask.Delete] != ask.Never || got[ask.Edit] != ask.Name {
+		t.Fatalf("styles = %v", got)
+	}
+	if err := ask.SetAll(path, []ask.Pick{{ask.Delete, ask.YesNo}, {ask.Edit, "sometimes"}}); err == nil {
+		t.Fatal("a pick that is no style was taken")
+	}
+	if got, _ := ask.Load(path); got[ask.Delete] != ask.Never {
+		t.Fatalf("a refused SetAll wrote: %v", got)
+	}
+}

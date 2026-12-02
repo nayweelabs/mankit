@@ -5,34 +5,34 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/ask"
-	"go.naywee.com/mankit/v5/helpout"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // confirmKey starts a key of `config set` that sets a type's style.
 const confirmKey = ask.Section + "."
 
-// Options are what AddTo needs from the app.
+// Options are what AddTo and Routes need from the app.
 type Options struct {
-	App    string
+	App    serve.App     // the app: its name in the texts, its folders, and the Printer its answers go through
 	Config func() string // the app's config.yaml
 	Types  []ask.Type    // the types the app's changes use, in the order they are shown
 	System []ask.Type    // the types some verb of which changes the system itself (System: true); nil for none
 	Asker  Asker
-	Extra  func() []Location // places the app keeps besides its config and data; nil for none
+	Extra  func() []Location // places the app keeps besides its config and data, each with its own key; nil for none
 }
 
-// AddTo adds `location list` and `confirm list`, and makes mankit's `config set` (added first) ask and take `confirm.<type>`.
+// AddTo adds `location list` and `confirm list`, answering LocationKind and ConfirmKind through the app's Printer, and makes mankit's `config set` (added first) ask and take `confirm.<type>`.
 func AddTo(root *cobra.Command, o Options) error {
 	config := child(root, "config")
 	if config == nil || child(config, "set") == nil {
 		return errors.New("prefs: add mankit's settings verbs first")
 	}
-	location := &cobra.Command{Use: "location", Short: "Where " + o.App + " keeps things"}
+	location := &cobra.Command{Use: "location", Short: "Where " + o.App.Name() + " keeps things"}
 	location.AddCommand(locationsCmd(o))
 	confirm := &cobra.Command{Use: "confirm", Short: "How each type of change asks"}
 	confirm.AddCommand(confirmCmd(o))
@@ -41,59 +41,81 @@ func AddTo(root *cobra.Command, o Options) error {
 	return nil
 }
 
+// locations is the `location list` answer.
+func (o Options) locations() ([]Location, error) {
+	if o.Config() == "" {
+		return nil, settings.ErrNoConfigDir
+	}
+	var extra []Location
+	if o.Extra != nil {
+		extra = o.Extra()
+	}
+	return Locations(o.App.ID, o.Config(), extra...)
+}
+
+// confirmList is the `confirm list` answer.
+func (o Options) confirmList() (Confirm, error) {
+	path := o.Asker.read()
+	if path == "" {
+		return Confirm{}, settings.ErrNoConfigDir
+	}
+	rows, err := Rows(path, o.Types, o.System)
+	return Confirm{File: path, Rows: rows}, err
+}
+
 func locationsCmd(o Options) *cobra.Command {
-	var format string
 	c := &cobra.Command{
 		Use:   "list",
-		Short: "Show where " + o.App + " keeps things: its config and its data",
+		Short: "Show where " + o.App.Name() + " keeps things: its config and its data",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			var extra []Location
-			if o.Extra != nil {
-				extra = o.Extra()
-			}
-			locs, err := Locations(o.App, o.Config(), extra...)
-			if err != nil {
-				return err
-			}
-			return printOut(cmd.OutOrStdout(), format, locs, func(tw io.Writer) {
-				fmt.Fprintln(tw, "WHAT\tPATH\tNOTE")
-				for _, l := range locs {
-					fmt.Fprintf(tw, "%s\t%s\t%s\n", l.Label, l.Path, l.Note)
-				}
-			})
-		},
 	}
-	outputFlag(c, &format)
+	out := o.App.Printer(c)
+	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := out.Check(); err != nil {
+			return err
+		}
+		locs, err := o.locations()
+		if err != nil {
+			return err
+		}
+		return out.Print(cmd.OutOrStdout(), "", LocationKind, locs, func(tw io.Writer) {
+			fmt.Fprintln(tw, "WHAT\tPATH\tNOTE")
+			for _, l := range locs {
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", l.Label, l.Path, l.Note)
+			}
+		})
+	}
 	return c
 }
 
 func confirmCmd(o Options) *cobra.Command {
-	var format string
 	c := &cobra.Command{
 		Use:   "list",
-		Short: "Show how each type of change asks, and whether the style is " + o.App + "'s or the default",
+		Short: "Show how each type of change asks, and whether the style is " + o.App.Name() + "'s or the default",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			path := o.Asker.read()
-			rows, err := Rows(path, o.Types, o.System)
-			if err != nil {
-				return err
-			}
-			return printOut(cmd.OutOrStdout(), format, rows, func(tw io.Writer) {
-				fmt.Fprintf(tw, "file: %s\n", path)
-				fmt.Fprintln(tw, "TYPE\tSTYLE\tSOURCE")
-				for _, r := range rows {
-					fmt.Fprintf(tw, "%s\t%s\t%s\n", r.Type, r.text(), r.Source)
-				}
-			})
-		},
 	}
-	outputFlag(c, &format)
+	out := o.App.Printer(c)
+	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := out.Check(); err != nil {
+			return err
+		}
+		list, err := o.confirmList()
+		if err != nil {
+			return err
+		}
+		w := cmd.OutOrStdout()
+		return out.Print(w, "", ConfirmKind, list, func(tw io.Writer) {
+			fmt.Fprintf(w, "file: %s\n", list.File)
+			fmt.Fprintln(tw, "TYPE\tSTYLE\tSOURCE")
+			for _, r := range list.Rows {
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", r.Type, r.text(), r.Source)
+			}
+		})
+	}
 	return c
 }
 
-// wrapSetConfig makes set ask before it writes, and handle confirm.<type> itself in the app's file.
+// wrapSetConfig makes set ask before it writes, and take confirm.<type> only for the app's types, with default for the type's default; settings writes it and answers ConfigList.
 func wrapSetConfig(set *cobra.Command, o Options) {
 	if set.Flag("yes") == nil {
 		set.Flags().BoolP("yes", "y", false, "make the change without asking")
@@ -120,22 +142,10 @@ Types: ` + typeNames(o.Types) + `.`
 			fmt.Fprintf(cmd.OutOrStdout(), "dry run, nothing changed: %s\n", what)
 			return nil
 		}
-		if !isConfirm {
-			return write(cmd, args)
+		if isConfirm && value == UseDefault {
+			value = "" // settings' word for the default
 		}
-		style := ask.Style(value)
-		if value == UseDefault {
-			style = ""
-		}
-		if err := ask.Set(o.Config(), ask.Type(t), style); err != nil {
-			return err
-		}
-		rows, err := Rows(o.Config(), []ask.Type{ask.Type(t)}, o.System)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s: %s (%s)\n", key, rows[0].text(), rows[0].Source)
-		return nil
+		return write(cmd, []string{key, value})
 	}
 }
 
@@ -163,23 +173,6 @@ func typeNames(types []ask.Type) string {
 		names[i] = string(t)
 	}
 	return strings.Join(names, ", ")
-}
-
-func outputFlag(c *cobra.Command, format *string) {
-	c.Flags().StringVarP(format, "output", "o", "table", "output format: table, json or yaml")
-}
-
-// printOut writes v as JSON or YAML, or as the table rows draws.
-func printOut(w io.Writer, format string, v any, rows func(io.Writer)) error {
-	switch format {
-	case "json", "yaml":
-		return helpout.Encode(w, format, v)
-	case "table":
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		rows(tw)
-		return tw.Flush()
-	}
-	return fmt.Errorf("unknown output %q (want table, json or yaml)", format)
 }
 
 // child is c's command named name, nil when it has none.

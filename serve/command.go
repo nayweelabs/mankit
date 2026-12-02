@@ -56,9 +56,12 @@ type printing struct {
 	contract string
 }
 
-func (a App) printing(c *cobra.Command) *printing {
+func (a App) printing(c *cobra.Command) *printing { return a.printingShort(c, "o") }
+
+// printingShort is printing with -o's shorthand short, "" for none.
+func (a App) printingShort(c *cobra.Command, short string) *printing {
 	p := &printing{app: a}
-	c.Flags().StringVarP(&p.output, "output", "o", "table", "output format: table, json or yaml")
+	c.Flags().StringVarP(&p.output, "output", short, "table", "output format: table, json or yaml")
 	c.Flags().StringVar(&p.contract, "contract", "", "the contract version to answer with -o json or yaml, such as v1")
 	return p
 }
@@ -675,6 +678,11 @@ type Printer struct{ p *printing }
 
 // Printer gives c the -o and --contract flags and prints its answer.
 func (a App) Printer(c *cobra.Command) Printer { return Printer{a.printing(c)} }
+
+// PrinterShort is Printer with -o's shorthand short, "" for none, for a command under a parent that already has another -o.
+func (a App) PrinterShort(c *cobra.Command, short string) Printer {
+	return Printer{a.printingShort(c, short)}
+}
 
 // Check refuses an unknown -o or a contract the app does not answer, before anything happens.
 func (p Printer) Check() error { return p.p.check() }

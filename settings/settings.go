@@ -39,6 +39,9 @@ type Row struct {
 	Help     string   `json:"help" yaml:"help"`
 }
 
+// ErrNoConfigDir is the error for a system with no config folder, where Path is "": nothing is read or written, and no answer names an empty file.
+var ErrNoConfigDir = errors.New("no config folder on this system")
+
 // Path is <dir>/<app>/config.yaml (dir "" is the user config dir), or "" without a config dir.
 func Path(app, dir string) string {
 	path, err := home.Config(app, dir)
@@ -117,7 +120,7 @@ func Load(path string, keys []Key) ([]Row, error) {
 // It goes through the store (store.EditFile): inside a change that holds the folder's turn, such as remembering an answer in an app's change of its config folder, it joins that change.
 func Set(path string, keys []Key, key, value string) error {
 	if path == "" {
-		return errors.New("no config folder on this system")
+		return ErrNoConfigDir
 	}
 	k, ok := Find(keys, key)
 	if !ok {

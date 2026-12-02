@@ -4,30 +4,28 @@ package cli
 import (
 	"fmt"
 	"io"
-	"slices"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
-	"go.naywee.com/mankit/v5/helpout"
+	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 )
 
 // AddTo is AddToE that never fails (keeps an existing `config list` or `config set`, drops a taken -o); call it after the app defines its flags.
-func AddTo(root *cobra.Command, keys []settings.Key, path func() string) {
-	_ = add(root, keys, path, false)
+func AddTo(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) {
+	_ = add(root, a, keys, path, false)
 }
 
-// AddToE adds `config list` and `config set` under root's config (made when missing), after the app's flags; a clash adds nothing.
-func AddToE(root *cobra.Command, keys []settings.Key, path func() string) error {
-	return add(root, keys, path, true)
+// AddToE adds `config list` and `config set` under root's config (made when missing), after the app's flags, each answering ListKind through a's Printer; a clash adds nothing.
+func AddToE(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) error {
+	return add(root, a, keys, path, true)
 }
 
 // add puts list and set under the thing config; strict refuses clashes, else it works around them.
-func add(root *cobra.Command, keys []settings.Key, path func() string, strict bool) error {
+func add(root *cobra.Command, a serve.App, keys []settings.Key, path func() string, strict bool) error {
 	verbs := []struct {
 		name  string
-		build func([]settings.Key, func() string, string) *cobra.Command
+		build func(serve.App, []settings.Key, func() string, string) *cobra.Command
 	}{{"list", listConfig}, {"set", setConfig}}
 	config := child(root, "config")
 	parent := config
@@ -55,7 +53,7 @@ func add(root *cobra.Command, keys []settings.Key, path func() string, strict bo
 		if child(config, v.name) != nil {
 			continue // kept as it is
 		}
-		config.AddCommand(v.build(keys, path, shorthand))
+		config.AddCommand(v.build(a, keys, path, shorthand))
 	}
 	return nil
 }
@@ -80,61 +78,70 @@ func inheritsO(c *cobra.Command) bool {
 	return false
 }
 
+// ListKind is the kind of the `config list` answer, and of `config set`'s with the key it set; contracts mankit/v3 config-list says what each field of List means.
+const ListKind = "ConfigList"
+
+// List is the `config list` answer: the app's config.yaml and one row per key.
+type List struct {
+	File string         `json:"file" yaml:"file"`
+	Rows []settings.Row `json:"rows" yaml:"rows"`
+}
+
 // listConfig is `config list`; short is the -o shorthand, "" for none.
-func listConfig(keys []settings.Key, path func() string, short string) *cobra.Command {
-	var format string
+func listConfig(a serve.App, keys []settings.Key, path func() string, short string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "list",
 		Short: "Show every key of config.yaml, its value and whether it is set or the default",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			p := path()
-			rows, err := settings.Load(p, keys)
-			if err != nil {
-				return err
-			}
-			return write(cmd.OutOrStdout(), format, p, rows)
-		},
 	}
-	c.Flags().StringVarP(&format, "output", short, "table", "output format: table, json or yaml")
+	out := a.PrinterShort(c, short)
+	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := out.Check(); err != nil {
+			return err
+		}
+		p := path()
+		if p == "" {
+			return settings.ErrNoConfigDir
+		}
+		rows, err := settings.Load(p, keys)
+		if err != nil {
+			return err
+		}
+		return printList(cmd.OutOrStdout(), out, p, rows)
+	}
 	return c
 }
 
 // setConfig is `config set <key> <value>`; short is the -o shorthand, "" for none.
-func setConfig(keys []settings.Key, path func() string, short string) *cobra.Command {
-	var format string
+func setConfig(a serve.App, keys []settings.Key, path func() string, short string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "set <key> <value>",
 		Short: `Change a key of config.yaml; "" puts it back to its default`,
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if !slices.Contains(formats, format) {
-				return errFormat(format)
-			}
-			p := path()
-			if err := settings.Set(p, keys, args[0], args[1]); err != nil {
-				return err
-			}
-			k, _ := settings.Find(keys, args[0])
-			rows, err := settings.Load(p, []settings.Key{k})
-			if err != nil {
-				return err
-			}
-			return write(cmd.OutOrStdout(), format, p, rows)
-		},
 	}
-	c.Flags().StringVarP(&format, "output", short, "table", "output format: table, json or yaml")
+	out := a.PrinterShort(c, short)
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := out.Check(); err != nil {
+			return err
+		}
+		p := path()
+		if err := settings.Set(p, keys, args[0], args[1]); err != nil {
+			return err
+		}
+		k, _ := settings.Find(keys, args[0])
+		rows, err := settings.Load(p, []settings.Key{k})
+		if err != nil {
+			return err
+		}
+		return printList(cmd.OutOrStdout(), out, p, rows)
+	}
 	return c
 }
 
-// write prints rows as an aligned table under the file's path, or as JSON or YAML.
-func write(w io.Writer, format, path string, rows []settings.Row) error {
-	switch format {
-	case "json", "yaml":
-		return helpout.Encode(w, format, rows)
-	case "table":
+// printList prints rows as ListKind, or as an aligned table under the file's path.
+func printList(w io.Writer, out serve.Printer, path string, rows []settings.Row) error {
+	return out.Print(w, "", ListKind, List{File: path, Rows: rows}, func(tw io.Writer) {
 		fmt.Fprintf(w, "file: %s\n", path)
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tHELP")
 		for _, r := range rows {
 			source := "default"
@@ -143,15 +150,5 @@ func write(w io.Writer, format, path string, rows []settings.Row) error {
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, r.Value, source, r.Help)
 		}
-		return tw.Flush()
-	}
-	return errFormat(format)
-}
-
-// formats are the -o values.
-var formats = []string{"table", "json", "yaml"}
-
-// errFormat refuses an unknown -o value.
-func errFormat(format string) error {
-	return fmt.Errorf("unknown output %q (want table, json or yaml)", format)
+	})
 }

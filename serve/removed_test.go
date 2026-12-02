@@ -30,8 +30,8 @@ func TestTheRemovedOldFormsAreUnknownCommands(t *testing.T) {
 	} {
 		t.Run(strings.Join(words, " "), func(t *testing.T) {
 			r := root(nil)
-			settingscli.AddTo(r, nil, func() string { return config })
-			if err := prefs.AddTo(r, prefs.Options{App: "designer", Config: func() string { return config }, Types: []ask.Type{ask.Delete},
+			settingscli.AddTo(r, app, nil, func() string { return config })
+			if err := prefs.AddTo(r, prefs.Options{App: app, Config: func() string { return config }, Types: []ask.Type{ask.Delete},
 				Asker: prefs.Asker{Config: func() string { return config }}}); err != nil {
 				t.Fatal(err)
 			}
