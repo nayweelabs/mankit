@@ -1,8 +1,13 @@
 package serve_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
+	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 
 	contracts "go.naywee.com/contracts/v2"
 	"gopkg.in/yaml.v3"
@@ -51,6 +56,31 @@ func TestAnUnansweredContractIsRefusedInTheDefaultsAPIVersion(t *testing.T) {
 	}
 	if err := json.Unmarshal(body, &e); err != nil || e.APIVersion != "naywee/designer/app/v2" {
 		t.Fatalf("apiVersion %q, want naywee/designer/app/v2: %v\n%s", e.APIVersion, err, body)
+	}
+}
+
+// An app whose contract names no Org prints nothing: Printer refuses it before the command runs and when it prints, and Encode refuses its answer, so no /licenser/app/v2 is ever written.
+func TestAContractWithNoOrgIsNeverPrinted(t *testing.T) {
+	noOrg := serve.App{ID: "licenser", Version: "2.0.0", Contracts: []serve.Contract{{Version: "v2", Envelope: "v2"}}}
+	c := &cobra.Command{Use: "key"}
+	p := noOrg.Printer(c)
+	if err := c.Flags().Set("output", "json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Check(); err == nil || !strings.Contains(err.Error(), `names the org word ""`) {
+		t.Errorf("Check: %v, want the missing org word", err)
+	}
+	var out bytes.Buffer
+	if err := p.Print(&out, "", "KeyList", []string{}, func(io.Writer) {}); err == nil || out.Len() > 0 {
+		t.Errorf("Print: %v, wrote %q", err, out.String())
+	}
+	if err := serve.Encode(&out, noOrg.Answer("", "v2", "KeyList", []string{})); err == nil || out.Len() > 0 {
+		t.Errorf("Encode: %v, wrote %q", err, out.String())
+	}
+	// With its Org, the same app prints its released name.
+	noOrg.Contracts[0].Org = "elderlygate"
+	if err := p.Check(); err != nil {
+		t.Errorf("Check with the Org: %v", err)
 	}
 }
 

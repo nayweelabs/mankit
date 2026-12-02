@@ -78,6 +78,9 @@ func (p *printing) printWith(w io.Writer, name, kind string, data any, problems 
 		rows(tw)
 		return tw.Flush()
 	}
+	if err := p.app.check(); err != nil {
+		return err
+	}
 	contract, err := p.app.Contract(p.contract)
 	if err != nil {
 		return err
@@ -101,8 +104,11 @@ func (p *printing) printWith(w io.Writer, name, kind string, data any, problems 
 	return helpout.Encode(w, "yaml", doc)
 }
 
-// check refuses an unknown -o or a contract the app does not answer before anything happens.
+// check refuses an App serve cannot answer for, an unknown -o or a contract the app does not answer, before anything happens.
 func (p *printing) check() error {
+	if err := p.app.check(); err != nil {
+		return err
+	}
 	if !slices.Contains([]string{"table", "json", "yaml"}, p.output) {
 		return fmt.Errorf("unknown output %q (want table, json or yaml)", p.output)
 	}
@@ -684,7 +690,7 @@ func (a App) PrinterShort(c *cobra.Command, short string) Printer {
 	return Printer{a.printingShort(c, short)}
 }
 
-// Check refuses an unknown -o or a contract the app does not answer, before anything happens.
+// Check refuses an App serve cannot answer for, such as one whose contract names no Org, an unknown -o or a contract the app does not answer, before anything happens.
 func (p Printer) Check() error { return p.p.check() }
 
 // Print writes data as kind in the envelope for json and yaml, else as the table rows draws.

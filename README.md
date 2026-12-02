@@ -248,8 +248,8 @@ their one-line help come from cobra, hidden and deprecated ones left out. A
 command with commands of its own (G-STACK-5), answers `<app> <thing> help`,
 `<app> <thing> --help` and `<app> help <thing>` in the same layout: its own
 short line first, then its verbs and its own things, its flags and `More:`.
-`Apply` gives every thing its `help` verb, and `Execute` one to a thing
-added after it. `<app> help <verb>` and
+`Apply` gives every thing its `help` verb, and `Execute` one, with the Info
+`Apply` kept for the root, to a thing added after it. `<app> help <verb>` and
 `<app> <verb> --help` keep cobra's full help.
 
 `<app> help -o json` (or `-o yaml`) prints the same commands and flags as
@@ -512,7 +512,11 @@ Envelope is `v1` or `v2`; empty is `v1`. A
 contract an app has released keeps its shape and its name (contracts CT-RULE-1), so an app
 moves to envelope/v2 with its next contract, such as
 `[]serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v2"}}`,
-which answers `elderlygate/designer/app/v1` and `naywee/designer/app/v2`. A
+which answers `elderlygate/designer/app/v1` and `naywee/designer/app/v2`. For an app
+contracts knows, each of those names must be a form contracts
+`apiversion/v1/forms.yaml` lists, so a wrong word fails at start. `Handler`,
+`Commands` and a `Printer` refuse a contract with no Org, and `Encode` refuses
+an answer whose apiVersion is not `<org>/<app>/<family>/v<n>`. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader

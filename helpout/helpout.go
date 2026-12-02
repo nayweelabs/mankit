@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
@@ -24,8 +25,12 @@ type Info struct {
 	Answer func(c *cobra.Command) Answerer
 }
 
+// applied is the Info Apply was given for each root, so Execute gives a thing added after Apply the same help verb.
+var applied sync.Map // *cobra.Command → Info
+
 // Apply makes the help and usage of root and of every thing under it, a command with commands of its own, the H-1 layout, and gives help -o json and yaml; a verb's own help stays cobra's.
 func Apply(root *cobra.Command, info Info) {
+	applied.Store(root, info)
 	answerHelp(root, info)
 	addThingHelp(root, info)
 	verbHelp, verbUsage := root.HelpFunc(), root.UsageFunc()
@@ -66,7 +71,9 @@ func (p Printed) Unwrap() error { return p.Err }
 func Execute(ctx context.Context, root *cobra.Command) (code int, err error) {
 	root.SilenceErrors, root.SilenceUsage = true, true
 	root.InitDefaultHelpCmd()
-	addThingHelp(root, Info{})
+	info, _ := applied.Load(root)
+	given, _ := info.(Info)
+	addThingHelp(root, given)
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return &mistake{c, err} })
 	wrapArgs(root)
 	if help, _, err := root.Find([]string{"help"}); err == nil && help != root {
@@ -129,7 +136,7 @@ func noVerb(c *cobra.Command, args []string) error {
 }
 
 // addThingHelp gives every thing under root that has none a help verb, so `<app> <thing> help` shows the thing's layout as `<app> help <thing>` does, and with -o json or yaml the same answer through info.Answer.
-// Apply gives them with the app's Info; Execute gives one, with no Answer, to a thing that still has none.
+// Apply gives them with the app's Info, and Execute, with the Info Apply kept for root, to a thing added after Apply.
 func addThingHelp(root *cobra.Command, info Info) {
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {

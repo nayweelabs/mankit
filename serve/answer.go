@@ -9,8 +9,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ElderlyGate/contracts"
+	contractsv2 "go.naywee.com/contracts/v2"
+	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
@@ -42,6 +45,32 @@ var contractVersion = regexp.MustCompile(`^v[0-9]+$`)
 
 // orgWord is the form of the first part of an apiVersion (contracts envelope apiVersion).
 var orgWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// apiVersionForm is the form of every apiVersion (contracts envelope apiVersion).
+var apiVersionForm = regexp.MustCompile(`^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/v[0-9]+$`)
+
+// appForms are the answer forms contracts apiversion/v1 lists, <org>/<app>/app/<v>, by app: the one home of each contract version's name.
+var appForms = sync.OnceValues(func() (map[string][]string, error) {
+	raw, err := contractsv2.FS.ReadFile("apiversion/v1/forms.yaml")
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Forms []struct {
+			New string `yaml:"new"`
+		} `yaml:"forms"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("contracts apiversion/v1 forms.yaml: %w", err)
+	}
+	out := map[string][]string{}
+	for _, f := range doc.Forms {
+		if parts := strings.Split(f.New, "/"); len(parts) == 4 && parts[2] == "app" {
+			out[parts[1]] = append(out[parts[1]], f.New)
+		}
+	}
+	return out, nil
+})
 
 // envelopes are the envelopes serve writes, oldest first; each has its branch in Envelope.MarshalJSON, and a test fails when one has none.
 var envelopes = []string{"v1", "v2"}
@@ -263,7 +292,11 @@ func (e *Envelope) UnmarshalJSON(b []byte) error {
 }
 
 // Encode writes e as indented JSON, the same bytes from the CLI and from HTTP.
+// It refuses an answer whose apiVersion is not <org>/<app>/<family>/v<n>, such as one from an App whose contract names no Org, so no such answer is written.
 func Encode(w io.Writer, e Envelope) error {
+	if !apiVersionForm.MatchString(e.APIVersion) {
+		return fmt.Errorf("serve: the answer's apiVersion %q is not <org>/<app>/<family>/v<n>; give each of the app's contracts its Org", e.APIVersion)
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(e)
@@ -298,6 +331,11 @@ func (a App) check() error {
 	if !appCommand.MatchString(a.command()) {
 		return fmt.Errorf("serve: the app's command %q is not one word of small letters, digits and dashes, such as nw-designer", a.command())
 	}
+	forms, err := appForms()
+	if err != nil {
+		return err
+	}
+	listed := forms[a.ID]
 	seen, last := map[string]bool{}, 0
 	for _, c := range a.Contracts {
 		at := slices.Index(envelopes, c.envelope())
@@ -306,6 +344,9 @@ func (a App) check() error {
 			return fmt.Errorf("serve: contract %q is not vN", c.Version)
 		case !orgWord.MatchString(c.Org):
 			return fmt.Errorf("serve: contract %s names the org word %q; give the word contracts names it with, such as naywee", c.Version, c.Org)
+		// contracts names every answer form of an app it knows; an app it knows nothing of, such as an example, has nothing to meet.
+		case len(listed) > 0 && !slices.Contains(listed, a.APIVersion(c.Version)):
+			return fmt.Errorf("serve: contract %s answers as %s, which contracts apiversion/v1 does not list; it lists %s", c.Version, a.APIVersion(c.Version), strings.Join(listed, ", "))
 		case at < 0:
 			return fmt.Errorf("serve: contract %s names the envelope %q, which serve does not write; it writes %v", c.Version, c.Envelope, envelopes)
 		case seen[c.Version]:

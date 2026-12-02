@@ -117,3 +117,16 @@ func TestAThingsHelpVerbAsJSONIsThatThing(t *testing.T) {
 		t.Errorf("with no Answer: code %d, err %v", code, err)
 	}
 }
+
+// A thing added after Apply gets a help verb with the Info Apply kept, so `<app> <thing> help -o json` answers there too.
+func TestAThingAddedAfterApplyAnswersHelpAsJSON(t *testing.T) {
+	root := answering()
+	late := &cobra.Command{Use: "late", Short: "a thing added after Apply"}
+	late.AddCommand(&cobra.Command{Use: "show", Short: "show it", Run: func(*cobra.Command, []string) {}})
+	root.AddCommand(late)
+	out, errOut, code, err := execute(root, "late", "help", "-o", "json")
+	var got struct{ Data HelpData }
+	if code != 0 || err != nil || errOut != "" || json.Unmarshal([]byte(out), &got) != nil || len(got.Data.Commands) != 1 || got.Data.Commands[0].Name != "late" || got.Data.What != "a demo dashboard" {
+		t.Errorf("code %d, err %v, stderr %q:\n%s", code, err, errOut, out)
+	}
+}

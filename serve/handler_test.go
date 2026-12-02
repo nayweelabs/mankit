@@ -51,7 +51,7 @@ func TestServeAnswersItsVersion(t *testing.T) {
 	}
 	two := app
 	// Moved to envelope/v2 at v2, the version answer still stays on envelope/v1 (version/v1).
-	two.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate", Envelope: "v2"}}
+	two.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v2"}}
 	h, err := serveHandler(t, two, site(nil), nil)
 	if err != nil {
 		t.Fatal(err)
