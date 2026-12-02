@@ -88,6 +88,8 @@ go.naywee.com/contracts/v2 v2.5.1-0.20261202094709-d2176a86cd68 h1:ToRhaVYNwqF19
 go.naywee.com/contracts/v2 v2.5.1-0.20261202094709-d2176a86cd68/go.mod h1:6a1fXt/hbjHRy3aKODDWgjp3oMcMlWfiERdtOX3gH7g=
 go.naywee.com/contracts/v2 v2.5.1-0.20261202102002-b46a0fd0122e h1:E/5k1rAhKM2FXW3PZWJNVKIuQpewzFFOPOTtMJnSzKk=
 go.naywee.com/contracts/v2 v2.5.1-0.20261202102002-b46a0fd0122e/go.mod h1:6a1fXt/hbjHRy3aKODDWgjp3oMcMlWfiERdtOX3gH7g=
+go.naywee.com/contracts/v2 v2.5.1-0.20261202104031-30fccc6fa193 h1:RDm31jFqOb7WCJuYkS+hzNAg7ioH+z7sp2mHXJrx7fg=
+go.naywee.com/contracts/v2 v2.5.1-0.20261202104031-30fccc6fa193/go.mod h1:6a1fXt/hbjHRy3aKODDWgjp3oMcMlWfiERdtOX3gH7g=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 h1:/CdgE52i1OEPHhsGUqrggYNRaZy4v4YgVenGd52dRBI=

@@ -51,6 +51,7 @@ const CLIOnlyKind = "CliOnlyList"
 
 // CLIOnlyData is the data of the GET CLIOnlyPath answer (contracts mankit/v3 cli-only): what each field is for is said there.
 type CLIOnlyData struct {
+	Command  string   `json:"command"`
 	Commands []string `json:"commands"`
 }
 
@@ -173,7 +174,7 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 	}
 	questions := ask.NewQuestions()
 	// refused is every command made CLI only, from the variables read once here as the server starts.
-	refused := CLIOnlyData{Commands: []string{}}
+	refused := CLIOnlyData{Command: a.command(), Commands: []string{}}
 	cliOnly := func(rt Route, next http.Handler) http.Handler {
 		h, only := a.cliOnly(rt, next)
 		if only && !slices.Contains(refused.Commands, rt.Command) {

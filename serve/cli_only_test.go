@@ -175,7 +175,7 @@ func TestARouteCommandMustBeThingFirstWords(t *testing.T) {
 	}
 }
 
-// cliOnlyList checks w is the CliOnlyList answer, against contracts mankit/v3 cli-only, and returns its commands.
+// cliOnlyList checks w is the CliOnlyList answer, against contracts mankit/v3 cli-only, naming the app's command as the refusal does, and returns its commands.
 func cliOnlyList(t *testing.T, w *httptest.ResponseRecorder) []string {
 	t.Helper()
 	if w.Code != http.StatusOK {
@@ -190,6 +190,9 @@ func cliOnlyList(t *testing.T, w *httptest.ResponseRecorder) []string {
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Kind != serve.CLIOnlyKind {
 		t.Fatalf("not a CliOnlyList: %v\n%s", err, w.Body)
+	}
+	if e.Data.Command != cliApp.Command {
+		t.Fatalf("command %q, want %q", e.Data.Command, cliApp.Command)
 	}
 	return e.Data.Commands
 }
@@ -263,11 +266,11 @@ func (commanded) Changed(serve.Answered) {}
 
 func (commanded) Skipped(serve.Answered) {}
 
-// An app command without nw- is its PRODUCT whole, and an app with no command its ID: neither is refused, and its routes are made CLI only by that name.
+// An app command without nw- is its PRODUCT whole, and an app with no command its ID: neither is refused, its routes are made CLI only by that name, and the refusal and the list name the same command to run.
 func TestAnAppWithoutNWIsMadeCLIOnlyByItsOwnName(t *testing.T) {
-	for _, c := range []struct{ command, variable string }{
-		{"e-designer", "NW_E_DESIGNER_GREETING_SHOW_CLI_ONLY"},
-		{"", "NW_DESIGNER_GREETING_SHOW_CLI_ONLY"},
+	for _, c := range []struct{ command, variable, named string }{
+		{"e-designer", "NW_E_DESIGNER_GREETING_SHOW_CLI_ONLY", "e-designer"},
+		{"", "NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "designer"},
 	} {
 		t.Run(c.command, func(t *testing.T) {
 			t.Setenv(c.variable, "true")
@@ -278,8 +281,14 @@ func TestAnAppWithoutNWIsMadeCLIOnlyByItsOwnName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p := cliOnly(t, call(t, h, http.MethodGet, "/api/greeting", "", nil)); !strings.Contains(p.Detail, c.variable) {
+			if p := cliOnly(t, call(t, h, http.MethodGet, "/api/greeting", "", nil)); !strings.Contains(p.Detail, c.variable) || !strings.Contains(p.Detail, "run "+c.named+" greeting show") {
 				t.Fatalf("detail %q", p.Detail)
+			}
+			// The list names the same command the refusal tells to run.
+			w := call(t, h, http.MethodGet, serve.CLIOnlyPath, "", nil)
+			var e struct{ Data serve.CLIOnlyData }
+			if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Data.Command != c.named {
+				t.Fatalf("%v: %s", err, w.Body)
 			}
 		})
 	}

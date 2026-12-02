@@ -565,8 +565,8 @@ a restart. A CLI-only route answers 403 `refused`, reason `cli_only`, before
 anything is asked, and the detail names the variable. The CLI never reads
 these variables, and they are not in `config.yaml`, so the config page cannot
 switch them off. `GET /api/cli-only`, which serve answers for every app, lists
-the CLI-only commands for a page to show before a click: contracts mankit/v3
-cli-only says what it holds.
+the CLI-only commands and the app's command, the one the refusal names, for a
+page to show before a click: contracts mankit/v3 cli-only says what it holds.
 
 ## Logs
 
