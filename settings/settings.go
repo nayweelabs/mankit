@@ -25,6 +25,7 @@ type Key struct {
 	Values   []string // the allowed values; empty is free text
 	Help     string
 	ReadOnly bool // shown, but changed elsewhere
+	Secret   bool // its value is shown Hidden, in `config list` and the config door alike
 }
 
 // Row is a key as config.yaml has it now.
@@ -102,6 +103,8 @@ func Load(path string, keys []Key) ([]Row, error) {
 		case empty:
 		case v.Kind != yaml.ScalarNode:
 			return nil, fmt.Errorf("%s: %s is not a single value", path, k.Name)
+		case k.Secret:
+			r.Value, r.Set = Hidden, true
 		default:
 			r.Value, r.Set = v.Value, true
 		}
@@ -161,6 +164,8 @@ func check(k Key, value string) error {
 		return fmt.Errorf("%s cannot be set here: %s", k.Name, k.Help)
 	case value == "":
 		return nil
+	case k.Secret && value == Hidden:
+		return fmt.Errorf("%s: %s is how the value is shown, never a value; set the value itself", k.Name, Hidden)
 	case len(k.Values) > 0 && !slices.Contains(k.Values, value):
 		return fmt.Errorf("%s: %q is not one of %s", k.Name, value, strings.Join(k.Values, ", "))
 	case strings.IndexFunc(value, func(r rune) bool { return r != ' ' && !unicode.IsGraphic(r) }) >= 0:
@@ -207,27 +212,28 @@ func read(path string) (*yaml.Node, error) {
 
 // value is the node of key, nil when the file does not have it; confirm.<type> is <type> inside confirm:.
 func value(doc *yaml.Node, key string) *yaml.Node {
+	_, v := pair(doc, key)
+	return v
+}
+
+// pair is the key and value nodes of key in doc, nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
+func pair(doc *yaml.Node, key string) (k, v *yaml.Node) {
 	if doc == nil {
-		return nil
+		return nil, nil
 	}
 	m := doc.Content[0]
 	if t, ok := strings.CutPrefix(key, ask.Section+"."); ok {
-		if m = child(m, ask.Section); m == nil || m.Kind != yaml.MappingNode {
-			return nil
+		if _, m = pair(doc, ask.Section); m == nil || m.Kind != yaml.MappingNode {
+			return nil, nil
 		}
 		key = t
 	}
-	return child(m, key)
-}
-
-// child is the value of key in mapping m, nil when m does not have it.
-func child(m *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
-			return m.Content[i+1]
+			return m.Content[i], m.Content[i+1]
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // count is the number of entries of a list node.
