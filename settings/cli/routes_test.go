@@ -62,7 +62,7 @@ func newSite(t *testing.T) *site {
 // server is the app's server with the config door, behind serve's guard; styles are both the app's Styles and its UserStyles.
 func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handler {
 	s.t.Helper()
-	app := serve.App{ID: "designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
+	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
 	data := s.t.TempDir()
 	s.t.Setenv("XDG_DATA_HOME", data)
 	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
@@ -397,5 +397,29 @@ func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
 	}
 	if s.file() != "theme: other\n" {
 		t.Fatal("written")
+	}
+}
+
+// Made CLI only on this machine, the PUT refuses 403 with reason cli_only before it asks, and writes nothing; the door's Write, which the app's `config apply` calls, still writes.
+func TestPutMadeCLIOnlyRefusesAndTheDoorsWriteStillWrites(t *testing.T) {
+	t.Setenv("NW_DESIGNER_CONFIG_APPLY_CLI_ONLY", "true")
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
+	for _, target := range []string{cli.ConfigPath, cli.ConfigPath + "?confirm=yes"} {
+		p := onV2(t, call(t, h, http.MethodPut, target, body), http.StatusForbidden)
+		if p.Type != problem.TypeRefused || p.Reason != serve.ReasonCLIOnly || !strings.Contains(p.Detail, "NW_DESIGNER_CONFIG_APPLY_CLI_ONLY") {
+			t.Fatalf("problem %#v", p)
+		}
+	}
+	if s.file() != original {
+		t.Fatalf("written: %q", s.file())
+	}
+	if err := s.door.Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if s.file() != "theme: dracula\n" {
+		t.Fatalf("config apply wrote %q", s.file())
 	}
 }

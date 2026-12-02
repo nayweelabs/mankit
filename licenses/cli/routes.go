@@ -55,8 +55,8 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 	use := ask.Action{Type: ask.Settings, What: "make a license the active license of this app", Name: "license"}
 	remove := ask.Action{Type: ask.Settings, What: "remove a license; the trial stays", Name: "license"}
 	return []serve.Route{
-		{Pattern: http.MethodGet + " " + Path, Handler: show},
-		{Pattern: http.MethodGet + " " + ListPath, Handler: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: http.MethodGet + " " + Path, Command: "license show", Handler: show},
+		{Pattern: http.MethodGet + " " + ListPath, Command: "license list", Handler: func(w http.ResponseWriter, r *http.Request) {
 			l, err := c.List()
 			if err != nil {
 				serve.WriteError(w, r, serve.StatusOf(err), err)
@@ -64,7 +64,7 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 			}
 			serve.Write(w, r, http.StatusOK, licenses.ListKind, l)
 		}},
-		{Pattern: http.MethodGet + " " + ListPath + "/{id}", Handler: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: http.MethodGet + " " + ListPath + "/{id}", Command: "license show", Handler: func(w http.ResponseWriter, r *http.Request) {
 			l, err := c.License(r.PathValue("id"))
 			if err != nil {
 				serve.WriteError(w, r, serve.StatusOf(err), err)
@@ -74,6 +74,7 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 		}},
 		{
 			Pattern: http.MethodPost + " " + ListPath,
+			Command: "license add",
 			Action:  add,
 			Gated:   true,
 			ActionFor: func(r *http.Request) (ask.Action, bool) {
@@ -98,6 +99,7 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 		},
 		{
 			Pattern: http.MethodPost + " " + ListPath + "/{id}/use",
+			Command: "license use",
 			Action:  use,
 			Gated:   true,
 			ActionFor: func(r *http.Request) (ask.Action, bool) {
@@ -121,6 +123,7 @@ func Routes(c *licenses.Checker, list *features.List) []serve.Route {
 		},
 		{
 			Pattern: http.MethodDelete + " " + ListPath + "/{id}",
+			Command: "license remove",
 			Action:  remove,
 			Gated:   true,
 			ActionFor: func(r *http.Request) (ask.Action, bool) {

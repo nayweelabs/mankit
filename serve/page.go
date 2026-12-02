@@ -55,7 +55,7 @@ func quality(accept, kind, sub string) float64 {
 	return best
 }
 
-// refusal is what a page says for one reason: a short title, why it happens and what to do, with %s for the app's command.
+// refusal is what a page says for one reason: a short title, why it happens and what to do, with %s for the command to run: the app's command, or the whole refused command for cli_only.
 type refusal struct{ title, why, todo string }
 
 // refusals are the pages of the reasons a person meets in a browser; any other gets a page from the Problem's type alone.
@@ -81,6 +81,9 @@ var refusals = map[string]refusal{
 	ReasonConfigUnreadable: {"The server cannot read its own settings",
 		"A file the server needs, such as its token, cannot be read or is open to other users, so it lets nobody in until it is fixed.",
 		"Fix the file the detail names, then open the link again."},
+	ReasonCLIOnly: {"This command runs from the terminal only",
+		"This machine made the command CLI only with an environment variable, so the server refuses it while the CLI still runs it.",
+		"Run `%s` in a terminal, or unset the variable the detail names and restart the server."},
 }
 
 // byType is the title of a page for a reason with no page of its own.
@@ -113,8 +116,8 @@ footer{color:var(--muted);font-size:.85rem;margin-top:12px}
 </section><footer>{{.App}} · {{.Word}} · {{.Status}}</footer></main></body></html>
 `))
 
-// writePage answers a browser with the page for p, in place of the envelope a program gets, with the same status.
-func writePage(w http.ResponseWriter, status int, command string, p problem.Problem) {
+// writePage answers a browser with the page for p, in place of the envelope a program gets, with the same status; run is the command its what to do names, the app's command but for a refused command.
+func writePage(w http.ResponseWriter, status int, command, run string, p problem.Problem) {
 	word := p.Reason
 	if word == "" {
 		word = p.Type
@@ -126,7 +129,7 @@ func writePage(w http.ResponseWriter, status int, command string, p problem.Prob
 			r.title = byType[problem.TypeFailed]
 		}
 	}
-	todo := strings.ReplaceAll(r.todo, "%s", command)
+	todo := strings.ReplaceAll(r.todo, "%s", run)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -138,7 +141,7 @@ func writePage(w http.ResponseWriter, status int, command string, p problem.Prob
 // writeRefusal answers err with status: a page for a browser, the envelope in contract for a program.
 func (a App) writeRefusal(w http.ResponseWriter, r *http.Request, status int, name, contract string, err error) {
 	if wantsPage(r) {
-		writePage(w, status, a.command(), problemOf(err))
+		writePage(w, status, a.command(), a.command(), problemOf(err))
 		return
 	}
 	writeEnvelope(w, status, a.Failure(name, contract, err))

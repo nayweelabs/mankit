@@ -548,6 +548,26 @@ to other users lets nobody in.
 The tests check the real answers against the schemas in
 [contracts](https://github.com/nayweelabs/contracts).
 
+### CLI only on one machine
+
+Any command can be made CLI only on a machine (ADR-S04): its HTTP route
+refuses, and the CLI still runs it. Each `serve.Route` names the thing-first
+command it runs in `Route.Command`; a route naming none is never CLI only.
+`App.CLIOnlyVariable(command)` builds the variable from it, so no app keeps a
+list: `NW_{PRODUCT}_{COMMAND}_CLI_ONLY=true`. PRODUCT is `App.Command` with a
+leading `nw-` taken off, else the whole command, else `App.ID`, in capitals
+with dashes as `_`: an `nw-` app gets `NW_DESIGNER_CONFIG_APPLY_CLI_ONLY`, and
+an app on another name its own, such as `NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY`.
+`Handler` refuses at start two commands that give the same variable.
+
+`Handler` reads each variable once, when the server starts, so a change needs
+a restart. A CLI-only route answers 403 `refused`, reason `cli_only`, before
+anything is asked, and the detail names the variable. The CLI never reads
+these variables, and they are not in `config.yaml`, so the config page cannot
+switch them off. `GET /api/cli-only`, which serve answers for every app, lists
+the CLI-only commands for a page to show before a click: contracts mankit/v3
+cli-only says what it holds.
+
 ## Logs
 
 `logs` is what every app logs: records in OpenTelemetry's log data model, one

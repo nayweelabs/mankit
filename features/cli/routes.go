@@ -26,12 +26,13 @@ func Routes(a serve.App, list *features.List) []serve.Route {
 		}
 		serve.Write(w, r, http.StatusOK, ListKind, states)
 	}
-	routes := []serve.Route{{Pattern: http.MethodGet + " " + Path, Handler: show}}
+	routes := []serve.Route{{Pattern: http.MethodGet + " " + Path, Command: "feature list", Handler: show}}
 	for _, id := range list.IDs() {
 		for _, on := range []bool{true, false} {
 			fallback := switchAction(a, id, on)
 			routes = append(routes, serve.Route{
 				Pattern: http.MethodPost + " " + Path + "/" + id + "/" + verb(on),
+				Command: "feature " + verb(on),
 				Action:  fallback,
 				Gated:   true,
 				ActionFor: func(*http.Request) (ask.Action, bool) {
