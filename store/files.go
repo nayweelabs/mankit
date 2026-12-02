@@ -775,7 +775,7 @@ func same(a, b []byte) bool { return (a == nil) == (b == nil) && bytes.Equal(a, 
 
 // journals is this user's folder of journals on this machine, private: one per machine, since a lock may not hold across a bind mount, so a host and its container keep theirs apart.
 func (f *files) journals() (string, error) {
-	data, err := home.ProductData(f.s.app.ID)
+	data, err := home.ProductDataAsIs(f.s.app.ID) // never the move: a copy the move makes keeps its journal here
 	if err != nil {
 		return "", problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s's data folder cannot be found: %v", f.s.app.ID, err))
 	}

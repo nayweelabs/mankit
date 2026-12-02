@@ -29,18 +29,20 @@ const (
 	note   = "trial"          // in the app's folder: the trial note (contracts mankit/v3 trial-started)
 )
 
+// init makes store's move of an app's old folders copy its licenses, its choice and its trial note back to the old folder, so a rollback to an older build keeps them (store.KeepBack).
+func init() { store.KeepBack(folder, choice, note) }
+
 // most is the largest license file read; a license is a few hundred bytes.
 const most = 64 << 10
 
 // Config is what a Checker needs from its app: the product ID licenses name, the name and line its license show sentence says, its folder under the org's config folder when the two differ, and the keys its build trusts.
 type Config struct {
-	ID     string
-	Title  string           // the app's name people read, filled from serve.App.Name() by licenses/cli.Checker, the way apps build their Checker
-	Line   int              // the product line this build is, see ADR-L10; 0 is build.Line(), the build stamp, and only a test sets its own
-	Folder string           // empty is ID
-	Trust  Trust            // Trusted() in every app, as a hand-built one skips ADR-L5; only a test hands in its own
-	Now    func() time.Time // nil is time.Now
-	Said   io.Writer        // where Read says it moved an old single file; nil is os.Stderr
+	ID    string
+	Title string           // the app's name people read, filled from serve.App.Name() by licenses/cli.Checker, the way apps build their Checker
+	Line  int              // the product line this build is, see ADR-L10; 0 is build.Line(), the build stamp, and only a test sets its own
+	Trust Trust            // Trusted() in every app, as a hand-built one skips ADR-L5; only a test hands in its own
+	Now   func() time.Time // nil is time.Now
+	Said  io.Writer        // where Read says it moved an old single file; nil is os.Stderr
 }
 
 // Checker reads the app's licenses and its trial and answers what they open; it reads the files anew on every call, so a license added, chosen or ended counts at once.
@@ -53,9 +55,6 @@ func New(c Config) (*Checker, error) {
 	}
 	if err := c.Trust.check(); err != nil {
 		return nil, fmt.Errorf("licenses: %w", err)
-	}
-	if c.Folder == "" {
-		c.Folder = c.ID
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -302,7 +301,7 @@ func (c *Checker) files(pl Place) ([]string, *Refused, error) {
 
 // chosen is the id of the license chosen in this app, empty when none is, and why the choice cannot be read when it cannot (a folder, a pipe, no permission, a link that leads nowhere): a choice that names nothing. It fails only when the app's folder cannot be found.
 func (c *Checker) chosen() (string, string, error) {
-	path, err := home.File(c.c.Folder, choice)
+	path, err := home.File(c.c.ID, choice)
 	if err != nil {
 		return "", "", err
 	}
@@ -343,7 +342,7 @@ func (c *Checker) trial() (*TrialRun, error) {
 	if c.noTrial() {
 		return nil, nil
 	}
-	path, err := home.File(c.c.Folder, note)
+	path, err := home.File(c.c.ID, note)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +446,7 @@ func (f Found) missing(id string) error {
 
 // stuck is the Problem refused when the choice file cannot be read and the store cannot replace it: a pipe, a file it may not read, or a link to nothing or to one it may not read, which only a hand change makes (the store never writes through a link), so nothing is written until it is removed or fixed by hand. A choice that is not there, a folder, and a readable file are the store's; it is nil for them.
 func (c *Checker) stuck() error {
-	path, err := home.File(c.c.Folder, choice)
+	path, err := home.File(c.c.ID, choice)
 	if err != nil {
 		return err
 	}
@@ -466,7 +465,7 @@ func (c *Checker) choose(ctx context.Context, id, what string) error {
 	if err := c.stuck(); err != nil {
 		return err
 	}
-	path, err := home.File(c.c.Folder, choice)
+	path, err := home.File(c.c.ID, choice)
 	if err != nil {
 		return err
 	}
@@ -600,7 +599,7 @@ func (c *Checker) Remove(ctx context.Context, shown []Removal) error {
 			return err
 		}
 	}
-	path, err := home.File(c.c.Folder, choice)
+	path, err := home.File(c.c.ID, choice)
 	if err != nil {
 		return err
 	}
@@ -640,7 +639,7 @@ func (c *Checker) holds(r Removal, at spot) error {
 
 // scope is the store scope of the app's own folder, or of the org's (home.OrgDir), opened with store.Own as a folder private to this user.
 func (c *Checker) scope(org bool) (*store.Scope, error) {
-	app := store.App{ID: c.c.Folder}
+	app := store.App{ID: c.c.ID}
 	if !org {
 		return store.Config(app)
 	}
@@ -664,7 +663,7 @@ func (c *Checker) dir(pl Place) (string, error) {
 	if pl == PlaceOrg {
 		return home.OrgDir()
 	}
-	return home.Product(c.c.Folder)
+	return home.Product(c.c.ID)
 }
 
 // names reports whether the license names the product id, in its products or its lines.

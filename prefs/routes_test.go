@@ -3,6 +3,7 @@ package prefs_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -165,5 +166,69 @@ func TestNoConfigFolderIsRefusedNotAnEmptyFile(t *testing.T) {
 		if err := root.Execute(); !errors.Is(err, settings.ErrNoConfigDir) {
 			t.Errorf("%v: %v", args, err)
 		}
+	}
+}
+
+// callBody is call with a JSON body.
+func callBody(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, "http://127.0.0.1:7480"+target, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// PUT /api/confirm with {"styles": ...} sets several types as one change, asked once with every pair, as Designer's page saves them.
+func TestPutStylesSetsSeveralTypesAsOneChange(t *testing.T) {
+	_, h, config := served(t)
+	body := `{"styles": {"delete": "never", "edit": "name"}}`
+	if err := contracts.Validate("mankit/v3/confirm-put.schema.json", []byte(body)); err != nil {
+		t.Fatalf("not a ConfirmPut body: %v", err)
+	}
+	asked := callBody(t, h, "PUT", prefs.ConfirmPath, body)
+	if asked.Code != http.StatusPreconditionRequired || !strings.Contains(asked.Body.String(), "set confirm.edit to name, confirm.delete to never in "+config) {
+		t.Fatalf("not asked once with both: %d %s", asked.Code, asked.Body)
+	}
+	list := answer[prefs.Confirm](t, callBody(t, h, "PUT", prefs.ConfirmPath+"?confirm=yes", body), "mankit/v3/confirm-list.schema.json")
+	if list.Rows[0].Style != ask.Name || list.Rows[1].Style != ask.Never {
+		t.Fatalf("after the yes: %+v", list.Rows)
+	}
+	for _, bad := range []string{`{"styles": {"delete": "sometimes"}}`, `{"styles": {"archive": "never"}}`, `{"styles": {}}`, `{"style": {"delete": "never"}}`, `not json`} {
+		if rec := callBody(t, h, "PUT", prefs.ConfirmPath+"?confirm=yes", bad); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"out_of_range"`) {
+			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+}
+
+// A PUT runs the Asker's Migrate after the yes and before it writes, as the CLI does; a Migrate that fails is warned about and the change is still made.
+func TestPutRunsMigrateBeforeItWrites(t *testing.T) {
+	o, _, config := served(t)
+	var order []string
+	o.Asker.Migrate = func() error {
+		_, err := os.Stat(config)
+		order = append(order, fmt.Sprintf("migrate, config there: %v", err == nil))
+		return errors.New("the old folder is read-only")
+	}
+	h, err := app.Handler(serve.Site{Routes: prefs.Routes(o)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+	rec := call(t, h, "PUT", prefs.ConfirmPath+"/delete/never?confirm=yes")
+	os.Stderr = stderr
+	w.Close()
+	said, _ := io.ReadAll(r)
+	if rec.Code != http.StatusOK || len(order) != 1 || order[0] != "migrate, config there: false" {
+		t.Fatalf("%d %s, order %v", rec.Code, rec.Body, order)
+	}
+	if !strings.Contains(string(said), "warning: old files not copied: the old folder is read-only") {
+		t.Fatalf("no warning: %q", said)
+	}
+	if _, err := os.Stat(config); err != nil {
+		t.Fatal("not written after a failed Migrate")
 	}
 }

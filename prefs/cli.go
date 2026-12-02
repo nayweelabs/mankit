@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/ask"
-	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -52,7 +50,7 @@ func (o Options) locations() ([]Location, error) {
 	if o.Extra != nil {
 		extra = o.Extra()
 	}
-	return Locations(o.App.HomeFolder(), o.Config(), extra...)
+	return Locations(o.App.ID, o.Config(), extra...)
 }
 
 // confirmList is the `confirm list` answer.
@@ -175,23 +173,6 @@ func typeNames(types []ask.Type) string {
 		names[i] = string(t)
 	}
 	return strings.Join(names, ", ")
-}
-
-func outputFlag(c *cobra.Command, format *string) {
-	c.Flags().StringVarP(format, "output", "o", "table", "output format: table, json or yaml")
-}
-
-// printOut writes v as JSON or YAML, or as the table rows draws.
-func printOut(w io.Writer, format string, v any, rows func(io.Writer)) error {
-	switch format {
-	case "json", "yaml":
-		return helpout.Encode(w, format, v)
-	case "table":
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		rows(tw)
-		return tw.Flush()
-	}
-	return fmt.Errorf("unknown output %q (want table, json or yaml)", format)
 }
 
 // child is c's command named name, nil when it has none.

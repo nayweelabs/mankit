@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
+	"slices"
 
 	"go.naywee.com/mankit/v5/home"
 )
@@ -21,8 +21,15 @@ func init() {
 	})
 }
 
+// keepBack are the names in an app's config folder that MoveOld copies back to its old place once moved, so a rollback to a build on the old folders keeps them; licenses names its files (KeepBack).
+var keepBack []string
+
+// KeepBack makes MoveOld copy names, files or folders of an app's config folder, back to the old folder once it moved it; licenses calls it for an app's own licenses, its choice and its trial note, and nothing else does.
+func KeepBack(names ...string) { keepBack = append(keepBack, names...) }
+
 // MoveOld moves the folders the app named id kept under home.OldOrg to their places under home.Org, and says each move on w: its config, data and logs folders and its Migrate marks (home.Moves).
-// A folder moves only while it is there and its new place is not, so it moves once and never over a folder made since; one that cannot move is left whole where it was, and the error names it.
+// A folder moves only while it is there and its new place holds nothing (a cut-short copy's .queue or .store aside), so it moves once and never over a folder made since; when both hold something it moves nothing and warns once, naming both. One that cannot move is left whole where it was, and the error names it.
+// Once the config folder moved, the KeepBack names are copied back to the old one, so a rollback to an older build keeps the app's licenses; its settings stay moved.
 // The org's own licenses (home.OldOrgDir) are copied, not moved, as apps still on mankit v4 read them where they are.
 // It runs by itself, once per app, the first time anything asks for the app's folders (init).
 func MoveOld(w io.Writer, id string) error {
@@ -31,40 +38,75 @@ func MoveOld(w io.Writer, id string) error {
 		return err
 	}
 	var errs []error
-	for _, m := range moves {
-		moved, err := move(m.From, m.To)
+	for i, m := range moves {
+		moved, err := move(w, m.From, m.To)
 		if moved {
 			fmt.Fprintf(w, "moved %s to %s\n", m.From, m.To)
+			if i == 0 {
+				errs = append(errs, copyBack(id, m.To, m.From))
+			}
 		}
 		errs = append(errs, err)
 	}
 	return errors.Join(append(errs, copyOrgLicenses(w))...)
 }
 
-// move renames from to to when from is there and to is not, across file systems by a whole copy and then removing from; it reports whether it moved from itself, not when another process did first.
-func move(from, to string) (bool, error) {
-	if !exists(from) || exists(to) {
+// move renames from to to when from holds something and to does not, across file systems, or into a to a cut-short copy left, by a whole copy and then removing from; it reports whether it moved from itself, not when another process did first.
+func move(w io.Writer, from, to string) (bool, error) {
+	switch {
+	case !exists(from):
+		return false, nil
+	case copied(to):
+		if leftover(from) {
+			fmt.Fprintf(w, "warning: %s and %s both hold files; %s is used, and %s is left as it was\n", from, to, to, from)
+		}
 		return false, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 		return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
 	}
-	err := os.Rename(from, to)
+	err := errors.New("a cut-short copy is there")
+	if !exists(to) {
+		err = os.Rename(from, to)
+	}
 	switch {
 	case err == nil:
 		return true, nil
 	case errors.Is(err, fs.ErrNotExist) && exists(to):
 		return false, nil // another start of the app moved it first
-	case errors.Is(err, syscall.EXDEV):
-		if err := CopyOnce(from, to); err != nil {
-			return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
-		}
-		if err := os.RemoveAll(from); err != nil {
-			return true, fmt.Errorf("%s is copied to %s, but the old folder stays: %w", from, to, err)
-		}
-		return true, nil
 	}
-	return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
+	if err := CopyOnce(from, to); err != nil {
+		return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
+	}
+	if err := os.RemoveAll(from); err != nil {
+		return true, fmt.Errorf("%s is copied to %s, but the old folder stays: %w", from, to, err)
+	}
+	return true, nil
+}
+
+// leftover reports whether the old folder from holds anything beyond what MoveOld copied back to it and the store's own folders, so a rollback's copies never warn.
+func leftover(from string) bool {
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return true
+	}
+	for _, e := range entries {
+		if !reserved[e.Name()] && !slices.Contains(keepBack, e.Name()) {
+			return true
+		}
+	}
+	return false
+}
+
+// copyBack copies each KeepBack name the config folder to holds back to the old folder from, once, in a scope of the app id, so its journal stays in the app's own data folder.
+func copyBack(id, to, from string) error {
+	var errs []error
+	for _, name := range keepBack {
+		if err := copyOnce(filepath.Join(to, name), filepath.Join(from, name), id); err != nil {
+			errs = append(errs, fmt.Errorf("%s is not copied back to %s for an older build: %w", name, from, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // copyOrgLicenses copies the org's licenses from home.OldOrgDir to home.OrgDir once, each while its new place is missing, and says so on w: the licenses folder, and v4's old single file, which licenses.Checker.Read then moves into the folder.
