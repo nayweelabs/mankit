@@ -141,9 +141,13 @@ same in both. The apiVersions mankit writes start with `home.Forms`, which
 contracts names and which does not follow the folders.
 
 Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
-`store.MoveOld(os.Stderr, id)`, called once at an app's start before it reads
-its folders, moves the app's config, data and logs folders and its Migrate
-marks (`home.Moves(id)`) to their `naywee` places, and says each move. A
+The first time anything asks for an app's config, data or logs folder
+(`home.Product`, `ProductData`, `ProductLogs`, and so `File` and `Config`),
+mankit moves the app's config, data and logs folders and its Migrate marks
+(`home.Moves(id)`) to their `naywee` places, by itself, once per process, and
+says each move on stderr: `moved <from> to <to>`. No app calls anything; the
+move is `store.MoveOld`, which store hands to home (`home.MoveWith`), so it runs
+in every app that links the store, as every app that keeps a file does. A
 folder moves only while it is there and its new place is not, so it moves
 once and never over a folder made since. The org's licenses (the `licenses`
 folder and v4's old single `license` file) are copied, not moved, as apps

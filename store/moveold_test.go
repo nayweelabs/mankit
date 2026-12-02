@@ -133,3 +133,33 @@ func TestMoveOldCopiesTheOrgsLicenses(t *testing.T) {
 		t.Fatalf("a second start: %v, said %q", err, said.String())
 	}
 }
+
+// An app that never calls MoveOld still gets its old folders moved: the first ask for its folders runs the move, once, and says it on stderr.
+func TestTheFirstAskForAnAppsFoldersMovesThemByItself(t *testing.T) {
+	olds(t)
+	const id = "never-calls-moveold"
+	moves, _ := home.Moves(id)
+	putFile(t, filepath.Join(moves[0].From, "config.yaml"), "theme: nord\n")
+	putFile(t, filepath.Join(moves[1].From, "servers", "token"), "abc\n")
+	stderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	path, err := home.File(id, "config.yaml")
+	os.Stderr = stderr
+	w.Close()
+	var said bytes.Buffer
+	said.ReadFrom(r)
+	if err != nil || read(t, path) != "theme: nord\n" || read(t, filepath.Join(moves[1].To, "servers", "token")) != "abc\n" {
+		t.Fatalf("after home.File: %q, %v", path, err)
+	}
+	if !strings.Contains(said.String(), "moved "+moves[0].From+" to "+moves[0].To) {
+		t.Fatalf("the move is not said on stderr: %q", said.String())
+	}
+	putFile(t, filepath.Join(moves[0].From, "config.yaml"), "theme: gruvbox\n")
+	if _, err := home.ProductData(id); err != nil || read(t, filepath.Join(moves[0].From, "config.yaml")) != "theme: gruvbox\n" {
+		t.Fatal("a second ask moved again")
+	}
+}
