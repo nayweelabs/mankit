@@ -145,8 +145,9 @@ Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
 its folders, moves the app's config, data and logs folders and its Migrate
 marks (`home.Moves(id)`) to their `naywee` places, and says each move. A
 folder moves only while it is there and its new place is not, so it moves
-once and never over a folder made since. The org's licenses are copied, not
-moved, as apps still on v4 read them in the old place. The `-dev` folders
+once and never over a folder made since. The org's licenses (the `licenses`
+folder and v4's old single `license` file) are copied, not moved, as apps
+still on v4 read them in the old place. The `-dev` folders
 move the same way, a dev build's to the dev places.
 
 `home.File(id, name)` is `<app folder>/<name>`, a path and nothing more: it

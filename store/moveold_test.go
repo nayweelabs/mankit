@@ -113,6 +113,7 @@ func TestMoveOldCopiesTheOrgsLicenses(t *testing.T) {
 	olds(t)
 	old, _ := home.OldOrgDir()
 	putFile(t, filepath.Join(old, "licenses", "acme-2026.license"), "{}\n")
+	putFile(t, filepath.Join(old, "license"), "{\"old\": true}\n")
 	var said bytes.Buffer
 	if err := store.MoveOld(&said, "acme"); err != nil {
 		t.Fatal(err)
@@ -121,7 +122,10 @@ func TestMoveOldCopiesTheOrgsLicenses(t *testing.T) {
 	if read(t, filepath.Join(dir, "licenses", "acme-2026.license")) != "{}\n" || read(t, filepath.Join(old, "licenses", "acme-2026.license")) != "{}\n" {
 		t.Fatal("the licenses are not in both places")
 	}
-	if !strings.Contains(said.String(), "copied the org's licenses from "+filepath.Join(old, "licenses")) {
+	if read(t, filepath.Join(dir, "license")) != "{\"old\": true}\n" || read(t, filepath.Join(old, "license")) != "{\"old\": true}\n" {
+		t.Fatal("the old single file is not in both places")
+	}
+	if !strings.Contains(said.String(), "copied the org's licenses from "+filepath.Join(old, "licenses")) || !strings.Contains(said.String(), "copied the org's licenses from "+filepath.Join(old, "license")+" ") {
 		t.Fatalf("not said: %q", said.String())
 	}
 	said.Reset()

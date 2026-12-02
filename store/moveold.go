@@ -58,7 +58,7 @@ func move(from, to string) (bool, error) {
 	return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
 }
 
-// copyOrgLicenses copies the org's licenses folder from home.OldOrgDir to home.OrgDir once, while the new one is missing, and says so on w.
+// copyOrgLicenses copies the org's licenses from home.OldOrgDir to home.OrgDir once, each while its new place is missing, and says so on w: the licenses folder, and v4's old single file, which licenses.Checker.Read then moves into the folder.
 func copyOrgLicenses(w io.Writer) error {
 	old, err := home.OldOrgDir()
 	if err != nil {
@@ -68,13 +68,17 @@ func copyOrgLicenses(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	from, to := filepath.Join(old, "licenses"), filepath.Join(dir, "licenses")
-	if !exists(from) || exists(to) {
-		return nil
+	var errs []error
+	for _, name := range []string{"licenses", "license"} {
+		from, to := filepath.Join(old, name), filepath.Join(dir, name)
+		if !exists(from) || exists(to) {
+			continue
+		}
+		if err := CopyOnce(from, to); err != nil {
+			errs = append(errs, fmt.Errorf("the org's licenses in %s are not copied to %s: %w", from, to, err))
+			continue
+		}
+		fmt.Fprintf(w, "copied the org's licenses from %s to %s\n", from, to)
 	}
-	if err := CopyOnce(from, to); err != nil {
-		return fmt.Errorf("the org's licenses in %s are not copied to %s: %w", from, to, err)
-	}
-	fmt.Fprintf(w, "copied the org's licenses from %s to %s\n", from, to)
-	return nil
+	return errors.Join(errs...)
 }
