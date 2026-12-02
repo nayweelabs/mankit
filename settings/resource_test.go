@@ -96,7 +96,7 @@ func TestTheDoorHidesASecretUnderSpec(t *testing.T) {
 	}
 }
 
-// The files mankit writes meet contracts mankit/v3 app-config: a first write, a door write of a bare text, and the move of a bare file.
+// The files mankit writes meet contracts mankit/v3 app-config: a first write, and a door write of a Resource and of a bare text with every key mankit owns, features and queue among them.
 func TestWrittenFilesMeetTheAppConfigSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "example", "config.yaml")
 	if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
@@ -106,7 +106,7 @@ func TestWrittenFilesMeetTheAppConfigSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example")}
-	for _, sent := range []string{text(t, path), "theme: gruvbox\nconfirm:\n  edit: never\n"} {
+	for _, sent := range []string{text(t, path), "theme: gruvbox\nconfirm:\n  edit: never\nfeatures:\n  off: [export]\n  on: [telemetry]\nqueue.wait: 45s\n"} {
 		if err := door.Write(context.Background(), []byte(sent), settings.AnyVersion); err != nil {
 			t.Fatal(err)
 		}
