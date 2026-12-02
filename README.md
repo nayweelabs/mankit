@@ -570,6 +570,12 @@ detail names the variable, so the user sees why and how to undo it. The CLI
 never reads these variables. They are not in `config.yaml`, so the config page
 cannot switch them off.
 
+`GET /api/cli-only`, which serve answers for every app, lists those commands
+(`CliOnlyList`, contracts mankit/v3 cli-only), sorted and once each, empty when
+none is, as read at start; a page reads it to show an action as CLI only
+before it is clicked. It is a read no command names, so it is never CLI only
+itself, and an app cannot give a route there.
+
 mankit's own routes name their commands: `config apply` (`PUT /api/config`),
 `feature list`, `feature enable`, `feature disable`, `license show`,
 `license list`, `license add`, `license use`, `license remove`,

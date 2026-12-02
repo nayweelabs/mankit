@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ElderlyGate/contracts"
+	naywee "go.naywee.com/contracts/v2"
 
 	"github.com/tugbayatilla/mankit/v4/ask"
 	"github.com/tugbayatilla/mankit/v4/problem"
@@ -167,5 +168,57 @@ func TestARouteCommandMustBeThingFirstWords(t *testing.T) {
 		if _, err := serveHandler(t, app, s, nil); err == nil || !strings.Contains(err.Error(), "thing-first") {
 			t.Errorf("%q: err %v", command, err)
 		}
+	}
+}
+
+// cliOnlyList checks w is the CliOnlyList answer, against contracts mankit/v3 cli-only, and returns its commands.
+func cliOnlyList(t *testing.T, w *httptest.ResponseRecorder) []string {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	if err := naywee.Validate("mankit/v3/cli-only.schema.json", w.Body.Bytes()); err != nil {
+		t.Fatalf("not a CliOnlyList: %v\n%s", err, w.Body)
+	}
+	var e struct {
+		Kind string
+		Data serve.CLIOnlyData
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Kind != serve.CLIOnlyKind {
+		t.Fatalf("not a CliOnlyList: %v\n%s", err, w.Body)
+	}
+	return e.Data.Commands
+}
+
+// GET /api/cli-only lists every command made CLI only, once each and sorted, and an empty list when none is.
+func TestCLIOnlyListsTheCommandsMadeCLIOnly(t *testing.T) {
+	var ran int
+	s := cliOnlySite(&ran)
+	// A second route of greeting show: one variable makes both CLI only, and the list names it once.
+	s.Routes = append(s.Routes, serve.Route{Pattern: "GET /api/greeting/{id}", Command: "greeting show", Handler: s.Routes[0].Handler})
+	h, err := serveHandler(t, cliApp, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cliOnlyList(t, call(t, h, http.MethodGet, serve.CLIOnlyPath, "", nil)); len(got) != 0 {
+		t.Fatalf("got %v, want none", got)
+	}
+	t.Setenv(greetingSet, "true")
+	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
+	if h, err = serveHandler(t, cliApp, s, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Read once at start: unset now, the list still names both until a restart.
+	t.Setenv(greetingSet, "")
+	if got := cliOnlyList(t, call(t, h, http.MethodGet, serve.CLIOnlyPath, "", nil)); strings.Join(got, ",") != "greeting set,greeting show" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// serve answers GET /api/cli-only itself: an app's route there is refused at start.
+func TestAnAppCannotServeTheCLIOnlyList(t *testing.T) {
+	s := serve.Site{Routes: []serve.Route{{Pattern: "GET " + serve.CLIOnlyPath, Handler: func(http.ResponseWriter, *http.Request) {}}}}
+	if _, err := serveHandler(t, cliApp, s, nil); err == nil || !strings.Contains(err.Error(), "answered by serve") {
+		t.Fatalf("err %v", err)
 	}
 }

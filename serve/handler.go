@@ -42,6 +42,18 @@ const (
 // VersionKind is the kind of the GET /api/version answer.
 const VersionKind = "Version"
 
+// CLIOnlyPath is where serve answers, for every app, the commands this server refuses as CLI only, so a page shows them before a click (contracts mankit/v3 cli-only).
+// It is a read no command names, so it is never CLI only itself.
+const CLIOnlyPath = "/api/cli-only"
+
+// CLIOnlyKind is the kind of the GET CLIOnlyPath answer.
+const CLIOnlyKind = "CliOnlyList"
+
+// CLIOnlyData is the data of the GET CLIOnlyPath answer (contracts mankit/v3 cli-only): what each field is for is said there.
+type CLIOnlyData struct {
+	Commands []string `json:"commands"`
+}
+
 // Route is one API route of an app; a change (POST, PUT, PATCH, DELETE) names the action type it asks as, a read names none.
 type Route struct {
 	Pattern string // a method and a path under /api/, such as "POST /api/designs/{design}/blocks"
@@ -89,7 +101,7 @@ type Answered struct {
 // Site is what an app serves: its routes, its page, and the thing it serves.
 type Site struct {
 	Name     string                                 // named in every answer's source.name; empty is the app's ID
-	Routes   []Route                                // every API route but GET /api/version, which serve answers
+	Routes   []Route                                // every API route but GET /api/version and GET CLIOnlyPath, which serve answers
 	UI       http.Handler                           // the page and its files at /; nil serves the API alone
 	Styles   func() (map[ask.Type]ask.Style, error) // the user's asking style per type, read on every change; nil is every default
 	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (confirm=remember), in the app's config, such as ask.Remember
@@ -154,8 +166,17 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		return nil
 	}
 	questions := ask.NewQuestions()
+	// refused is every command made CLI only, from the variables read once here as the server starts.
+	refused := CLIOnlyData{Commands: []string{}}
+	cliOnly := func(rt Route, next http.Handler) http.Handler {
+		h, only := a.cliOnly(rt, next)
+		if only && !slices.Contains(refused.Commands, rt.Command) {
+			refused.Commands = append(refused.Commands, rt.Command)
+		}
+		return h
+	}
 	for _, rt := range site.Routes {
-		if err := add(rt, a.cliOnly(rt, a.gate(site, rt, parts, questions))); err != nil {
+		if err := add(rt, cliOnly(rt, a.gate(site, rt, parts, questions))); err != nil {
 			return nil, err
 		}
 	}
@@ -165,11 +186,15 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			if err := add(rt, a.feature(site.Features, p.id, a.cliOnly(rt, a.gate(site, rt, nil, questions)))); err != nil {
+			if err := add(rt, a.feature(site.Features, p.id, cliOnly(rt, a.gate(site, rt, nil, questions)))); err != nil {
 				return nil, err
 			}
 		}
 	}
+	slices.Sort(refused.Commands)
+	mux.HandleFunc(http.MethodGet+" "+CLIOnlyPath, func(w http.ResponseWriter, r *http.Request) {
+		Write(w, r, http.StatusOK, CLIOnlyKind, refused)
+	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusNotFound, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s has no %s %s", a.command(), r.Method, r.URL.Path)))
 	})
@@ -344,19 +369,19 @@ var envWords = strings.NewReplacer(" ", "_", "-", "_")
 
 func envWord(s string) string { return strings.ToUpper(envWords.Replace(s)) }
 
-// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed; the variable is read here, once, as the server starts, so changing it needs a restart.
-func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
+// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed, and says whether it does; the variable is read here, once, as the server starts, so changing it needs a restart.
+func (a App) cliOnly(rt Route, next http.Handler) (http.Handler, bool) {
 	if rt.Command == "" {
-		return next
+		return next, false
 	}
 	name := a.CLIOnlyVariable(rt.Command)
 	if os.Getenv(name) != CLIOnlyValue {
-		return next
+		return next, false
 	}
 	detail := fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s %s in a terminal; unset %s and restart the server to run it here", rt.Command, name, CLIOnlyValue, a.command(), rt.Command, name)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonCLIOnly, detail))
-	})
+	}), true
 }
 
 type answeredKey struct{}
@@ -604,7 +629,7 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: route %q needs a method: GET, HEAD, POST, PUT, PATCH or DELETE", rt.Pattern)
 	case !strings.HasPrefix(path, "/api/"):
 		return fmt.Errorf("serve: route %q is not under /api/", rt.Pattern)
-	case path == "/api/version":
+	case path == "/api/version" || path == CLIOnlyPath:
 		return fmt.Errorf("serve: route %q is answered by serve", rt.Pattern)
 	case rt.Handler == nil:
 		return fmt.Errorf("serve: route %q has no handler", rt.Pattern)
