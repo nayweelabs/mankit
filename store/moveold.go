@@ -102,8 +102,13 @@ func move(w io.Writer, from, to string) (bool, error) {
 	case errors.Is(err, fs.ErrNotExist) && exists(to):
 		return false, nil // another start of the app moved it first
 	}
-	if err := CopyOnce(from, to); err != nil {
+	copied, err := CopyOnce(from, to)
+	if err != nil {
 		return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
+	}
+	if !copied {
+		fmt.Fprintf(w, "warning: %s and %s both hold files; %s is used, and %s is left as it was\n", from, to, to, from)
+		return false, nil // to was made meanwhile; from stays whole
 	}
 	if err := os.RemoveAll(from); err != nil {
 		return true, fmt.Errorf("%s is copied to %s, but the old folder stays: %w", from, to, err)
@@ -129,7 +134,7 @@ func leftover(from string) bool {
 func copyBack(id, to, from string) error {
 	var errs []error
 	for _, name := range keepBack {
-		if err := copyOnce(filepath.Join(to, name), filepath.Join(from, name), id); err != nil {
+		if _, err := copyOnce(filepath.Join(to, name), filepath.Join(from, name), id); err != nil {
 			errs = append(errs, fmt.Errorf("%s is not copied back to %s for an older build: %w", name, from, err))
 		}
 	}
@@ -152,7 +157,7 @@ func copyOrgLicenses(w io.Writer) error {
 		if !exists(from) || exists(to) {
 			continue
 		}
-		if err := CopyOnce(from, to); err != nil {
+		if _, err := CopyOnce(from, to); err != nil {
 			errs = append(errs, fmt.Errorf("the org's licenses in %s are not copied to %s: %w", from, to, err))
 			continue
 		}

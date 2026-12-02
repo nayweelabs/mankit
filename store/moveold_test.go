@@ -43,9 +43,9 @@ func TestMoveOldMovesEachFolderOnceAndSaysSo(t *testing.T) {
 		t.Fatalf("moves = %+v, %v", moves, err)
 	}
 	logs := moves[2]
-	wantLogs := filepath.Join(os.Getenv("XDG_STATE_HOME"), "elderlygate", "acme")
+	wantLogs := filepath.Join(os.Getenv("XDG_STATE_HOME"), "elderlygate", home.Folder("acme"))
 	if runtime.GOOS == "darwin" {
-		wantLogs = filepath.Join(h, "Library", "Logs", "elderlygate", "acme")
+		wantLogs = filepath.Join(h, "Library", "Logs", "elderlygate", home.Folder("acme"))
 	}
 	if logs.From != wantLogs || logs.To != strings.Replace(wantLogs, "elderlygate", "naywee", 1) {
 		t.Fatalf("the logs move = %+v, want from %s", logs, wantLogs)

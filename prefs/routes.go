@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"go.naywee.com/mankit/v5/ask"
@@ -46,7 +46,7 @@ func Routes(o Options) []serve.Route {
 			refuse(w, r, err)
 			return
 		}
-		if err := o.set(pairs); err != nil {
+		if err := o.set(serve.LogOf(r), pairs); err != nil {
 			serve.WriteError(w, r, http.StatusInternalServerError, err)
 			return
 		}
@@ -105,6 +105,9 @@ func (o Options) styles(r *http.Request) ([]pair, error) {
 	if err := dec.Decode(&body); err != nil {
 		return nil, fmt.Errorf("the body is not {\"styles\": {\"<type>\": \"<style>\"}}: %v", err)
 	}
+	if dec.Decode(new(any)) != io.EOF {
+		return nil, errors.New("the body holds more after its {\"styles\": ...}")
+	}
 	if len(body.Styles) == 0 {
 		return nil, errors.New("the body sets no style")
 	}
@@ -134,23 +137,24 @@ func (o Options) action(pairs []pair) ask.Action {
 	return ask.Action{Type: ask.Settings, What: fmt.Sprintf("set %s in %s", strings.Join(said, ", "), o.Config())}
 }
 
-// set writes pairs, default for a type's default, after the Asker's Migrate when it has one, as the CLI runs it after the yes: a Migrate that fails is warned about on stderr, and the change is still made.
-func (o Options) set(pairs []pair) error {
+// set writes pairs in one edit of the app's config, all or none, default for a type's default, after the Asker's Migrate when it has one, as the CLI runs it after the yes: a Migrate that fails is warned about on log, the app's, and the change is still made.
+func (o Options) set(log io.Writer, pairs []pair) error {
 	if o.Asker.Migrate != nil {
 		if err := o.Asker.Migrate(); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: old files not copied: %v\n", err)
+			fmt.Fprintf(log, "warning: old files not copied: %v\n", err)
 		}
 	}
-	for _, p := range pairs {
-		style := p.style
-		if style == UseDefault {
-			style = "" // settings' word for the default
-		}
-		if err := settings.Set(o.Config(), nil, confirmKey+string(p.t), style); err != nil {
-			return err
+	if o.Config() == "" {
+		return settings.ErrNoConfigDir
+	}
+	picks := make([]ask.Pick, len(pairs))
+	for i, p := range pairs {
+		picks[i] = ask.Pick{Type: p.t, Style: ask.Style(p.style)}
+		if p.style == UseDefault {
+			picks[i].Style = "" // ask's word for the default
 		}
 	}
-	return nil
+	return ask.SetAll(o.Config(), picks)
 }
 
 // writeConfirm answers ConfirmList as `confirm list` does.

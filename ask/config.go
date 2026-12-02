@@ -54,18 +54,30 @@ func Remember(path string, t Type) error { return Set(path, t, Never) }
 
 // Set writes style s for t into path's confirm: section, in either form of the file (spec's in the Resource form), keeping every other key; an empty s removes t, so its default holds.
 // It goes through the store (store.EditFile): inside a change that holds the folder's turn, such as remembering an answer in an app's change of its config folder, it joins that change.
-func Set(path string, t Type, s Style) error {
-	if !ValidType(string(t)) {
-		return fmt.Errorf("%q is not a type of change", t)
-	}
-	if s != "" {
-		if _, err := ParseStyle(string(s)); err != nil {
-			return err
+func Set(path string, t Type, s Style) error { return SetAll(path, []Pick{{t, s}}) }
+
+// Pick is one type's style for SetAll; an empty Style removes the type, so its default holds.
+type Pick struct {
+	Type  Type
+	Style Style
+}
+
+// SetAll is Set for each of picks, in one edit of the file: all are written or none.
+func SetAll(path string, picks []Pick) error {
+	for _, p := range picks {
+		if !ValidType(string(p.Type)) {
+			return fmt.Errorf("%q is not a type of change", p.Type)
+		}
+		if p.Style != "" {
+			if _, err := ParseStyle(string(p.Style)); err != nil {
+				return err
+			}
 		}
 	}
 	if path == "" {
 		return errors.New("no config folder on this system")
 	}
+	adds := slices.ContainsFunc(picks, func(p Pick) bool { return p.Style != "" })
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(old []byte, _ bool) ([]byte, error) {
 		start := old
@@ -83,7 +95,7 @@ func Set(path string, t Type, s Style) error {
 		root := configdoc.Writable(doc.Content[0])
 		confirm := lookup(root, Section)
 		switch {
-		case confirm == nil && s == "":
+		case confirm == nil && !adds:
 			return old, nil
 		case confirm == nil:
 			confirm = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -93,15 +105,17 @@ func Set(path string, t Type, s Style) error {
 		case confirm.Kind != yaml.MappingNode:
 			return nil, fmt.Errorf("%s: %s is not a map of type: style", path, Section)
 		}
-		at := keyAt(confirm, string(t))
-		switch {
-		case s == "" && at >= 0:
-			confirm.Content = slices.Delete(confirm.Content, at, at+2)
-		case s == "":
-		case at >= 0:
-			confirm.Content[at+1] = scalar(string(s))
-		default:
-			confirm.Content = append(confirm.Content, scalar(string(t)), scalar(string(s)))
+		for _, p := range picks {
+			at := keyAt(confirm, string(p.Type))
+			switch {
+			case p.Style == "" && at >= 0:
+				confirm.Content = slices.Delete(confirm.Content, at, at+2)
+			case p.Style == "":
+			case at >= 0:
+				confirm.Content[at+1] = scalar(string(p.Style))
+			default:
+				confirm.Content = append(confirm.Content, scalar(string(p.Type)), scalar(string(p.Style)))
+			}
 		}
 		if len(confirm.Content) == 0 {
 			i := slices.Index(root.Content, confirm)
