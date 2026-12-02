@@ -806,6 +806,13 @@ func TestHandlerRefusesActionForOnARead(t *testing.T) {
 	}
 }
 
+func TestHandlerRefusesStrictOnARead(t *testing.T) {
+	rt := serve.Route{Pattern: "GET /api/x", Handler: func(http.ResponseWriter, *http.Request) {}, Strict: true}
+	if _, err := serveHandler(t, app, serve.Site{Routes: []serve.Route{rt}}, nil); err == nil {
+		t.Fatal("a Strict read was taken")
+	}
+}
+
 // CLI and HTTP parity
 
 func TestTheCLIAndHTTPGiveTheSameAnswer(t *testing.T) {

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.naywee.com/contracts/v2"
+
 	"github.com/tugbayatilla/mankit/v4/ask"
 	"github.com/tugbayatilla/mankit/v4/home"
 	"github.com/tugbayatilla/mankit/v4/problem"
@@ -17,6 +19,12 @@ import (
 	"github.com/tugbayatilla/mankit/v4/settings"
 	"github.com/tugbayatilla/mankit/v4/settings/cli"
 	"github.com/tugbayatilla/mankit/v4/store"
+)
+
+// The contracts mankit/v3 schemas of the config door: what it answers, and what a PUT sends.
+const (
+	fileSchema = "mankit/v3/config-file.schema.json"
+	putSchema  = "mankit/v3/config-file-put.schema.json"
 )
 
 const token = "s3cret"
@@ -107,12 +115,28 @@ func call(t *testing.T, h http.Handler, method, target, body string) *httptest.R
 	return rec
 }
 
+// fromPage is one request to h from the app's own page: its cookie, no Bearer.
+func fromPage(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, "http://127.0.0.1:7480"+target, strings.NewReader(body))
+	req.AddCookie(&http.Cookie{Name: "designer-token-7480", Value: token})
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
 // put is a PUT body: text, sent at version.
 func put(t *testing.T, text, version string) string {
 	t.Helper()
 	b, err := json.Marshal(settings.Put{Text: text, Version: version})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if version != settings.AnyVersion {
+		if err := contracts.Validate(putSchema, b); err != nil {
+			t.Fatalf("not a config-file-put: %v\n%s", err, b)
+		}
 	}
 	return string(b)
 }
@@ -122,6 +146,9 @@ func file(t *testing.T, rec *httptest.ResponseRecorder) settings.File {
 	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate(fileSchema, rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a ConfigFile: %v\n%s", err, rec.Body)
 	}
 	var e struct {
 		Kind string
@@ -202,8 +229,8 @@ func TestPutAlwaysAsksAndIsNeverRemembered(t *testing.T) {
 	// The next PUT asks again.
 	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 	question(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text+"# more\n", f.Version)))
-	// The old form confirm=remember is a yes in v4, and still remembers nothing.
-	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
+	// The old form confirm=remember is no yes here: it asks again.
+	question(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
 	if len(s.remembered) != 0 {
 		t.Fatalf("remembered %v", s.remembered)
 	}
@@ -285,5 +312,31 @@ func TestPutAndConfigApplyWriteAlike(t *testing.T) {
 	}
 	if viaHTTP.file() != viaCLI.file() || viaCLI.file() != "theme: dracula\ntoken: abc\n" {
 		t.Fatalf("HTTP %q, CLI %q", viaHTTP.file(), viaCLI.file())
+	}
+}
+
+// From the page, the old cookie forms confirm=yes and confirm=remember are no yes for the config: each asks the Question again and writes nothing (ADR-S04).
+// The page's yes is confirm=<id>; a script's confirm=yes with Bearer stays its yes in one call.
+func TestPutFromThePageTakesOnlyTheQuestionsID(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, fromPage(t, h, http.MethodGet, cli.ConfigPath, ""))
+	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
+	for _, old := range []string{"yes", "remember"} {
+		question(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+old, body))
+		if s.file() != original {
+			t.Fatalf("confirm=%s from the cookie wrote", old)
+		}
+	}
+	question(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", body))
+	q := question(t, fromPage(t, h, http.MethodPut, cli.ConfigPath, body))
+	file(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID, body))
+	if s.file() != strings.Replace(original, "nord", "dracula", 1) || len(s.remembered) != 0 {
+		t.Fatalf("file %q, remembered %v", s.file(), s.remembered)
+	}
+	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=yes", put(t, "theme: nord\n", f.Version)))
+	if s.file() != "theme: nord\n" {
+		t.Fatalf("a script's yes wrote nothing: %q", s.file())
 	}
 }
