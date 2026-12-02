@@ -3,6 +3,7 @@ package settings_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -432,5 +433,70 @@ func TestSetRefusesHiddenForASecret(t *testing.T) {
 	path := configAt(t, "token: abc\n")
 	if err := settings.Set(path, settings.Keys("app", token), "token", settings.Hidden); err == nil || content(t, path) != "token: abc\n" {
 		t.Fatalf("set took %s: %v", settings.Hidden, err)
+	}
+}
+
+// A broken file's version matches nothing: a write sending the word it would have, or any version not in Read's form, is refused and the file stays.
+func TestABrokenFilesVersionMatchesNothing(t *testing.T) {
+	broken := "token: aaa\ntoken: bbb\n"
+	path := configAt(t, broken)
+	for _, v := range []string{"unreadable", "sha256:short", "SHA256:" + strings.Repeat("0", 64), " "} {
+		err := door(path).Write(context.Background(), []byte("theme: nord\n"), v)
+		var p *problem.Problem
+		if !errors.As(err, &p) || p.Type != problem.TypeRefused {
+			t.Fatalf("version %q: %v", v, err)
+		}
+	}
+	if got := content(t, path); got != broken {
+		t.Fatalf("written over a broken file: %q", got)
+	}
+}
+
+// A Check that quotes the text with %q shows no secret either, nor does one quoting it YAML's way, for a secret holding quotes, a backslash or a line break.
+func TestNoQuotedFormOfASecretShows(t *testing.T) {
+	for _, file := range []string{
+		"token: 'SE\"CR\\ET-1'\n",
+		"token: |\n  SECRET-2 line\n  next \"q\"\n",
+	} {
+		path := configAt(t, file)
+		d := door(path)
+		f, err := d.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Check = func(_ string, text []byte) error { return fmt.Errorf("line 1: %q", text) }
+		err = d.Write(context.Background(), []byte(f.Text+"theme: nord\n"), f.Version)
+		if err == nil {
+			t.Fatal("check passed")
+		}
+		got := err.Error()
+		for _, form := range []string{"SE", "CR", "SECRET-2", "next"} {
+			if strings.Contains(got, form) {
+				t.Fatalf("%q shows in %s", form, got)
+			}
+		}
+	}
+}
+
+// The app's Check runs again on the text with the secrets as the write's own turn puts them back, so a secret changed after Prepare is checked before it is written.
+func TestCheckRunsAgainInTheTurn(t *testing.T) {
+	path := configAt(t, "token: good\n")
+	d := door(path)
+	d.Check = func(_ string, text []byte) error {
+		if strings.Contains(string(text), "token: bad") {
+			return errors.New("line 1: that token is not taken")
+		}
+		return nil
+	}
+	d.Apply = func(_ context.Context, text []byte, write func([]byte) error) error {
+		if err := os.WriteFile(path, []byte("token: bad\n"), 0o600); err != nil {
+			return err
+		}
+		return write(text)
+	}
+	f, _ := d.Read()
+	refusedAtLine(t, d.Write(context.Background(), []byte(f.Text+"theme: nord\n"), f.Version), path, 1)
+	if got := content(t, path); got != "token: bad\n" {
+		t.Fatalf("written: %q", got)
 	}
 }

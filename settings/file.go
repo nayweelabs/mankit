@@ -111,6 +111,9 @@ func (d Door) Prepare(text []byte, version string) ([]byte, error) {
 		return nil, err
 	}
 	secrets := append(secretsIn(raw, d.Keys), secretsIn(text, d.Keys)...)
+	if version != AnyVersion && !versionForm.MatchString(version) {
+		return nil, problem.FailAt(problem.TypeRefused, "", path, fmt.Sprintf("nothing was written: %q is no version; send the version the config was read at, empty for no file", version))
+	}
 	if version != AnyVersion && version != shownVersion(raw, d.Keys) {
 		return nil, changed(path)
 	}
@@ -159,15 +162,25 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if version != AnyVersion && version != shownVersion(body, d.Keys) {
 			return nil, changed(path)
 		}
+		secrets := append(secretsIn(body, d.Keys), secretsIn(text, d.Keys)...)
 		full, err := keep(path, text, body, d.Keys)
 		if err != nil {
-			return nil, refusedAt(path, err, append(secretsIn(body, d.Keys), secretsIn(text, d.Keys)...))
+			return nil, refusedAt(path, err, secrets)
+		}
+		// The secrets put back now may differ from those Prepare checked, so the app checks the text it writes.
+		if d.Check != nil {
+			if err := d.Check(path, full); err != nil {
+				return nil, refusedAt(path, err, secrets)
+			}
 		}
 		return append([]byte{}, full...), nil
 	})
 }
 
-// shownVersion is the version of a file's bytes as the door shows them: the store's sum of its text with secrets Hidden, so it gives no secret away; "" for no file (nil), and a word no version is for a file the door cannot read.
+// versionForm is every version Read gives: empty for no file, or sha256: and its hex.
+var versionForm = regexp.MustCompile(`^(sha256:[0-9a-f]{64})?$`)
+
+// shownVersion is the version of a file's bytes as the door shows them: the store's sum of its text with secrets Hidden, so it gives no secret away; "" for no file (nil), and for a file the door cannot read a word outside versionForm, which Prepare refuses as a version, so it matches nothing sent.
 func shownVersion(raw []byte, keys []Key) string {
 	if raw == nil {
 		return ""
@@ -218,13 +231,26 @@ func refusedAt(path string, err error, secrets []string) error {
 	return &problem.Problem{Type: problem.TypeRefused, Detail: path + ": " + detail, At: []problem.Place{place}}
 }
 
-// scrub is s with every secret value in it replaced by Hidden, the longest first, so one secret holding another is hidden whole.
+// scrub is s with every secret value in it replaced by Hidden, in every form a message may quote it: as it is and YAML-quoted, and each of those Go-quoted (%q); the longest first, so one secret holding another is hidden whole.
 func scrub(s string, secrets []string) string {
-	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	var forms []string
 	for _, v := range secrets {
-		if v != "" && v != Hidden {
-			s = strings.ReplaceAll(s, v, Hidden)
+		if v == "" || v == Hidden {
+			continue
 		}
+		// The value as a file may write it, and each of those as %q quotes it again.
+		written := []string{v}
+		for _, q := range []string{quote(v, yaml.DoubleQuotedStyle), quote(v, yaml.SingleQuotedStyle), doubleQuoted(v)} {
+			written = append(written, q[1:len(q)-1])
+		}
+		for _, w := range written {
+			q := strconv.Quote(w)
+			forms = append(forms, w, q[1:len(q)-1])
+		}
+	}
+	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	for _, f := range forms {
+		s = strings.ReplaceAll(s, f, Hidden)
 	}
 	return s
 }
