@@ -2,6 +2,7 @@
 package settings
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/theme"
 )
@@ -134,6 +136,12 @@ func Set(path string, keys []Key, key, value string) error {
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(b []byte, there bool) ([]byte, error) {
+		if len(bytes.TrimSpace(b)) == 0 && value != "" {
+			var err error
+			if b, err = configdoc.Form(path, b); err != nil { // a new file is a Resource
+				return nil, err
+			}
+		}
 		out, err := patch(b, key, value)
 		if err == nil {
 			err = verify(b, out, key, value)
@@ -219,12 +227,15 @@ func value(doc *yaml.Node, key string) *yaml.Node {
 	return v
 }
 
-// pair is the key and value nodes of key in doc, nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
+// pair is the key and value nodes of key in doc, in either form of the file (spec's in the Resource form), nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
 func pair(doc *yaml.Node, key string) (k, v *yaml.Node) {
 	if doc == nil {
 		return nil, nil
 	}
-	m := doc.Content[0]
+	m := configdoc.Keys(doc.Content[0])
+	if m == nil {
+		return nil, nil
+	}
 	if t, ok := strings.CutPrefix(key, ask.Section+"."); ok {
 		if _, m = pair(doc, ask.Section); m == nil || m.Kind != yaml.MappingNode {
 			return nil, nil

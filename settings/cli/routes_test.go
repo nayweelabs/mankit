@@ -14,6 +14,7 @@ import (
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
@@ -215,7 +216,7 @@ func TestPutAsksThenWrites(t *testing.T) {
 		t.Fatal("written without a yes")
 	}
 	got := file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID, body))
-	want := strings.Replace(original, "nord", "dracula", 1)
+	want := inForm(t, strings.Replace(original, "nord", "dracula", 1))
 	if s.file() != want || got.Version != store.SumOf([]byte(strings.Replace(want, "abc", settings.Hidden, 1))) || strings.Contains(got.Text, "abc") {
 		t.Fatalf("file %q, answer %#v", s.file(), got)
 	}
@@ -313,7 +314,7 @@ func TestPutAndConfigApplyWriteAlike(t *testing.T) {
 	if err := viaCLI.door.Write(context.Background(), []byte(text), settings.AnyVersion); err != nil {
 		t.Fatal(err)
 	}
-	if viaHTTP.file() != viaCLI.file() || viaCLI.file() != "theme: dracula\ntoken: abc\n" {
+	if viaHTTP.file() != viaCLI.file() || viaCLI.file() != inForm(t, "theme: dracula\ntoken: abc\n") {
 		t.Fatalf("HTTP %q, CLI %q", viaHTTP.file(), viaCLI.file())
 	}
 }
@@ -329,7 +330,7 @@ func TestPutFromThePageWritesWithTheQuestionsID(t *testing.T) {
 		t.Fatal("written without a yes")
 	}
 	file(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID+"&remember=yes", body))
-	if s.file() != strings.Replace(original, "nord", "dracula", 1) || len(s.remembered) != 0 {
+	if s.file() != inForm(t, strings.Replace(original, "nord", "dracula", 1)) || len(s.remembered) != 0 {
 		t.Fatalf("file %q, remembered %v", s.file(), s.remembered)
 	}
 }
@@ -416,7 +417,17 @@ func TestPutMadeCLIOnlyRefusesAndTheDoorsWriteStillWrites(t *testing.T) {
 	if err := s.door.Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion); err != nil {
 		t.Fatal(err)
 	}
-	if s.file() != "theme: dracula\n" {
+	if s.file() != inForm(t, "theme: dracula\n") {
 		t.Fatalf("config apply wrote %q", s.file())
 	}
+}
+
+// inForm is bare, a config's keys, as the file the door or a first write makes of it for the app "app": in the Resource form, its keys under spec.
+func inForm(t *testing.T, bare string) string {
+	t.Helper()
+	b, err := configdoc.Wrap([]byte(bare), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

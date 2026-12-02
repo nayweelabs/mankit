@@ -239,3 +239,22 @@ func TestMigrateInADevFolderKeepsItsJournalsAsTheApps(t *testing.T) {
 		t.Errorf("the data folder holds %v, want only %s", names, home.Folder("acme"))
 	}
 }
+
+// In the Resource form the commands are spec's, read as strictly as at the top.
+func TestLoadReadsTheCommandsOfAResource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	text := "apiVersion: naywee/gitman/config/v1\nkind: Config\nmetadata:\n  id: gitman\nspec:\n  theme: nord\n  commands:\n    - {id: hi, label: say hi, run: echo hi}\n"
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmds, err := Load(path, Spec{})
+	if err != nil || len(cmds) != 1 || cmds[0].ID != "hi" {
+		t.Fatalf("commands = %+v, %v", cmds, err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(text, "run: echo hi", "run: echo hi, colour: red", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, Spec{}); err == nil || !strings.Contains(err.Error(), "line 8") {
+		t.Fatalf("an unknown field of a command under spec: %v, want it named at line 8", err)
+	}
+}

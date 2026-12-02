@@ -10,8 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
@@ -95,7 +94,7 @@ func TestReadOfNoFileAndFirstWrite(t *testing.T) {
 	if err := door(path).Write(context.Background(), []byte("theme: nord\n"), f.Version); err != nil {
 		t.Fatal(err)
 	}
-	if got := content(t, path); got != "theme: nord\n" {
+	if got := content(t, path); got != inForm(t, "theme: nord\n") {
 		t.Fatalf("file %q", got)
 	}
 }
@@ -109,7 +108,7 @@ func TestWriteKeepsTheHiddenSecret(t *testing.T) {
 	if err := d.Write(context.Background(), []byte(text), f.Version); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Replace(withSecret, "theme: nord", "theme: dracula", 1)
+	want := inForm(t, strings.Replace(withSecret, "theme: nord", "theme: dracula", 1))
 	if got := content(t, path); got != want {
 		t.Fatalf("file:\n%s\nwant:\n%s", got, want)
 	}
@@ -234,7 +233,7 @@ func TestWriteGoesThroughTheAppsApply(t *testing.T) {
 	if err := d.Write(context.Background(), []byte("theme: applied\n"), settings.AnyVersion); err != nil {
 		t.Fatal(err)
 	}
-	if len(made) != 2 || content(t, path) != "theme: applied\n" {
+	if len(made) != 2 || content(t, path) != inForm(t, "theme: applied\n") {
 		t.Fatalf("made %v, file %q", made, content(t, path))
 	}
 }
@@ -269,7 +268,7 @@ func TestReplaceTakesTheFoldersTurnAndLeavesNothingBeside(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if got := content(t, path); got != "theme: dracula\n" {
+	if got := content(t, path); got != inForm(t, "theme: dracula\n") {
 		t.Fatalf("file %q", got)
 	}
 	entries, _ := os.ReadDir(dir)
@@ -367,7 +366,7 @@ func TestTheVersionIsOfTheShownText(t *testing.T) {
 	if err := d.Write(context.Background(), []byte(strings.Replace(f.Text, "nord", "dracula", 1)), f.Version); err != nil {
 		t.Fatal(err)
 	}
-	if got := content(t, path); got != "theme: dracula\ntoken: rotated\n" {
+	if got := content(t, path); got != inForm(t, "theme: dracula\ntoken: rotated\n") {
 		t.Fatalf("file %q", got)
 	}
 }
@@ -386,7 +385,7 @@ func TestHiddenTakesTheValueInTheTurn(t *testing.T) {
 	if err := d.Write(context.Background(), []byte(f.Text+"theme: nord\n"), f.Version); err != nil {
 		t.Fatal(err)
 	}
-	if got := content(t, path); got != "token: rotated\ntheme: nord\n" {
+	if got := content(t, path); got != inForm(t, "token: rotated\ntheme: nord\n") {
 		t.Fatalf("file %q", got)
 	}
 }
@@ -419,11 +418,11 @@ func TestAKeptSecretWithALineBreak(t *testing.T) {
 	if err := d.Write(context.Background(), []byte("token: <hidden>\ntheme: nord\n"), f.Version); err != nil {
 		t.Fatal(err)
 	}
-	if got := content(t, path); got != "token: \"line one\\nline \\\"two\\\"\\n\"\ntheme: nord\n" {
+	if got := content(t, path); got != inForm(t, "token: \"line one\\nline \\\"two\\\"\\n\"\ntheme: nord\n") {
 		t.Fatalf("file %q", got)
 	}
 	var back struct{ Token string }
-	if err := yaml.Unmarshal([]byte(content(t, path)), &back); err != nil || back.Token != "line one\nline \"two\"\n" {
+	if err := configdoc.Decode([]byte(content(t, path)), &back); err != nil || back.Token != "line one\nline \"two\"\n" {
 		t.Fatalf("reads back %q %v", back.Token, err)
 	}
 }
@@ -499,4 +498,14 @@ func TestCheckRunsAgainInTheTurn(t *testing.T) {
 	if got := content(t, path); got != "token: bad\n" {
 		t.Fatalf("written: %q", got)
 	}
+}
+
+// inForm is bare, a config's keys, as the file the door or a first write makes of it for the app "app": in the Resource form, its keys under spec.
+func inForm(t *testing.T, bare string) string {
+	t.Helper()
+	b, err := configdoc.Wrap([]byte(bare), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

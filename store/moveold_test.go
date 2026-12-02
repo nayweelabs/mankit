@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -90,7 +91,7 @@ func TestMoveOldKeepsAFolderAlreadyInItsNewPlace(t *testing.T) {
 	if err := store.MoveOld(&said, "acme"); err != nil || !strings.Contains(said.String(), "warning: "+moves[0].From+" and "+moves[0].To+" both hold files") {
 		t.Fatalf("%v, said %q", err, said.String())
 	}
-	if read(t, filepath.Join(moves[0].To, "config.yaml")) != "theme: gruvbox\n" || read(t, filepath.Join(moves[0].From, "config.yaml")) != "theme: nord\n" {
+	if read(t, filepath.Join(moves[0].To, "config.yaml")) != wrapped(t, "theme: gruvbox\n", "acme") || read(t, filepath.Join(moves[0].From, "config.yaml")) != "theme: nord\n" {
 		t.Fatal("a folder changed")
 	}
 }
@@ -152,11 +153,11 @@ func TestTheFirstAskForAnAppsFoldersMovesThemByItself(t *testing.T) {
 	w.Close()
 	var said bytes.Buffer
 	said.ReadFrom(r)
-	if err != nil || read(t, path) != "theme: nord\n" || read(t, filepath.Join(moves[1].To, "servers", "token")) != "abc\n" {
+	if err != nil || read(t, path) != wrapped(t, "theme: nord\n", id) || read(t, filepath.Join(moves[1].To, "servers", "token")) != "abc\n" {
 		t.Fatalf("after home.File: %q, %v", path, err)
 	}
-	if !strings.Contains(said.String(), "moved "+moves[0].From+" to "+moves[0].To) {
-		t.Fatalf("the move is not said on stderr: %q", said.String())
+	if !strings.Contains(said.String(), "moved "+moves[0].From+" to "+moves[0].To) || !strings.Contains(said.String(), "moved "+path+" to the form naywee/"+id+"/config/v1, its keys under spec") {
+		t.Fatalf("the moves are not said on stderr: %q", said.String())
 	}
 	putFile(t, filepath.Join(moves[0].From, "config.yaml"), "theme: gruvbox\n")
 	if _, err := home.ProductData(id); err != nil || read(t, filepath.Join(moves[0].From, "config.yaml")) != "theme: gruvbox\n" {
@@ -232,5 +233,44 @@ func TestACutShortCopyDoesNotStopTheMove(t *testing.T) {
 	}
 	if _, err := os.Stat(moves[1].From); !os.IsNotExist(err) {
 		t.Fatal("the old folder stays")
+	}
+}
+
+// wrapped is bare in the Resource form of the app id, as MoveOld leaves a config.yaml.
+func wrapped(t *testing.T, bare, id string) string {
+	t.Helper()
+	b, err := configdoc.Wrap([]byte(bare), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// A bare config.yaml with no old folder to move is moved into the Resource form once, by itself, and said; a second run leaves it.
+func TestABareConfigMovesIntoTheResourceFormOnce(t *testing.T) {
+	olds(t)
+	moves, _ := home.Moves("bare-app")
+	path := filepath.Join(moves[0].To, "config.yaml")
+	putFile(t, path, "# mine\ntheme: nord\n")
+	var said bytes.Buffer
+	if err := store.MoveOld(&said, "bare-app"); err != nil || read(t, path) != wrapped(t, "# mine\ntheme: nord\n", "bare-app") || !strings.Contains(said.String(), "naywee/bare-app/config/v1") {
+		t.Fatalf("%v, said %q:\n%s", err, said.String(), read(t, path))
+	}
+	said.Reset()
+	if err := store.MoveOld(&said, "bare-app"); err != nil || said.Len() != 0 {
+		t.Fatalf("a second run: %v, said %q", err, said.String())
+	}
+}
+
+// A bare config.yaml of two documents is never wrapped by itself: it stays as it is, and the move says why.
+func TestAConfigOfTwoDocumentsStaysBare(t *testing.T) {
+	olds(t)
+	moves, _ := home.Moves("two-docs-app")
+	path := filepath.Join(moves[0].To, "config.yaml")
+	putFile(t, path, "theme: nord\n---\ntheme: gruvbox\n")
+	var said bytes.Buffer
+	err := store.MoveOld(&said, "two-docs-app")
+	if err == nil || !strings.Contains(err.Error(), "more than one YAML document") || read(t, path) != "theme: nord\n---\ntheme: gruvbox\n" {
+		t.Fatalf("%v, said %q:\n%s", err, said.String(), read(t, path))
 	}
 }

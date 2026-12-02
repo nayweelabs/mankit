@@ -1,0 +1,140 @@
+package settings_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.naywee.com/contracts/v2"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/theme"
+	"gopkg.in/yaml.v3"
+)
+
+// resource is a config.yaml in the Resource form, its keys under spec.
+const resource = "apiVersion: naywee/example/config/v1\nkind: Config\nmetadata:\n  id: example\nspec:\n  theme: nord # mine\n  confirm:\n    delete: name\n  token: abc\n"
+
+func writeConfig(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func text(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// In the Resource form the keys are spec's: Load, Set, ask and theme read and write them there, and every other byte stays.
+func TestTheKeysOfAResourceAreSpecs(t *testing.T) {
+	path := writeConfig(t, resource)
+	keys := settings.Keys("example", settings.Key{Name: "token", Secret: true})
+	if r := row(t, path, "theme"); r.Value != "nord" || !r.Set {
+		t.Fatalf("theme = %+v", r)
+	}
+	if rows, err := settings.Load(path, []settings.Key{settings.Confirm(ask.Delete)}); err != nil || rows[0].Value != "name" || !rows[0].Set {
+		t.Fatalf("confirm.delete = %+v, %v", rows, err)
+	}
+	if c, err := theme.LoadConfig(path); err != nil || c.Theme != "nord" {
+		t.Fatalf("theme.LoadConfig = %+v, %v", c, err)
+	}
+	if styles, err := ask.Load(path); err != nil || styles[ask.Delete] != ask.Name {
+		t.Fatalf("ask.Load = %v, %v", styles, err)
+	}
+	if err := settings.Set(path, keys, "theme", "gruvbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Set(path, keys, "background", "dark"); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(resource, "theme: nord # mine", "theme: gruvbox # mine", 1) + "  background: dark\n"
+	if got := text(t, path); got != want {
+		t.Fatalf("after set:\n%s\nwant:\n%s", got, want)
+	}
+	if err := ask.Set(path, ask.Edit, ask.Never); err != nil {
+		t.Fatal(err)
+	}
+	if styles, _ := ask.Load(path); styles[ask.Edit] != ask.Never || !strings.HasPrefix(text(t, path), "apiVersion: naywee/example/config/v1\n") {
+		t.Fatalf("after ask.Set:\n%s", text(t, path))
+	}
+}
+
+// A Resource whose spec is empty takes its first key under spec.
+func TestAnEmptySpecTakesItsFirstKey(t *testing.T) {
+	for _, spec := range []string{"spec: {}\n", "spec:\n"} {
+		path := writeConfig(t, "apiVersion: naywee/example/config/v1\nkind: Config\nmetadata:\n  id: example\n"+spec)
+		if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
+			t.Fatalf("%q: %v", spec, err)
+		}
+		if got := text(t, path); !strings.HasSuffix(got, "spec:\n  theme: nord\n") {
+			t.Fatalf("%q:\n%s", spec, got)
+		}
+		if r := row(t, path, "theme"); r.Value != "nord" {
+			t.Fatalf("%q: %+v", spec, r)
+		}
+	}
+}
+
+// The door hides a secret under spec as it does at the top.
+func TestTheDoorHidesASecretUnderSpec(t *testing.T) {
+	path := writeConfig(t, resource)
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example", settings.Key{Name: "token", Secret: true})}
+	f, err := door.Read()
+	if err != nil || strings.Contains(f.Text, "abc") || !strings.Contains(f.Text, "token: "+settings.Hidden) {
+		t.Fatalf("read = %+v, %v", f, err)
+	}
+}
+
+// The files mankit writes meet contracts mankit/v3 app-config: a first write, and a door write of a Resource and of a bare text with every key mankit owns, features and queue among them.
+func TestWrittenFilesMeetTheAppConfigSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "example", "config.yaml")
+	if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask.Set(path, ask.Delete, ask.Name); err != nil {
+		t.Fatal(err)
+	}
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example")}
+	for _, sent := range []string{text(t, path), "theme: gruvbox\nconfirm:\n  edit: never\nfeatures:\n  off: [export]\n  on: [telemetry]\nqueue.wait: 45s\n"} {
+		if err := door.Write(context.Background(), []byte(sent), settings.AnyVersion); err != nil {
+			t.Fatal(err)
+		}
+		doc := map[string]any{}
+		if err := yaml.Unmarshal([]byte(text(t, path)), &doc); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(doc)
+		if err := contracts.Validate("mankit/v3/app-config.schema.json", raw); err != nil {
+			t.Fatalf("%v\n%s", err, text(t, path))
+		}
+	}
+}
+
+// A config of comments and no key keeps its comments when the first key is written: it stays bare, so nothing is dropped.
+func TestTheFirstKeyKeepsACommentOnlyFilesComments(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("# my settings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, path); got != "# my settings\ntheme: nord\n" {
+		t.Fatalf("file:\n%s", got)
+	}
+}
