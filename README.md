@@ -387,8 +387,11 @@ mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
 /api/confirm` and `GET /api/locations` answer as `confirm list` and `location
 list` do, and `PUT /api/confirm/<type>/<style>` is `config set
 confirm.<type> <style>`, asked first with the CLI's words and answered with the
-list again; a style that is not one is refused 400 (`out_of_range`) unasked. A
-page reads and changes the styles there, with no code of its own.
+list again; `PUT /api/confirm` with `{"styles": {"<type>": "<style>"}}`
+(contracts mankit/v3 confirm-put) sets several types as one change, asked once.
+Each runs the Asker's `Migrate` after the yes and before it writes, as the CLI
+does. A style that is not one is refused 400 (`out_of_range`) unasked. A page
+reads and changes the styles there, with no code of its own.
 
 Nothing is copied or written before the yes. Until the first change the styles
 are read from `Read`, the old file in place (`home.Current`), so `confirm list`

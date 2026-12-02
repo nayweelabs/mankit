@@ -107,7 +107,7 @@ func listConfig(a serve.App, keys []settings.Key, path func() string, short stri
 		if err != nil {
 			return err
 		}
-		return print(cmd.OutOrStdout(), out, p, rows)
+		return printList(cmd.OutOrStdout(), out, p, rows)
 	}
 	return c
 }
@@ -133,13 +133,13 @@ func setConfig(a serve.App, keys []settings.Key, path func() string, short strin
 		if err != nil {
 			return err
 		}
-		return print(cmd.OutOrStdout(), out, p, rows)
+		return printList(cmd.OutOrStdout(), out, p, rows)
 	}
 	return c
 }
 
-// print prints rows as ListKind, or as an aligned table under the file's path.
-func print(w io.Writer, out serve.Printer, path string, rows []settings.Row) error {
+// printList prints rows as ListKind, or as an aligned table under the file's path.
+func printList(w io.Writer, out serve.Printer, path string, rows []settings.Row) error {
 	return out.Print(w, "", ListKind, List{File: path, Rows: rows}, func(tw io.Writer) {
 		fmt.Fprintf(w, "file: %s\n", path)
 		fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tHELP")
