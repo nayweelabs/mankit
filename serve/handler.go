@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -41,6 +43,25 @@ const (
 // VersionKind is the kind of the GET /api/version answer.
 const VersionKind = "Version"
 
+// CommandsPath is where serve answers, for every app, the commands this server serves over HTTP and which of them are CLI only, so a page knows what it can run and shows a CLI-only action before a click (contracts mankit/v3 commands).
+// It is a read no command names, so it is never CLI only itself.
+const CommandsPath = "/api/commands"
+
+// CommandsKind is the kind of the GET CommandsPath answer.
+const CommandsKind = "CommandList"
+
+// CommandsData is the data of the GET CommandsPath answer (contracts mankit/v3 commands): what each field is for is said there.
+type CommandsData struct {
+	Command  string        `json:"command"`
+	Commands []CommandData `json:"commands"`
+}
+
+// CommandData is one command of the GET CommandsPath answer.
+type CommandData struct {
+	Name    string `json:"name"`
+	CLIOnly bool   `json:"cliOnly"`
+}
+
 // Route is one API route of an app; a change (POST, PUT, PATCH, DELETE) names the action type it asks as, a read names none.
 type Route struct {
 	Pattern string // a method and a path under /api/, such as "POST /api/designs/{design}/blocks"
@@ -52,6 +73,9 @@ type Route struct {
 	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so confirm=remember on it remembers nothing; one that asks remembers the type ActionFor gave.
 	// The confirm is a question to the person, never a guard: the token is the guard, so a client sending a request that does not ask only skips a question.
 	ActionFor func(*http.Request) (a ask.Action, asks bool)
+	// Command is the thing-first command the route runs over HTTP, such as config apply, so a machine can make it CLI only (CLIOnlyVariable, ADR-S04); empty is a route no command names, never CLI only.
+	// Two routes may name one command, such as license show with and without an id: one variable makes both CLI only.
+	Command string
 	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.UserStyles gives, never Site.Styles,
 	// so an app whose Styles say Never because its own routes ask themselves cannot let a Gated change through unasked by forgetting a field.
 	Gated bool
@@ -85,7 +109,7 @@ type Answered struct {
 // Site is what an app serves: its routes, its page, and the thing it serves.
 type Site struct {
 	Name     string                                 // named in every answer's source.name; empty is the app's ID
-	Routes   []Route                                // every API route but GET /api/version, which serve answers
+	Routes   []Route                                // every API route but GET /api/version and GET CommandsPath, which serve answers
 	UI       http.Handler                           // the page and its files at /; nil serves the API alone
 	Styles   func() (map[ask.Type]ask.Style, error) // the user's asking style per type, read on every change; nil is every default
 	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (confirm=remember), in the app's config, such as ask.Remember
@@ -138,6 +162,7 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		return nil, err
 	}
 	seen := map[string]bool{}
+	variables := map[string]string{} // each CLI-only variable, and the command it was built from
 	add := func(rt Route, h http.Handler) error {
 		if err := rt.check(); err != nil {
 			return err
@@ -145,13 +170,27 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		if seen[rt.Pattern] {
 			return fmt.Errorf("serve: route %q is given twice", rt.Pattern)
 		}
+		if rt.Command != "" {
+			if err := a.checkCommand(rt, variables); err != nil {
+				return err
+			}
+		}
 		seen[rt.Pattern] = true
 		mux.Handle(rt.Pattern, h)
 		return nil
 	}
 	questions := ask.NewQuestions()
+	// commands is every command a route names, and whether it is CLI only, from the variables read once here as the server starts; one command on two routes has one variable.
+	commands := map[string]bool{}
+	cliOnly := func(rt Route, next http.Handler) http.Handler {
+		h, only := a.cliOnly(rt, next)
+		if rt.Command != "" {
+			commands[rt.Command] = only
+		}
+		return h
+	}
 	for _, rt := range site.Routes {
-		if err := add(rt, a.gate(site, rt, parts, questions)); err != nil {
+		if err := add(rt, cliOnly(rt, a.gate(site, rt, parts, questions))); err != nil {
 			return nil, err
 		}
 	}
@@ -161,11 +200,18 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			if err := add(rt, a.feature(site.Features, p.id, a.gate(site, rt, nil, questions))); err != nil {
+			if err := add(rt, a.feature(site.Features, p.id, cliOnly(rt, a.gate(site, rt, nil, questions)))); err != nil {
 				return nil, err
 			}
 		}
 	}
+	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
+	for _, name := range slices.Sorted(maps.Keys(commands)) {
+		listed.Commands = append(listed.Commands, CommandData{Name: name, CLIOnly: commands[name]})
+	}
+	mux.HandleFunc(http.MethodGet+" "+CommandsPath, func(w http.ResponseWriter, r *http.Request) {
+		Write(w, r, http.StatusOK, CommandsKind, listed)
+	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusNotFound, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s has no %s %s", a.command(), r.Method, r.URL.Path)))
 	})
@@ -324,6 +370,52 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// CLIOnlyValue is the one value of a CLI-only variable that makes its command CLI only; unset or any other value leaves the route served.
+const CLIOnlyValue = "true"
+
+// CLIOnlyVariable is the environment variable that makes command CLI only on this machine (ADR-S04): NW_{PRODUCT}_{COMMAND}_CLI_ONLY,
+// PRODUCT the app's command without a leading nw-, else the whole command (its ID when it has none), COMMAND the thing-first command, each in capitals with spaces and dashes as _:
+// config apply on nw-designer is NW_DESIGNER_CONFIG_APPLY_CLI_ONLY, and work list on e-control-room NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY.
+// The name is built from the route's Command, so no app keeps a list of them; the CLI never reads it.
+func (a App) CLIOnlyVariable(command string) string {
+	return "NW_" + envWord(strings.TrimPrefix(a.command(), "nw-")) + "_" + envWord(command) + "_CLI_ONLY"
+}
+
+var envWords = strings.NewReplacer(" ", "_", "-", "_")
+
+func envWord(s string) string { return strings.ToUpper(envWords.Replace(s)) }
+
+// checkCommand refuses a route command whose CLI-only variable another command gives too, which variables holds so far: the variable could not say which it means.
+func (a App) checkCommand(rt Route, variables map[string]string) error {
+	name := a.CLIOnlyVariable(rt.Command)
+	if other, ok := variables[name]; ok && other != rt.Command {
+		return fmt.Errorf("serve: route %q names the command %q, whose CLI-only variable %s is %q's too", rt.Pattern, rt.Command, name, other)
+	}
+	variables[name] = rt.Command
+	return nil
+}
+
+// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed, and says whether it does; the variable is read here, once, as the server starts, so changing it needs a restart.
+func (a App) cliOnly(rt Route, next http.Handler) (http.Handler, bool) {
+	if rt.Command == "" {
+		return next, false
+	}
+	name := a.CLIOnlyVariable(rt.Command)
+	if os.Getenv(name) != CLIOnlyValue {
+		return next, false
+	}
+	run := a.command() + " " + rt.Command
+	refusal := problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s in a terminal; unset %s and restart the server to run it here", rt.Command, name, CLIOnlyValue, run, name))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A browser's page names the whole command to run, not the app's command alone.
+		if wantsPage(r) {
+			writePage(w, http.StatusForbidden, a.command(), run, problemOf(refusal))
+			return
+		}
+		WriteError(w, r, http.StatusForbidden, refusal)
+	}), true
 }
 
 type answeredKey struct{}
@@ -560,7 +652,10 @@ func (rt Route) method() string {
 	return method
 }
 
-// check refuses a route serve cannot guard: one without a method, outside /api/, or a change without its action type.
+// commandWords is the form of Route.Command: thing-first words in small letters, one space apart, as a CLI-only variable is built from them.
+var commandWords = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`)
+
+// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, or a command not in thing-first words.
 func (rt Route) check() error {
 	method, path, ok := strings.Cut(rt.Pattern, " ")
 	switch {
@@ -568,7 +663,7 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: route %q needs a method: GET, HEAD, POST, PUT, PATCH or DELETE", rt.Pattern)
 	case !strings.HasPrefix(path, "/api/"):
 		return fmt.Errorf("serve: route %q is not under /api/", rt.Pattern)
-	case path == "/api/version":
+	case path == "/api/version" || path == CommandsPath:
 		return fmt.Errorf("serve: route %q is answered by serve", rt.Pattern)
 	case rt.Handler == nil:
 		return fmt.Errorf("serve: route %q has no handler", rt.Pattern)
@@ -584,6 +679,8 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: read %q changes nothing", rt.Pattern)
 	case rt.Changes.Thing != "" && rt.Changes.ID == nil:
 		return fmt.Errorf("serve: change %q says the thing it changes but not how to find its id", rt.Pattern)
+	case rt.Command != "" && !commandWords.MatchString(rt.Command):
+		return fmt.Errorf("serve: route %q names the command %q, which is not thing-first words in small letters, such as config apply", rt.Pattern, rt.Command)
 	}
 	return nil
 }

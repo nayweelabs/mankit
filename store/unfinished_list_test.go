@@ -18,6 +18,7 @@ import (
 	"github.com/tugbayatilla/mankit/v4/ask"
 	"github.com/tugbayatilla/mankit/v4/helpout"
 	"github.com/tugbayatilla/mankit/v4/home"
+	"github.com/tugbayatilla/mankit/v4/internal/routetest"
 	"github.com/tugbayatilla/mankit/v4/serve"
 	"github.com/tugbayatilla/mankit/v4/store"
 	storecli "github.com/tugbayatilla/mankit/v4/store/cli"
@@ -27,7 +28,7 @@ import (
 // The tests of <app> store unfinished list, in ADR-S19's six parts; the helpers are shared with the remove tests.
 
 // serving is the app as its server and its CLI name it.
-var serving = serve.App{ID: app.ID, Version: app.Version, Contracts: []serve.Contract{{Version: "v1"}}}
+var serving = serve.App{ID: app.ID, Command: "nw-" + app.ID, Version: app.Version, Contracts: []serve.Contract{{Version: "v1"}}}
 
 func opener(dir string) func() (*store.Scope, error) {
 	root := filepath.Join(dir, "served")
@@ -252,4 +253,14 @@ func TestUnfinishedListHelpSaysWhatItShows(t *testing.T) {
 	if err != nil || code != 0 || !strings.Contains(out, "list [<thing>]") || !strings.Contains(out, "left") || !strings.Contains(out, "list <thing>") {
 		t.Fatalf("help = %d, %v\n%s", code, err, out)
 	}
+}
+
+// Each route's Command is the store unfinished command it runs, mounted under store as every app mounts it, so the CLI-only variable built from it names that command.
+func TestUnfinishedRouteCommandsAreTheCLICommands(t *testing.T) {
+	dir := t.TempDir()
+	root := &cobra.Command{Use: serving.Command}
+	group := &cobra.Command{Use: "store"}
+	group.AddCommand(storecli.UnfinishedCommand(serving, opener(dir)))
+	root.AddCommand(group)
+	routetest.Commands(t, root, storecli.UnfinishedRoutes(opener(dir)))
 }

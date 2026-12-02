@@ -78,6 +78,43 @@ any path, and `usercmd/cli.CommandAt` serves `<app> command` for any path.
 instead of working around it. `settings.Next` is the value after the current one, for a dashboard
 that changes a key with `enter`.
 
+### The config door
+
+`settings.Door` is the one way to write `config.yaml` whole, for both doors:
+`GET` and `PUT /api/config` (`settings/cli.Routes(door)`, added to the Site's
+routes) and the app's own `config apply <file>`, which calls
+`door.Write(ctx, text, settings.AnyVersion)` after it asks. mankit reads,
+checks and writes the file; the app plugs in what only it knows:
+
+- `Keys`: a key with `Secret: true` is shown as `settings.Hidden`, in
+  `config list` too; sent back as it is, the value is kept.
+- `Check(path, text)`: the app's reading of a whole config, on the text as it
+  would be written. mankit first checks it is YAML with keys at the top.
+- `Apply(ctx, text, write)`: the app's `config apply`, which makes what the
+  text lists and calls `write`, mankit's one writer, last. Nil writes the text.
+
+`GET` answers a `ConfigFile` (contracts mankit/v3 config-file): the text with
+secrets hidden and its `version`, the sum of that shown text, so it gives no
+secret away. A config takes no key written twice in a section, and no anchor,
+alias or merge key, which could carry a secret past the key that hides it: a
+file holding one is not shown (a failure naming its line, to be put right with
+`config apply <file>`), and a write of one is refused at its line. `PUT` takes `{"text", "version"}`. A refusal
+is answered before anything is asked, and nothing is written: 400 at its line
+(`at[].line`) for text the check refuses, 409 with reason `changed` when the
+file is no longer at `version`, so a page offers to reload. Every other `PUT`
+asks as a change to the system itself: the user's `never` does not silence it
+and the answer is never remembered, because the config holds those styles
+itself. The file is replaced in one step, in the config folder's turn
+(ADR-S14), only if it is still at `version` then, and each hidden secret takes
+the value the file holds in that turn. No refusal shows a secret value, and a
+refusal's place names the file as `config.yaml`, never its machine path, which
+problem/v1 takes nowhere; its detail names the path.
+
+```go
+door := settings.Door{Path: func() string { return settings.Path("hubman", "") }, Keys: keys, Check: check, Apply: apply}
+site.Routes = append(site.Routes, cli.Routes(door)...)
+```
+
 ## Where the files are
 
 Every app of the org keeps its files in one place, the same on Linux and macOS
@@ -510,6 +547,29 @@ to other users lets nobody in.
 
 The tests check the real answers against the schemas in
 [contracts](https://github.com/nayweelabs/contracts).
+
+### CLI only on one machine
+
+Any command can be made CLI only on a machine (ADR-S04): its HTTP route
+refuses, and the CLI still runs it. Each `serve.Route` names the thing-first
+command it runs in `Route.Command`; a route naming none is never CLI only.
+`App.CLIOnlyVariable(command)` builds the variable from it, so no app keeps a
+list: `NW_{PRODUCT}_{COMMAND}_CLI_ONLY=true`. PRODUCT is `App.Command` with a
+leading `nw-` taken off, else the whole command, else `App.ID`, in capitals
+with dashes as `_`: an `nw-` app gets `NW_DESIGNER_CONFIG_APPLY_CLI_ONLY`, and
+an app on another name its own, such as `NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY`.
+`Handler` refuses at start two commands that give the same variable.
+
+`Handler` reads each variable once, when the server starts, so a change needs
+a restart. A CLI-only route answers 403 `refused`, reason `cli_only`, before
+anything is asked, and the detail names the variable. The CLI never reads
+these variables, and they are not in `config.yaml`, so the config page cannot
+switch them off. `GET /api/commands`, which serve answers for every app, lists
+the app's command, the one the refusal names, and every command its routes
+name, each saying whether it is CLI only, so a page knows what it can run and
+shows a CLI-only action before a click: contracts mankit/v3 commands says what
+it holds. It is a read no command names, so it is never CLI only itself, and
+an app cannot give a route there.
 
 ## Logs
 

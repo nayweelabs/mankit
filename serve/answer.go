@@ -69,6 +69,7 @@ const (
 	ReasonConfigUnreadable = "config_unreadable"
 	ReasonCoreNeedsValues  = "core_needs_values"
 	ReasonTooLarge         = "too_large"
+	ReasonCLIOnly          = "cli_only" // the route's command is CLI only on this machine (Route.Command, CLIOnlyVariable)
 	// servers --check: no server is listed, or one listed does not answer.
 	ReasonNoneListed   = "none_listed"
 	ReasonNotAnswering = "not_answering"
@@ -279,10 +280,16 @@ func (a App) command() string {
 	return a.ID
 }
 
+// appCommand is the form of an app's command, its ID when it has none: one word of small letters, digits and dashes, as a CLI-only variable and contracts mankit/v3 commands take it.
+var appCommand = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
 // check refuses an App serve cannot answer for.
 func (a App) check() error {
 	if a.ID == "" || a.Version == "" || len(a.Contracts) == 0 {
 		return errors.New("serve: an App needs its ID, its Version and at least one contract")
+	}
+	if !appCommand.MatchString(a.command()) {
+		return fmt.Errorf("serve: the app's command %q is not one word of small letters, digits and dashes, such as nw-designer", a.command())
 	}
 	seen, last := map[string]bool{}, 0
 	for _, c := range a.Contracts {

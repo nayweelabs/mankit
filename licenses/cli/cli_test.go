@@ -20,6 +20,7 @@ import (
 	"github.com/tugbayatilla/mankit/v4/ask"
 	"github.com/tugbayatilla/mankit/v4/features"
 	"github.com/tugbayatilla/mankit/v4/home"
+	"github.com/tugbayatilla/mankit/v4/internal/routetest"
 	"github.com/tugbayatilla/mankit/v4/licenses"
 	"github.com/tugbayatilla/mankit/v4/licenses/cli"
 	"github.com/tugbayatilla/mankit/v4/problem"
@@ -67,7 +68,7 @@ func newWorld(t *testing.T, today string) *world {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	return &world{t: t, dir: filepath.Join(base, "elderlygate"), org: filepath.Join(base, "elderlygate-dev"), keys: keys{"test-2026": priv}, today: today,
 		trust: licenses.Trust{Release: true, Prod: map[string]ed25519.PublicKey{"test-2026": pub}},
-		app:   serve.App{ID: "designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}, line: 1}
+		app:   serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}, line: 1}
 }
 
 func day(s string) time.Time { d, _ := time.Parse("2006-01-02", s); return d }
@@ -696,4 +697,13 @@ func TestAnOldFileWithNoIDIsKnownByItsPlaceEverywhere(t *testing.T) {
 			t.Fatalf("show %s: %v", id, err)
 		}
 	}
+}
+
+// Each route's Command is the license command it runs, so the CLI-only variable built from it names that command.
+func TestRouteCommandsAreTheCLICommands(t *testing.T) {
+	w := newWorld(t, "2026-11-19")
+	c, list := w.door()
+	root := &cobra.Command{Use: "nw-designer"}
+	root.AddCommand(cli.Command(w.app, c, list, nil))
+	routetest.Commands(t, root, cli.Routes(c, list))
 }

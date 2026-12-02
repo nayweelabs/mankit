@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"github.com/tugbayatilla/mankit/v4/ask"
+	"github.com/tugbayatilla/mankit/v4/problem"
+	"github.com/tugbayatilla/mankit/v4/serve"
+	"github.com/tugbayatilla/mankit/v4/settings"
+	"github.com/tugbayatilla/mankit/v4/store"
+)
+
+// ConfigPath is the app's config.yaml over HTTP, the config door (ADR-S04).
+const ConfigPath = "/api/config"
+
+// Routes are the config door on the app's server, which every app adds to its Site's routes with its settings.Door:
+// GET ConfigPath answers ConfigFile, the file's text with each secret Hidden and its version; PUT ConfigPath takes {"text", "version"} and writes the text, whole, through the door's Write, the one the app's `config apply` takes too, and answers ConfigFile again.
+// A PUT is checked before it is asked: one the door refuses (not a config it takes, the app's check, a Hidden with no value to keep) is answered 400 at its line, one sent on a file that changed since it was read 409 with reason changed, so a page offers to reload, and one that fails otherwise with its failure; none is asked, and nothing is written.
+// Every other PUT asks, as a change to the system itself: serve asks it whatever the user's styles say, even never, and never remembers the answer, because the config holds those styles itself. It is Gated, so an app whose Styles say Never still has it asked.
+// A request answered without a question writes nothing, refused with reason changed when it would now go through.
+func Routes(d settings.Door) []serve.Route {
+	fallback := ask.Action{Type: ask.Settings, What: "replace this app's config.yaml with the text sent", Name: "config.yaml"}
+	return []serve.Route{
+		{Pattern: http.MethodGet + " " + ConfigPath, Handler: func(w http.ResponseWriter, r *http.Request) {
+			f, err := d.Read()
+			if err != nil {
+				serve.WriteError(w, r, status(err), err)
+				return
+			}
+			serve.Write(w, r, http.StatusOK, settings.FileKind, f)
+		}},
+		{
+			Pattern: http.MethodPut + " " + ConfigPath,
+			Command: "config apply",
+			// Not a change to the system itself here, which would ask even a request the door refuses; ActionFor makes every PUT it takes one.
+			Action: fallback,
+			Gated:  true,
+			ActionFor: func(r *http.Request) (ask.Action, bool) {
+				// Any body the door does not take is answered before a question, as nothing would be written after it.
+				if _, err := preparing(d, r); err != nil {
+					return fallback, false
+				}
+				path := ""
+				if d.Path != nil {
+					path = d.Path()
+				}
+				return asking(fallback, path), true
+			},
+			Handler: func(w http.ResponseWriter, r *http.Request) {
+				p, err := preparing(d, r)
+				if !serve.Asked(r) {
+					err = serve.Unasked("the config", err)
+				}
+				if err == nil {
+					err = d.Write(r.Context(), []byte(p.Text), p.Version)
+				}
+				if err != nil {
+					serve.WriteError(w, r, status(err), err)
+					return
+				}
+				f, err := d.Read()
+				if err != nil {
+					err = problem.Fail(problem.TypeFailed, "", "the config was written, but reading it back failed: "+err.Error())
+					serve.WriteError(w, r, status(err), err)
+					return
+				}
+				serve.Write(w, r, http.StatusOK, settings.FileKind, f)
+			},
+		},
+	}
+}
+
+// asking is the question of a PUT the door takes: a change to the system itself, naming the file when it is known.
+func asking(a ask.Action, path string) ask.Action {
+	a.System = true
+	if path != "" {
+		a.What = fmt.Sprintf("replace this app's config %s with the text sent, whole", path)
+	}
+	return a
+}
+
+// preparing is the PUT's body and the door's Prepare of it; a body that is not {"text", "version"} is refused.
+func preparing(d settings.Door, r *http.Request) (settings.Put, error) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return settings.Put{}, problem.Fail(problem.TypeFailed, "", "nothing was written: the request body could not be read: "+err.Error())
+	}
+	var p settings.Put
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return p, problem.Fail(problem.TypeRefused, "", `nothing was written: the body is not {"text": "…", "version": "…"}: `+err.Error())
+	}
+	// The door's PUT always names the version it read, so a change made meanwhile is never written over.
+	if p.Version == settings.AnyVersion {
+		return p, problem.Fail(problem.TypeRefused, "", "nothing was written: send the version the config was read at, as GET "+ConfigPath+" gives it")
+	}
+	_, err = d.Prepare([]byte(p.Text), p.Version)
+	return p, err
+}
+
+// status is the HTTP status of the door's err: 409 for a file that changed since it was read, else serve's.
+func status(err error) int {
+	var p *problem.Problem
+	if errors.As(err, &p) && p.Type == problem.TypeRefused && p.Reason == store.ReasonChanged {
+		return http.StatusConflict
+	}
+	return serve.StatusOf(err)
+}

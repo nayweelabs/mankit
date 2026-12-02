@@ -167,7 +167,7 @@ func writeOnward(w http.ResponseWriter, path string) {
 
 // writeLinkPage tells a browser without a valid cookie, after a renew too, where its link is, and holds no secret.
 func (a App) writeLinkPage(w http.ResponseWriter) {
-	writePage(w, http.StatusUnauthorized, a.command(), *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
+	writePage(w, http.StatusUnauthorized, a.command(), a.command(), *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
 }
 
 // withoutToken is u on this server, as a path, with the token taken out of its query.

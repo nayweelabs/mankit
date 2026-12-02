@@ -1,0 +1,425 @@
+package cli_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.naywee.com/contracts/v2"
+
+	"github.com/tugbayatilla/mankit/v4/ask"
+	"github.com/tugbayatilla/mankit/v4/home"
+	"github.com/tugbayatilla/mankit/v4/problem"
+	"github.com/tugbayatilla/mankit/v4/serve"
+	"github.com/tugbayatilla/mankit/v4/settings"
+	"github.com/tugbayatilla/mankit/v4/settings/cli"
+	"github.com/tugbayatilla/mankit/v4/store"
+)
+
+// The contracts mankit/v3 schemas of the config door: what it answers, and what a PUT sends.
+const (
+	fileSchema = "mankit/v3/config-file.schema.json"
+	putSchema  = "mankit/v3/config-file-put.schema.json"
+)
+
+// The contracts schemas every refusal of the config door meets.
+const (
+	envelopeSchema = "envelope/v2/envelope.schema.json"
+	problemSchema  = "problem/v1/problem.schema.json"
+)
+
+const token = "s3cret"
+
+const original = "theme: nord\ntoken: abc # the sync token\n"
+
+// site is one app serving its config door over a config.yaml of the test's own: the file, the server, and what serve remembered.
+type site struct {
+	t          *testing.T
+	path       string
+	door       settings.Door
+	remembered []ask.Type
+	between    func() // runs after serve asks the PUT's ActionFor and before its handler
+}
+
+func newSite(t *testing.T) *site {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "app", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys := settings.Keys("app", settings.Key{Name: "token", Secret: true})
+	return &site{t: t, path: path, door: settings.Door{Path: func() string { return path }, Keys: keys}}
+}
+
+// server is the app's server with the config door, behind serve's guard; styles are both the app's Styles and its UserStyles.
+func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handler {
+	s.t.Helper()
+	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
+	data := s.t.TempDir()
+	s.t.Setenv("XDG_DATA_HOME", data)
+	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
+	if err := os.MkdirAll(tokens, 0o700); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	routes := cli.Routes(s.door)
+	for i, rt := range routes {
+		if rt.ActionFor != nil {
+			routes[i].ActionFor = func(r *http.Request) (ask.Action, bool) {
+				a, asks := rt.ActionFor(r)
+				if s.between != nil {
+					s.between()
+				}
+				return a, asks
+			}
+		}
+	}
+	remember := func(t ask.Type) error { s.remembered = append(s.remembered, t); return nil }
+	h, err := app.Handler(serve.Site{Routes: routes, Styles: styles, UserStyles: styles, Remember: remember}, nil)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return h
+}
+
+func (s *site) file() string {
+	s.t.Helper()
+	b, err := os.ReadFile(s.path)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// never is the styles of a user who picked never for every type.
+func never() (map[ask.Type]ask.Style, error) {
+	out := map[ask.Type]ask.Style{}
+	for _, t := range ask.Types() {
+		out[t] = ask.Never
+	}
+	return out, nil
+}
+
+// call is one request to h with the token, as a script sends it.
+func call(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, "http://127.0.0.1:7480"+target, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// fromPage is one request to h from the app's own page: its cookie, no Bearer.
+func fromPage(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, "http://127.0.0.1:7480"+target, strings.NewReader(body))
+	req.AddCookie(&http.Cookie{Name: "designer-token-7480", Value: token})
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// put is a PUT body: text, sent at version.
+func put(t *testing.T, text, version string) string {
+	t.Helper()
+	b, err := json.Marshal(settings.Put{Text: text, Version: version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != settings.AnyVersion {
+		if err := contracts.Validate(putSchema, b); err != nil {
+			t.Fatalf("not a config-file-put: %v\n%s", err, b)
+		}
+	}
+	return string(b)
+}
+
+// file is the ConfigFile a 200 answers with.
+func file(t *testing.T, rec *httptest.ResponseRecorder) settings.File {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate(fileSchema, rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a ConfigFile: %v\n%s", err, rec.Body)
+	}
+	var e struct {
+		Kind string
+		Data settings.File
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Kind != settings.FileKind {
+		t.Fatalf("not a ConfigFile: %v\n%s", err, rec.Body)
+	}
+	return e.Data
+}
+
+// question is the Question a 428 answers with.
+func question(t *testing.T, rec *httptest.ResponseRecorder) ask.Question {
+	t.Helper()
+	if rec.Code != http.StatusPreconditionRequired {
+		t.Fatalf("status %d, want 428:\n%s", rec.Code, rec.Body)
+	}
+	var e struct{ Data ask.Question }
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	return e.Data
+}
+
+// refusal is the one Problem of a failed answer.
+func refusal(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.Problem {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status %d, want %d:\n%s", rec.Code, status, rec.Body)
+	}
+	var e struct{ Errors []problem.Problem }
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Errors) != 1 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	return e.Errors[0]
+}
+
+// GET answers the file as a ConfigFile, the secret hidden, with the version of the bytes on disk.
+func TestGetAnswersTheFileWithSecretsHidden(t *testing.T) {
+	s := newSite(t)
+	f := file(t, call(t, s.server(nil), http.MethodGet, cli.ConfigPath, ""))
+	if f.Text != "theme: nord\ntoken: <hidden> # the sync token\n" || f.Version != store.SumOf([]byte(f.Text)) || f.Path != s.path || f.Hidden != settings.Hidden {
+		t.Fatalf("got %#v", f)
+	}
+}
+
+// A PUT asks first, as a change to the system itself, writes nothing until the yes, then writes the text with the secret kept and answers the file again.
+func TestPutAsksThenWrites(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
+	q := question(t, call(t, h, http.MethodPut, cli.ConfigPath, body))
+	if !q.System || q.Action != ask.Settings || q.Style != ask.QuestionTypeName || !strings.Contains(q.Detail, s.path) {
+		t.Fatalf("question %#v", q)
+	}
+	if s.file() != original {
+		t.Fatal("written without a yes")
+	}
+	got := file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID, body))
+	want := strings.Replace(original, "nord", "dracula", 1)
+	if s.file() != want || got.Version != store.SumOf([]byte(strings.Replace(want, "abc", settings.Hidden, 1))) || strings.Contains(got.Text, "abc") {
+		t.Fatalf("file %q, answer %#v", s.file(), got)
+	}
+}
+
+// The question is never remembered, and the user's never does not silence it, even with Styles and UserStyles both never: the config holds those styles itself.
+func TestPutAlwaysAsksAndIsNeverRemembered(t *testing.T) {
+	s := newSite(t)
+	h := s.server(never)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	body := put(t, f.Text+"background: dark\n", f.Version)
+	q := question(t, call(t, h, http.MethodPut, cli.ConfigPath, body))
+	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID+"&remember=yes", body))
+	if len(s.remembered) != 0 {
+		t.Fatalf("remembered %v", s.remembered)
+	}
+	// The next PUT asks again.
+	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	question(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text+"# more\n", f.Version)))
+	// The old form confirm=remember is a yes in v4, as on every route, and still remembers nothing.
+	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
+	if len(s.remembered) != 0 {
+		t.Fatalf("remembered %v", s.remembered)
+	}
+}
+
+// Text the door refuses is answered 400 at its line, without a question, and nothing is written.
+func TestPutRefusesBadTextAtItsLineUnasked(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	p := refusal(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: nord\n  bad: indent\n", f.Version)), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 {
+		t.Fatalf("problem %#v", p)
+	}
+	s.door.Check = func(string, []byte) error { return problem.FailAt(problem.TypeRefused, "", s.path, "line 1: no") }
+	p = refusal(t, call(t, s.server(nil), http.MethodPut, cli.ConfigPath, put(t, f.Text, f.Version)), http.StatusBadRequest)
+	if p.Detail != "line 1: no" {
+		t.Fatalf("problem %#v", p)
+	}
+	for _, body := range []string{`{"text": "a: b"`, `{"text": "a: b", "version": "", "extra": 1}`, put(t, "theme: x\n", settings.AnyVersion)} {
+		refusal(t, call(t, h, http.MethodPut, cli.ConfigPath, body), http.StatusBadRequest)
+	}
+	if s.file() != original {
+		t.Fatal("written")
+	}
+}
+
+// A PUT on a file that changed since it was read is 409, reason changed, without a question, so a page offers to reload; nothing is written.
+func TestPutOnAChangedFileIsAConflict(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	if err := os.WriteFile(s.path, []byte("theme: other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := refusal(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text, f.Version)), http.StatusConflict)
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+		t.Fatalf("problem %#v", p)
+	}
+	// Changed between the question and the yes: the yes writes nothing.
+	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	body := put(t, "theme: mine\n", f.Version)
+	q := question(t, call(t, h, http.MethodPut, cli.ConfigPath, body))
+	if err := os.WriteFile(s.path, []byte("theme: meanwhile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refusal(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID, body), http.StatusConflict)
+	if s.file() != "theme: meanwhile\n" {
+		t.Fatalf("written over a change: %q", s.file())
+	}
+}
+
+// A PUT the door refused when serve looked, but would take by the time its handler runs, writes nothing: it was never asked.
+func TestPutUnaskedWritesNothingWhenTheFileMovesBack(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	if err := os.WriteFile(s.path, []byte("theme: other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.between = func() { _ = os.WriteFile(s.path, []byte(original), 0o600) }
+	p := refusal(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: mine\n", f.Version)), http.StatusConflict)
+	if p.Reason != store.ReasonChanged || s.file() != original {
+		t.Fatalf("problem %#v, file %q", p, s.file())
+	}
+}
+
+// The PUT and the app's `config apply`, which calls the door's Write with AnyVersion, write the same bytes through the same door.
+func TestPutAndConfigApplyWriteAlike(t *testing.T) {
+	text := "theme: dracula\ntoken: <hidden>\n"
+	viaHTTP := newSite(t)
+	h := viaHTTP.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=yes", put(t, text, f.Version)))
+
+	viaCLI := newSite(t)
+	if err := viaCLI.door.Write(context.Background(), []byte(text), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if viaHTTP.file() != viaCLI.file() || viaCLI.file() != "theme: dracula\ntoken: abc\n" {
+		t.Fatalf("HTTP %q, CLI %q", viaHTTP.file(), viaCLI.file())
+	}
+}
+
+// From the page, the yes is confirm=<id>, the Question's one-time id: it writes, and remembers nothing.
+func TestPutFromThePageWritesWithTheQuestionsID(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, fromPage(t, h, http.MethodGet, cli.ConfigPath, ""))
+	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
+	q := question(t, fromPage(t, h, http.MethodPut, cli.ConfigPath, body))
+	if s.file() != original {
+		t.Fatal("written without a yes")
+	}
+	file(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID+"&remember=yes", body))
+	if s.file() != strings.Replace(original, "nord", "dracula", 1) || len(s.remembered) != 0 {
+		t.Fatalf("file %q, remembered %v", s.file(), s.remembered)
+	}
+}
+
+// A config the door cannot read fails, GET and PUT alike, and a PUT that fails is answered with its failure before any question; nothing is written.
+func TestAFailingConfigIsAnsweredWithoutAQuestion(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	if err := os.WriteFile(s.path, []byte("token: aaa\ntoken: bbb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := refusal(t, call(t, h, http.MethodGet, cli.ConfigPath, ""), http.StatusInternalServerError)
+	if p.Type != problem.TypeFailed || p.At[0].Line != 2 || strings.Contains(p.Detail, "bbb") {
+		t.Fatalf("problem %#v", p)
+	}
+	// A config path that is a folder cannot be read at all.
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if p := refusal(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: x\n", f.Version)), http.StatusInternalServerError); p.Type != problem.TypeFailed {
+		t.Fatalf("problem %#v", p)
+	}
+}
+
+// onV2 is the one Problem of a failed answer, which must be on envelope/v2 and a problem/v1.
+func onV2(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.Problem {
+	t.Helper()
+	if err := contracts.Validate(envelopeSchema, rec.Body.Bytes()); err != nil {
+		t.Fatalf("not on envelope/v2: %v\n%s", err, rec.Body)
+	}
+	var e struct{ Errors []json.RawMessage }
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Errors) != 1 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	if err := contracts.Validate(problemSchema, e.Errors[0]); err != nil {
+		t.Fatalf("not a problem/v1: %v\n%s", err, e.Errors[0])
+	}
+	return refusal(t, rec, status)
+}
+
+// A refusal of the door meets problem/v1 on envelope/v2: 400 at its line, its file named config.yaml, never the machine path, and 409 with reason changed.
+func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+
+	p := onV2(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: nord\n  bad: indent\n", f.Version)), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 || p.At[0].File != "config.yaml" || !strings.HasPrefix(p.Detail, s.path) {
+		t.Fatalf("problem %#v", p)
+	}
+
+	if err := os.WriteFile(s.path, []byte("theme: other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p = onV2(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text, f.Version)), http.StatusConflict)
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != "theme: other\n" {
+		t.Fatal("written")
+	}
+}
+
+// Made CLI only on this machine, the PUT refuses 403 with reason cli_only before it asks, and writes nothing; the door's Write, which the app's `config apply` calls, still writes.
+func TestPutMadeCLIOnlyRefusesAndTheDoorsWriteStillWrites(t *testing.T) {
+	t.Setenv("NW_DESIGNER_CONFIG_APPLY_CLI_ONLY", "true")
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
+	for _, target := range []string{cli.ConfigPath, cli.ConfigPath + "?confirm=yes"} {
+		p := onV2(t, call(t, h, http.MethodPut, target, body), http.StatusForbidden)
+		if p.Type != problem.TypeRefused || p.Reason != serve.ReasonCLIOnly || !strings.Contains(p.Detail, "NW_DESIGNER_CONFIG_APPLY_CLI_ONLY") {
+			t.Fatalf("problem %#v", p)
+		}
+	}
+	if s.file() != original {
+		t.Fatalf("written: %q", s.file())
+	}
+	if err := s.door.Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if s.file() != "theme: dracula\n" {
+		t.Fatalf("config apply wrote %q", s.file())
+	}
+}
