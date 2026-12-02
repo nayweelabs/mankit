@@ -52,6 +52,7 @@ type Door struct {
 	Keys []Key         // the app's keys (Keys); a Secret one is shown Hidden
 	// Check is the app's own reading of a whole config, text as it would be written; nil checks it is YAML with keys at the top, which mankit checks first anyway.
 	// A *problem.Problem it gives keeps its type and reason; any other error is refused, pointing at the file and at the line its message names ("line 3: …"). Either way no secret value shows in it.
+	// It runs twice: in Prepare, and again inside the config folder's turn on the text as it is written, so it must be quick and must never write.
 	Check func(path string, text []byte) error
 	// Apply is the app's config apply: it makes what text lists, such as e-designer's projects, and writes text with write, mankit's one writer, last; nil writes text as it is.
 	// write takes only the text Apply was given, and refuses with reason changed when the file moved on since it was read, so Apply makes nothing it cannot undo before it.
