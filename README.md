@@ -473,7 +473,9 @@ What serve does for every app:
   server). `confirm=<id>&remember=yes` also stops asking for the type
   (`Site.Remember`). A program's yes in one call is `confirm=yes` with its token
   in `Authorization: Bearer`, as a script or `curl` sends it, HTTP's `--yes`;
-  from the page's cookie it is no yes, and the change is asked.
+  from the page's cookie it is no yes, and the change is asked. An app that
+  reads `confirm` on a route of its own asks `serve.YesInOneCall(r)`, never the
+  query alone.
   The guard already refuses a request from another page (`Origin`,
   `Sec-Fetch-Site`); the id is defence in depth, and makes a person's yes count
   for exactly the change they were shown. Every change route names its action type; `Handler`
@@ -713,6 +715,13 @@ The files, in a release (a dev build uses `elderlygate-dev/` and
   license-active                  the id license use or add chose in this app
   trial                           the trial note
 ```
+
+mankit v4's old single files, `home.OrgDir()/license` and the app's `license`,
+are moved into their place's `licenses/<id>.license` once by `Checker.Read`,
+through the store, named by their `metadata.id`; the move is said on
+`Config.Said` (stderr by default). One that cannot move stays, refused, its
+detail naming `license add`. A file of the old form `…/license/v1` is refused,
+saying to ask for a new license file.
 
 - `licenses.License` is the one Go type of a license; `licenses.Sign(l,
   signer)` writes a file, `licenses.Verify(raw, trust)` reads one, and

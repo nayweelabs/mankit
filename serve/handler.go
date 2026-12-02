@@ -69,7 +69,7 @@ type Route struct {
 	Changes Change // the thing a change route changes, for a feature's module to hear of without the handler calling it
 	// ActionFor, when set, is the change one request makes, and whether it asks at all: a request that only follows a yes the person already gave, rehearses, or changes nothing they would be asked about does not ask.
 	// Nil is Action, asked every time. Action still names the route's type, the one asked when ActionFor gives none it knows, and a change to the system itself stays one whatever ActionFor says.
-	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so confirm=remember on it remembers nothing; one that asks remembers the type ActionFor gave.
+	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so remember=yes on it remembers nothing; one that asks remembers the type ActionFor gave.
 	// The confirm is a question to the person, never a guard: the token is the guard, so a client sending a request that does not ask only skips a question.
 	ActionFor func(*http.Request) (a ask.Action, asks bool)
 	// Command is the thing-first command the route runs over HTTP, such as config apply, so a machine can make it CLI only (CLIOnlyVariable, ADR-S04); empty is a route no command names, never CLI only.
@@ -508,12 +508,12 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		}
 		// From here the request is asked, or resolved by the user's style; the handler reads it with Asked.
 		r = r.WithContext(context.WithValue(r.Context(), askedKey{}, true))
-		confirm := r.URL.Query().Get(ConfirmParam)
-		if confirm == ConfirmYes && bearer(r) != "" {
+		if YesInOneCall(r) {
 			// A program's yes in one call, its token in the header the guard checked.
 			rt.Handler(w, r)
 			return
 		}
+		confirm := r.URL.Query().Get(ConfirmParam)
 		// The yes to the Question asked: taken once, for the same request; any other id asks again, as the token, not the id, is the guard.
 		if confirm != "" {
 			req, err := requestOf(r)

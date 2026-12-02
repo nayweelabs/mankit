@@ -24,6 +24,7 @@ import (
 const (
 	folder = "licenses"       // the licenses folder, in the org's folder and in each app's
 	ext    = ".license"       // a license file's name is its id and this
+	old    = "license"        // the one file of each place up to mankit v4, which Read moves into the licenses folder once
 	choice = "license-active" // in the app's folder: the id of the license license use or add chose
 	note   = "trial"          // in the app's folder: the trial note (contracts mankit/v3 trial-started)
 )
@@ -39,6 +40,7 @@ type Config struct {
 	Folder string           // empty is ID
 	Trust  Trust            // Trusted() in every app, as a hand-built one skips ADR-L5; only a test hands in its own
 	Now    func() time.Time // nil is time.Now
+	Said   io.Writer        // where Read says it moved an old single file; nil is os.Stderr
 }
 
 // Checker reads the app's licenses and its trial and answers what they open; it reads the files anew on every call, so a license added, chosen or ended counts at once.
@@ -57,6 +59,9 @@ func New(c Config) (*Checker, error) {
 	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.Said == nil {
+		c.Said = os.Stderr
 	}
 	if c.Line == 0 {
 		c.Line = build.Line()
@@ -127,10 +132,13 @@ func (f Found) Active() *Taken {
 	return nil
 }
 
-// Read reads the app's own licenses and the org's that name it, the app's choice and its trial (ADR-L8, L9); a missing file is none, and a license file it cannot read or verify is Refused, and a choice it cannot read names nothing, so no license is active. It fails only when the folders cannot be found.
+// Read reads the app's own licenses and the org's that name it, the app's choice and its trial (ADR-L8, L9), first moving an old single file into its licenses folder (moveOld); a missing file is none, and a license file it cannot read or verify is Refused, and a choice it cannot read names nothing, so no license is active. It fails only when the folders cannot be found.
 func (c *Checker) Read() (Found, error) {
 	f := Found{product: c.c.ID}
 	for _, pl := range []Place{PlaceApp, PlaceOrg} {
+		if err := c.moveOld(&f, pl); err != nil {
+			return Found{}, err
+		}
 		paths, refusedDir, err := c.files(pl)
 		if err != nil {
 			return Found{}, err
@@ -201,6 +209,56 @@ func refusal(path string, err error) Refused {
 		r.Reason, r.Detail = p.Reason, p.Detail
 	}
 	return r
+}
+
+// moveOld moves the place's old single file (mankit v4's <OrgDir>/license and <app>/license) to licenses/<id>.license, through the store, once, and says so on Config.Said; the id is its metadata.id, as nothing else names it.
+// A file it cannot move stays, and is Refused, its detail naming license add. It fails only when the place's folder cannot be found.
+func (c *Checker) moveOld(f *Found, pl Place) error {
+	dir, err := c.dir(pl)
+	if err != nil {
+		return err
+	}
+	from := filepath.Join(dir, old)
+	raw, err := readFile(from)
+	if errors.Is(err, fs.ErrNotExist) && !there(from) {
+		return nil
+	}
+	refuse := func(why string) error {
+		f.Refused = append(f.Refused, Refused{File: from, Reason: ReasonUnreadable,
+			Detail: fmt.Sprintf("%s: it is the old single file of mankit v4, which this app moves into %s; keep the license with `license add %s`, then remove this file", why, filepath.Join(dir, folder), from)})
+		return nil
+	}
+	if err != nil {
+		return refuse(fmt.Sprintf("it cannot be read (%v)", err))
+	}
+	var head struct {
+		Metadata struct {
+			ID string `json:"id"`
+		} `json:"metadata"`
+	}
+	id := ""
+	if decode(raw, &head, false) == nil {
+		id = head.Metadata.ID
+	}
+	key, err := store.ParseKey(folder + "/" + id + ext)
+	if id == "" || err != nil || strings.ContainsAny(id, `/\`) || string(key) != folder+"/"+id+ext {
+		return refuse("it names no id a license file can be named by")
+	}
+	s, err := c.scope(pl == PlaceOrg)
+	if err == nil {
+		err = s.Change(context.Background(), "", "license move", func(tx store.Tx) error {
+			if err := tx.Put(key, raw, store.Absent()); err != nil {
+				return err
+			}
+			return tx.Remove(old, store.Holds(store.SumOf(raw)))
+		})
+	}
+	to := filepath.Join(dir, folder, id+ext)
+	if err != nil {
+		return refuse(fmt.Sprintf("it is not moved to %s (%v)", to, err))
+	}
+	fmt.Fprintf(c.c.Said, "moved the old license file %s to %s\n", from, to)
+	return nil
 }
 
 // files is the license files of the place in the order Read takes them: its licenses folder's, by name; a licenses folder that cannot be listed is Refused. It fails only when the folder cannot be found.

@@ -59,6 +59,12 @@ func validPort(u *url.URL) bool {
 	return err == nil && n >= 1 && n <= 65535
 }
 
+// YesInOneCall reports whether r carries a program's yes in one call: confirm=yes with its token in Authorization: Bearer, HTTP's --yes (ADR-S04).
+// confirm=yes from the page's cookie is no yes. serve's gate takes it so; an app that reads confirm on a route of its own asks this, never the query alone.
+func YesInOneCall(r *http.Request) bool {
+	return r.URL.Query().Get(ConfirmParam) == ConfirmYes && bearer(r) != ""
+}
+
 // bearer is the token of an Authorization: Bearer header, the one way every app's clients send it; empty without one.
 func bearer(r *http.Request) string {
 	scheme, t, ok := strings.Cut(r.Header.Get("Authorization"), " ")

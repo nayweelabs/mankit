@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,6 +120,10 @@ func TestAnOldFileOrATrialKeyIsUnreadable(t *testing.T) {
 		if _, err := licenses.Verify(raw, release); reason(err) != licenses.ReasonUnreadable {
 			t.Errorf("%s: err = %v, want unreadable", name, err)
 		}
+	}
+	_, err := licenses.Verify(signAs(t, k, oldAPIVersion, oldOrg), release)
+	if want := "a license of the old form " + oldAPIVersion + ", which mankit v5 no longer reads; ask for a new license file"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("an old org license: err = %v, want %q", err, want)
 	}
 }
 

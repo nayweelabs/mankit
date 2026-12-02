@@ -110,6 +110,9 @@ const (
 	FileKind       = "License"
 )
 
+// oldFileAPIVersion is the form mankit v4 still read; Verify refuses it, saying so, so its holder asks for a new file.
+const oldFileAPIVersion = "elderlygate/mankit/license/v1"
+
 // payload is what is signed.
 type payload struct {
 	ID       string              `json:"id"`
@@ -164,6 +167,9 @@ func Verify(raw []byte, t Trust) (License, error) {
 			ID string `json:"id"`
 		} `json:"metadata"`
 		Spec json.RawMessage `json:"spec"`
+	}
+	if err := decode(raw, &head, false); err == nil && head.APIVersion == oldFileAPIVersion {
+		return License{}, refused(ReasonUnreadable, fmt.Sprintf("it is a license of the old form %s, which mankit v5 no longer reads; ask for a new license file", oldFileAPIVersion))
 	}
 	if err := decode(raw, &head, true); err != nil || head.APIVersion != FileAPIVersion || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
 		return License{}, refused(ReasonUnreadable, "it is not a license file")

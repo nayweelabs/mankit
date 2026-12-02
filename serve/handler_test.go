@@ -1262,10 +1262,36 @@ func TestConfirmYesIsAYesWithBearerOnlyAndFromTheCookieAsks(t *testing.T) {
 	if len(cookies) != 1 {
 		t.Fatalf("the link left %d cookies", len(cookies))
 	}
-	req := httptest.NewRequest("POST", "http://127.0.0.1:7480/api/greeting?confirm=yes", strings.NewReader(`{"text":"hi"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(cookies[0])
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	asked(t, w)
+	// From the cookie, confirm=yes and v4's confirm=remember are no yes: each is asked.
+	for _, confirm := range []string{"yes", "remember"} {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:7480/api/greeting?confirm="+confirm, strings.NewReader(`{"text":"hi"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookies[0])
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		asked(t, w)
+	}
+}
+
+// YesInOneCall is confirm=yes with Bearer only, for an app reading confirm on a route of its own.
+func TestYesInOneCallIsConfirmYesWithBearer(t *testing.T) {
+	for _, c := range []struct {
+		target, auth string
+		want         bool
+	}{
+		{"/api/x?confirm=yes", "Bearer abc", true},
+		{"/api/x?confirm=yes", "bearer abc", true},
+		{"/api/x?confirm=yes", "", false},
+		{"/api/x?confirm=remember", "Bearer abc", false},
+		{"/api/x?confirm=AAAAAAAAAAAAAAAAAAAAAA", "Bearer abc", false},
+		{"/api/x", "Bearer abc", false},
+	} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:7480"+c.target, nil)
+		if c.auth != "" {
+			r.Header.Set("Authorization", c.auth)
+		}
+		if got := serve.YesInOneCall(r); got != c.want {
+			t.Errorf("%s with %q: %v, want %v", c.target, c.auth, got, c.want)
+		}
+	}
 }

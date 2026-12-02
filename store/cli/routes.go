@@ -20,7 +20,7 @@ const (
 
 // UnfinishedRoutes are store unfinished on the app's server, which every app with a store scope adds to its Site's routes beside mounting UnfinishedCommand under its store command, as each route's Command says store unfinished list and store unfinished remove:
 // GET UnfinishedPath[?thing=] answers StoreUnfinishedList as list does, and DELETE ClearPath?id=…, a delete of the system itself that serve asks for first (G-STACK-6, G-STACK-13), removes the marks named that still hold thing and answers StoreUnfinishedCleared, as clear does.
-// A client shows the changes list gave and asks for the thing's name before it sends confirm=yes; remember never silences the question, as for every change to the system itself.
+// A page shows the changes list gave and the Question serve asks, the thing's name typed, then sends confirm=<id>; a program sends confirm=yes with Bearer; remember never silences the question, as for every change to the system itself.
 func UnfinishedRoutes(open func() (*store.Scope, error)) []serve.Route {
 	return []serve.Route{
 		{Pattern: http.MethodGet + " " + UnfinishedPath, Command: "store unfinished list", Handler: func(w http.ResponseWriter, r *http.Request) {

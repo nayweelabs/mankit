@@ -68,6 +68,10 @@ jobs:
             n=${major#v}
             prev=v$((n - 1))
             prevtag=$(latest "$prev")
+            if [ -z "$prevtag" ]; then
+              echo "No $major or $prev release to compare with: nothing to check."
+              exit 0
+            fi
             # The previous major's module path, as its release names it: a major may also move the path (V-11).
             prevmod=$(git show "$prevtag:go.mod" | sed -n 's/^module //p')
             echo "No $major release yet: comparing with $prevmod@$prevtag, as the first $major.0.0."
