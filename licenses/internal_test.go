@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // A license that names lines, none of them this app's, says so, never an empty list of lines.

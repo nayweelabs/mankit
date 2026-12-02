@@ -668,8 +668,8 @@ at build, beside its own version stamp:
 
 ```yaml
 ldflags:
-  - -X github.com/tugbayatilla/mankit/v4/build.version=v{{.Version}}
-  - -X github.com/tugbayatilla/mankit/v4/build.line=1
+  - -X go.naywee.com/mankit/v5/build.version=v{{.Version}}
+  - -X go.naywee.com/mankit/v5/build.line=1
 ```
 
 A product with lines (V-10) stamps its line too, the one constitution
@@ -1101,14 +1101,13 @@ go work init ./mankit ./gitman ./dcman ./checkman
 ```
 
 A merge to `main` releases mankit: the pipeline tags the next version. Then in
-each app `go get github.com/tugbayatilla/mankit/v4@vX.Y.Z && go mod tidy`. The
-module path is `github.com/tugbayatilla/mankit/v4` until a later migration moves
-it with the org rename; the repository itself lives at
-`github.com/nayweelabs/mankit`.
+each app `go get go.naywee.com/mankit/v5@vX.Y.Z && go mod tidy`. The module
+path is `go.naywee.com/mankit/v5` (V-11); go.naywee.com sends `go get` to the
+repository, `github.com/nayweelabs/mankit`.
 
 CI runs [gorelease](https://pkg.go.dev/golang.org/x/exp/cmd/gorelease) on every
 pull request: a change that breaks the public API fails it, unless the module
-path itself moves to the next major (`/v4`), which is how a major is declared.
+path itself moves to the next major (`/v5`), which is how a major is declared.
 
 ## License
 

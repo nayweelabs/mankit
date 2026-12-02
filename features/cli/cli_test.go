@@ -15,14 +15,14 @@ import (
 	"github.com/spf13/cobra"
 	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/features/cli"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/internal/routetest"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/features/cli"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/routetest"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // schema is the contracts mankit/v3 schema every feature answer meets.

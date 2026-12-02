@@ -11,10 +11,10 @@ import (
 	"github.com/ElderlyGate/contracts"
 	naywee "go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // The variable is NW_, the app's command without a leading nw- (else whole, else its ID), the thing-first command, then _CLI_ONLY, in capitals with spaces and dashes as _.

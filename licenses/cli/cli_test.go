@@ -17,14 +17,14 @@ import (
 	"go.naywee.com/contracts/v2"
 	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/internal/routetest"
-	"github.com/tugbayatilla/mankit/v4/licenses"
-	"github.com/tugbayatilla/mankit/v4/licenses/cli"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/routetest"
+	"go.naywee.com/mankit/v5/licenses"
+	"go.naywee.com/mankit/v5/licenses/cli"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // The schemas of contracts mankit/v3 that license show, license list and license show <id> answer.

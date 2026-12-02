@@ -7,11 +7,11 @@ import (
 )
 
 // version is the tag a release is built from, stamped by goreleaser and by nothing else:
-// -ldflags "-X github.com/tugbayatilla/mankit/v4/build.version=v1.2.3". It is unexported, so no code can change it after the build.
+// -ldflags "-X go.naywee.com/mankit/v5/build.version=v1.2.3". It is unexported, so no code can change it after the build.
 var version string
 
 // line is the product line the build is sold as (V-10), such as 1 for Designer 1, stamped beside version and by nothing else:
-// -ldflags "-X github.com/tugbayatilla/mankit/v4/build.line=1". It is unexported, so no code can change it after the build.
+// -ldflags "-X go.naywee.com/mankit/v5/build.line=1". It is unexported, so no code can change it after the build.
 var line string
 
 // tag is a release tag vX.Y.Z (V-4).

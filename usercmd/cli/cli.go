@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tugbayatilla/mankit/v4/usercmd"
+	"go.naywee.com/mankit/v5/usercmd"
 )
 
 // Command builds the thing `<app> command`. starter is the file the app ships; taken

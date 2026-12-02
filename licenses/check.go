@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tugbayatilla/mankit/v4/build"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/build"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // The files a Checker reads and writes, in the org's folder (home.OrgDir) and in its app's (home.Product); the folder layout is the mankit README's (ADR-L8, L9).

@@ -67,8 +67,9 @@ jobs:
           else
             n=${major#v}
             prev=v$((n - 1))
-            prevmod=${mod%/"$major"}
-            [ "$prev" = v1 ] || prevmod="$prevmod/$prev"
-            echo "No $major release yet: comparing with the latest $prev release, as the first $major.0.0."
-            gorelease -base="$prevmod@$(latest "$prev")" -version="$major.0.0"
+            prevtag=$(latest "$prev")
+            # The previous major's module path, as its release names it: a major may also move the path (V-11).
+            prevmod=$(git show "$prevtag:go.mod" | sed -n 's/^module //p')
+            echo "No $major release yet: comparing with $prevmod@$prevtag, as the first $major.0.0."
+            gorelease -base="$prevmod@$prevtag" -version="$major.0.0"
           fi

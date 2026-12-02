@@ -12,7 +12,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/licenses"
+	"go.naywee.com/mankit/v5/licenses"
 )
 
 // installed is the time the throwaway binary was written; a reinstall writes it anew.

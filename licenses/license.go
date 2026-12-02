@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // Kind is the kind a license file's payload names; contracts mankit/v3 license-payload says what it means. There is one, KindLicense (ADR-L8).
