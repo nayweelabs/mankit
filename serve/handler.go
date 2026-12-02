@@ -154,12 +154,18 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		return nil, err
 	}
 	seen := map[string]bool{}
+	variables := map[string]string{} // each CLI-only variable, and the command it was built from
 	add := func(rt Route, h http.Handler) error {
 		if err := rt.check(); err != nil {
 			return err
 		}
 		if seen[rt.Pattern] {
 			return fmt.Errorf("serve: route %q is given twice", rt.Pattern)
+		}
+		if rt.Command != "" {
+			if err := a.checkCommand(rt, variables); err != nil {
+				return err
+			}
 		}
 		seen[rt.Pattern] = true
 		mux.Handle(rt.Pattern, h)
@@ -369,6 +375,19 @@ var envWords = strings.NewReplacer(" ", "_", "-", "_")
 
 func envWord(s string) string { return strings.ToUpper(envWords.Replace(s)) }
 
+// checkCommand refuses a route command whose CLI-only variable cannot name it alone: an app command without nw-, which ADR-S04 builds PRODUCT from, or another command giving the same variable, which variables holds so far.
+func (a App) checkCommand(rt Route, variables map[string]string) error {
+	if !strings.HasPrefix(a.command(), "nw-") {
+		return fmt.Errorf("serve: route %q names the command %q, but the app's command %q does not start with nw-, so its CLI-only variable has no product (ADR-S04)", rt.Pattern, rt.Command, a.command())
+	}
+	name := a.CLIOnlyVariable(rt.Command)
+	if other, ok := variables[name]; ok && other != rt.Command {
+		return fmt.Errorf("serve: route %q names the command %q, whose CLI-only variable %s is %q's too", rt.Pattern, rt.Command, name, other)
+	}
+	variables[name] = rt.Command
+	return nil
+}
+
 // cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed, and says whether it does; the variable is read here, once, as the server starts, so changing it needs a restart.
 func (a App) cliOnly(rt Route, next http.Handler) (http.Handler, bool) {
 	if rt.Command == "" {
@@ -378,9 +397,15 @@ func (a App) cliOnly(rt Route, next http.Handler) (http.Handler, bool) {
 	if os.Getenv(name) != CLIOnlyValue {
 		return next, false
 	}
-	detail := fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s %s in a terminal; unset %s and restart the server to run it here", rt.Command, name, CLIOnlyValue, a.command(), rt.Command, name)
+	run := a.command() + " " + rt.Command
+	refusal := problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s in a terminal; unset %s and restart the server to run it here", rt.Command, name, CLIOnlyValue, run, name))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		WriteError(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonCLIOnly, detail))
+		// A browser's page names the whole command to run, not the app's command alone.
+		if wantsPage(r) {
+			writePage(w, http.StatusForbidden, a.command(), run, problemOf(refusal))
+			return
+		}
+		WriteError(w, r, http.StatusForbidden, refusal)
 	}), true
 }
 

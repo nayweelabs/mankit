@@ -62,7 +62,7 @@ func newSite(t *testing.T) *site {
 // server is the app's server with the config door, behind serve's guard; styles are both the app's Styles and its UserStyles.
 func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handler {
 	s.t.Helper()
-	app := serve.App{ID: "designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
+	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
 	data := s.t.TempDir()
 	s.t.Setenv("XDG_DATA_HOME", data)
 	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
@@ -400,8 +400,8 @@ func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
 	}
 }
 
-// Made CLI only on this machine, the PUT refuses 403 with reason cli_only before it asks, and writes nothing; the app's `config apply`, which calls the door's Write, still writes.
-func TestPutMadeCLIOnlyRefusesAndConfigApplyStillWrites(t *testing.T) {
+// Made CLI only on this machine, the PUT refuses 403 with reason cli_only before it asks, and writes nothing; the door's Write, which the app's `config apply` calls, still writes.
+func TestPutMadeCLIOnlyRefusesAndTheDoorsWriteStillWrites(t *testing.T) {
 	t.Setenv("NW_DESIGNER_CONFIG_APPLY_CLI_ONLY", "true")
 	s := newSite(t)
 	h := s.server(nil)

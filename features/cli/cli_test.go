@@ -19,6 +19,7 @@ import (
 	"github.com/tugbayatilla/mankit/v4/features"
 	"github.com/tugbayatilla/mankit/v4/features/cli"
 	"github.com/tugbayatilla/mankit/v4/home"
+	"github.com/tugbayatilla/mankit/v4/internal/routetest"
 	"github.com/tugbayatilla/mankit/v4/problem"
 	"github.com/tugbayatilla/mankit/v4/serve"
 	"github.com/tugbayatilla/mankit/v4/store"
@@ -53,7 +54,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	return &world{t: t, on: []string{"events"}, locked: []string{"sync"},
-		app: serve.App{ID: "designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}}
+		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}}
 }
 
 // list is the app's feature list over the world's switches, closed by the world's license.
@@ -402,4 +403,12 @@ func TestGatedReadIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("a Gated read was taken")
 	}
+}
+
+// Each route's Command is the feature command it runs, so the CLI-only variable built from it names that command.
+func TestRouteCommandsAreTheCLICommands(t *testing.T) {
+	w := newWorld(t)
+	root := &cobra.Command{Use: "nw-designer"}
+	root.AddCommand(cli.Command(w.app, w.list(), nil))
+	routetest.Commands(t, root, cli.Routes(w.app, w.list()))
 }

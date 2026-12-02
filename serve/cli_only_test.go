@@ -11,6 +11,7 @@ import (
 	naywee "go.naywee.com/contracts/v2"
 
 	"github.com/tugbayatilla/mankit/v4/ask"
+	"github.com/tugbayatilla/mankit/v4/features"
 	"github.com/tugbayatilla/mankit/v4/problem"
 	"github.com/tugbayatilla/mankit/v4/serve"
 )
@@ -24,7 +25,8 @@ func TestCLIOnlyVariableIsBuiltFromTheCommand(t *testing.T) {
 	}{
 		{serve.App{ID: "designer", Command: "nw-designer"}, "config apply", "NW_DESIGNER_CONFIG_APPLY_CLI_ONLY"},
 		{serve.App{ID: "designer", Command: "nw-designer"}, "store unfinished remove", "NW_DESIGNER_STORE_UNFINISHED_REMOVE_CLI_ONLY"},
-		{serve.App{ID: "designer", Command: "nw-designer"}, "server token-renew", "NW_DESIGNER_SERVER_TOKEN_RENEW_CLI_ONLY"},
+		// An invented command, for a dash inside a word.
+		{serve.App{ID: "designer", Command: "nw-designer"}, "widget re-index", "NW_DESIGNER_WIDGET_RE_INDEX_CLI_ONLY"},
 		{serve.App{ID: "control-room", Command: "nw-control-room"}, "work list", "NW_CONTROL_ROOM_WORK_LIST_CLI_ONLY"},
 		{serve.App{ID: "kanban"}, "card move", "NW_KANBAN_CARD_MOVE_CLI_ONLY"},
 	} {
@@ -147,7 +149,7 @@ func TestTheVariableIsReadOnceAtStart(t *testing.T) {
 	}
 }
 
-// A browser gets the refusal as a readable page, with the same status.
+// A browser gets the refusal as a readable page, with the same status, naming the command to run.
 func TestACLIOnlyRefusalIsAPageInABrowser(t *testing.T) {
 	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
 	var ran int
@@ -156,7 +158,8 @@ func TestACLIOnlyRefusalIsAPageInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := call(t, h, http.MethodGet, "/api/greeting", "", map[string]string{"Accept": "text/html"})
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "This command runs from the terminal only") {
+	// What to do names the whole command to run, not the app's command alone.
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "This command runs from the terminal only") || !strings.Contains(w.Body.String(), "Run `nw-designer greeting show` in a terminal") {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 }
@@ -220,5 +223,74 @@ func TestAnAppCannotServeTheCLIOnlyList(t *testing.T) {
 	s := serve.Site{Routes: []serve.Route{{Pattern: "GET " + serve.CLIOnlyPath, Handler: func(http.ResponseWriter, *http.Request) {}}}}
 	if _, err := serveHandler(t, cliApp, s, nil); err == nil || !strings.Contains(err.Error(), "answered by serve") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// A route a feature's module adds is made CLI only like any other: it refuses while the feature is on, and the list names it.
+func TestAFeatureRouteMadeCLIOnlyRefuses(t *testing.T) {
+	t.Setenv("NW_DESIGNER_HEARD_SHOW_CLI_ONLY", "true")
+	list := features.New([]features.Feature{{ID: "hear", Title: "Hear", Covers: "changes"}}, features.Store{
+		Off:  func() ([]string, error) { return nil, nil },
+		Keep: func(string, bool) error { return nil },
+	})
+	if err := list.Attach("hear", &commanded{}); err != nil {
+		t.Fatal(err)
+	}
+	var ran int
+	s := cliOnlySite(&ran)
+	s.Features = list
+	h, err := serveHandler(t, cliApp, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliOnly(t, call(t, h, http.MethodGet, "/api/heard", "", nil))
+	if got := cliOnlyList(t, call(t, h, http.MethodGet, serve.CLIOnlyPath, "", nil)); strings.Join(got, ",") != "heard show" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// commanded is a feature's module adding GET /api/heard as the command heard show.
+type commanded struct{}
+
+func (commanded) Mount([]serve.Route) ([]serve.Route, error) {
+	return []serve.Route{{Pattern: "GET /api/heard", Command: "heard show", Handler: func(w http.ResponseWriter, r *http.Request) {
+		serve.Write(w, r, http.StatusOK, "Heard", 0)
+	}}}, nil
+}
+
+func (commanded) Changed(serve.Answered) {}
+
+func (commanded) Skipped(serve.Answered) {}
+
+// A route command needs an app command starting nw-, which the variable's PRODUCT is built from (ADR-S04); without route commands, any app command serves.
+func TestARouteCommandNeedsAnNWAppCommand(t *testing.T) {
+	route := serve.Route{Pattern: "GET /api/greeting", Command: "greeting show", Handler: func(http.ResponseWriter, *http.Request) {}}
+	for _, command := range []string{"e-designer", ""} {
+		a := cliApp
+		a.Command = command
+		if _, err := serveHandler(t, a, serve.Site{Routes: []serve.Route{route}}, nil); err == nil || !strings.Contains(err.Error(), "nw-") {
+			t.Errorf("%q: err %v", command, err)
+		}
+		route.Command = ""
+		if _, err := serveHandler(t, a, serve.Site{Routes: []serve.Route{route}}, nil); err != nil {
+			t.Errorf("%q without a route command: %v", command, err)
+		}
+		route.Command = "greeting show"
+	}
+}
+
+// Two commands giving one variable are refused at start, as the variable could not say which it means; one command on two routes is one variable.
+func TestTwoCommandsGivingOneVariableAreRefused(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	s := serve.Site{Routes: []serve.Route{
+		{Pattern: "GET /api/a", Command: "greeting re-index", Handler: ok},
+		{Pattern: "GET /api/b", Command: "greeting re index", Handler: ok},
+	}}
+	if _, err := serveHandler(t, cliApp, s, nil); err == nil || !strings.Contains(err.Error(), "NW_DESIGNER_GREETING_RE_INDEX_CLI_ONLY") {
+		t.Fatalf("err %v", err)
+	}
+	s.Routes[1].Command = "greeting re-index"
+	if _, err := serveHandler(t, cliApp, s, nil); err != nil {
+		t.Fatal(err)
 	}
 }
