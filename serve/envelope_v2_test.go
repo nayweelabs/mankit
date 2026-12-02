@@ -214,3 +214,41 @@ func TestTheGuardReadsTheContractOnlyForTheAPI(t *testing.T) {
 		}
 	}
 }
+
+// A route that names its envelope answers in it, its good answer, its failure and its question alike, whatever the contract asked; the app's other routes keep the contract's.
+func TestARouteAnswersInTheEnvelopeItNames(t *testing.T) {
+	s := site(nil)
+	for i := range s.Routes {
+		s.Routes[i].Envelope = "v2"
+	}
+	s.Routes = append(s.Routes, serve.Route{Pattern: "GET /api/other", Handler: func(w http.ResponseWriter, r *http.Request) {
+		serve.Write(w, r, http.StatusOK, "Greeting", greeting{Text: "other"})
+	}})
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		method, target string
+		status         int
+		schema         string
+	}{
+		{"GET", "/api/greeting", http.StatusOK, "envelope/v2/envelope.schema.json"},
+		{"DELETE", "/api/greeting?confirm=yes", http.StatusConflict, "envelope/v2/envelope.schema.json"},
+		{"POST", "/api/greeting", http.StatusPreconditionRequired, "envelope/v2/envelope.schema.json"},
+		{"GET", "/api/other", http.StatusOK, "envelope/v1/envelope.schema.json"},
+		{"GET", "/api/nothing", http.StatusNotFound, "envelope/v1/envelope.schema.json"},
+	} {
+		w := call(t, h, c.method, c.target, "", nil)
+		if w.Code != c.status {
+			t.Errorf("%s %s: status %d, want %d", c.method, c.target, w.Code, c.status)
+		}
+		if err := contracts.Validate(c.schema, w.Body.Bytes()); err != nil {
+			t.Errorf("%s %s: not %s: %v\n%s", c.method, c.target, c.schema, err, w.Body)
+		}
+	}
+	s.Routes[0].Envelope = "V2"
+	if _, err := serveHandler(t, app, s, nil); err == nil || !strings.Contains(err.Error(), "does not write") {
+		t.Fatalf("got %v, want a route's unknown envelope refused", err)
+	}
+}

@@ -106,7 +106,12 @@ asks as a change to the system itself: the user's `never` does not silence it
 and the answer is never remembered, because the config holds those styles
 itself. The file is replaced in one step, in the config folder's turn
 (ADR-S14), only if it is still at `version` then, and each hidden secret takes
-the value the file holds in that turn. No refusal shows a secret value.
+the value the file holds in that turn. No refusal shows a secret value, and a
+refusal's place names the file as `config.yaml`, never its machine path, which
+problem/v1 takes nowhere; its detail names the path. Both routes answer on
+envelope/v2, errors and question too, whatever envelope the app's other routes
+answer in: they set `serve.Route.Envelope`, which makes every answer of a route
+come in the envelope it names.
 
 ```go
 door := settings.Door{Path: func() string { return settings.Path("hubman", "") }, Keys: keys, Check: check, Apply: apply}

@@ -55,6 +55,9 @@ type Route struct {
 	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.UserStyles gives, never Site.Styles,
 	// so an app whose Styles say Never because its own routes ask themselves cannot let a Gated change through unasked by forgetting a field.
 	Gated bool
+	// Envelope, when set, is the envelope every answer of the route comes in, its errors and its question too, whatever the envelope of the contract the reader asked: for a route whose answer's schema names one envelope, such as mankit's config door on envelope/v2.
+	// Empty is the contract's envelope, as for every other answer.
+	Envelope string
 }
 
 // Change is the thing a change route changes: its kind, and its id in the data the change answers with.
@@ -146,6 +149,9 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 			return fmt.Errorf("serve: route %q is given twice", rt.Pattern)
 		}
 		seen[rt.Pattern] = true
+		if rt.Envelope != "" {
+			h = enveloped(rt.Envelope, h)
+		}
 		mux.Handle(rt.Pattern, h)
 		return nil
 	}
@@ -186,7 +192,7 @@ func WriteNamed(w http.ResponseWriter, r *http.Request, name string, status int,
 		c.Status, c.Kind, c.Data = status, kind, data
 	}
 	s := answering(r, name)
-	writeEnvelope(w, status, s.app.Answer(s.name, s.contract, kind, data))
+	writeEnvelope(w, status, s.in(s.app.Answer(s.name, s.contract, kind, data)))
 }
 
 // WriteError answers err with status, in the envelope, or as a readable page to a person's browser; an err that is not a *Problem is type failed.
@@ -215,7 +221,7 @@ func StatusOf(err error) int {
 // WriteErrorNamed answers err like WriteError, naming the thing the answer is about.
 func WriteErrorNamed(w http.ResponseWriter, r *http.Request, name string, status int, err error) {
 	s := answering(r, name)
-	s.app.writeRefusal(w, r, status, s.name, s.contract, err)
+	s.app.writeRefusal(w, r, status, s.in(s.app.Failure(s.name, s.contract, err)))
 }
 
 func writeEnvelope(w http.ResponseWriter, status int, e Envelope) {
@@ -229,6 +235,24 @@ type state struct {
 	app      App
 	name     string
 	contract string
+	form     string // the envelope the request's route answers in (Route.Envelope); empty is the contract's
+}
+
+// in is e in the envelope the request's route names, when it names one, else as e's contract names.
+func (s state) in(e Envelope) Envelope {
+	if s.form != "" {
+		e.form = s.form
+	}
+	return e
+}
+
+// enveloped serves next with its answers in the envelope form, as a Route's Envelope names it.
+func enveloped(form string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s := answering(r, "")
+		s.form = form
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), stateKey{}, s)))
+	})
 }
 
 type stateKey struct{}
@@ -276,7 +300,7 @@ func (a App) choose(name string, next http.Handler) http.Handler {
 		}
 		if err != nil {
 			fallback, _ := a.Contract("")
-			a.writeRefusal(w, r, http.StatusNotAcceptable, name, fallback, err)
+			a.writeRefusal(w, r, http.StatusNotAcceptable, a.Failure(name, fallback, err))
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), stateKey{}, state{app: a, name: name, contract: contract})))
@@ -468,7 +492,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 			return
 		}
 		s := answering(r, "")
-		e := s.app.Answer(s.name, s.contract, QuestionKind, questions.Ask(action, style, req))
+		e := s.in(s.app.Answer(s.name, s.contract, QuestionKind, questions.Ask(action, style, req)))
 		e.APIVersion = QuestionAPIVersion
 		writeEnvelope(w, http.StatusPreconditionRequired, e)
 	})
@@ -572,6 +596,8 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: route %q is answered by serve", rt.Pattern)
 	case rt.Handler == nil:
 		return fmt.Errorf("serve: route %q has no handler", rt.Pattern)
+	case rt.Envelope != "" && !slices.Contains(envelopes, rt.Envelope):
+		return fmt.Errorf("serve: route %q names the envelope %q, which serve does not write; it writes %v", rt.Pattern, rt.Envelope, envelopes)
 	case writing[method] && !ask.ValidType(string(rt.Action.Type)):
 		return fmt.Errorf("serve: change %q needs its action type, one of %v", rt.Pattern, ask.Types())
 	case !writing[method] && rt.Action.Type != "":

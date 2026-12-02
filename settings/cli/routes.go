@@ -18,15 +18,19 @@ import (
 // ConfigPath is the app's config.yaml over HTTP, the config door (ADR-S04).
 const ConfigPath = "/api/config"
 
+// envelope is the envelope the config door answers in, the one contracts mankit/v3 config-file names.
+const envelope = "v2"
+
 // Routes are the config door on the app's server, which every app adds to its Site's routes with its settings.Door:
 // GET ConfigPath answers ConfigFile, the file's text with each secret Hidden and its version; PUT ConfigPath takes {"text", "version"} and writes the text, whole, through the door's Write, the one the app's `config apply` takes too, and answers ConfigFile again.
 // A PUT is checked before it is asked: one the door refuses (not a config it takes, the app's check, a Hidden with no value to keep) is answered 400 at its line, one sent on a file that changed since it was read 409 with reason changed, so a page offers to reload, and one that fails otherwise with its failure; none is asked, and nothing is written.
 // Every other PUT asks, as a change to the system itself: serve asks it whatever the user's styles say, even never, and never remembers the answer, because the config holds those styles itself. It is Gated, so an app whose Styles say Never still has it asked.
 // A request answered without a question writes nothing, refused with reason changed when it would now go through.
+// Both answer on envelope/v2, their errors and question too, whatever envelope the app's other routes answer in: ConfigFile names it, and a page reads each refusal's line in at[].line, which envelope/v1 has no place for.
 func Routes(d settings.Door) []serve.Route {
 	fallback := ask.Action{Type: ask.Settings, What: "replace this app's config.yaml with the text sent", Name: "config.yaml"}
 	return []serve.Route{
-		{Pattern: http.MethodGet + " " + ConfigPath, Handler: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: http.MethodGet + " " + ConfigPath, Envelope: envelope, Handler: func(w http.ResponseWriter, r *http.Request) {
 			f, err := d.Read()
 			if err != nil {
 				serve.WriteError(w, r, status(err), err)
@@ -35,7 +39,8 @@ func Routes(d settings.Door) []serve.Route {
 			serve.Write(w, r, http.StatusOK, settings.FileKind, f)
 		}},
 		{
-			Pattern: http.MethodPut + " " + ConfigPath,
+			Pattern:  http.MethodPut + " " + ConfigPath,
+			Envelope: envelope,
 			// Not a change to the system itself here, which would ask even a request the door refuses; ActionFor makes every PUT it takes one.
 			Action: fallback,
 			Gated:  true,

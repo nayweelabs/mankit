@@ -8,7 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,7 +94,7 @@ func (d Door) Read() (File, error) {
 
 // broken is the failure of a config.yaml the door cannot read as a config, naming its line but none of its text.
 func broken(path string, err error) error {
-	place := problem.Place{File: path}
+	place := problem.Place{File: fileOf(path)}
 	if m := lineIn.FindStringSubmatch(err.Error()); m != nil {
 		place.Line, _ = strconv.Atoi(m[1])
 	}
@@ -113,7 +115,7 @@ func (d Door) Prepare(text []byte, version string) ([]byte, error) {
 	}
 	secrets := append(secretsIn(raw, d.Keys), secretsIn(text, d.Keys)...)
 	if version != AnyVersion && !versionForm.MatchString(version) {
-		return nil, problem.FailAt(problem.TypeRefused, "", path, fmt.Sprintf("nothing was written: %q is no version; send the version the config was read at, empty for no file", version))
+		return nil, problem.FailAt(problem.TypeRefused, "", fileOf(path), fmt.Sprintf("nothing was written: %q is no version; send the version the config was read at, empty for no file", version))
 	}
 	if version != AnyVersion && version != shownVersion(raw, d.Keys) {
 		return nil, changed(path)
@@ -143,7 +145,7 @@ func (d Door) Write(ctx context.Context, text []byte, version string) error {
 	path, _ := d.path()
 	write := func(t []byte) error {
 		if !bytes.Equal(t, full) {
-			return problem.FailAt(problem.TypeFailed, "", path, "nothing was written: the app's config apply wrote other text than the text the door checked")
+			return problem.FailAt(problem.TypeFailed, "", fileOf(path), "nothing was written: the app's config apply wrote other text than the text the door checked")
 		}
 		return d.replace(path, text, version)
 	}
@@ -195,7 +197,7 @@ func shownVersion(raw []byte, keys []Key) string {
 
 // changed is the refusal of a write to a file that moved on since it was read.
 func changed(path string) error {
-	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, path, fmt.Sprintf("%s changed since it was read, so nothing was written; read it again and make the change on what it holds now", path))
+	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, fileOf(path), fmt.Sprintf("%s changed since it was read, so nothing was written; read it again and make the change on what it holds now", path))
 }
 
 // readFile is the file at path, nil when there is none and empty when it is empty; one that cannot be read is an error, never taken for absent.
@@ -205,7 +207,7 @@ func readFile(path string) ([]byte, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, problem.FailAt(problem.TypeFailed, "", path, fmt.Sprintf("%s cannot be read: %v", path, err))
+		return nil, problem.FailAt(problem.TypeFailed, "", fileOf(path), fmt.Sprintf("%s cannot be read: %v", path, err))
 	}
 	if raw == nil {
 		raw = []byte{}
@@ -222,10 +224,17 @@ func refusedAt(path string, err error, secrets []string) error {
 	if errors.As(err, &p) {
 		out := *p
 		out.Detail, out.Title = scrub(p.Detail, secrets), scrub(p.Title, secrets)
+		// The app's Check may name the file by its path, as it is given it.
+		out.At = slices.Clone(p.At)
+		for i := range out.At {
+			if out.At[i].File == path {
+				out.At[i].File = fileOf(path)
+			}
+		}
 		return &out
 	}
 	detail := scrub(strings.TrimPrefix(err.Error(), "yaml: "), secrets)
-	place := problem.Place{File: path}
+	place := problem.Place{File: fileOf(path)}
 	if m := lineIn.FindStringSubmatch(detail); m != nil {
 		place.Line, _ = strconv.Atoi(m[1])
 	}
@@ -303,8 +312,11 @@ func scalars(n *yaml.Node) []string {
 
 // refusedLine is a refusal at line n of path.
 func refusedLine(path string, n int, detail string) error {
-	return &problem.Problem{Type: problem.TypeRefused, Detail: fmt.Sprintf("%s: line %d: %s", path, n, detail), At: []problem.Place{{File: path, Line: n}}}
+	return &problem.Problem{Type: problem.TypeRefused, Detail: fmt.Sprintf("%s: line %d: %s", path, n, detail), At: []problem.Place{{File: fileOf(path), Line: n}}}
 }
+
+// fileOf is the config at path as a refusal's place names it: by its name in the app's config folder, never the machine path problem/v1 forbids; the detail names the path for a person.
+func fileOf(path string) string { return filepath.Base(path) }
 
 // mapping is b's one document, nil when b has no keys; anything but keys at the top, a second document, a key written twice in one section, or an anchor, alias or merge key is refused, naming its line.
 // A config takes no anchor, alias or merge key, as a value they share could carry a secret past the keys that hide it.
