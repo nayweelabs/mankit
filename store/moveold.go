@@ -157,11 +157,14 @@ func copyOrgLicenses(w io.Writer) error {
 		if !exists(from) || exists(to) {
 			continue
 		}
-		if _, err := CopyOnce(from, to); err != nil {
+		copied, err := CopyOnce(from, to)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("the org's licenses in %s are not copied to %s: %w", from, to, err))
 			continue
 		}
-		fmt.Fprintf(w, "copied the org's licenses from %s to %s\n", from, to)
+		if copied {
+			fmt.Fprintf(w, "copied the org's licenses from %s to %s\n", from, to)
+		}
 	}
 	return errors.Join(errs...)
 }
