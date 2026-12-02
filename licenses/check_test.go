@@ -316,7 +316,7 @@ func TestTheOldSingleFilesMoveIntoTheLicensesFolderOnce(t *testing.T) {
 	}
 }
 
-// An old single file that cannot move stays where it is and is refused, its detail naming license add: one with no id, and one whose id is taken by another file.
+// An old single file that cannot move stays where it is and is refused: one with no id, its detail naming license add, and one whose id another license holds, its detail saying to compare the two.
 func TestAnOldSingleFileThatCannotMoveIsRefused(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
@@ -327,13 +327,35 @@ func TestAnOldSingleFileThatCannotMoveIsRefused(t *testing.T) {
 	if len(f.Taken) != 1 || len(f.Refused) != 2 {
 		t.Fatalf("found = %+v", f)
 	}
-	for i, old := range []string{oldAppFile(t), oldOrgFile(t)} {
-		if r := f.Refused[i]; r.File != old || r.Reason != licenses.ReasonUnreadable || !strings.Contains(r.Detail, "license add "+old) {
-			t.Fatalf("refused = %+v", r)
+	for i, want := range []string{"licenses/acme-2026.license already holds another license; compare the two and remove one", "license add " + oldOrgFile(t)} {
+		old := []string{oldAppFile(t), oldOrgFile(t)}[i]
+		if r := f.Refused[i]; r.File != old || r.Reason != licenses.ReasonUnreadable || !strings.Contains(r.Detail, want) {
+			t.Fatalf("refused = %+v, want a detail with %q", r, want)
 		}
 		if _, err := os.Stat(old); err != nil {
 			t.Fatalf("%s moved: %v", old, err)
 		}
+	}
+}
+
+// An old single file whose license is already in the folder, byte for byte, is only taken away, and the move is said.
+func TestAnOldSingleFileAlreadyInTheFolderIsTakenAway(t *testing.T) {
+	org(t)
+	k, release, _ := signer(t)
+	raw := sign(t, k, license)
+	put(t, appFile(t, "designer", "acme-2026"), raw)
+	put(t, oldAppFile(t), raw)
+	var said bytes.Buffer
+	c, err := licenses.New(licenses.Config{ID: "designer", Line: 1, Trust: release, Said: &said, Now: func() time.Time { return day("2026-11-19").Add(15 * time.Hour) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.Read()
+	if err != nil || len(f.Taken) != 1 || f.Taken[0].ID != "acme-2026" {
+		t.Fatalf("found = %+v, %v", f, err)
+	}
+	if _, err := os.Stat(oldAppFile(t)); !os.IsNotExist(err) || !strings.Contains(said.String(), "moved the old license file "+oldAppFile(t)+" to "+appFile(t, "designer", "acme-2026")) {
+		t.Fatalf("the old file stays or is not said: %v, %q", err, said.String())
 	}
 }
 

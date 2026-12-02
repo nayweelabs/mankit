@@ -213,9 +213,9 @@ func TestAnActiveLicenseMeansNoTrial(t *testing.T) {
 func TestARefusedFileOrOldTrialDoesNotStopTheTrial(t *testing.T) {
 	bin := install(t)
 	k, release, _ := signer(t)
-	old := signAs(t, k, licenses.FileAPIVersion, oldTrial)
+	old := []byte("not a license")
 	put(t, oldAppFile(t), old)
-	put(t, appFile(t, "designer", "designer-1-trial"), old)
+	put(t, appFile(t, "designer", "designer-1-trial"), signAs(t, k, licenses.FileAPIVersion, oldTrial))
 	put(t, orgFile(t, "broken"), []byte("not json"))
 	want(t, startTrial(t, release, "2026-12-03", bin), licenses.TrialStarted)
 	if raw, _ := os.ReadFile(oldAppFile(t)); !bytes.Equal(raw, old) {
