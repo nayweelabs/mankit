@@ -23,7 +23,7 @@ const (
 // A client shows the changes list gave and asks for the thing's name before it sends confirm=yes; remember never silences the question, as for every change to the system itself.
 func UnfinishedRoutes(open func() (*store.Scope, error)) []serve.Route {
 	return []serve.Route{
-		{Pattern: http.MethodGet + " " + UnfinishedPath, Handler: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: http.MethodGet + " " + UnfinishedPath, Command: "store unfinished list", Handler: func(w http.ResponseWriter, r *http.Request) {
 			data, err := listed(open, r.URL.Query().Get("thing"))
 			if err != nil {
 				serve.WriteError(w, r, serve.StatusOf(err), err)
@@ -33,6 +33,7 @@ func UnfinishedRoutes(open func() (*store.Scope, error)) []serve.Route {
 		}},
 		{
 			Pattern: http.MethodDelete + " " + ClearPath,
+			Command: "store unfinished remove",
 			// Not a change to the system itself here, which would ask even a request naming no mark; ActionFor makes every clear one.
 			Action: ask.Action{Type: ask.Delete, What: "clear changes cut short"},
 			ActionFor: func(r *http.Request) (ask.Action, bool) {

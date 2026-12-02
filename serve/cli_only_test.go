@@ -1,0 +1,171 @@
+package serve_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/ElderlyGate/contracts"
+
+	"github.com/tugbayatilla/mankit/v4/ask"
+	"github.com/tugbayatilla/mankit/v4/problem"
+	"github.com/tugbayatilla/mankit/v4/serve"
+)
+
+// The variable is NW_, the app's command without nw-, the thing-first command, then _CLI_ONLY, in capitals with spaces and dashes as _.
+func TestCLIOnlyVariableIsBuiltFromTheCommand(t *testing.T) {
+	for _, c := range []struct {
+		app     serve.App
+		command string
+		want    string
+	}{
+		{serve.App{ID: "designer", Command: "nw-designer"}, "config apply", "NW_DESIGNER_CONFIG_APPLY_CLI_ONLY"},
+		{serve.App{ID: "designer", Command: "nw-designer"}, "store unfinished remove", "NW_DESIGNER_STORE_UNFINISHED_REMOVE_CLI_ONLY"},
+		{serve.App{ID: "designer", Command: "nw-designer"}, "server token-renew", "NW_DESIGNER_SERVER_TOKEN_RENEW_CLI_ONLY"},
+		{serve.App{ID: "control-room", Command: "nw-control-room"}, "work list", "NW_CONTROL_ROOM_WORK_LIST_CLI_ONLY"},
+		{serve.App{ID: "kanban"}, "card move", "NW_KANBAN_CARD_MOVE_CLI_ONLY"},
+	} {
+		if got := c.app.CLIOnlyVariable(c.command); got != c.want {
+			t.Errorf("%s %q: got %s, want %s", c.app.Command, c.command, got, c.want)
+		}
+	}
+}
+
+// cliOnlySite serves a read and a change that name commands, and one route that names none; ran counts the handlers that ran.
+func cliOnlySite(ran *int) serve.Site {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		*ran++
+		serve.Write(w, r, http.StatusOK, "Greeting", greeting{Text: "hello"})
+	}
+	return serve.Site{Name: "shop", Routes: []serve.Route{
+		{Pattern: "GET /api/greeting", Command: "greeting show", Handler: h},
+		{Pattern: "POST /api/greeting", Command: "greeting set", Action: ask.Action{Type: ask.Edit}, Handler: h},
+		{Pattern: "GET /api/other", Handler: h},
+	}}
+}
+
+// cliApp answers on envelope/v2, as an app with the config door does, so a refusal carries its type and reason.
+var cliApp = serve.App{ID: "designer", Command: "nw-designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}, Addr: "127.0.0.1:0"}
+
+const greetingSet = "NW_DESIGNER_GREETING_SET_CLI_ONLY"
+
+// cliOnly checks w is the 403 refused cli_only answer (problem/v1 on envelope/v2) and returns its Problem.
+func cliOnly(t *testing.T, w *httptest.ResponseRecorder) problem.Problem {
+	t.Helper()
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403: %s", w.Code, w.Body)
+	}
+	if err := contracts.Validate("envelope/v2/envelope.schema.json", w.Body.Bytes()); err != nil {
+		t.Fatalf("not a contracts envelope/v2: %v\n%s", err, w.Body)
+	}
+	var e serve.Envelope
+	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Errors) != 1 || e.Errors[0].Type != problem.TypeRefused || e.Errors[0].Reason != serve.ReasonCLIOnly {
+		t.Fatalf("errors %+v, want one refused cli_only", e.Errors)
+	}
+	return e.Errors[0]
+}
+
+// Set to true, the route refuses with 403 refused cli_only naming the variable, before anything is asked or run; the other routes are served.
+func TestACLIOnlyRouteRefusesNamingItsVariable(t *testing.T) {
+	t.Setenv(greetingSet, "true")
+	var ran int
+	h, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/api/greeting", "/api/greeting?confirm=yes"} {
+		p := cliOnly(t, call(t, h, http.MethodPost, target, "{}", nil))
+		if !strings.Contains(p.Detail, greetingSet+"=true") || !strings.Contains(p.Detail, "nw-designer greeting set") {
+			t.Fatalf("detail %q names neither the variable nor the command", p.Detail)
+		}
+	}
+	if ran != 0 {
+		t.Fatalf("the handler ran %d times", ran)
+	}
+	for _, target := range []string{"/api/greeting", "/api/other"} {
+		if w := call(t, h, http.MethodGet, target, "", nil); w.Code != http.StatusOK {
+			t.Fatalf("GET %s: status %d: %s", target, w.Code, w.Body)
+		}
+	}
+}
+
+// A read names its command too, and is refused the same way.
+func TestACLIOnlyReadRefuses(t *testing.T) {
+	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
+	var ran int
+	h, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliOnly(t, call(t, h, http.MethodGet, "/api/greeting", "", nil))
+	if ran != 0 {
+		t.Fatalf("the handler ran %d times", ran)
+	}
+}
+
+// Unset, or any value but true, changes nothing: the change asks as before.
+func TestOnlyTrueMakesARouteCLIOnly(t *testing.T) {
+	for _, value := range []string{"", "1", "TRUE", "True", "yes", "on", " true"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(greetingSet, value)
+			var ran int
+			h, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asked(t, call(t, h, http.MethodPost, "/api/greeting", "{}", nil))
+			if w := call(t, h, http.MethodPost, "/api/greeting?confirm=yes", "{}", nil); w.Code != http.StatusOK || ran != 1 {
+				t.Fatalf("status %d, ran %d: %s", w.Code, ran, w.Body)
+			}
+		})
+	}
+}
+
+// The variable is read once, when the server starts: changing it later changes nothing until a restart.
+func TestTheVariableIsReadOnceAtStart(t *testing.T) {
+	var ran int
+	t.Setenv(greetingSet, "true")
+	refusing, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(greetingSet, "")
+	serving, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(greetingSet, "true")
+	cliOnly(t, call(t, refusing, http.MethodPost, "/api/greeting?confirm=yes", "{}", nil))
+	if w := call(t, serving, http.MethodPost, "/api/greeting?confirm=yes", "{}", nil); w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+}
+
+// A browser gets the refusal as a readable page, with the same status.
+func TestACLIOnlyRefusalIsAPageInABrowser(t *testing.T) {
+	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
+	var ran int
+	h, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, h, http.MethodGet, "/api/greeting", "", map[string]string{"Accept": "text/html"})
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "This command runs from the terminal only") {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+}
+
+// A command that is not thing-first words in small letters is refused at start, as its variable could not be read back.
+func TestARouteCommandMustBeThingFirstWords(t *testing.T) {
+	for _, command := range []string{"Config apply", "config  apply", "config_apply", " config apply", "config apply ", "config/apply"} {
+		s := serve.Site{Routes: []serve.Route{{Pattern: "GET /api/greeting", Command: command, Handler: func(http.ResponseWriter, *http.Request) {}}}}
+		if _, err := serveHandler(t, app, s, nil); err == nil || !strings.Contains(err.Error(), "thing-first") {
+			t.Errorf("%q: err %v", command, err)
+		}
+	}
+}

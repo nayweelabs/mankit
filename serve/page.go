@@ -81,6 +81,9 @@ var refusals = map[string]refusal{
 	ReasonConfigUnreadable: {"The server cannot read its own settings",
 		"A file the server needs, such as its token, cannot be read or is open to other users, so it lets nobody in until it is fixed.",
 		"Fix the file the detail names, then open the link again."},
+	ReasonCLIOnly: {"This command runs from the terminal only",
+		"This machine made the command CLI only with an environment variable, so the server refuses it while the CLI still runs it.",
+		"Run it with `%s` in a terminal, or unset the variable the detail names and restart the server."},
 }
 
 // byType is the title of a page for a reason with no page of its own.

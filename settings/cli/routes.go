@@ -36,6 +36,7 @@ func Routes(d settings.Door) []serve.Route {
 		}},
 		{
 			Pattern: http.MethodPut + " " + ConfigPath,
+			Command: "config apply",
 			// Not a change to the system itself here, which would ask even a request the door refuses; ActionFor makes every PUT it takes one.
 			Action: fallback,
 			Gated:  true,

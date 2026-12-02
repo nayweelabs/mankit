@@ -69,6 +69,7 @@ const (
 	ReasonConfigUnreadable = "config_unreadable"
 	ReasonCoreNeedsValues  = "core_needs_values"
 	ReasonTooLarge         = "too_large"
+	ReasonCLIOnly          = "cli_only" // the route's command is CLI only on this machine (Route.Command, CLIOnlyVariable)
 	// servers --check: no server is listed, or one listed does not answer.
 	ReasonNoneListed   = "none_listed"
 	ReasonNotAnswering = "not_answering"

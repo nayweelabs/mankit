@@ -548,6 +548,33 @@ to other users lets nobody in.
 The tests check the real answers against the schemas in
 [contracts](https://github.com/nayweelabs/contracts).
 
+### CLI only on one machine
+
+Any command can be made CLI only on a machine (ADR-S04): its HTTP route
+refuses, and the CLI still runs it. Each `serve.Route` names the thing-first
+command it runs in `Route.Command`, such as `config apply`; a route naming none
+is never CLI only. `App.CLIOnlyVariable(command)` builds the variable from it,
+so no app keeps a list:
+
+```
+NW_{PRODUCT}_{COMMAND}_CLI_ONLY=true
+```
+
+PRODUCT is the app's command without `nw-`, COMMAND the thing-first command,
+both in capitals with spaces and dashes as `_`: `config apply` on `nw-designer`
+is `NW_DESIGNER_CONFIG_APPLY_CLI_ONLY`. Only `true` counts; unset or any other
+value serves the route. `Handler` reads each variable once, when the server
+starts, so a change needs a restart. A CLI-only route answers every request
+403 `refused`, reason `cli_only`, before anything is asked or changed, and the
+detail names the variable, so the user sees why and how to undo it. The CLI
+never reads these variables. They are not in `config.yaml`, so the config page
+cannot switch them off.
+
+mankit's own routes name their commands: `config apply` (`PUT /api/config`),
+`feature list`, `feature enable`, `feature disable`, `license show`,
+`license list`, `license add`, `license use`, `license remove`,
+`store unfinished list` and `store unfinished remove`.
+
 ## Logs
 
 `logs` is what every app logs: records in OpenTelemetry's log data model, one

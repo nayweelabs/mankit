@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -52,6 +53,9 @@ type Route struct {
 	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so confirm=remember on it remembers nothing; one that asks remembers the type ActionFor gave.
 	// The confirm is a question to the person, never a guard: the token is the guard, so a client sending a request that does not ask only skips a question.
 	ActionFor func(*http.Request) (a ask.Action, asks bool)
+	// Command is the thing-first command the route runs over HTTP, such as config apply, so a machine can make it CLI only (CLIOnlyVariable, ADR-S04); empty is a route no command names, never CLI only.
+	// Two routes may name one command, such as license show with and without an id: one variable makes both CLI only.
+	Command string
 	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.UserStyles gives, never Site.Styles,
 	// so an app whose Styles say Never because its own routes ask themselves cannot let a Gated change through unasked by forgetting a field.
 	Gated bool
@@ -151,7 +155,7 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 	}
 	questions := ask.NewQuestions()
 	for _, rt := range site.Routes {
-		if err := add(rt, a.gate(site, rt, parts, questions)); err != nil {
+		if err := add(rt, a.cliOnly(rt, a.gate(site, rt, parts, questions))); err != nil {
 			return nil, err
 		}
 	}
@@ -161,7 +165,7 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			if err := add(rt, a.feature(site.Features, p.id, a.gate(site, rt, nil, questions))); err != nil {
+			if err := add(rt, a.feature(site.Features, p.id, a.cliOnly(rt, a.gate(site, rt, nil, questions)))); err != nil {
 				return nil, err
 			}
 		}
@@ -323,6 +327,35 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// CLIOnlyValue is the one value of a CLI-only variable that makes its command CLI only; unset or any other value leaves the route served.
+const CLIOnlyValue = "true"
+
+// CLIOnlyVariable is the environment variable that makes command CLI only on this machine (ADR-S04): NW_{PRODUCT}_{COMMAND}_CLI_ONLY,
+// PRODUCT the app's command without nw-, COMMAND the thing-first command, each in capitals with spaces and dashes as _: config apply on nw-designer is NW_DESIGNER_CONFIG_APPLY_CLI_ONLY.
+// The name is built from the route's Command, so no app keeps a list of them; the CLI never reads it.
+func (a App) CLIOnlyVariable(command string) string {
+	return "NW_" + envWord(strings.TrimPrefix(a.command(), "nw-")) + "_" + envWord(command) + "_CLI_ONLY"
+}
+
+var envWords = strings.NewReplacer(" ", "_", "-", "_")
+
+func envWord(s string) string { return strings.ToUpper(envWords.Replace(s)) }
+
+// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed; the variable is read here, once, as the server starts, so changing it needs a restart.
+func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
+	if rt.Command == "" {
+		return next
+	}
+	name := a.CLIOnlyVariable(rt.Command)
+	if os.Getenv(name) != CLIOnlyValue {
+		return next
+	}
+	detail := fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s %s in a terminal; unset %s and restart the server to run it here", rt.Command, name, CLIOnlyValue, a.command(), rt.Command, name)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		WriteError(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonCLIOnly, detail))
 	})
 }
 
@@ -560,7 +593,10 @@ func (rt Route) method() string {
 	return method
 }
 
-// check refuses a route serve cannot guard: one without a method, outside /api/, or a change without its action type.
+// commandWords is the form of Route.Command: thing-first words in small letters, one space apart, as a CLI-only variable is built from them.
+var commandWords = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`)
+
+// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, or a command not in thing-first words.
 func (rt Route) check() error {
 	method, path, ok := strings.Cut(rt.Pattern, " ")
 	switch {
@@ -584,6 +620,8 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: read %q changes nothing", rt.Pattern)
 	case rt.Changes.Thing != "" && rt.Changes.ID == nil:
 		return fmt.Errorf("serve: change %q says the thing it changes but not how to find its id", rt.Pattern)
+	case rt.Command != "" && !commandWords.MatchString(rt.Command):
+		return fmt.Errorf("serve: route %q names the command %q, which is not thing-first words in small letters, such as config apply", rt.Pattern, rt.Command)
 	}
 	return nil
 }
