@@ -105,3 +105,11 @@ func listedForms(t *testing.T) map[string]bool {
 	}
 	return out
 }
+
+// kanban's first envelope, naywee/kanban/app/v1, is a form contracts lists, so a kanban app on it starts.
+func TestKanbansFirstContractStarts(t *testing.T) {
+	kanban := serve.App{ID: "kanban", Command: "nw-kanban", Version: "2.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v2"}}, Addr: "127.0.0.1:0"}
+	if _, err := serveHandler(t, kanban, site(nil), nil); err != nil {
+		t.Fatal(err)
+	}
+}
