@@ -696,7 +696,7 @@ c, err := licenses.New(licenses.Config{ID: "designer", Trust: trust})
 list := features.New(all, store, c.Closer(all))
 root.AddCommand(cli.Command(app, c, list, asker.Ask))
 site.Routes = append(site.Routes, cli.Routes(c, list)...) // the same thing over HTTP
-c.StartTrial(ctx, nil, exe) // at start, with os.Executable()'s path
+c.StartTrial(ctx, exe) // at start, with os.Executable()'s path
 ```
 
 An app builds its Checker with `licenses/cli.Checker(app, trust)`, so its title
