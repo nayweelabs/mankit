@@ -113,23 +113,15 @@ func TestServersTokenRenewIsSafeAtOnce(t *testing.T) {
 	}
 }
 
+// The token is in the app's data folder, named by its product ID.
 func TestServersTokenLivesInTheAppsFolder(t *testing.T) {
-	for name, c := range map[string]struct{ folder, want string }{
-		"its own folder": {"e-designer", "e-designer"},
-		"none":           {"", "designer"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			data := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", data)
-			a := app
-			a.Folder = c.folder
-			if _, err := a.Handler(site(nil), nil); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(filepath.Join(data, home.Org, home.Folder(c.want), "servers", "token")); err != nil {
-				t.Fatalf("no token under %s: %v", c.want, err)
-			}
-		})
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	if _, err := app.Handler(site(nil), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(data, home.Org, home.Folder(app.ID), "servers", "token")); err != nil {
+		t.Fatalf("no token under %s: %v", app.ID, err)
 	}
 }
 

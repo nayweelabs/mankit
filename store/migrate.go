@@ -43,7 +43,10 @@ func Migrate(id string, names ...string) error {
 
 // CopyOnce copies the file or folder from to to when to is missing and from exists, and leaves from as it was; otherwise it does nothing.
 // The copy goes through the store: a file in the turn of the folder it goes into, a folder in its own turn, made by the copy, so nothing beside to is touched. It is whole or not at all, a to made meanwhile is kept, never overwritten, a file that may be run stays so, and a link inside from is refused, as the store writes no link (ADR-S22).
-func CopyOnce(from, to string) error {
+func CopyOnce(from, to string) error { return copyOnce(from, to, "") }
+
+// copyOnce is CopyOnce in a scope of the app id, or of the app the folder it copies into names when id is "".
+func copyOnce(from, to, id string) error {
 	if copied(to) {
 		return nil
 	}
@@ -94,7 +97,12 @@ func CopyOnce(from, to string) error {
 	}); err != nil {
 		return err
 	}
-	s, err := ownFolder(root)
+	var s *Scope
+	if id == "" {
+		s, err = ownFolder(root)
+	} else {
+		s, err = Own(App{ID: id, Version: version()}, root)
+	}
 	if err != nil {
 		return err
 	}

@@ -28,7 +28,7 @@ var line int
 
 // Checker is the one way an app builds its license Checker, so its ID, title and folder come from a alone and its line from the build stamp; trust is licenses.Trusted() in every app.
 func Checker(a serve.App, trust licenses.Trust) (*licenses.Checker, error) {
-	return licenses.New(licenses.Config{ID: a.ID, Title: a.Name(), Line: line, Folder: a.Folder, Trust: trust, Now: now})
+	return licenses.New(licenses.Config{ID: a.ID, Title: a.Name(), Line: line, Trust: trust, Now: now})
 }
 
 // Command is the thing license of app a, printed through serve's Printer so every app answers alike: c reads its licenses, list holds its features closed by c's Closer, and add, use and remove ask with confirm.
