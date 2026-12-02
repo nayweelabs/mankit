@@ -16,7 +16,7 @@ import (
 	"github.com/tugbayatilla/mankit/v4/serve"
 )
 
-// The variable is NW_, the app's command without nw-, the thing-first command, then _CLI_ONLY, in capitals with spaces and dashes as _.
+// The variable is NW_, the app's command without a leading nw- (else whole, else its ID), the thing-first command, then _CLI_ONLY, in capitals with spaces and dashes as _.
 func TestCLIOnlyVariableIsBuiltFromTheCommand(t *testing.T) {
 	for _, c := range []struct {
 		app     serve.App
@@ -28,6 +28,7 @@ func TestCLIOnlyVariableIsBuiltFromTheCommand(t *testing.T) {
 		// An invented command, for a dash inside a word.
 		{serve.App{ID: "designer", Command: "nw-designer"}, "widget re-index", "NW_DESIGNER_WIDGET_RE_INDEX_CLI_ONLY"},
 		{serve.App{ID: "control-room", Command: "nw-control-room"}, "work list", "NW_CONTROL_ROOM_WORK_LIST_CLI_ONLY"},
+		{serve.App{ID: "control-room", Command: "e-control-room"}, "work list", "NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY"},
 		{serve.App{ID: "kanban"}, "card move", "NW_KANBAN_CARD_MOVE_CLI_ONLY"},
 	} {
 		if got := c.app.CLIOnlyVariable(c.command); got != c.want {
@@ -262,20 +263,25 @@ func (commanded) Changed(serve.Answered) {}
 
 func (commanded) Skipped(serve.Answered) {}
 
-// A route command needs an app command starting nw-, which the variable's PRODUCT is built from (ADR-S04); without route commands, any app command serves.
-func TestARouteCommandNeedsAnNWAppCommand(t *testing.T) {
-	route := serve.Route{Pattern: "GET /api/greeting", Command: "greeting show", Handler: func(http.ResponseWriter, *http.Request) {}}
-	for _, command := range []string{"e-designer", ""} {
-		a := cliApp
-		a.Command = command
-		if _, err := serveHandler(t, a, serve.Site{Routes: []serve.Route{route}}, nil); err == nil || !strings.Contains(err.Error(), "nw-") {
-			t.Errorf("%q: err %v", command, err)
-		}
-		route.Command = ""
-		if _, err := serveHandler(t, a, serve.Site{Routes: []serve.Route{route}}, nil); err != nil {
-			t.Errorf("%q without a route command: %v", command, err)
-		}
-		route.Command = "greeting show"
+// An app command without nw- is its PRODUCT whole, and an app with no command its ID: neither is refused, and its routes are made CLI only by that name.
+func TestAnAppWithoutNWIsMadeCLIOnlyByItsOwnName(t *testing.T) {
+	for _, c := range []struct{ command, variable string }{
+		{"e-designer", "NW_E_DESIGNER_GREETING_SHOW_CLI_ONLY"},
+		{"", "NW_DESIGNER_GREETING_SHOW_CLI_ONLY"},
+	} {
+		t.Run(c.command, func(t *testing.T) {
+			t.Setenv(c.variable, "true")
+			a := cliApp
+			a.Command = c.command
+			var ran int
+			h, err := serveHandler(t, a, cliOnlySite(&ran), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := cliOnly(t, call(t, h, http.MethodGet, "/api/greeting", "", nil)); !strings.Contains(p.Detail, c.variable) {
+				t.Fatalf("detail %q", p.Detail)
+			}
+		})
 	}
 }
 

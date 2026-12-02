@@ -365,7 +365,8 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 const CLIOnlyValue = "true"
 
 // CLIOnlyVariable is the environment variable that makes command CLI only on this machine (ADR-S04): NW_{PRODUCT}_{COMMAND}_CLI_ONLY,
-// PRODUCT the app's command without nw-, COMMAND the thing-first command, each in capitals with spaces and dashes as _: config apply on nw-designer is NW_DESIGNER_CONFIG_APPLY_CLI_ONLY.
+// PRODUCT the app's command without a leading nw-, else the whole command (its ID when it has none), COMMAND the thing-first command, each in capitals with spaces and dashes as _:
+// config apply on nw-designer is NW_DESIGNER_CONFIG_APPLY_CLI_ONLY, and work list on e-control-room NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY.
 // The name is built from the route's Command, so no app keeps a list of them; the CLI never reads it.
 func (a App) CLIOnlyVariable(command string) string {
 	return "NW_" + envWord(strings.TrimPrefix(a.command(), "nw-")) + "_" + envWord(command) + "_CLI_ONLY"
@@ -375,11 +376,8 @@ var envWords = strings.NewReplacer(" ", "_", "-", "_")
 
 func envWord(s string) string { return strings.ToUpper(envWords.Replace(s)) }
 
-// checkCommand refuses a route command whose CLI-only variable cannot name it alone: an app command without nw-, which ADR-S04 builds PRODUCT from, or another command giving the same variable, which variables holds so far.
+// checkCommand refuses a route command whose CLI-only variable another command gives too, which variables holds so far: the variable could not say which it means.
 func (a App) checkCommand(rt Route, variables map[string]string) error {
-	if !strings.HasPrefix(a.command(), "nw-") {
-		return fmt.Errorf("serve: route %q names the command %q, but the app's command %q does not start with nw-, so its CLI-only variable has no product (ADR-S04)", rt.Pattern, rt.Command, a.command())
-	}
 	name := a.CLIOnlyVariable(rt.Command)
 	if other, ok := variables[name]; ok && other != rt.Command {
 		return fmt.Errorf("serve: route %q names the command %q, whose CLI-only variable %s is %q's too", rt.Pattern, rt.Command, name, other)
