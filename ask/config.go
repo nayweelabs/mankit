@@ -81,7 +81,7 @@ func SetAll(path string, picks []Pick) error {
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(old []byte, _ bool) ([]byte, error) {
 		start := old
-		if len(bytes.TrimSpace(old)) == 0 && s != "" {
+		if len(bytes.TrimSpace(old)) == 0 && adds {
 			var err error
 			if start, err = configdoc.Form(path, old); err != nil { // a new file is a Resource
 				return nil, err
