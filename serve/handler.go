@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -42,16 +43,23 @@ const (
 // VersionKind is the kind of the GET /api/version answer.
 const VersionKind = "Version"
 
-// CLIOnlyPath is where serve answers, for every app, the commands this server refuses as CLI only, so a page shows them before a click (contracts mankit/v3 cli-only).
+// CommandsPath is where serve answers, for every app, the commands this server serves over HTTP and which of them are CLI only, so a page knows what it can run and shows a CLI-only action before a click (contracts mankit/v3 commands).
 // It is a read no command names, so it is never CLI only itself.
-const CLIOnlyPath = "/api/cli-only"
+const CommandsPath = "/api/commands"
 
-// CLIOnlyKind is the kind of the GET CLIOnlyPath answer.
-const CLIOnlyKind = "CliOnlyList"
+// CommandsKind is the kind of the GET CommandsPath answer.
+const CommandsKind = "CommandList"
 
-// CLIOnlyData is the data of the GET CLIOnlyPath answer (contracts mankit/v3 cli-only): what each field is for is said there.
-type CLIOnlyData struct {
-	Commands []string `json:"commands"`
+// CommandsData is the data of the GET CommandsPath answer (contracts mankit/v3 commands): what each field is for is said there.
+type CommandsData struct {
+	Command  string        `json:"command"`
+	Commands []CommandData `json:"commands"`
+}
+
+// CommandData is one command of the GET CommandsPath answer.
+type CommandData struct {
+	Name    string `json:"name"`
+	CLIOnly bool   `json:"cliOnly"`
 }
 
 // Route is one API route of an app; a change (POST, PUT, PATCH, DELETE) names the action type it asks as, a read names none.
@@ -101,7 +109,7 @@ type Answered struct {
 // Site is what an app serves: its routes, its page, and the thing it serves.
 type Site struct {
 	Name     string                                 // named in every answer's source.name; empty is the app's ID
-	Routes   []Route                                // every API route but GET /api/version and GET CLIOnlyPath, which serve answers
+	Routes   []Route                                // every API route but GET /api/version and GET CommandsPath, which serve answers
 	UI       http.Handler                           // the page and its files at /; nil serves the API alone
 	Styles   func() (map[ask.Type]ask.Style, error) // the user's asking style per type, read on every change; nil is every default
 	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (confirm=remember), in the app's config, such as ask.Remember
@@ -172,12 +180,12 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		return nil
 	}
 	questions := ask.NewQuestions()
-	// refused is every command made CLI only, from the variables read once here as the server starts.
-	refused := CLIOnlyData{Commands: []string{}}
+	// commands is every command a route names, and whether it is CLI only, from the variables read once here as the server starts; one command on two routes has one variable.
+	commands := map[string]bool{}
 	cliOnly := func(rt Route, next http.Handler) http.Handler {
 		h, only := a.cliOnly(rt, next)
-		if only && !slices.Contains(refused.Commands, rt.Command) {
-			refused.Commands = append(refused.Commands, rt.Command)
+		if rt.Command != "" {
+			commands[rt.Command] = only
 		}
 		return h
 	}
@@ -197,9 +205,12 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 			}
 		}
 	}
-	slices.Sort(refused.Commands)
-	mux.HandleFunc(http.MethodGet+" "+CLIOnlyPath, func(w http.ResponseWriter, r *http.Request) {
-		Write(w, r, http.StatusOK, CLIOnlyKind, refused)
+	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
+	for _, name := range slices.Sorted(maps.Keys(commands)) {
+		listed.Commands = append(listed.Commands, CommandData{Name: name, CLIOnly: commands[name]})
+	}
+	mux.HandleFunc(http.MethodGet+" "+CommandsPath, func(w http.ResponseWriter, r *http.Request) {
+		Write(w, r, http.StatusOK, CommandsKind, listed)
 	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusNotFound, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s has no %s %s", a.command(), r.Method, r.URL.Path)))
@@ -652,7 +663,7 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: route %q needs a method: GET, HEAD, POST, PUT, PATCH or DELETE", rt.Pattern)
 	case !strings.HasPrefix(path, "/api/"):
 		return fmt.Errorf("serve: route %q is not under /api/", rt.Pattern)
-	case path == "/api/version" || path == CLIOnlyPath:
+	case path == "/api/version" || path == CommandsPath:
 		return fmt.Errorf("serve: route %q is answered by serve", rt.Pattern)
 	case rt.Handler == nil:
 		return fmt.Errorf("serve: route %q has no handler", rt.Pattern)

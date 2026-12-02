@@ -2,6 +2,7 @@ package serve_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -175,53 +176,72 @@ func TestARouteCommandMustBeThingFirstWords(t *testing.T) {
 	}
 }
 
-// cliOnlyList checks w is the CliOnlyList answer, against contracts mankit/v3 cli-only, and returns its commands.
-func cliOnlyList(t *testing.T, w *httptest.ResponseRecorder) []string {
+// commandList checks w is the CommandList answer, against contracts mankit/v3 commands, naming the app's command as the refusal does, and returns its commands as name=cliOnly, in its order.
+func commandList(t *testing.T, w *httptest.ResponseRecorder, command string) string {
 	t.Helper()
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
-	if err := naywee.Validate("mankit/v3/cli-only.schema.json", w.Body.Bytes()); err != nil {
-		t.Fatalf("not a CliOnlyList: %v\n%s", err, w.Body)
+	if err := naywee.Validate("mankit/v3/commands.schema.json", w.Body.Bytes()); err != nil {
+		t.Fatalf("not a CommandList: %v\n%s", err, w.Body)
 	}
 	var e struct {
 		Kind string
-		Data serve.CLIOnlyData
+		Data serve.CommandsData
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Kind != serve.CLIOnlyKind {
-		t.Fatalf("not a CliOnlyList: %v\n%s", err, w.Body)
+	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Kind != serve.CommandsKind {
+		t.Fatalf("not a CommandList: %v\n%s", err, w.Body)
 	}
-	return e.Data.Commands
+	if e.Data.Command != command {
+		t.Fatalf("command %q, want %q", e.Data.Command, command)
+	}
+	var out []string
+	for _, c := range e.Data.Commands {
+		out = append(out, fmt.Sprintf("%s=%t", c.Name, c.CLIOnly))
+	}
+	return strings.Join(out, ",")
 }
 
-// GET /api/cli-only lists every command made CLI only, once each and sorted, and an empty list when none is.
-func TestCLIOnlyListsTheCommandsMadeCLIOnly(t *testing.T) {
+// GET /api/commands lists every command a route names, sorted and once each, with whether it is CLI only; a route naming none is not there.
+func TestCommandsListsEveryCommandAndWhichAreCLIOnly(t *testing.T) {
 	var ran int
 	s := cliOnlySite(&ran)
 	// A second route of greeting show: one variable makes both CLI only, and the list names it once.
+	// GET /api/other names no command, so it is not listed.
 	s.Routes = append(s.Routes, serve.Route{Pattern: "GET /api/greeting/{id}", Command: "greeting show", Handler: s.Routes[0].Handler})
 	h, err := serveHandler(t, cliApp, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cliOnlyList(t, call(t, h, http.MethodGet, serve.CLIOnlyPath, "", nil)); len(got) != 0 {
-		t.Fatalf("got %v, want none", got)
+	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "greeting set=false,greeting show=false" {
+		t.Fatalf("got %v", got)
 	}
-	t.Setenv(greetingSet, "true")
 	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
 	if h, err = serveHandler(t, cliApp, s, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Read once at start: unset now, the list still names both until a restart.
-	t.Setenv(greetingSet, "")
-	if got := cliOnlyList(t, call(t, h, http.MethodGet, serve.CLIOnlyPath, "", nil)); strings.Join(got, ",") != "greeting set,greeting show" {
+	// Read once at start: unset now, the list still says it is CLI only until a restart.
+	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "")
+	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "greeting set=false,greeting show=true" {
 		t.Fatalf("got %v", got)
 	}
 }
 
-// serve answers GET /api/cli-only itself: an app's route there is refused at start.
-func TestAnAppCannotServeTheCLIOnlyList(t *testing.T) {
-	s := serve.Site{Routes: []serve.Route{{Pattern: "GET " + serve.CLIOnlyPath, Handler: func(http.ResponseWriter, *http.Request) {}}}}
+// An app whose routes name no command lists none.
+func TestCommandsIsEmptyWhenNoRouteNamesOne(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	h, err := serveHandler(t, cliApp, serve.Site{Routes: []serve.Route{{Pattern: "GET /api/other", Handler: ok}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// serve answers GET /api/commands itself: an app's route there is refused at start.
+func TestAnAppCannotServeTheCommandList(t *testing.T) {
+	s := serve.Site{Routes: []serve.Route{{Pattern: "GET " + serve.CommandsPath, Handler: func(http.ResponseWriter, *http.Request) {}}}}
 	if _, err := serveHandler(t, cliApp, s, nil); err == nil || !strings.Contains(err.Error(), "answered by serve") {
 		t.Fatalf("err %v", err)
 	}
@@ -245,7 +265,7 @@ func TestAFeatureRouteMadeCLIOnlyRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	cliOnly(t, call(t, h, http.MethodGet, "/api/heard", "", nil))
-	if got := cliOnlyList(t, call(t, h, http.MethodGet, serve.CLIOnlyPath, "", nil)); strings.Join(got, ",") != "heard show" {
+	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "greeting set=false,greeting show=false,heard show=true" {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -263,11 +283,11 @@ func (commanded) Changed(serve.Answered) {}
 
 func (commanded) Skipped(serve.Answered) {}
 
-// An app command without nw- is its PRODUCT whole, and an app with no command its ID: neither is refused, and its routes are made CLI only by that name.
+// An app command without nw- is its PRODUCT whole, and an app with no command its ID: neither is refused, its routes are made CLI only by that name, and the refusal and the list name the same command to run.
 func TestAnAppWithoutNWIsMadeCLIOnlyByItsOwnName(t *testing.T) {
-	for _, c := range []struct{ command, variable string }{
-		{"e-designer", "NW_E_DESIGNER_GREETING_SHOW_CLI_ONLY"},
-		{"", "NW_DESIGNER_GREETING_SHOW_CLI_ONLY"},
+	for _, c := range []struct{ command, variable, named string }{
+		{"e-designer", "NW_E_DESIGNER_GREETING_SHOW_CLI_ONLY", "e-designer"},
+		{"", "NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "designer"},
 	} {
 		t.Run(c.command, func(t *testing.T) {
 			t.Setenv(c.variable, "true")
@@ -278,8 +298,12 @@ func TestAnAppWithoutNWIsMadeCLIOnlyByItsOwnName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p := cliOnly(t, call(t, h, http.MethodGet, "/api/greeting", "", nil)); !strings.Contains(p.Detail, c.variable) {
+			if p := cliOnly(t, call(t, h, http.MethodGet, "/api/greeting", "", nil)); !strings.Contains(p.Detail, c.variable) || !strings.Contains(p.Detail, "run "+c.named+" greeting show") {
 				t.Fatalf("detail %q", p.Detail)
+			}
+			// The list names the same command the refusal tells to run.
+			if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), c.named); got != "greeting set=false,greeting show=true" {
+				t.Fatalf("got %v", got)
 			}
 		})
 	}
@@ -298,5 +322,33 @@ func TestTwoCommandsGivingOneVariableAreRefused(t *testing.T) {
 	s.Routes[1].Command = "greeting re-index"
 	if _, err := serveHandler(t, cliApp, s, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An app's command, or its ID when it has none, is one word of small letters, digits and dashes, so the command list always meets its schema; any other is refused at start.
+func TestAnAppCommandMustBeOneWord(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	site := serve.Site{Routes: []serve.Route{{Pattern: "GET /api/greeting", Command: "greeting show", Handler: ok}}}
+	for _, c := range []struct{ id, command string }{
+		{"designer", "nw-designer config"},
+		{"designer", "NW-designer"},
+		{"designer", "nw_designer"},
+		{"designer", "-designer"},
+		{"designer", "1designer"},
+		{"Designer", ""},
+		{"my app", ""},
+	} {
+		a := cliApp
+		a.ID, a.Command = c.id, c.command
+		if _, err := serveHandler(t, a, site, nil); err == nil || !strings.Contains(err.Error(), "one word") {
+			t.Errorf("%q %q: err %v", c.id, c.command, err)
+		}
+	}
+	for _, c := range []struct{ id, command string }{{"designer", "nw-designer"}, {"designer", "e-designer"}, {"designer", ""}, {"control-room", ""}} {
+		a := cliApp
+		a.ID, a.Command = c.id, c.command
+		if _, err := serveHandler(t, a, site, nil); err != nil {
+			t.Errorf("%q %q: %v", c.id, c.command, err)
+		}
 	}
 }

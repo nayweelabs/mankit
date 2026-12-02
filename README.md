@@ -564,9 +564,12 @@ an app on another name its own, such as `NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY`.
 a restart. A CLI-only route answers 403 `refused`, reason `cli_only`, before
 anything is asked, and the detail names the variable. The CLI never reads
 these variables, and they are not in `config.yaml`, so the config page cannot
-switch them off. `GET /api/cli-only`, which serve answers for every app, lists
-the CLI-only commands for a page to show before a click: contracts mankit/v3
-cli-only says what it holds.
+switch them off. `GET /api/commands`, which serve answers for every app, lists
+the app's command, the one the refusal names, and every command its routes
+name, each saying whether it is CLI only, so a page knows what it can run and
+shows a CLI-only action before a click: contracts mankit/v3 commands says what
+it holds. It is a read no command names, so it is never CLI only itself, and
+an app cannot give a route there.
 
 ## Logs
 
