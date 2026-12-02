@@ -100,6 +100,9 @@ func listConfig(a serve.App, keys []settings.Key, path func() string, short stri
 			return err
 		}
 		p := path()
+		if p == "" {
+			return settings.ErrNoConfigDir
+		}
 		rows, err := settings.Load(p, keys)
 		if err != nil {
 			return err
