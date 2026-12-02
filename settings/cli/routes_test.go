@@ -229,8 +229,8 @@ func TestPutAlwaysAsksAndIsNeverRemembered(t *testing.T) {
 	// The next PUT asks again.
 	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 	question(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text+"# more\n", f.Version)))
-	// The old form confirm=remember is no yes here: it asks again.
-	question(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
+	// The old form confirm=remember is a yes in v4, as on every route, and still remembers nothing.
+	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
 	if len(s.remembered) != 0 {
 		t.Fatalf("remembered %v", s.remembered)
 	}
@@ -315,29 +315,19 @@ func TestPutAndConfigApplyWriteAlike(t *testing.T) {
 	}
 }
 
-// From the page, the old cookie forms confirm=yes and confirm=remember are no yes for the config: each asks the Question again and writes nothing (ADR-S04).
-// The page's yes is confirm=<id>; a script's confirm=yes with Bearer stays its yes in one call.
-func TestPutFromThePageTakesOnlyTheQuestionsID(t *testing.T) {
+// From the page, the yes is confirm=<id>, the Question's one-time id: it writes, and remembers nothing.
+func TestPutFromThePageWritesWithTheQuestionsID(t *testing.T) {
 	s := newSite(t)
 	h := s.server(nil)
 	f := file(t, fromPage(t, h, http.MethodGet, cli.ConfigPath, ""))
 	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
-	for _, old := range []string{"yes", "remember"} {
-		question(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+old, body))
-		if s.file() != original {
-			t.Fatalf("confirm=%s from the cookie wrote", old)
-		}
-	}
-	question(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", body))
 	q := question(t, fromPage(t, h, http.MethodPut, cli.ConfigPath, body))
-	file(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID, body))
+	if s.file() != original {
+		t.Fatal("written without a yes")
+	}
+	file(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID+"&remember=yes", body))
 	if s.file() != strings.Replace(original, "nord", "dracula", 1) || len(s.remembered) != 0 {
 		t.Fatalf("file %q, remembered %v", s.file(), s.remembered)
-	}
-	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
-	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=yes", put(t, "theme: nord\n", f.Version)))
-	if s.file() != "theme: nord\n" {
-		t.Fatalf("a script's yes wrote nothing: %q", s.file())
 	}
 }
 

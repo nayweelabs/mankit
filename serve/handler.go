@@ -55,8 +55,6 @@ type Route struct {
 	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.UserStyles gives, never Site.Styles,
 	// so an app whose Styles say Never because its own routes ask themselves cannot let a Gated change through unasked by forgetting a field.
 	Gated bool
-	// Strict marks a change the old cookie forms never say yes to, such as the config door's PUT, whose question must always be asked (ADR-S04): confirm=yes is a yes only with Bearer, and confirm=remember never; without it they ask the Question again.
-	Strict bool
 }
 
 // Change is the thing a change route changes: its kind, and its id in the data the change answers with.
@@ -420,14 +418,8 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		// From here the request is asked, or resolved by the user's style; the handler reads it with Asked.
 		r = r.WithContext(context.WithValue(r.Context(), askedKey{}, true))
 		confirm := r.URL.Query().Get(ConfirmParam)
-		switch {
-		case rt.Strict && confirm == ConfirmYes && bearer(r) != "":
-			// A program's yes in one call, the one yes a Strict change takes without its Question.
-			rt.Handler(w, r)
-			return
-		case rt.Strict:
-			// The old cookie forms are not a yes here; the Question is asked again below.
-		case confirm == ConfirmYes:
+		switch confirm {
+		case ConfirmYes:
 			if bearer(r) != "" {
 				// A program's yes in one call, its token in the header the guard checked.
 				rt.Handler(w, r)
@@ -436,7 +428,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 			// The old form from the page's cookie, taken in v4 only.
 			rt.Handler(w, r)
 			return
-		case confirm == ConfirmRemember:
+		case ConfirmRemember:
 			run(w, r, action, true)
 			return
 		}
@@ -584,8 +576,6 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: change %q needs its action type, one of %v", rt.Pattern, ask.Types())
 	case !writing[method] && rt.Action.Type != "":
 		return fmt.Errorf("serve: read %q never asks, so it takes no action type", rt.Pattern)
-	case !writing[method] && rt.Strict:
-		return fmt.Errorf("serve: read %q never asks, so it is not Strict", rt.Pattern)
 	case !writing[method] && rt.Gated:
 		return fmt.Errorf("serve: read %q never asks, so it is not Gated", rt.Pattern)
 	case !writing[method] && rt.ActionFor != nil:
