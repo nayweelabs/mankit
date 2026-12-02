@@ -126,7 +126,7 @@ func TestCopyOnceCopiesAFileAndKeepsTheOld(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, map[string]string{"old/github.json": "{}"})
 	to := filepath.Join(dir, "new", "control-room", "github.json")
-	if err := store.CopyOnce(filepath.Join(dir, "old", "github.json"), to); err != nil {
+	if _, err := store.CopyOnce(filepath.Join(dir, "old", "github.json"), to); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, to) != "{}" || read(t, filepath.Join(dir, "old", "github.json")) != "{}" {
@@ -138,7 +138,7 @@ func TestCopyOnceCopiesAFolder(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, map[string]string{"old/github.json": "{}", "old/cache/a": "1"})
 	to := filepath.Join(dir, "new", "control-room")
-	if err := store.CopyOnce(filepath.Join(dir, "old"), to); err != nil {
+	if _, err := store.CopyOnce(filepath.Join(dir, "old"), to); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, filepath.Join(to, "github.json")) != "{}" || read(t, filepath.Join(to, "cache", "a")) != "1" {
@@ -165,7 +165,7 @@ func TestCopyOnceRefusesAFolderHoldingALink(t *testing.T) {
 	}
 	to := filepath.Join(dir, "new", "control-room")
 	var p *problem.Problem
-	if err := store.CopyOnce(filepath.Join(dir, "old"), to); !errors.As(err, &p) || p.Reason != store.ReasonOutside || !strings.Contains(p.Detail, "link") {
+	if _, err := store.CopyOnce(filepath.Join(dir, "old"), to); !errors.As(err, &p) || p.Reason != store.ReasonOutside || !strings.Contains(p.Detail, "link") {
 		t.Fatalf("a folder with a link = %v, want refused outside", err)
 	}
 	if _, err := os.Lstat(to); !os.IsNotExist(err) {
@@ -176,7 +176,7 @@ func TestCopyOnceRefusesAFolderHoldingALink(t *testing.T) {
 func TestCopyOnceLeavesAnExistingTarget(t *testing.T) {
 	dir := t.TempDir()
 	tree(t, dir, map[string]string{"old": "old", "new": "new"})
-	if err := store.CopyOnce(filepath.Join(dir, "old"), filepath.Join(dir, "new")); err != nil {
+	if _, err := store.CopyOnce(filepath.Join(dir, "old"), filepath.Join(dir, "new")); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, filepath.Join(dir, "new")) != "new" {
@@ -187,7 +187,7 @@ func TestCopyOnceLeavesAnExistingTarget(t *testing.T) {
 func TestCopyOnceWithNothingToCopy(t *testing.T) {
 	dir := t.TempDir()
 	to := filepath.Join(dir, "new")
-	if err := store.CopyOnce(filepath.Join(dir, "missing"), to); err != nil {
+	if _, err := store.CopyOnce(filepath.Join(dir, "missing"), to); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(to); !os.IsNotExist(err) {
@@ -230,7 +230,7 @@ func TestCopyOnceKeepsTheRunBit(t *testing.T) {
 		t.Fatal(err)
 	}
 	to := filepath.Join(dir, "new", "sample")
-	if err := store.CopyOnce(filepath.Join(dir, "old"), to); err != nil {
+	if _, err := store.CopyOnce(filepath.Join(dir, "old"), to); err != nil {
 		t.Fatal(err)
 	}
 	if info, _ := os.Stat(filepath.Join(to, "run.sh")); info.Mode().Perm()&0o100 == 0 {
@@ -240,7 +240,7 @@ func TestCopyOnceKeepsTheRunBit(t *testing.T) {
 		t.Errorf("data.yml is %v, want no run bit", info.Mode().Perm())
 	}
 	one := filepath.Join(dir, "one", "run.sh")
-	if err := store.CopyOnce(filepath.Join(dir, "old", "run.sh"), one); err != nil {
+	if _, err := store.CopyOnce(filepath.Join(dir, "old", "run.sh"), one); err != nil {
 		t.Fatal(err)
 	}
 	if info, _ := os.Stat(one); info.Mode().Perm()&0o100 == 0 {
@@ -261,7 +261,7 @@ func TestCopyOnceLeavesTheFolderAroundItAsItIs(t *testing.T) {
 	if err := os.Chmod(filepath.Join(parent, "other", "keep.txt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CopyOnce(filepath.Join(dir, "old"), filepath.Join(parent, "control-room")); err != nil {
+	if _, err := store.CopyOnce(filepath.Join(dir, "old"), filepath.Join(parent, "control-room")); err != nil {
 		t.Fatal(err)
 	}
 	for p, want := range map[string]os.FileMode{parent: 0o755, filepath.Join(parent, "other"): 0o755, filepath.Join(parent, "other", "keep.txt"): 0o644} {
@@ -289,7 +289,7 @@ func TestADevBuildsCopyStaysInItsOwnFolders(t *testing.T) {
 		}
 	}
 	to, _ := home.Product("acme")
-	if err := store.CopyOnce(from, to); err != nil {
+	if _, err := store.CopyOnce(from, to); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(to, "config.yaml")); filepath.Base(to) != "acme-dev" || got != "theme: nord\n" {
@@ -305,5 +305,23 @@ func TestADevBuildsCopyStaysInItsOwnFolders(t *testing.T) {
 	}
 	if strings.Join(names, " ") != "acme-dev" {
 		t.Errorf("the data folder holds %v, want only acme-dev", names)
+	}
+}
+
+// CopyOnce reports whether it copied: true for a copy, false when to already holds something, and it never copies the store's own folders of from.
+func TestCopyOnceReportsItsCopyAndSkipsTheStoresFolders(t *testing.T) {
+	dir := t.TempDir()
+	tree(t, dir, map[string]string{"old/a": "1", "old/.queue/ticket": "t", "old/.store/x/j.jsonl": "j", "taken/b": "2"})
+	to := filepath.Join(dir, "new", "app")
+	if did, err := store.CopyOnce(filepath.Join(dir, "old"), to); err != nil || !did {
+		t.Fatalf("copied %v, %v", did, err)
+	}
+	for _, own := range []string{".queue", ".store"} {
+		if _, err := os.Stat(filepath.Join(to, own)); !os.IsNotExist(err) {
+			t.Errorf("%s was copied", own)
+		}
+	}
+	if did, err := store.CopyOnce(filepath.Join(dir, "old"), filepath.Join(dir, "taken")); err != nil || did {
+		t.Fatalf("over a folder that holds something: copied %v, %v", did, err)
 	}
 }

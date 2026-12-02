@@ -170,7 +170,7 @@ func Moves(id string) ([]Move, error) {
 	}{
 		{config, Folder(old), Folder(id)},
 		{data, Folder(old), Folder(id)},
-		{logs, old, id},
+		{logs, Folder(old), Folder(id)},
 		{config, filepath.Join(".migrated", Folder(old)), filepath.Join(".migrated", Folder(id))},
 	} {
 		from, err := place.root(OldOrg)
