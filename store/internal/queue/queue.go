@@ -87,7 +87,7 @@ const (
 var idPattern = regexp.MustCompile(`^[0-9]{20}$`)
 
 // APIVersion is the apiVersion of the queue's files, a ticket or the backend marker, told apart by kind; two app versions share them, so it never changes (ADR-S15).
-func APIVersion() string { return home.Forms + "/mankit/queue/v1" }
+func APIVersion() string { return home.ReleasedForms + "/mankit/queue/v1" }
 
 // Queue is the queue of one served thing, as one app sees it.
 type Queue struct {

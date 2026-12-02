@@ -17,8 +17,8 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 )
 
-// moved is designer answering v1 in envelope/v1 and v2 in envelope/v2, as an app that moved with its next contract.
-var moved = serve.App{ID: "designer", Command: "e-designer", Version: "6.0.0", Contracts: []serve.Contract{{Version: "v1"}, {Version: "v2", Envelope: "v2"}}, Addr: "127.0.0.1:0"}
+// moved is designer answering v1 in envelope/v1 as elderlygate/designer/app/v1, and v2 in envelope/v2 as naywee/designer/app/v2, as an app that moved with its next contract.
+var moved = serve.App{ID: "designer", Command: "e-designer", Version: "6.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v2"}}, Addr: "127.0.0.1:0"}
 
 func movedHandler(t *testing.T) http.Handler {
 	t.Helper()
@@ -78,7 +78,7 @@ func TestServersFindsTheAppInEitherEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v2, err := json.Marshal(serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v2", Envelope: "v2"}}}.Failure("shop", "v2", problem.Fail(problem.TypeRefused, serve.ReasonToken, "no token")))
+	v2, err := json.Marshal(serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v2", Org: "elderlygate", Envelope: "v2"}}}.Failure("shop", "v2", problem.Fail(problem.TypeRefused, serve.ReasonToken, "no token")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,14 +110,16 @@ func TestAppContractsAreChecked(t *testing.T) {
 		contracts []serve.Contract
 		says      string
 	}{
-		"an envelope serve does not write": {[]serve.Contract{{Version: "v1", Envelope: "V2"}}, "does not write"},
-		"a version twice":                  {[]serve.Contract{{Version: "v1"}, {Version: "v1", Envelope: "v2"}}, "given twice"},
+		"an envelope serve does not write": {[]serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "V2"}}, "does not write"},
+		"a version twice":                  {[]serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v1", Org: "elderlygate", Envelope: "v2"}}, "given twice"},
 		"no contract":                      {nil, "at least one contract"},
-		"an empty version":                 {[]serve.Contract{{Version: ""}}, `contract "" is not vN`},
-		"a capital V":                      {[]serve.Contract{{Version: "V1"}}, `contract "V1" is not vN`},
-		"a bare number":                    {[]serve.Contract{{Version: "1"}}, `contract "1" is not vN`},
+		"an empty version":                 {[]serve.Contract{{Version: "", Org: "elderlygate"}}, `contract "" is not vN`},
+		"a capital V":                      {[]serve.Contract{{Version: "V1", Org: "elderlygate"}}, `contract "V1" is not vN`},
+		"a bare number":                    {[]serve.Contract{{Version: "1", Org: "elderlygate"}}, `contract "1" is not vN`},
+		"no org word":                      {[]serve.Contract{{Version: "v1"}}, `names the org word ""`},
+		"an org word in capitals":          {[]serve.Contract{{Version: "v1", Org: "Naywee"}}, `names the org word "Naywee"`},
 		// A reader moving to a newer contract never meets an older envelope.
-		"an envelope going back": {[]serve.Contract{{Version: "v1", Envelope: "v2"}, {Version: "v2", Envelope: "v1"}}, "goes back"},
+		"an envelope going back": {[]serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}}, "goes back"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wrong := moved
@@ -129,7 +131,7 @@ func TestAppContractsAreChecked(t *testing.T) {
 	}
 	// An empty envelope is v1, and staying on one envelope is no step back.
 	fine := moved
-	fine.Contracts = []serve.Contract{{Version: "v1"}, {Version: "v2", Envelope: "v1"}, {Version: "v3", Envelope: "v2"}, {Version: "v4", Envelope: "v2"}}
+	fine.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}, {Version: "v3", Org: "elderlygate", Envelope: "v2"}, {Version: "v4", Org: "elderlygate", Envelope: "v2"}}
 	if _, err := serveHandler(t, fine, site(nil), nil); err != nil {
 		t.Fatal(err)
 	}

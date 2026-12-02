@@ -27,7 +27,7 @@ import (
 
 const token = "s3cret"
 
-var app = serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "11.0.0", Contracts: []serve.Contract{{Version: "v3", Envelope: "v2"}}}
+var app = serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "11.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
 
 // served is prefs over a config.yaml of the test's own, behind serve's guard: the options, the handler and the config's path.
 func served(t *testing.T) (prefs.Options, http.Handler, string) {

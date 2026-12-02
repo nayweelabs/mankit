@@ -63,7 +63,7 @@ func newSite(t *testing.T) *site {
 // server is the app's server with the config door, behind serve's guard; styles are both the app's Styles and its UserStyles.
 func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handler {
 	s.t.Helper()
-	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
+	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}
 	data := s.t.TempDir()
 	s.t.Setenv("XDG_DATA_HOME", data)
 	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")

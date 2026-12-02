@@ -22,7 +22,7 @@ import (
 // configRun runs `queue` words, the thing an app mounts at its root, against the config.yaml at path.
 func configRun(t *testing.T, path string, words ...string) (string, error) {
 	t.Helper()
-	app := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1"}}}
+	app := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
 	root := &cobra.Command{Use: "e-designer", SilenceUsage: true, SilenceErrors: true}
 	asked := func(c *cobra.Command, a ask.Action) error {
 		if f := c.Flags().Lookup("yes"); f == nil || f.Value.String() != "true" {
@@ -140,7 +140,7 @@ func TestAHandEditedValueTheQueueRefusesIsReported(t *testing.T) {
 // A change the user does not confirm writes nothing.
 func TestQueueWritesNothingWithoutAYes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	app := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1"}}}
+	app := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
 	root := &cobra.Command{Use: "e-designer", SilenceUsage: true, SilenceErrors: true}
 	root.AddCommand(queue.Command(app, func() string { return path }, func(*cobra.Command, ask.Action) error {
 		return problem.Fail(problem.TypeRefused, serve.ReasonUnconfirmed, "nothing was changed")

@@ -28,7 +28,7 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 )
 
-var app = serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1"}}}
+var app = serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
 
 const token = "s3cret"
 

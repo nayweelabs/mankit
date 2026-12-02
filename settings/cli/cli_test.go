@@ -28,7 +28,7 @@ func run(t *testing.T, root *cobra.Command, args ...string) (string, error) {
 }
 
 // testApp is the app the commands answer as, on envelope/v2.
-var testApp = serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Envelope: "v2"}}}
+var testApp = serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
 
 func app(path string) *cobra.Command {
 	root := &cobra.Command{Use: "app"}

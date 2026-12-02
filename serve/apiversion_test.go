@@ -1,0 +1,77 @@
+package serve_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	contracts "go.naywee.com/contracts/v2"
+	"gopkg.in/yaml.v3"
+
+	"go.naywee.com/mankit/v5/serve"
+)
+
+// Each contract an app answers names its own apiVersion, so a released v1 keeps the old word while v2 takes naywee (CT-RULE-1), from the CLI and from HTTP alike.
+func TestEachContractAnswersWithItsOwnAPIVersion(t *testing.T) {
+	forms := listedForms(t)
+	h := movedHandler(t)
+	for contract, want := range map[string]struct{ apiVersion, schema string }{
+		"v1": {"elderlygate/designer/app/v1", "envelope/v1/envelope.schema.json"},
+		"v2": {"naywee/designer/app/v2", "envelope/v2/envelope.schema.json"},
+	} {
+		if got := moved.APIVersion(contract); got != want.apiVersion {
+			t.Errorf("APIVersion(%s) = %q, want %q", contract, got, want.apiVersion)
+		}
+		cli, err := json.Marshal(moved.Answer("shop", contract, "Greeting", map[string]string{"text": "hello"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		http := call(t, h, "GET", "/api/greeting", "", map[string]string{serve.ContractHeader: contract}).Body.Bytes()
+		for door, body := range map[string][]byte{"CLI": cli, "HTTP": http} {
+			var e struct {
+				APIVersion string `json:"apiVersion"`
+			}
+			if err := json.Unmarshal(body, &e); err != nil || e.APIVersion != want.apiVersion {
+				t.Errorf("%s answer in %s has apiVersion %q, want %q: %v\n%s", door, contract, e.APIVersion, want.apiVersion, err, body)
+			}
+			if err := contracts.Validate(want.schema, body); err != nil {
+				t.Errorf("%s answer in %s: not %s: %v\n%s", door, contract, want.schema, err, body)
+			}
+		}
+		if !forms[want.apiVersion] {
+			t.Errorf("%s is not a form contracts apiversion/v1 lists", want.apiVersion)
+		}
+	}
+}
+
+// A refusal of a contract the app does not answer is in the default contract, with that contract's apiVersion.
+func TestAnUnansweredContractIsRefusedInTheDefaultsAPIVersion(t *testing.T) {
+	body := call(t, movedHandler(t), "GET", "/api/greeting", "", map[string]string{serve.ContractHeader: "v9"}).Body.Bytes()
+	var e struct {
+		APIVersion string `json:"apiVersion"`
+	}
+	if err := json.Unmarshal(body, &e); err != nil || e.APIVersion != "naywee/designer/app/v2" {
+		t.Fatalf("apiVersion %q, want naywee/designer/app/v2: %v\n%s", e.APIVersion, err, body)
+	}
+}
+
+// listedForms are the current forms contracts apiversion/v1 lists.
+func listedForms(t *testing.T) map[string]bool {
+	t.Helper()
+	raw, err := contracts.FS.ReadFile("apiversion/v1/forms.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Forms []struct {
+			New string `yaml:"new"`
+		} `yaml:"forms"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, f := range doc.Forms {
+		out[f.New] = true
+	}
+	return out
+}

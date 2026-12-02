@@ -68,7 +68,7 @@ func newWorld(t *testing.T, today string) *world {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	return &world{t: t, dir: filepath.Join(base, "naywee"), org: filepath.Join(base, "naywee-dev"), keys: keys{"test-2026": priv}, today: today,
 		trust: licenses.Trust{Release: true, Prod: map[string]ed25519.PublicKey{"test-2026": pub}},
-		app:   serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}, line: 1}
+		app:   serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}, line: 1}
 }
 
 func day(s string) time.Time { d, _ := time.Parse("2006-01-02", s); return d }

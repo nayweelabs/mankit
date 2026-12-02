@@ -54,7 +54,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	return &world{t: t, on: []string{"events"}, locked: []string{"sync"},
-		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}}
+		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}}
 }
 
 // list is the app's feature list over the world's switches, closed by the world's license.

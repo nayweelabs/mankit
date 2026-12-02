@@ -26,17 +26,22 @@ type App struct {
 	Addr      string     // the address serve binds by default, such as 127.0.0.1:7480
 }
 
-// Contract is one contract version an app answers, and the envelope its answers come in.
-// Envelope is "v1" (ran, error/v1 items) or "v2" (source, Problems); empty is "v1", so a plain {Version: "v1"} stays on today's envelope.
+// Contract is one contract version an app answers, the org word its answers' apiVersion starts with, and the envelope they come in.
+// Org is the word contracts names this version with, the one home of its name: naywee for every new contract version; a released one keeps its word, such as elderlygate, until its next version (CT-RULE-1).
+// Envelope is "v1" (ran, error/v1 items) or "v2" (source, Problems); empty is "v1", so a plain {Version: "v1", Org: "elderlygate"} stays on today's envelope.
 // A contract an app has released keeps its shape (CT-RULE-1), so an app moves to a newer envelope with its next contract version.
 // When envelope/v3 comes, it is a new Envelope value, never a new field.
 type Contract struct {
 	Version  string
+	Org      string
 	Envelope string
 }
 
 // contractVersion is the form of a contract version (contracts envelope ran.contract).
 var contractVersion = regexp.MustCompile(`^v[0-9]+$`)
+
+// orgWord is the form of the first part of an apiVersion (contracts envelope apiVersion).
+var orgWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // envelopes are the envelopes serve writes, oldest first; each has its branch in Envelope.MarshalJSON, and a test fails when one has none.
 var envelopes = []string{"v1", "v2"}
@@ -94,8 +99,15 @@ type Envelope struct {
 	supported []string // the contracts an error/v1 unsupported_contract lists
 }
 
-// APIVersion is the apiVersion of the app's answers in contract: <org>/<id>/app/<contract>.
-func (a App) APIVersion(contract string) string { return home.Forms + "/" + a.ID + "/app/" + contract }
+// APIVersion is the apiVersion of the app's answers in contract: <org>/<id>/app/<contract>, with the Org its Contract names.
+// Only a contract Contract has taken reaches it; any other, as for an answer made outside Handler, starts with home.ReleasedForms, as form answers it in v1.
+func (a App) APIVersion(contract string) string {
+	org := home.ReleasedForms
+	if i := slices.IndexFunc(a.Contracts, func(c Contract) bool { return c.Version == contract }); i >= 0 {
+		org = a.Contracts[i].Org
+	}
+	return org + "/" + a.ID + "/app/" + contract
+}
 
 // Contract is the contract to answer when a reader asks for asked (--contract or Accept-Contract): the default when asked is empty, else asked if the app answers it.
 func (a App) Contract(asked string) (string, error) {
@@ -292,6 +304,8 @@ func (a App) check() error {
 		switch {
 		case !contractVersion.MatchString(c.Version):
 			return fmt.Errorf("serve: contract %q is not vN", c.Version)
+		case !orgWord.MatchString(c.Org):
+			return fmt.Errorf("serve: contract %s names the org word %q; give the word contracts names it with, such as naywee", c.Version, c.Org)
 		case at < 0:
 			return fmt.Errorf("serve: contract %s names the envelope %q, which serve does not write; it writes %v", c.Version, c.Envelope, envelopes)
 		case seen[c.Version]:

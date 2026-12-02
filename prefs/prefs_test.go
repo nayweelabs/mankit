@@ -48,7 +48,7 @@ func readFile(t *testing.T, path string) string {
 }
 
 // testApp is the app the commands answer as, on envelope/v2.
-var testApp = serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Envelope: "v2"}}}
+var testApp = serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
 
 func TestTheAppsStyleWinsOverTheDefaultWhichIsYesNoDeleteIncluded(t *testing.T) {
 	config := sandbox(t)
