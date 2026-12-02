@@ -261,3 +261,16 @@ func TestABareConfigMovesIntoTheResourceFormOnce(t *testing.T) {
 		t.Fatalf("a second run: %v, said %q", err, said.String())
 	}
 }
+
+// A bare config.yaml of two documents is never wrapped by itself: it stays as it is, and the move says why.
+func TestAConfigOfTwoDocumentsStaysBare(t *testing.T) {
+	olds(t)
+	moves, _ := home.Moves("two-docs-app")
+	path := filepath.Join(moves[0].To, "config.yaml")
+	putFile(t, path, "theme: nord\n---\ntheme: gruvbox\n")
+	var said bytes.Buffer
+	err := store.MoveOld(&said, "two-docs-app")
+	if err == nil || !strings.Contains(err.Error(), "more than one YAML document") || read(t, path) != "theme: nord\n---\ntheme: gruvbox\n" {
+		t.Fatalf("%v, said %q:\n%s", err, said.String(), read(t, path))
+	}
+}

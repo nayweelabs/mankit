@@ -4,12 +4,16 @@ package configdoc
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/encode"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,7 +40,38 @@ func Form(path string, b []byte) ([]byte, error) {
 	if id == "" {
 		return b, nil
 	}
+	if err := ofApp(b, id); err != nil {
+		return nil, err
+	}
 	return Wrap(b, id)
+}
+
+// ofApp refuses b, a config.yaml, when it is a Resource of another form than the app id's: its apiVersion, kind or metadata.id.
+func ofApp(b []byte, id string) error {
+	var doc yaml.Node
+	if yaml.Unmarshal(b, &doc) != nil || len(doc.Content) == 0 || !IsResource(doc.Content[0]) {
+		return nil
+	}
+	root := doc.Content[0]
+	var got struct {
+		APIVersion string `yaml:"apiVersion"`
+		Kind       string `yaml:"kind"`
+		Metadata   struct {
+			ID string `yaml:"id"`
+		} `yaml:"metadata"`
+	}
+	if err := root.Decode(&got); err != nil {
+		return err
+	}
+	switch {
+	case got.APIVersion != APIVersion(id):
+		return fmt.Errorf("apiVersion is %q, but this app's config is %s", got.APIVersion, APIVersion(id))
+	case got.Kind != Kind:
+		return fmt.Errorf("kind is %q, but a config is %s", got.Kind, Kind)
+	case got.Metadata.ID != id:
+		return fmt.Errorf("metadata.id is %q, but this app is %s", got.Metadata.ID, id)
+	}
+	return nil
 }
 
 // IsResource reports whether root, a file's top mapping, is the Resource form: it has apiVersion and spec.
@@ -104,51 +139,90 @@ func Decode(b []byte, v any) error {
 	return keys.Decode(v)
 }
 
-// Wrap is the bare config b in the Resource form of the app id, every line of it, comments too, under spec; a file already a Resource is given back as it is.
+// Wrap is the bare config b in the Resource form of the app id: b's keys, with the comments yaml.v3 keeps on them, under spec, built from the node tree; a file already a Resource is given back as it is.
+// The text it gives reads back as exactly b's keys, or it is refused: a file of more than one document, keys not at the top or written in {braces}, or anything that would not read back the same stays bare, and the error says why.
 func Wrap(b []byte, id string) ([]byte, error) {
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil {
+	doc, err := one(b)
+	if err != nil {
 		return nil, err
 	}
-	if len(doc.Content) > 0 {
+	header := []*yaml.Node{
+		scalar("apiVersion"), scalar(APIVersion(id)),
+		scalar("kind"), scalar(Kind),
+		scalar("metadata"), {Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{scalar("id"), scalar(id)}},
+		scalar("spec"),
+	}
+	spec := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+	out := &yaml.Node{Kind: yaml.DocumentNode}
+	if doc != nil {
 		root := doc.Content[0]
-		if root.Kind != yaml.MappingNode {
+		switch {
+		case root.Kind != yaml.MappingNode:
 			return nil, fmt.Errorf("expected keys at the top")
-		}
-		if IsResource(root) {
+		case IsResource(root):
 			return b, nil
-		}
-		if root.Style&yaml.FlowStyle != 0 {
+		case root.Style&yaml.FlowStyle != 0:
 			return nil, fmt.Errorf("the keys are written in {braces}")
 		}
-	}
-	nl := "\n"
-	if i := bytes.IndexByte(b, '\n'); i > 0 && b[i-1] == '\r' {
-		nl = "\r\n"
-	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "apiVersion: %s%skind: %s%smetadata:%s  id: %s%sspec:", APIVersion(id), nl, Kind, nl, nl, id, nl)
-	lines := strings.SplitAfter(strings.TrimSuffix(string(b), nl), "\n")
-	if len(doc.Content) == 0 || len(lines) == 1 && lines[0] == "" {
-		out.WriteString(" {}" + nl)
-		return []byte(out.String()), nil
-	}
-	out.WriteString(nl)
-	for _, line := range lines {
-		if strings.TrimSpace(line) == "---" {
-			continue
+		if len(root.Content) > 0 {
+			spec = root
 		}
-		if strings.TrimRight(line, "\r\n") != "" {
-			out.WriteString("  ")
-		}
-		out.WriteString(line)
+		out.HeadComment, out.FootComment = doc.HeadComment, doc.FootComment
+		spec.HeadComment, spec.LineComment, spec.FootComment = "", "", ""
 	}
-	out.WriteString(nl)
-	return []byte(out.String()), nil
+	out.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map", Content: append(header, spec)}}
+	text, err := encode.YAML(out)
+	if err != nil {
+		return nil, err
+	}
+	if err := same(b, text); err != nil {
+		return nil, err
+	}
+	return text, nil
 }
 
+// one is b's one document, nil when b has none; a second document is refused, as a file of several is no config to wrap.
+func one(b []byte) (*yaml.Node, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var more yaml.Node
+	if err := dec.Decode(&more); !errors.Is(err, io.EOF) {
+		return nil, errors.New("the file holds more than one YAML document, so it is left as it is; make it one")
+	}
+	if len(doc.Content) == 0 {
+		return nil, nil
+	}
+	return &doc, nil
+}
+
+// same refuses text, a Resource Wrap made of bare, when its keys do not read back exactly as bare's.
+func same(bare, text []byte) error {
+	var before, after map[string]any
+	if err := yaml.Unmarshal(bare, &before); err != nil {
+		return err
+	}
+	if err := yaml.Unmarshal(text, &after); err != nil {
+		return fmt.Errorf("the file would not read back in the Resource form (%v), so it is left as it is", err)
+	}
+	if before == nil {
+		before = map[string]any{}
+	}
+	if !reflect.DeepEqual(before, Map(after)) {
+		return errors.New("the keys would not read back the same in the Resource form, so the file is left as it is")
+	}
+	return nil
+}
+
+func scalar(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
+
 // KeysText is the keys of b, a config.yaml in either form, as a bare text of their own, for a reader that decodes strictly; an empty file is empty.
+// For a Resource whose spec is its last part, written in block style, each key stays on its own line number, so an error names the line of the file; any other is the keys written anew.
 func KeysText(b []byte) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(b, &doc); err != nil {
@@ -157,11 +231,30 @@ func KeysText(b []byte) ([]byte, error) {
 	if len(doc.Content) == 0 || !IsResource(doc.Content[0]) {
 		return b, nil
 	}
-	keys := Keys(doc.Content[0])
+	top := doc.Content[0]
+	keys := Keys(top)
 	if keys == nil || len(keys.Content) == 0 {
 		return nil, nil
 	}
-	return yaml.Marshal(keys)
+	if top.Content[len(top.Content)-2].Value != "spec" || keys.Style&yaml.FlowStyle != 0 {
+		return yaml.Marshal(keys)
+	}
+	indent := keys.Content[0].Column - 1
+	lines := strings.SplitAfter(string(b), "\n")
+	first := keys.Content[0].Line - 1 // the first key's line, from 0
+	var out strings.Builder
+	for i, line := range lines {
+		if i < first {
+			out.WriteString("\n") // the header and spec's own line, kept as empty lines
+			continue
+		}
+		cut := 0
+		for cut < indent && cut < len(line) && line[cut] == ' ' {
+			cut++
+		}
+		out.WriteString(line[cut:])
+	}
+	return []byte(out.String()), nil
 }
 
 // AppendKeys is cur, a config.yaml in either form, with add, bare keys, added after its keys: at the end of a bare file, or at the end of a Resource whose spec is its last part, two spaces in; ok is false when they cannot be added so.

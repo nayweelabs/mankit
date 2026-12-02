@@ -254,7 +254,7 @@ func TestLoadReadsTheCommandsOfAResource(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(text, "run: echo hi", "run: echo hi, colour: red", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path, Spec{}); err == nil {
-		t.Fatal("an unknown field of a command under spec was taken")
+	if _, err := Load(path, Spec{}); err == nil || !strings.Contains(err.Error(), "line 8") {
+		t.Fatalf("an unknown field of a command under spec: %v, want it named at line 8", err)
 	}
 }
