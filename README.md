@@ -248,12 +248,14 @@ their one-line help come from cobra, hidden and deprecated ones left out. A
 command with commands of its own (G-STACK-5), answers `<app> <thing> help`,
 `<app> <thing> --help` and `<app> help <thing>` in the same layout: its own
 short line first, then its verbs and its own things, its flags and `More:`.
-`Execute` gives every thing its `help` verb. `<app> help <verb>` and
+`Apply` gives every thing its `help` verb, and `Execute` one to a thing
+added after it. `<app> help <verb>` and
 `<app> <verb> --help` keep cobra's full help.
 
 `<app> help -o json` (or `-o yaml`) prints the same commands and flags as
 data: contracts mankit/v1 `Help`, whose `old` is always an empty list.
-`<app> help <thing> -o json` holds only that thing. It is the app's answer, in
+`<app> help <thing> -o json` and `<app> <thing> help -o json` hold only that
+thing, the same answer. It is the app's answer, in
 the app's envelope, so the app hands helpout its printer:
 
 ```go
