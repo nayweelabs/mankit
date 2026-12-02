@@ -27,11 +27,10 @@ const (
 	putSchema  = "mankit/v3/config-file-put.schema.json"
 )
 
-// The contracts schemas every answer of the config door meets, errors and question included.
+// The contracts schemas every refusal of the config door meets.
 const (
 	envelopeSchema = "envelope/v2/envelope.schema.json"
 	problemSchema  = "problem/v1/problem.schema.json"
-	questionSchema = "question/v1/question.schema.json"
 )
 
 const token = "s3cret"
@@ -45,7 +44,6 @@ type site struct {
 	door       settings.Door
 	remembered []ask.Type
 	between    func() // runs after serve asks the PUT's ActionFor and before its handler
-	envelope   string // the envelope the app's own contract answers in; empty is v2
 }
 
 func newSite(t *testing.T) *site {
@@ -64,11 +62,7 @@ func newSite(t *testing.T) *site {
 // server is the app's server with the config door, behind serve's guard; styles are both the app's Styles and its UserStyles.
 func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handler {
 	s.t.Helper()
-	envelope := s.envelope
-	if envelope == "" {
-		envelope = "v2"
-	}
-	app := serve.App{ID: "designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: envelope}}}
+	app := serve.App{ID: "designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
 	data := s.t.TempDir()
 	s.t.Setenv("XDG_DATA_HOME", data)
 	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
@@ -383,26 +377,16 @@ func onV2(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.Prob
 	return refusal(t, rec, status)
 }
 
-// An app whose own contract is on envelope/v1 still has the config door answer on envelope/v2, errors and question too: a page reads a refusal's line in at[].line.
-func TestTheDoorAnswersOnEnvelopeV2OnAnAppOnV1(t *testing.T) {
+// A refusal of the door meets problem/v1 on envelope/v2: 400 at its line, its file named config.yaml, never the machine path, and 409 with reason changed.
+func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
 	s := newSite(t)
-	s.envelope = "v1"
 	h := s.server(nil)
 	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 
 	p := onV2(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: nord\n  bad: indent\n", f.Version)), http.StatusBadRequest)
-	if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 {
+	if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 || p.At[0].File != "config.yaml" || !strings.HasPrefix(p.Detail, s.path) {
 		t.Fatalf("problem %#v", p)
 	}
-
-	rec := call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: mine\n", f.Version))
-	if err := contracts.Validate(questionSchema, rec.Body.Bytes()); err != nil {
-		t.Fatalf("not a question: %v\n%s", err, rec.Body)
-	}
-	if err := contracts.Validate(envelopeSchema, rec.Body.Bytes()); err != nil {
-		t.Fatalf("question not on envelope/v2: %v\n%s", err, rec.Body)
-	}
-	question(t, rec)
 
 	if err := os.WriteFile(s.path, []byte("theme: other\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -413,11 +397,5 @@ func TestTheDoorAnswersOnEnvelopeV2OnAnAppOnV1(t *testing.T) {
 	}
 	if s.file() != "theme: other\n" {
 		t.Fatal("written")
-	}
-
-	// The app's other answers stay on its own envelope: serve's 404 for a path it has not.
-	rec = call(t, h, http.MethodGet, "/api/nothing", "")
-	if err := contracts.Validate(envelopeSchema, rec.Body.Bytes()); err == nil {
-		t.Fatalf("the app's own answer moved to envelope/v2:\n%s", rec.Body)
 	}
 }

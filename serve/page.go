@@ -135,11 +135,11 @@ func writePage(w http.ResponseWriter, status int, command string, p problem.Prob
 		"App": command, "Word": word, "Status": status})
 }
 
-// writeRefusal answers the failure e, as Failure makes it, with status: a page for a browser, e for a program.
-func (a App) writeRefusal(w http.ResponseWriter, r *http.Request, status int, e Envelope) {
+// writeRefusal answers err with status: a page for a browser, the envelope in contract for a program.
+func (a App) writeRefusal(w http.ResponseWriter, r *http.Request, status int, name, contract string, err error) {
 	if wantsPage(r) {
-		writePage(w, status, a.command(), e.Errors[0])
+		writePage(w, status, a.command(), problemOf(err))
 		return
 	}
-	writeEnvelope(w, status, e)
+	writeEnvelope(w, status, a.Failure(name, contract, err))
 }

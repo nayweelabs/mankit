@@ -80,7 +80,7 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 		if err != nil {
 			contract, _ = a.Contract("")
 		}
-		a.writeRefusal(w, r, status, a.Failure(name, contract, p))
+		a.writeRefusal(w, r, status, name, contract, p)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
