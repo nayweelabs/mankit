@@ -96,7 +96,7 @@ type Envelope struct {
 }
 
 // APIVersion is the apiVersion of the app's answers in contract: <org>/<id>/app/<contract>.
-func (a App) APIVersion(contract string) string { return home.Org + "/" + a.ID + "/app/" + contract }
+func (a App) APIVersion(contract string) string { return home.Forms + "/" + a.ID + "/app/" + contract }
 
 // Contract is the contract to answer when a reader asks for asked (--contract or Accept-Contract): the default when asked is empty, else asked if the app answers it.
 func (a App) Contract(asked string) (string, error) {

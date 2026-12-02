@@ -28,7 +28,7 @@ import (
 var app = serve.App{ID: "designer", Command: "e-designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1"}}, Addr: "127.0.0.1:0"}
 
 // apiVersion is the apiVersion of designer's answers in contract v1.
-var apiVersion = home.Org + "/designer/app/v1"
+var apiVersion = home.Forms + "/designer/app/v1"
 
 const token = "s3cret"
 
@@ -299,7 +299,7 @@ func writeRecord(t *testing.T, dir, addr string, pid int) string {
 		t.Fatal(err)
 	}
 	rec := map[string]any{
-		"apiVersion": home.Org + "/mankit/server/v1", "kind": "Server",
+		"apiVersion": home.Forms + "/mankit/server/v1", "kind": "Server",
 		"metadata": map[string]any{"app": "designer", "addr": addr, "pid": pid},
 		"spec":     map[string]any{"version": "5.0.0", "startedAt": "2026-11-11T13:00:00Z", "detached": true},
 	}

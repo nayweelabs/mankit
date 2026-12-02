@@ -11,24 +11,38 @@ import (
 )
 
 // Org is the name of the org's folders, written only here so a rename changes one line.
-const Org = "elderlygate"
+const Org = "naywee"
+
+// OldOrg is the name the org's folders had up to mankit v4; Moves names an app's folders under it, for the app to move them once.
+const OldOrg = "elderlygate"
+
+// Forms is the org's word that starts the apiVersion of every file and answer mankit writes; contracts names those forms, so it changes only with them, never with the folders (ADR-S15).
+const Forms = "elderlygate"
 
 // Dir is the config folder: $XDG_CONFIG_HOME/<Org>, else ~/.config/<Org>, the same on Linux and macOS.
-func Dir() (string, error) { return base("XDG_CONFIG_HOME", ".config") }
+func Dir() (string, error) { return config(Org) }
 
 // Data is the data folder: $XDG_DATA_HOME/<Org>, else ~/.local/share/<Org>, the same on Linux and macOS.
-func Data() (string, error) { return base("XDG_DATA_HOME", filepath.Join(".local", "share")) }
+func Data() (string, error) { return data(Org) }
 
 // Logs is the logs folder (G-STACK-8): $XDG_STATE_HOME/<Org>, else ~/.local/state/<Org> on Linux, and ~/Library/Logs/<Org> on macOS.
-func Logs() (string, error) {
+func Logs() (string, error) { return logs(Org) }
+
+func config(org string) (string, error) { return base("XDG_CONFIG_HOME", ".config", org) }
+
+func data(org string) (string, error) {
+	return base("XDG_DATA_HOME", filepath.Join(".local", "share"), org)
+}
+
+func logs(org string) (string, error) {
 	if runtime.GOOS == "darwin" {
 		h, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		return filepath.Join(h, "Library", "Logs", Org), nil
+		return filepath.Join(h, "Library", "Logs", org), nil
 	}
-	return base("XDG_STATE_HOME", filepath.Join(".local", "state"))
+	return base("XDG_STATE_HOME", filepath.Join(".local", "state"), org)
 }
 
 // ProductLogs is <Logs>/<id>, the logs folder of the product with that ID.
@@ -46,8 +60,10 @@ func Folder(id string) string {
 }
 
 // OrgDir is the folder of the org's own files, the org license and its queue: Dir in a release, <Org>-dev beside it in every other build, so a dev build never reads or writes a release's org license (ADR-L5). Products stay under Dir, in Folder(id).
-func OrgDir() (string, error) {
-	dir, err := Dir()
+func OrgDir() (string, error) { return orgDir(Org) }
+
+func orgDir(org string) (string, error) {
+	dir, err := config(org)
 	if err != nil || build.Released() {
 		return dir, err
 	}
@@ -102,6 +118,33 @@ func Current(id, name string) (string, error) {
 	return to, nil
 }
 
+// Move is one folder of an app under OldOrg and its place under Org.
+type Move struct{ From, To string }
+
+// Moves are the folders of the app whose folder is named after id that the app kept under OldOrg, each with its place under Org:
+// its config folder, its data folder, its logs folder and its marks of files store.Migrate copied. It only names the paths, whether they exist or not.
+func Moves(id string) ([]Move, error) {
+	var out []Move
+	for _, place := range []struct {
+		root func(org string) (string, error)
+		name string
+	}{{config, Folder(id)}, {data, Folder(id)}, {logs, id}, {config, filepath.Join(".migrated", Folder(id))}} {
+		from, err := place.root(OldOrg)
+		if err != nil {
+			return nil, err
+		}
+		to, err := place.root(Org)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Move{From: filepath.Join(from, place.name), To: filepath.Join(to, place.name)})
+	}
+	return out, nil
+}
+
+// OldOrgDir is OrgDir under OldOrg: the folder of the org's own files, the org licenses among them, up to mankit v4.
+func OldOrgDir() (string, error) { return orgDir(OldOrg) }
+
 // MigratedMark is the mark store.Migrate leaves once it copied id's old name, one per Folder(id), so a dev build's copy never stops a release's: Current reads the old file in place only while it is missing.
 func MigratedMark(id, name string) (string, error) {
 	dir, err := Dir()
@@ -117,8 +160,8 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// base is $env/<Org> when env holds an absolute path, else ~/<fallback>/<Org>.
-func base(env, fallback string) (string, error) {
+// base is $env/<org> when env holds an absolute path, else ~/<fallback>/<org>.
+func base(env, fallback, org string) (string, error) {
 	dir := os.Getenv(env)
 	if !filepath.IsAbs(dir) {
 		h, err := os.UserHomeDir()
@@ -127,7 +170,7 @@ func base(env, fallback string) (string, error) {
 		}
 		dir = filepath.Join(h, fallback)
 	}
-	return filepath.Join(dir, Org), nil
+	return filepath.Join(dir, org), nil
 }
 
 // under is name inside the folder root returns.

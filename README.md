@@ -122,12 +122,12 @@ but for its logs (G-STACK-8):
 
 | What | Where | `home` |
 |---|---|---|
-| the org's config folder | `$XDG_CONFIG_HOME/elderlygate`, else `~/.config/elderlygate` | `home.Dir()` |
-| the org's own files (the org's licenses and its queue) | the org's config folder; in a dev build `elderlygate-dev` beside it | `home.OrgDir()` |
+| the org's config folder | `$XDG_CONFIG_HOME/naywee`, else `~/.config/naywee` | `home.Dir()` |
+| the org's own files (the org's licenses and its queue) | the org's config folder; in a dev build `naywee-dev` beside it | `home.OrgDir()` |
 | one app's config (the app folder) | `<config folder>/<product id>/`, `<product id>-dev/` in a dev build | `home.Product(id)` |
-| the org's data folder | `$XDG_DATA_HOME/elderlygate`, else `~/.local/share/elderlygate` | `home.Data()` |
+| the org's data folder | `$XDG_DATA_HOME/naywee`, else `~/.local/share/naywee` | `home.Data()` |
 | one app's data | `<data folder>/<product id>/`, `<product id>-dev/` in a dev build | `home.ProductData(id)` |
-| the org's logs folder | Linux: `$XDG_STATE_HOME/elderlygate`, else `~/.local/state/elderlygate`; macOS: `~/Library/Logs/elderlygate` | `home.Logs()` |
+| the org's logs folder | Linux: `$XDG_STATE_HOME/naywee`, else `~/.local/state/naywee`; macOS: `~/Library/Logs/naywee` | `home.Logs()` |
 | one app's logs | `<logs folder>/<product id>/` | `home.ProductLogs(id)` |
 
 The folder name is the one constant `home.Org`, so the org's rename changes one
@@ -136,8 +136,18 @@ line. A relative `XDG_*` value is ignored, as the XDG rules say.
 ID in a release, `<product id>-dev` in a dev build (ADR-L5), so a dev build
 never reads or writes a release's config and data. The org's own files, the
 org's licenses among them, are in `home.OrgDir()`: the org's config folder in a
-release, `elderlygate-dev` beside it in a dev build. The logs folders are the
-same in both.
+release, `naywee-dev` beside it in a dev build. The logs folders are the
+same in both. The apiVersions mankit writes start with `home.Forms`, which
+contracts names and which does not follow the folders.
+
+Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
+`store.MoveOld(os.Stderr, id)`, called once at an app's start before it reads
+its folders, moves the app's config, data and logs folders and its Migrate
+marks (`home.Moves(id)`) to their `naywee` places, and says each move. A
+folder moves only while it is there and its new place is not, so it moves
+once and never over a folder made since. The org's licenses are copied, not
+moved, as apps still on v4 read them in the old place. The `-dev` folders
+move the same way, a dev build's to the dev places.
 
 `home.File(id, name)` is `<app folder>/<name>`, a path and nothing more: it
 never copies or makes a file, so a read-only verb changes nothing.
@@ -680,7 +690,7 @@ build stamped with none. Only a stamp of the form `vX.Y.Z` makes a release. A bu
 `go build`, `go install` or `go test`, is dev, so an app that moves to this
 mankit adds the line in the same change, or its releases keep their files in
 the `-dev` folders. A dev build keeps its config and data in
-`<product id>-dev/` (`home.Folder`), the org's licenses in `elderlygate-dev/`
+`<product id>-dev/` (`home.Folder`), the org's licenses in `naywee-dev/`
 (`home.OrgDir`), and takes licenses signed by a dev key only.
 
 ## Licenses
@@ -704,13 +714,13 @@ c.StartTrial(ctx, exe) // at start, with os.Executable()'s path
 An app builds its Checker with `licenses/cli.Checker(app, trust)`, so its title
 comes from its `serve.App` and its line from the build stamp (`build.Line()`).
 
-The files, in a release (a dev build uses `elderlygate-dev/` and
+The files, in a release (a dev build uses `naywee-dev/` and
 `<product id>-dev/`, ADR-L5):
 
 ```text
-~/.config/elderlygate/            home.OrgDir()
+~/.config/naywee/                 home.OrgDir()
   licenses/<id>.license           org licenses, shared by every app they name
-~/.config/elderlygate/<product id>/  home.Product(id)
+~/.config/naywee/<product id>/    home.Product(id)
   licenses/<id>.license           the app's own licenses
   license-active                  the id license use or add chose in this app
   trial                           the trial note
@@ -985,7 +995,7 @@ s, err := store.Served(app, filepath.Join(repo, ".designer"), func(thing store.K
 	}
 	return filepath.Join(repo, ".designer", ".queue", "design", string(thing))
 })
-cfg, err := store.Config(app) // ~/.config/elderlygate/<app>, made private; store.Data likewise
+cfg, err := store.Config(app) // ~/.config/naywee/<app>, made private; store.Data likewise
 defer s.Close()
 
 item, there, err := s.Get(key)              // never waits; Item{Body, Sum "sha256:…"}
