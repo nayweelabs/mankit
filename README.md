@@ -145,14 +145,25 @@ The first time anything asks for an app's config, data or logs folder
 (`home.Product`, `ProductData`, `ProductLogs`, and so `File` and `Config`),
 mankit moves the app's config, data and logs folders and its Migrate marks
 (`home.Moves(id)`) to their `naywee` places, by itself, once per process, and
-says each move on stderr: `moved <from> to <to>`. No app calls anything; the
-move is `store.MoveOld`, which store hands to home (`home.MoveWith`), so it runs
-in every app that links the store, as every app that keeps a file does. A
-folder moves only while it is there and its new place is not, so it moves
-once and never over a folder made since. The org's licenses (the `licenses`
-folder and v4's old single `license` file) are copied, not moved, as apps
-still on v4 read them in the old place. The `-dev` folders
-move the same way, a dev build's to the dev places.
+says each move on stderr: `moved <from> to <to>`. Another ask for the same
+app while the move runs waits for it. No app calls anything; the move is
+`store.MoveOld`, which store hands to home (`home.MoveWith`), so it runs in
+every app that links the store, as every app that keeps a file does.
+
+Since v5 an app's folders are named by its product ID. An app whose old
+folders had another name says so once, in an init, before anything asks for
+its folders: `home.Renamed("designer", "e-designer")` moves
+`elderlygate/e-designer` to `naywee/designer` in the same one step.
+
+A folder moves only while it holds something and its new place does not (a
+cut-short copy's `.queue` or `.store` aside), so it moves once and never over a
+folder made since; when both hold files it moves nothing and warns once,
+naming both. Once the config folder moved, the app's licenses, its choice and
+its trial note (`store.KeepBack`, which licenses calls) are copied back to the
+old folder, so a rollback to a v4 build keeps them; the settings stay moved.
+The org's licenses (the `licenses` folder and v4's old single `license` file)
+are copied, not moved, as apps still on v4 read them in the old place. The
+`-dev` folders move the same way, a dev build's to the dev places.
 
 `home.File(id, name)` is `<app folder>/<name>`, a path and nothing more: it
 never copies or makes a file, so a read-only verb changes nothing.
@@ -540,9 +551,8 @@ running server's output may be its log), `serve --detach`, `server link` and
 A server logs records (see [Logs](#logs)): to stdout in the foreground, and
 detached to `<logs folder>/<folder>/<address>.log`, which its record names.
 
-`<folder>` is `App.Folder`, else `App.ID`: an app whose folders are named apart
-from its ID until the rename (e-designer answers as `designer`) sets it, and the
-ID still names its answers, cookie and command.
+`<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
+(an old folder of another name moves there by itself, `home.Renamed`).
 
 The token is the machine's, one per app, in `<data folder>/<folder>/servers/token`
 (only the user's, 0600), and it stays there: `Handler` reads it itself, an app

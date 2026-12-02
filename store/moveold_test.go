@@ -80,14 +80,14 @@ func TestMoveOldMovesEachFolderOnceAndSaysSo(t *testing.T) {
 	}
 }
 
-// A folder already in its new place is never written over: the old one stays as it was, and nothing is said.
+// A folder already in its new place is never written over: the old one stays as it was, and a warning names both.
 func TestMoveOldKeepsAFolderAlreadyInItsNewPlace(t *testing.T) {
 	olds(t)
 	moves, _ := home.Moves("acme")
 	putFile(t, filepath.Join(moves[0].From, "config.yaml"), "theme: nord\n")
 	putFile(t, filepath.Join(moves[0].To, "config.yaml"), "theme: gruvbox\n")
 	var said bytes.Buffer
-	if err := store.MoveOld(&said, "acme"); err != nil || said.Len() != 0 {
+	if err := store.MoveOld(&said, "acme"); err != nil || !strings.Contains(said.String(), "warning: "+moves[0].From+" and "+moves[0].To+" both hold files") {
 		t.Fatalf("%v, said %q", err, said.String())
 	}
 	if read(t, filepath.Join(moves[0].To, "config.yaml")) != "theme: gruvbox\n" || read(t, filepath.Join(moves[0].From, "config.yaml")) != "theme: nord\n" {
@@ -161,5 +161,76 @@ func TestTheFirstAskForAnAppsFoldersMovesThemByItself(t *testing.T) {
 	putFile(t, filepath.Join(moves[0].From, "config.yaml"), "theme: gruvbox\n")
 	if _, err := home.ProductData(id); err != nil || read(t, filepath.Join(moves[0].From, "config.yaml")) != "theme: gruvbox\n" {
 		t.Fatal("a second ask moved again")
+	}
+}
+
+// An app renamed since its old folders (home.Renamed) moves elderlygate/<old> to naywee/<id> in one step: config, data, logs and marks; a second run moves nothing.
+func TestARenamedAppMovesItsOldFoldersToItsID(t *testing.T) {
+	olds(t)
+	home.Renamed("renamed-app", "e-renamed-app")
+	moves, _ := home.Moves("renamed-app")
+	for i, m := range moves {
+		if !strings.Contains(m.From, "e-renamed-app") || strings.Contains(m.To, "e-renamed-app") || !strings.Contains(m.To, "renamed-app") {
+			t.Fatalf("move %d = %+v", i, m)
+		}
+		putFile(t, filepath.Join(m.From, "file"), m.From)
+	}
+	var said bytes.Buffer
+	if err := store.MoveOld(&said, "renamed-app"); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range moves {
+		if read(t, filepath.Join(m.To, "file")) != m.From {
+			t.Fatalf("%s not moved to %s", m.From, m.To)
+		}
+	}
+	product, _ := home.Product("renamed-app")
+	if product != moves[0].To {
+		t.Fatalf("config moved to %s, not %s", moves[0].To, product)
+	}
+	said.Reset()
+	if err := store.MoveOld(&said, "renamed-app"); err != nil || said.Len() != 0 {
+		t.Fatalf("a second run: %v, said %q", err, said.String())
+	}
+}
+
+// Once the config folder moved, the app's licenses, choice and trial note are copied back to the old folder for a rollback; its settings stay moved, and the copies never warn.
+func TestTheAppsLicensesAreCopiedBackForARollback(t *testing.T) {
+	olds(t)
+	store.KeepBack("licenses", "license-active", "trial")
+	moves, _ := home.Moves("rollback-app")
+	putFile(t, filepath.Join(moves[0].From, "config.yaml"), "theme: nord\n")
+	putFile(t, filepath.Join(moves[0].From, "licenses", "acme.license"), "{}\n")
+	putFile(t, filepath.Join(moves[0].From, "trial"), "note\n")
+	var said bytes.Buffer
+	if err := store.MoveOld(&said, "rollback-app"); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(moves[0].From, "licenses", "acme.license")) != "{}\n" || read(t, filepath.Join(moves[0].From, "trial")) != "note\n" {
+		t.Fatal("the licenses are not back in the old folder")
+	}
+	if _, err := os.Stat(filepath.Join(moves[0].From, "config.yaml")); !os.IsNotExist(err) {
+		t.Fatal("the settings were copied back")
+	}
+	said.Reset()
+	if err := store.MoveOld(&said, "rollback-app"); err != nil || said.Len() != 0 {
+		t.Fatalf("a second run after the copy back: %v, said %q", err, said.String())
+	}
+}
+
+// A new folder that holds only a cut-short copy's .queue is no folder in the way: the old one still moves into it.
+func TestACutShortCopyDoesNotStopTheMove(t *testing.T) {
+	olds(t)
+	moves, _ := home.Moves("cut-app")
+	putFile(t, filepath.Join(moves[1].From, "token"), "abc\n")
+	if err := os.MkdirAll(filepath.Join(moves[1].To, ".queue"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var said bytes.Buffer
+	if err := store.MoveOld(&said, "cut-app"); err != nil || read(t, filepath.Join(moves[1].To, "token")) != "abc\n" {
+		t.Fatalf("%v, said %q", err, said.String())
+	}
+	if _, err := os.Stat(moves[1].From); !os.IsNotExist(err) {
+		t.Fatal("the old folder stays")
 	}
 }

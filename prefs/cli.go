@@ -52,7 +52,7 @@ func (o Options) locations() ([]Location, error) {
 	if o.Extra != nil {
 		extra = o.Extra()
 	}
-	return Locations(o.App.HomeFolder(), o.Config(), extra...)
+	return Locations(o.App.ID, o.Config(), extra...)
 }
 
 // confirmList is the `confirm list` answer.

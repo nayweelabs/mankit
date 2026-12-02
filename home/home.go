@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"go.naywee.com/mankit/v5/build"
 )
@@ -96,6 +95,9 @@ func ProductData(id string) (string, error) {
 	return under(Data, Folder(id))
 }
 
+// ProductDataAsIs is ProductData without the move of the app's old folders, for the store's own files while a move runs, such as a copy's journal; nothing else uses it.
+func ProductDataAsIs(id string) (string, error) { return under(Data, Folder(id)) }
+
 // File is <Product(id)>/<name>; it only names the path and never touches a file (Migrate copies the old ones).
 func File(id, name string) (string, error) {
 	dir, err := Product(id)
@@ -133,14 +135,44 @@ func Current(id, name string) (string, error) {
 // Move is one folder of an app under OldOrg and its place under Org.
 type Move struct{ From, To string }
 
-// Moves are the folders of the app whose folder is named after id that the app kept under OldOrg, each with its place under Org:
+// renamed is each app's folder name under OldOrg where it is not its product ID (Renamed).
+var (
+	renamedMu sync.Mutex
+	renamed   = map[string]string{}
+)
+
+// Renamed says the app whose product ID is id kept its folders under OldOrg as old, such as designer's e-designer, so Moves takes them from there; an app whose old folders are named after its ID calls nothing.
+// The app calls it in an init, before anything asks for its folders, as the first ask moves them.
+func Renamed(id, old string) {
+	renamedMu.Lock()
+	defer renamedMu.Unlock()
+	renamed[id] = old
+}
+
+// OldFolder is the name of id's folders under OldOrg: its Renamed name, else id.
+func OldFolder(id string) string {
+	renamedMu.Lock()
+	defer renamedMu.Unlock()
+	if old, ok := renamed[id]; ok {
+		return old
+	}
+	return id
+}
+
+// Moves are the folders the app id kept under OldOrg, named OldFolder(id), each with its place under Org, named id:
 // its config folder, its data folder, its logs folder and its marks of files store.Migrate copied. It only names the paths, whether they exist or not.
 func Moves(id string) ([]Move, error) {
+	old := OldFolder(id)
 	var out []Move
 	for _, place := range []struct {
-		root func(org string) (string, error)
-		name string
-	}{{config, Folder(id)}, {data, Folder(id)}, {logs, id}, {config, filepath.Join(".migrated", Folder(id))}} {
+		root     func(org string) (string, error)
+		from, to string
+	}{
+		{config, Folder(old), Folder(id)},
+		{data, Folder(old), Folder(id)},
+		{logs, old, id},
+		{config, filepath.Join(".migrated", Folder(old)), filepath.Join(".migrated", Folder(id))},
+	} {
 		from, err := place.root(OldOrg)
 		if err != nil {
 			return nil, err
@@ -149,25 +181,25 @@ func Moves(id string) ([]Move, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Move{From: filepath.Join(from, place.name), To: filepath.Join(to, place.name)})
+		out = append(out, Move{From: filepath.Join(from, place.from), To: filepath.Join(to, place.to)})
 	}
 	return out, nil
 }
 
 // The move of an app's old folders (Moves), run by itself the first time anything asks for the app's config, data or logs folder: once per id in a process, by the mover store sets (store.MoveOld), so no app has to call it.
+// Another ask for the same app while the move runs waits for it; the move itself asks only through ProductDataAsIs, so it never waits for itself.
 var (
 	mover    func(id string)
 	moveMu   sync.Mutex
 	moveDone = map[string]*sync.Once{}
-	moving   atomic.Int32 // the moves running: a folder asked for during one, as the store's own writes ask, starts none
 )
 
 // MoveWith makes move the mover of an app's old folders; store sets it to store.MoveOld when it is linked in, and nothing else does.
 func MoveWith(move func(id string)) { mover = move }
 
-// moveOnce runs the mover for id the first time its folders are asked for in this process; a call made while a move runs moves nothing, so the move never asks for itself.
+// moveOnce runs the mover for id the first time its folders are asked for in this process.
 func moveOnce(id string) {
-	if mover == nil || moving.Load() > 0 {
+	if mover == nil {
 		return
 	}
 	moveMu.Lock()
@@ -177,11 +209,7 @@ func moveOnce(id string) {
 		moveDone[id] = once
 	}
 	moveMu.Unlock()
-	once.Do(func() {
-		moving.Add(1)
-		defer moving.Add(-1)
-		mover(id)
-	})
+	once.Do(func() { mover(id) })
 }
 
 // OldOrgDir is OrgDir under OldOrg: the folder of the org's own files, the org licenses among them, up to mankit v4.
