@@ -12,8 +12,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/serve"
 	settingscli "go.naywee.com/mankit/v5/settings/cli"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -44,6 +46,9 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
+// testApp is the app the commands answer as, on envelope/v2.
+var testApp = serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Envelope: "v2"}}}
+
 func TestTheAppsStyleWinsOverTheDefaultWhichIsYesNoDeleteIncluded(t *testing.T) {
 	config := sandbox(t)
 	writeFile(t, config, "theme: nord\nconfirm:\n  delete: never\n")
@@ -51,7 +56,7 @@ func TestTheAppsStyleWinsOverTheDefaultWhichIsYesNoDeleteIncluded(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Row{{ask.Delete, ask.Never, ask.FromProduct, ""}, {ask.Edit, ask.YesNo, ask.FromDefault, ""}, {ask.Create, ask.YesNo, ask.FromDefault, ""}}
+	want := []Row{{ask.Delete, ask.Never, ask.FromProduct, ask.YesNo, "", ""}, {ask.Edit, ask.YesNo, ask.FromDefault, ask.YesNo, "", ""}, {ask.Create, ask.YesNo, ask.FromDefault, ask.YesNo, "", ""}}
 	for i, w := range want {
 		if rows[i] != w {
 			t.Errorf("row %d = %+v, want %+v", i, rows[i], w)
@@ -74,8 +79,8 @@ func TestATypeWithChangesToTheSystemSaysTheyAskForTheName(t *testing.T) {
 		}
 	}
 	root := &cobra.Command{Use: "app"}
-	settingscli.AddTo(root, nil, func() string { return config })
-	if err := AddTo(root, Options{App: "app", Config: func() string { return config }, Types: []ask.Type{ask.Delete}, System: system,
+	settingscli.AddTo(root, testApp, nil, func() string { return config })
+	if err := AddTo(root, Options{App: testApp, Config: func() string { return config }, Types: []ask.Type{ask.Delete}, System: system,
 		Asker: Asker{Config: func() string { return config }}}); err != nil {
 		t.Fatal(err)
 	}
@@ -249,8 +254,8 @@ func cliWith(t *testing.T, config string, asker Asker, args ...string) (string, 
 	t.Helper()
 	root := &cobra.Command{Use: "app"}
 	root.PersistentFlags().Bool("dry-run", false, "change nothing")
-	settingscli.AddTo(root, nil, func() string { return config })
-	if err := AddTo(root, Options{App: "app", Config: func() string { return config }, Types: []ask.Type{ask.Delete, ask.Edit},
+	settingscli.AddTo(root, testApp, nil, func() string { return config })
+	if err := AddTo(root, Options{App: testApp, Config: func() string { return config }, Types: []ask.Type{ask.Delete, ask.Edit},
 		Asker: asker}); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +273,7 @@ func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	if _, err := cli(t, config, "config", "set", "confirm.delete", "yes-no"); !errors.Is(err, ask.ErrRefused) {
 		t.Fatalf("config set asks first: %v", err)
 	}
-	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "name (product)") {
+	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "confirm.delete") && strings.Contains(out, "name") {
 		t.Fatalf("set: %v\n%s", err, out)
 	}
 	if got := readFile(t, config); got != "confirm:\n  delete: name\n" {
@@ -277,9 +282,14 @@ func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	if _, err := cli(t, config, "config", "set", "confirm.delete", UseDefault, "-y"); err != nil {
 		t.Fatal(err)
 	}
-	var rows []Row
+	var answer struct{ Data Confirm }
 	out, _ := cli(t, config, "confirm", "list", "-o", "json")
-	if err := json.Unmarshal([]byte(out), &rows); err != nil || rows[0] != (Row{ask.Delete, ask.YesNo, ask.FromDefault, ""}) || rows[1].Source != ask.FromDefault {
+	if err := contracts.Validate("mankit/v3/confirm-list.schema.json", []byte(out)); err != nil {
+		t.Fatalf("not a ConfirmList: %v\n%s", err, out)
+	}
+	err := json.Unmarshal([]byte(out), &answer)
+	rows := answer.Data.Rows
+	if err != nil || answer.Data.File != config || len(rows) != 2 || rows[0] != (Row{ask.Delete, ask.YesNo, ask.FromDefault, ask.YesNo, "", ""}) || rows[1].Source != ask.FromDefault {
 		t.Fatalf("default falls back to the default: %v\n%s", err, out)
 	}
 }

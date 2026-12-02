@@ -62,11 +62,11 @@ out, and the link is never replaced. Change the file it leads to instead.
 
 ```go
 keys := settings.Keys("hubman", settings.Key{Name: "github", Default: "https", Values: []string{"https", "ssh"}, Help: "how to reach GitHub"})
-cli.AddTo(root, keys, func() string { return settings.Path("hubman", "") })
+cli.AddTo(root, app, keys, func() string { return settings.Path("hubman", "") }) // app: the serve.App its answers go through
 ```
 
 ```sh
-hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml
+hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml: ConfigList (contracts mankit/v3 config-list)
 hubman config set theme nord
 hubman config set theme ""   # back to the default
 ```
@@ -367,7 +367,17 @@ app's config, asks with `ask.Change`, and saves `never` when the user asks to
 stop asking. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data and the app's `Extra` places) and makes
-`config set` ask first and take `confirm.<type>`.
+`config set` ask first and take `confirm.<type>` (`default` puts the type
+back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
+`-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
+mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
+
+`prefs.Routes(o)` is the same over HTTP, added to the Site's routes: `GET
+/api/confirm` and `GET /api/locations` answer as `confirm list` and `location
+list` do, and `PUT /api/confirm/<type>/<style>` is `config set
+confirm.<type> <style>`, asked first with the CLI's words and answered with the
+list again; a style that is not one is refused 400 (`out_of_range`) unasked. A
+page reads and changes the styles there, with no code of its own.
 
 Nothing is copied or written before the yes. Until the first change the styles
 are read from `Read`, the old file in place (`home.Current`), so `confirm list`
@@ -384,7 +394,9 @@ mark, no remembered answer, and `config set` only says what it would change.
 ```go
 read := func() string { p, _ := home.Current("gitman", "config.yaml"); return p }
 asker := prefs.Asker{Config: configFile, Read: read, Migrate: migrate}
-err := prefs.AddTo(root, prefs.Options{App: "gitman", Config: configFile, Types: confirmTypes, Asker: asker})
+o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: asker}
+err := prefs.AddTo(root, o)
+site.Routes = append(site.Routes, prefs.Routes(o)...)
 // in a verb:
 if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}); err != nil {
 	return err
