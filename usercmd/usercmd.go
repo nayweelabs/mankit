@@ -16,7 +16,7 @@
 // Placeholders such as {hash} are filled with shell-quoted values, so a
 // name with spaces or quotes stays one argument; never quote them yourself.
 // {input} is the answer to the ask question. The same schema serves every
-// app; only the views and placeholders differ (see commands.schema.json).
+// app; only the views and placeholders differ (contracts mankit/v3 app-config, $defs.command).
 package usercmd
 
 import (
@@ -396,7 +396,11 @@ func Init(path string, starter []byte, force bool) (wrote bool, backup string, e
 			backup = path + ".bak"
 		}
 		wrote = true
-		return tx.Put(store.Key(name), withThemeLines(starter), store.Absent())
+		body, err := configdoc.Form(path, withThemeLines(starter))
+		if err != nil {
+			return err
+		}
+		return tx.Put(store.Key(name), body, store.Absent())
 	})
 	if err != nil {
 		return false, "", err

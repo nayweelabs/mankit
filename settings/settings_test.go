@@ -9,6 +9,7 @@ import (
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
@@ -131,7 +132,7 @@ func TestSetMakesTheFileAndFolder(t *testing.T) {
 	if err := settings.Set(path, keys, "background", "light"); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(path); string(b) != "background: light\n" {
+	if b, _ := os.ReadFile(path); string(b) != inFormOf(t, "background: light\n") {
 		t.Fatalf("%q", b)
 	}
 }
@@ -399,4 +400,14 @@ func TestEveryOneOfMankitsOwnKeysHasAPurposeLine(t *testing.T) {
 			t.Errorf("key %s has no one-line Help", k.Name)
 		}
 	}
+}
+
+// inForm is bare, a config's keys, as the file the door or a first write makes of it for the app "app": in the Resource form, its keys under spec.
+func inFormOf(t *testing.T, bare string) string {
+	t.Helper()
+	b, err := configdoc.Wrap([]byte(bare), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

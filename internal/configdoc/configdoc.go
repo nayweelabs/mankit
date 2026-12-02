@@ -5,8 +5,11 @@ package configdoc
 import (
 	"bytes"
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"strings"
 
+	"go.naywee.com/mankit/v5/home"
 	"gopkg.in/yaml.v3"
 )
 
@@ -15,6 +18,26 @@ const Kind = "Config"
 
 // APIVersion is the form of the config file of the app whose product ID is id: naywee/<id>/config/v1, one per app (contracts apiversion/v1 forms.yaml).
 func APIVersion(id string) string { return "naywee/" + id + "/config/v1" }
+
+// idForm is the form of a product ID.
+var idForm = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// IDOf is the product ID of the app whose config.yaml path is: the name of its folder (home.ID of home.Folder), as an app's folders are named by its ID; "" when that is no product ID, such as a test's own folder.
+func IDOf(path string) string {
+	if id := home.ID(filepath.Base(filepath.Dir(path))); idForm.MatchString(id) {
+		return id
+	}
+	return ""
+}
+
+// Form is b, a config.yaml about to be written at path, in the Resource form of path's app: a bare text, an empty one too, is wrapped (Wrap); b stays as it is when it already is a Resource, or when path names no app (IDOf).
+func Form(path string, b []byte) ([]byte, error) {
+	id := IDOf(path)
+	if id == "" {
+		return b, nil
+	}
+	return Wrap(b, id)
+}
 
 // IsResource reports whether root, a file's top mapping, is the Resource form: it has apiVersion and spec.
 func IsResource(root *yaml.Node) bool {
@@ -35,6 +58,9 @@ func Keys(root *yaml.Node) *yaml.Node {
 // Writable is Keys for a change to the node tree: a Resource whose spec is empty or null gets a mapping there, which it gives back.
 func Writable(root *yaml.Node) *yaml.Node {
 	if keys := Keys(root); keys != nil {
+		if len(keys.Content) == 0 {
+			keys.Style = 0 // spec: {} takes its first key in block style
+		}
 		return keys
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {

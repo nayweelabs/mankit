@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"slices"
 
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 )
 
 // init makes MoveOld run by itself, saying its moves on stderr, the first time an app's folders are asked for (home.MoveWith); an app never calls it.
@@ -31,6 +33,7 @@ func KeepBack(names ...string) { keepBack = append(keepBack, names...) }
 // A folder moves only while it is there and its new place holds nothing (a cut-short copy's .queue or .store aside), so it moves once and never over a folder made since; when both hold something it moves nothing and warns once, naming both. One that cannot move is left whole where it was, and the error names it.
 // Once the config folder moved, the KeepBack names are copied back to the old one, so a rollback to an older build keeps the app's licenses; its settings stay moved.
 // The org's own licenses (home.OldOrgDir) are copied, not moved, as apps still on mankit v4 read them where they are.
+// Then it moves a bare config.yaml into the Resource form (wrapConfig).
 // It runs by itself, once per app, the first time anything asks for the app's folders (init).
 func MoveOld(w io.Writer, id string) error {
 	moves, err := home.Moves(id)
@@ -48,7 +51,31 @@ func MoveOld(w io.Writer, id string) error {
 		}
 		errs = append(errs, err)
 	}
+	errs = append(errs, wrapConfig(w, filepath.Join(moves[0].To, "config.yaml"), id))
 	return errors.Join(append(errs, copyOrgLicenses(w))...)
+}
+
+// wrapConfig moves the app's config.yaml at path into the Resource form, naywee/<id>/config/v1 with its keys under spec (contracts mankit/v3 app-config), once, through the store, and says so on w; a missing file, or one already a Resource, is left alone.
+func wrapConfig(w io.Writer, path, id string) error {
+	if !exists(path) {
+		return nil // nothing to move, and no folder made for it
+	}
+	wrapped := false
+	err := EditFile(path, func(b []byte, there bool) ([]byte, error) {
+		if !there {
+			return nil, nil
+		}
+		out, err := configdoc.Wrap(b, id)
+		wrapped = err == nil && !bytes.Equal(out, b)
+		return out, err
+	})
+	if err != nil {
+		return fmt.Errorf("%s is not moved to the form %s: %w", path, configdoc.APIVersion(id), err)
+	}
+	if wrapped {
+		fmt.Fprintf(w, "moved %s to the form %s, its keys under spec\n", path, configdoc.APIVersion(id))
+	}
+	return nil
 }
 
 // move renames from to to when from holds something and to does not, across file systems, or into a to a cut-short copy left, by a whole copy and then removing from; it reports whether it moved from itself, not when another process did first.

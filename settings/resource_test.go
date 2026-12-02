@@ -1,14 +1,18 @@
 package settings_test
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/theme"
+	"gopkg.in/yaml.v3"
 )
 
 // resource is a config.yaml in the Resource form, its keys under spec.
@@ -89,5 +93,30 @@ func TestTheDoorHidesASecretUnderSpec(t *testing.T) {
 	f, err := door.Read()
 	if err != nil || strings.Contains(f.Text, "abc") || !strings.Contains(f.Text, "token: "+settings.Hidden) {
 		t.Fatalf("read = %+v, %v", f, err)
+	}
+}
+
+// The files mankit writes meet contracts mankit/v3 app-config: a first write, a door write of a bare text, and the move of a bare file.
+func TestWrittenFilesMeetTheAppConfigSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "example", "config.yaml")
+	if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask.Set(path, ask.Delete, ask.Name); err != nil {
+		t.Fatal(err)
+	}
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example")}
+	for _, sent := range []string{text(t, path), "theme: gruvbox\nconfirm:\n  edit: never\n"} {
+		if err := door.Write(context.Background(), []byte(sent), settings.AnyVersion); err != nil {
+			t.Fatal(err)
+		}
+		doc := map[string]any{}
+		if err := yaml.Unmarshal([]byte(text(t, path)), &doc); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(doc)
+		if err := contracts.Validate("mankit/v3/app-config.schema.json", raw); err != nil {
+			t.Fatalf("%v\n%s", err, text(t, path))
+		}
 	}
 }

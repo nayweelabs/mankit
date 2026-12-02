@@ -20,7 +20,7 @@ three, instead of being made three times.
 | `list` | The left-hand list: the highlighted row wraps to show its whole text, with scrolling and mouse clicks that account for it |
 | `split` | The border between the list and the pane: `[` widens the pane, `]` the list, `=` resets, or drag the border; the list keeps its width when the window grows, saved in `<app folder>/split` |
 | `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own. `settings/cli` adds `<app> config list` and `<app> config set <key> <value>` |
-| `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a shell line with the selection filled in. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. One schema for all apps: [`usercmd/commands.schema.json`](usercmd/commands.schema.json) |
+| `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a shell line with the selection filled in. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. The file's form, mankit's keys and a command's fields are contracts mankit/v3 app-config |
 | `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository |
 | `build` | Whether the running binary is a release or a dev build: `build.Released()`, set only by the release tag stamped at build, and the product line it is sold as: `build.Line()` (see [Release or dev build](#release-or-dev-build)) |
 | `home` | Where the org's apps keep their files: the org's config and data folders and a folder per product, `<product id>-dev` in a dev build; it names paths and writes nothing |
@@ -37,7 +37,30 @@ three, instead of being made three times.
 
 ## Settings
 
-`config.yaml` is the one file of each app a person edits. `settings` lists its
+`config.yaml` is the one file of each app a person edits. Since v5 it is a
+Resource, contracts mankit/v3 app-config, one form per app:
+
+```yaml
+apiVersion: naywee/designer/config/v1
+kind: Config
+metadata:
+  id: designer        # the app's product ID
+spec:                 # the keys: mankit's (theme, background, confirm, commands, queue) and the app's
+  theme: nord
+  confirm:
+    delete: name
+```
+
+A bare `config.yaml`, the form before it with the keys at the top, is moved
+into `spec` once, by itself, when the app first asks for its folders (with the
+folder move below), and the move is said on stderr. Every reader takes both
+forms, every write keeps the file's form, and a new file is written as a
+Resource. The config door and `config apply` take the Resource form, and a bare
+text sent to them is moved into `spec` the same way before it is written. The
+new forms start with `naywee/` while mankit's own files and answers keep
+`elderlygate/` until contracts moves them.
+
+`settings` lists its
 keys, with the value in the file or the default, and changes one key at a
 time: a value the key does not allow is refused, naming the allowed ones, and
 an empty value puts the key back to its default. Only that key's line changes;

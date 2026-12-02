@@ -15,6 +15,7 @@ import (
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/serve"
 	settingscli "go.naywee.com/mankit/v5/settings/cli"
 	"go.naywee.com/mankit/v5/store"
@@ -115,7 +116,7 @@ func TestRememberSavesNeverInTheAppsConfig(t *testing.T) {
 	if asked != ask.YesNo {
 		t.Fatalf("asked in %q, want the default yes-no", asked)
 	}
-	if got := readFile(t, config); got != "confirm:\n  delete: never\n" {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: never\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 }
@@ -276,7 +277,7 @@ func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "confirm.delete") && strings.Contains(out, "name") {
 		t.Fatalf("set: %v\n%s", err, out)
 	}
-	if got := readFile(t, config); got != "confirm:\n  delete: name\n" {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: name\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 	if _, err := cli(t, config, "config", "set", "confirm.delete", UseDefault, "-y"); err != nil {
@@ -321,4 +322,14 @@ func TestGetLocationsShowsTheAppsConfigAndItsData(t *testing.T) {
 	if strings.Contains(out, "global-config.yaml") {
 		t.Errorf("a shared config is shown:\n%s", out)
 	}
+}
+
+// inForm is bare, a config's keys, as the file the door or a first write makes of it for the app "app": in the Resource form, its keys under spec.
+func inForm(t *testing.T, bare string) string {
+	t.Helper()
+	b, err := configdoc.Wrap([]byte(bare), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

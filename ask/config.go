@@ -1,6 +1,7 @@
 package ask
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -67,7 +68,14 @@ func Set(path string, t Type, s Style) error {
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(old []byte, _ bool) ([]byte, error) {
-		doc, err := parse(path, old)
+		start := old
+		if len(bytes.TrimSpace(old)) == 0 && s != "" {
+			var err error
+			if start, err = configdoc.Form(path, old); err != nil { // a new file is a Resource
+				return nil, err
+			}
+		}
+		doc, err := parse(path, start)
 		if err != nil {
 			return nil, err
 		}

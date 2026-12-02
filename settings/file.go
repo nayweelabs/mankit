@@ -102,7 +102,7 @@ func broken(path string, err error) error {
 	return &problem.Problem{Type: problem.TypeFailed, Detail: fmt.Sprintf("%s cannot be read as a config (line %d), so it is not shown; write a good one with config apply <file>", path, place.Line), At: []problem.Place{place}}
 }
 
-// Prepare is text as Write would write it, without writing: refused when the file is no longer at version (reason changed),
+// Prepare is text as Write would write it, without writing: in the Resource form (a bare text moved into spec, contracts mankit/v3 app-config); refused when the file is no longer at version (reason changed),
 // each Hidden placeholder given back the value it hides now, and refused, naming its line when it can, where it is not a config mankit takes or the app's Check refuses it.
 // No refusal holds a secret value.
 func (d Door) Prepare(text []byte, version string) ([]byte, error) {
@@ -126,6 +126,9 @@ func (d Door) Prepare(text []byte, version string) ([]byte, error) {
 	}
 	full, err := keep(path, text, raw, d.Keys)
 	if err != nil {
+		return nil, refusedAt(path, err, secrets)
+	}
+	if full, err = configdoc.Form(path, full); err != nil {
 		return nil, refusedAt(path, err, secrets)
 	}
 	if d.Check != nil {
@@ -169,6 +172,9 @@ func (d Door) replace(path string, text []byte, version string) error {
 		secrets := append(secretsIn(body, d.Keys), secretsIn(text, d.Keys)...)
 		full, err := keep(path, text, body, d.Keys)
 		if err != nil {
+			return nil, refusedAt(path, err, secrets)
+		}
+		if full, err = configdoc.Form(path, full); err != nil {
 			return nil, refusedAt(path, err, secrets)
 		}
 		// The secrets put back now may differ from those Prepare checked, so the app checks the text it writes.
