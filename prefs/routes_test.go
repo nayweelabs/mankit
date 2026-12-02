@@ -1,6 +1,7 @@
 package prefs_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -195,14 +196,14 @@ func TestPutStylesSetsSeveralTypesAsOneChange(t *testing.T) {
 	if list.Rows[0].Style != ask.Name || list.Rows[1].Style != ask.Never {
 		t.Fatalf("after the yes: %+v", list.Rows)
 	}
-	for _, bad := range []string{`{"styles": {"delete": "sometimes"}}`, `{"styles": {"archive": "never"}}`, `{"styles": {}}`, `{"style": {"delete": "never"}}`, `not json`} {
+	for _, bad := range []string{`{"styles": {"delete": "sometimes"}}`, `{"styles": {"archive": "never"}}`, `{"styles": {}}`, `{"style": {"delete": "never"}}`, `not json`, `{"styles": {"delete": "never"}} {"styles": {"edit": "never"}}`, `{"styles": {"delete": "never"}} trailing`} {
 		if rec := callBody(t, h, "PUT", prefs.ConfirmPath+"?confirm=yes", bad); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"out_of_range"`) {
 			t.Errorf("%s: %d %s", bad, rec.Code, rec.Body)
 		}
 	}
 }
 
-// A PUT runs the Asker's Migrate after the yes and before it writes, as the CLI does; a Migrate that fails is warned about and the change is still made.
+// A PUT runs the Asker's Migrate after the yes and before it writes, as the CLI does; a Migrate that fails is warned about on the app's log and the change is still made.
 func TestPutRunsMigrateBeforeItWrites(t *testing.T) {
 	o, _, config := served(t)
 	var order []string
@@ -211,17 +212,13 @@ func TestPutRunsMigrateBeforeItWrites(t *testing.T) {
 		order = append(order, fmt.Sprintf("migrate, config there: %v", err == nil))
 		return errors.New("the old folder is read-only")
 	}
-	h, err := app.Handler(serve.Site{Routes: prefs.Routes(o)}, nil)
+	var log bytes.Buffer
+	h, err := app.Handler(serve.Site{Routes: prefs.Routes(o), Log: &log}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
 	rec := call(t, h, "PUT", prefs.ConfirmPath+"/delete/never?confirm=yes")
-	os.Stderr = stderr
-	w.Close()
-	said, _ := io.ReadAll(r)
+	said := log.Bytes()
 	if rec.Code != http.StatusOK || len(order) != 1 || order[0] != "migrate, config there: false" {
 		t.Fatalf("%d %s, order %v", rec.Code, rec.Body, order)
 	}

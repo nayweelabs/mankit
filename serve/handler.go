@@ -479,7 +479,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 	if log == nil {
 		log = os.Stderr
 	}
-	rt.Handler = told(rt.Handler, rt, site.Features, parts, log)
+	rt.Handler = withLog(told(rt.Handler, rt, site.Features, parts, log), log)
 	// A change to the system itself is never remembered (G-STACK-6); without Site.Remember the app keeps no answer, so remember is a yes.
 	// The answer is kept once the change worked (a 2xx), never before; a save that fails then is logged and the change stays.
 	run := func(w http.ResponseWriter, r *http.Request, action ask.Action, remember bool) {
@@ -558,6 +558,24 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 
 // askedKey marks in a request's context that serve's gate asked it, or resolved it by the user's style.
 type askedKey struct{}
+
+// logKey is the context key of the app's log in a change serve's gate hands on.
+type logKey struct{}
+
+// withLog hands log on to h in the request's context, for LogOf.
+func withLog(h http.HandlerFunc, log io.Writer) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(context.WithValue(r.Context(), logKey{}, log)))
+	}
+}
+
+// LogOf is the app's log (Site.Log, else standard error) for r, a change serve's gate handed on, so a route says on it what went wrong beside its answer; standard error for any other request.
+func LogOf(r *http.Request) io.Writer {
+	if log, ok := r.Context().Value(logKey{}).(io.Writer); ok {
+		return log
+	}
+	return os.Stderr
+}
 
 // Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran; a request that came with its yes counts as asked, whether confirm=<id> or confirm=yes with Bearer; it is false for a request ActionFor said asks nothing, and for a read.
 // ActionFor and the handler run apart, so what ActionFor saw may have changed by then: a handler whose request was not asked never writes, and answers Unasked.
