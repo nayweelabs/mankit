@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -57,19 +56,11 @@ var perpetual = licenses.License{ID: "acme-perpetual", Kind: licenses.KindLicens
 // oldTrial is the payload of a trial key of the retired form a dev build wrote before the trial became a rule (ADR-L9).
 const oldTrial = `{"id":"designer-1-trial","kind":"trial","for":"Designer 1","lines":{"designer":[1]},"issued":"2026-11-23","days":14,"keyId":"test-2026"}`
 
-// The old form's payloads (licenses.APIVersion), as nw-license signed them before.
+// oldAPIVersion and oldOrg are the form mankit v4 read for one release and an org license of it, as nw-license signed them before (ADR-L8).
 const (
-	oldOrg          = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
-	oldProduct      = `{"id":"acme-designer","kind":"product","for":"Acme Ltd","products":{"designer":["sync"]},"issued":"2026-03-01","until":"2027-03-01","keyId":"test-2026"}`
-	oldReleaseTrial = `{"id":"designer-v1.2.0-trial","kind":"release-trial","for":"designer v1.2.0","products":{"designer":[]},"issued":"2026-11-23","until":"2027-11-23","days":14,"keyId":"test-2026"}`
-	oldPersonTrial  = `{"id":"ada-trial","kind":"trial","for":"ada@acme.example","issued":"2026-11-19","until":"2026-12-02","keyId":"test-2026"}`
+	oldAPIVersion = "elderlygate/mankit/license/v1"
+	oldOrg        = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
 )
-
-// signOld is a license file of the old form holding body, signed by k with the key test-2026.
-func signOld(t *testing.T, k keys, body string) []byte {
-	t.Helper()
-	return signAs(t, k, licenses.APIVersion, body)
-}
 
 // signAs is a license file of the form apiVersion holding body as it is, signed by k with the key test-2026, as no Sign of today writes it.
 func signAs(t *testing.T, k keys, apiVersion, body string) []byte {
@@ -118,34 +109,15 @@ func TestASignedLicenseVerifiesAsSigned(t *testing.T) {
 	}
 }
 
-// An old org or product file is read for one release as a license (ADR-L8).
-func TestAnOldFileIsReadAsALicense(t *testing.T) {
+// A file of the form v4 read for one release, and a trial key, are no license: each is refused as unreadable, and opens nothing (ADR-L8, L9).
+func TestAnOldFileOrATrialKeyIsUnreadable(t *testing.T) {
 	k, release, _ := signer(t)
-	for _, body := range []string{oldOrg, oldProduct} {
-		got, err := licenses.Verify(signOld(t, k, body), release)
-		if err != nil || got.Kind != licenses.KindLicense {
-			t.Fatalf("%s: license = %+v, %v", body, got, err)
-		}
-	}
-}
-
-// Every trial file, of the old form or the retired trial key, a started one among them, is refused as retired_kind, saying why (ADR-L8, L9).
-func TestAnOldTrialIsRefusedAsARetiredKind(t *testing.T) {
-	k, release, _ := signer(t)
-	started := func(raw []byte) []byte {
-		return edit(t, raw, func(f map[string]any) {
-			f["spec"].(map[string]any)["started"] = map[string]any{"day": "2026-12-03", "binary": "/bin/designer", "fileTime": "2026-12-03T09:14:05Z"}
-		})
-	}
 	for name, raw := range map[string][]byte{
-		"an old person's trial key": signOld(t, k, oldPersonTrial),
-		"an old release-trial":      signOld(t, k, oldReleaseTrial),
-		"a started release-trial":   started(signOld(t, k, oldReleaseTrial)),
-		"a trial key":               signAs(t, k, licenses.FileAPIVersion, oldTrial),
-		"a started trial key":       started(signAs(t, k, licenses.FileAPIVersion, oldTrial)),
+		"an old org license": signAs(t, k, oldAPIVersion, oldOrg),
+		"a trial key":        signAs(t, k, licenses.FileAPIVersion, oldTrial),
 	} {
-		if _, err := licenses.Verify(raw, release); reason(err) != licenses.ReasonRetiredKind || !strings.Contains(err.Error(), "rule") {
-			t.Errorf("%s: err = %v, want retired_kind", name, err)
+		if _, err := licenses.Verify(raw, release); reason(err) != licenses.ReasonUnreadable {
+			t.Errorf("%s: err = %v, want unreadable", name, err)
 		}
 	}
 }
@@ -251,15 +223,9 @@ func TestCheckRefusesExactlyWhatSignRefuses(t *testing.T) {
 		{"a license until a day", license, true},
 		{"a license that names lines", perpetual, true},
 		{"a one-day license", lic(func(l *licenses.License) { l.Until = l.Issued }), true},
-		{"deprecated days, ignored", lic(func(l *licenses.License) { l.TrialDays = 14 }), true},
-		{"a deprecated started trial, ignored", lic(func(l *licenses.License) {
-			l.Started = &licenses.Started{Day: day("2026-12-03"), Binary: "/bin/designer"}
-		}), true},
-		{"a trial", lic(func(l *licenses.License) { l.Kind = licenses.Trial }), false},
-		{"an old release-trial kind", lic(func(l *licenses.License) { l.Kind = licenses.ReleaseTrial }), false},
+		{"a trial", lic(func(l *licenses.License) { l.Kind = "trial" }), false},
 		{"an unknown kind", lic(func(l *licenses.License) { l.Kind = "site" }), false},
-		{"an old org kind", lic(func(l *licenses.License) { l.Kind = licenses.Org }), false},
-		{"an old product kind", lic(func(l *licenses.License) { l.Kind = licenses.Product }), false},
+		{"an old org kind", lic(func(l *licenses.License) { l.Kind = "org" }), false},
 		{"no id", lic(func(l *licenses.License) { l.ID = "" }), false},
 		{"an id with a space", lic(func(l *licenses.License) { l.ID = "acme 2026" }), false},
 		{"nobody named", lic(func(l *licenses.License) { l.For = "  " }), false},
@@ -300,21 +266,6 @@ func TestCheckRefusesExactlyWhatSignRefuses(t *testing.T) {
 	}
 }
 
-// Sign never writes what is deprecated: no days and no started trial reach the signed file.
-func TestSignWritesNoTrial(t *testing.T) {
-	k, release, _ := signer(t)
-	l := license
-	l.TrialDays, l.Started = 14, &licenses.Started{Day: day("2026-12-03"), Binary: "/bin/designer"}
-	raw := sign(t, k, l)
-	if bytes.Contains(raw, []byte("started")) {
-		t.Fatalf("the file holds a started trial:\n%s", raw)
-	}
-	got, err := licenses.Verify(raw, release)
-	if err != nil || got.TrialDays != 0 || got.Started != nil {
-		t.Fatalf("license = %+v, %v", got, err)
-	}
-}
-
 func TestAKeyThatIsNoEd25519KeyIsAnErrorNotAPanic(t *testing.T) {
 	k, release, _ := signer(t)
 	release.Prod["test-2026"] = ed25519.PublicKey("short")
@@ -337,15 +288,6 @@ func TestASignedFileMeetsItsSchema(t *testing.T) {
 		}
 		if err := contracts.Validate("mankit/v3/license-payload.schema.json", f.Spec.Payload); err != nil {
 			t.Fatalf("%s payload: %v\n%s", l.ID, err, f.Spec.Payload)
-		}
-	}
-}
-
-// The old payloads in these tests meet contracts mankit/v1 license-payload, so what is read for one release is what was signed before.
-func TestTheOldPayloadsMeetTheOldSchema(t *testing.T) {
-	for _, body := range []string{oldOrg, oldProduct, oldReleaseTrial, oldPersonTrial} {
-		if err := contracts.Validate("mankit/v1/license-payload.schema.json", []byte(body)); err != nil {
-			t.Fatalf("%s: %v", body, err)
 		}
 	}
 }

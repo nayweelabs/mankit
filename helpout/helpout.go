@@ -66,22 +66,12 @@ func Execute(ctx context.Context, root *cobra.Command) (code int, err error) {
 	root.SilenceErrors, root.SilenceUsage = true, true
 	root.InitDefaultHelpCmd()
 	addThingHelp(root)
-	if err := addOld(root); err != nil {
-		return 1, err
-	}
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return &mistake{c, err} })
 	wrapArgs(root)
 	if help, _, err := root.Find([]string{"help"}); err == nil && help != root {
 		rejectUnknownTopics(root, help)
 	}
 	cmd, err := root.ExecuteContextC(ctx)
-	// An old form says its new name on stderr, then its full form runs, once.
-	var old *rerun
-	if errors.As(err, &old) {
-		fmt.Fprintf(root.ErrOrStderr(), "%s: %s\n", root.Name(), old.Error())
-		root.SetArgs(old.args)
-		cmd, err = root.ExecuteContextC(ctx)
-	}
 	var m *mistake
 	switch {
 	case err == nil:
@@ -142,7 +132,7 @@ func addThingHelp(root *cobra.Command) {
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
 		for _, sub := range c.Commands() {
-			if sub.HasSubCommands() && child(sub, "help") == nil && !isOld(sub) {
+			if sub.HasSubCommands() && child(sub, "help") == nil {
 				sub.AddCommand(&cobra.Command{
 					Use:   "help",
 					Short: "Help about " + sub.Name(),

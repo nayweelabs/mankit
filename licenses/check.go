@@ -24,7 +24,6 @@ import (
 const (
 	folder = "licenses"       // the licenses folder, in the org's folder and in each app's
 	ext    = ".license"       // a license file's name is its id and this
-	old    = "license"        // the one file of the old places, read for one release
 	choice = "license-active" // in the app's folder: the id of the license license use or add chose
 	note   = "trial"          // in the app's folder: the trial note (contracts mankit/v3 trial-started)
 )
@@ -128,7 +127,7 @@ func (f Found) Active() *Taken {
 	return nil
 }
 
-// Read reads the app's own licenses and the org's that name it, the old single files among them for one release, the app's choice and its trial (ADR-L8, L9); a missing file is none, and a license file it cannot read or verify is Refused, and a choice it cannot read names nothing, so no license is active. It fails only when the folders cannot be found.
+// Read reads the app's own licenses and the org's that name it, the app's choice and its trial (ADR-L8, L9); a missing file is none, and a license file it cannot read or verify is Refused, and a choice it cannot read names nothing, so no license is active. It fails only when the folders cannot be found.
 func (c *Checker) Read() (Found, error) {
 	f := Found{product: c.c.ID}
 	for _, pl := range []Place{PlaceApp, PlaceOrg} {
@@ -184,32 +183,19 @@ func (c *Checker) read(f *Found, path string, pl Place) {
 		}
 		err = refused(ReasonWrongPlace, fmt.Sprintf("it is a license for other products, not %s; an app's folder keeps its own licenses only", c.c.ID))
 	}
-	if base := filepath.Base(path); err == nil && inFolder(path) && base != l.ID+ext {
+	if base := filepath.Base(path); err == nil && base != l.ID+ext {
 		err = refused(ReasonIDMismatch, fmt.Sprintf("its file is named %s but its id is %q; a license file in a licenses folder is named <id>%s", base, l.ID, ext))
 	}
 	if err != nil {
-		f.Refused = append(f.Refused, refusal(path, pl, raw, err))
+		f.Refused = append(f.Refused, refusal(path, err))
 		return
 	}
 	f.Taken = append(f.Taken, c.taken(l, path, pl))
 }
 
-// refusal is the Refused of the file at path in the place pl for err, naming the id the file gives: its name in a licenses folder, as the unsigned metadata.id of a refused file proves nothing, else, in an old single file, its metadata.id, or old-org or old-app when it is too broken to give one, so license remove still takes it away.
-func refusal(path string, pl Place, raw []byte, err error) Refused {
-	r := Refused{File: path, Reason: ReasonUnreadable, Detail: err.Error()}
-	var head struct {
-		Metadata struct {
-			ID string `json:"id"`
-		} `json:"metadata"`
-	}
-	switch {
-	case inFolder(path):
-		r.ID = strings.TrimSuffix(filepath.Base(path), ext)
-	case decode(raw, &head, false) == nil && head.Metadata.ID != "":
-		r.ID = head.Metadata.ID
-	default:
-		r.ID = oldID(pl)
-	}
+// refusal is the Refused of the file at path for err, naming the id its name gives, as the unsigned metadata.id of a refused file proves nothing, so license remove still takes it away.
+func refusal(path string, err error) Refused {
+	r := Refused{File: path, ID: strings.TrimSuffix(filepath.Base(path), ext), Reason: ReasonUnreadable, Detail: err.Error()}
 	var p *problem.Problem
 	if errors.As(err, &p) {
 		r.Reason, r.Detail = p.Reason, p.Detail
@@ -217,13 +203,7 @@ func refusal(path string, pl Place, raw []byte, err error) Refused {
 	return r
 }
 
-// oldID is the id of an old single file in the place pl too broken to give one; no license may take it.
-func oldID(pl Place) string { return "old-" + string(pl) }
-
-// inFolder reports whether path is a file of a licenses folder, not an old single file.
-func inFolder(path string) bool { return filepath.Base(filepath.Dir(path)) == folder }
-
-// files is the license files of the place in the order Read takes them: its licenses folder's, by name, then the old single file; a licenses folder that cannot be listed is Refused. It fails only when the folder cannot be found.
+// files is the license files of the place in the order Read takes them: its licenses folder's, by name; a licenses folder that cannot be listed is Refused. It fails only when the folder cannot be found.
 func (c *Checker) files(pl Place) ([]string, *Refused, error) {
 	dir, err := c.dir(pl)
 	if err != nil {
@@ -234,14 +214,14 @@ func (c *Checker) files(pl Place) ([]string, *Refused, error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
-		return []string{filepath.Join(dir, old)}, &Refused{File: filepath.Join(dir, folder), Reason: ReasonUnreadable, Detail: err.Error()}, nil
+		return nil, &Refused{File: filepath.Join(dir, folder), Reason: ReasonUnreadable, Detail: err.Error()}, nil
 	}
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ext) {
 			paths = append(paths, filepath.Join(dir, folder, e.Name()))
 		}
 	}
-	return append(paths, filepath.Join(dir, old)), nil, nil
+	return paths, nil, nil
 }
 
 // chosen is the id of the license chosen in this app, empty when none is, and why the choice cannot be read when it cannot (a folder, a pipe, no permission, a link that leads nowhere): a choice that names nothing. It fails only when the app's folder cannot be found.
@@ -312,10 +292,7 @@ func (c *Checker) Check(raw []byte, org bool) (Taken, error) {
 	if err != nil {
 		return Taken{}, err
 	}
-	switch {
-	case l.old != "":
-		return Taken{}, refused(ReasonUnreadable, fmt.Sprintf("it is a license file of the old form %s, which mankit reads for one release but never keeps; a new file is %s", APIVersion, FileAPIVersion))
-	case !l.names(c.c.ID):
+	if !l.names(c.c.ID) {
 		return Taken{}, refused(ReasonWrongPlace, fmt.Sprintf("it does not name %s; add it in an app it names", c.c.ID))
 	}
 	key, err := store.ParseKey(folder + "/" + l.ID + ext)
@@ -488,10 +465,7 @@ func (c *Checker) at(file string) (spot, error) {
 		if err != nil {
 			return spot{}, err
 		}
-		switch base := filepath.Base(file); {
-		case file == filepath.Join(dir, old):
-			return spot{org, old}, nil
-		case filepath.Dir(file) == filepath.Join(dir, folder) && strings.HasSuffix(base, ext):
+		if base := filepath.Base(file); filepath.Dir(file) == filepath.Join(dir, folder) && strings.HasSuffix(base, ext) {
 			return spot{org, store.Key(folder + "/" + base)}, nil
 		}
 	}
@@ -666,12 +640,6 @@ const (
 	FromLicense From = "license"
 	FromTrial   From = "trial"
 	FromNone    From = "none"
-	// Deprecated: an old org license unlocks from FromLicense.
-	FromOrg From = "org"
-	// Deprecated: an old product license unlocks from FromLicense.
-	FromProduct From = "product"
-	// Deprecated: an org and a product license unlock from FromLicense.
-	FromBoth From = "both"
 )
 
 // From is where ft is unlocked from now, and the last day it stays open: the active license while it runs and names it, until its last day and zero when it never ends; else the running trial, until its last day; else none. A free feature is from none: it needs no license (ADR-L2).

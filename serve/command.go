@@ -361,16 +361,11 @@ func childArgs(cmd *cobra.Command) []string {
 	return args
 }
 
-// serverCommand is the thing server: list, stop, link and token renew, each with its old form under servers for one release (G-STACK-5).
+// serverCommand is the thing server: list, stop, link and token renew.
 func (a App) serverCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	server := &cobra.Command{Use: "server", Short: "The servers of this app on this machine"}
 	token := a.tokenCommand(confirm)
-	server.AddCommand(
-		helpout.Old(a.listCommand(), "servers"),
-		helpout.Old(a.stopCommand(confirm), "servers stop"),
-		helpout.Old(a.linkCommand(), "servers link"),
-		helpout.Old(token, "servers token"),
-	)
+	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(), token)
 	return server
 }
 

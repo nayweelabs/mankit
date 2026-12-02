@@ -23,15 +23,14 @@ import (
 
 // The words of a request: the header a reader asks a contract with, and the query that carries the user's yes to a change.
 // A person's yes on the page is confirm=<id>, the Question's one-time id, with remember=yes to stop asking for its type: the id makes the yes count for exactly the change they were shown.
-// A program's yes in one call is confirm=yes with its token in Authorization: Bearer, as a script or curl sends it, HTTP's --yes.
-// From the page's cookie, confirm=yes and confirm=remember are old forms, still taken in v4 and gone at the next major once every page sends the id. The guard already refuses a request from another page (Origin, Sec-Fetch-Site); the id is defence in depth.
+// A program's yes in one call is confirm=yes with its token in Authorization: Bearer, as a script or curl sends it, HTTP's --yes; from the page's cookie it is no yes, and the change is asked.
+// The guard already refuses a request from another page (Origin, Sec-Fetch-Site); the id is defence in depth.
 const (
-	ContractHeader  = "Accept-Contract"
-	ConfirmParam    = "confirm"
-	RememberParam   = "remember"
-	RememberYes     = "yes"
-	ConfirmYes      = "yes"      // with Bearer, for good; from the cookie, an old form
-	ConfirmRemember = "remember" // an old form of confirm=<id>&remember=yes
+	ContractHeader = "Accept-Contract"
+	ConfirmParam   = "confirm"
+	RememberParam  = "remember"
+	RememberYes    = "yes"
+	ConfirmYes     = "yes" // with Bearer only
 )
 
 // QuestionKind and QuestionAPIVersion are the kind and the one form of the answer to a change waiting for a yes, the same for every app and every contract version (contracts question/v1).
@@ -112,7 +111,7 @@ type Site struct {
 	Routes   []Route                                // every API route but GET /api/version and GET CommandsPath, which serve answers
 	UI       http.Handler                           // the page and its files at /; nil serves the API alone
 	Styles   func() (map[ask.Type]ask.Style, error) // the user's asking style per type, read on every change; nil is every default
-	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (confirm=remember), in the app's config, such as ask.Remember
+	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (remember=yes), in the app's config, such as ask.Remember
 	Features *features.List                         // the app's feature list; the Part attached to a feature adds routes and hears of changes while it is on
 	Needs    []features.Value                       // the values the app's core cannot run without; serve refuses to start while one is missing (G-CODE-8)
 	Lookup   features.Lookup                        // finds a value of Needs; nil finds none, so any Needs refuses the start
@@ -510,18 +509,9 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		// From here the request is asked, or resolved by the user's style; the handler reads it with Asked.
 		r = r.WithContext(context.WithValue(r.Context(), askedKey{}, true))
 		confirm := r.URL.Query().Get(ConfirmParam)
-		switch confirm {
-		case ConfirmYes:
-			if bearer(r) != "" {
-				// A program's yes in one call, its token in the header the guard checked.
-				rt.Handler(w, r)
-				return
-			}
-			// The old form from the page's cookie, taken in v4 only.
+		if confirm == ConfirmYes && bearer(r) != "" {
+			// A program's yes in one call, its token in the header the guard checked.
 			rt.Handler(w, r)
-			return
-		case ConfirmRemember:
-			run(w, r, action, true)
 			return
 		}
 		// The yes to the Question asked: taken once, for the same request; any other id asks again, as the token, not the id, is the guard.
@@ -569,7 +559,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 // askedKey marks in a request's context that serve's gate asked it, or resolved it by the user's style.
 type askedKey struct{}
 
-// Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran; a request that came with its yes counts as asked, whether confirm=<id>, confirm=yes with Bearer, or the old cookie form confirm=yes (and confirm=remember); it is false for a request ActionFor said asks nothing, and for a read.
+// Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran; a request that came with its yes counts as asked, whether confirm=<id> or confirm=yes with Bearer; it is false for a request ActionFor said asks nothing, and for a read.
 // ActionFor and the handler run apart, so what ActionFor saw may have changed by then: a handler whose request was not asked never writes, and answers Unasked.
 func Asked(r *http.Request) bool {
 	asked, _ := r.Context().Value(askedKey{}).(bool)

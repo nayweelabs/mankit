@@ -174,14 +174,13 @@ func TestHTTPListAndShowIDAreTheCLIAnswers(t *testing.T) {
 	}
 }
 
-// The CLI's refusal of show <id> and the HTTP refusal of the same id carry the same problem, for a file in the folder and for a broken old single file.
+// The CLI's refusal of show <id> and the HTTP refusal of the same id carry the same problem, for a file in the app's folder and in the org's.
 func TestHTTPAndCLIRefuseAnIDAlike(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
 	w.write(filepath.Join(w.appDir(), "licenses", "junk.license"), []byte("garbage"))
-	w.putOldOrg([]byte("not a license"))
-	w.putOldApp([]byte(`{"metadata":{}}`))
+	w.write(filepath.Join(w.org, "licenses", "broken.license"), []byte(`{"metadata":{}}`))
 	h := w.server()
-	for _, id := range []string{"junk", "old-org", "old-app"} {
+	for _, id := range []string{"junk", "broken"} {
 		_, err := w.run("show", id, "-o", "json")
 		var cp *problem.Problem
 		if !errors.As(err, &cp) || cp.Type != problem.TypeRefused {
@@ -249,7 +248,7 @@ func TestHTTPAddRefusesWhatItCannotTake(t *testing.T) {
 	}{
 		"an empty body":              {nil, licenses.ReasonUnreadable},
 		"JSON that is not a license": {[]byte(`{"hello": "world"}`), licenses.ReasonUnreadable},
-		"an old trial":               {w.old(oldPersonTrial), licenses.ReasonRetiredKind},
+		"an old trial":               {w.old(oldPersonTrial), licenses.ReasonUnreadable},
 		"an old org license":         {w.old(oldOrg), licenses.ReasonUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {

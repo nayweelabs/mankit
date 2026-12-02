@@ -52,7 +52,7 @@ func touch(t *testing.T, path string, at time.Time) {
 
 func startTrial(t *testing.T, trust licenses.Trust, today, bin string) licenses.TrialStart {
 	t.Helper()
-	return checker(t, trust, today).StartTrial(context.Background(), nil, bin)
+	return checker(t, trust, today).StartTrial(context.Background(), bin)
 }
 
 // notePath is designer's trial note.
@@ -189,10 +189,8 @@ func TestANoteWithANewerSpecFieldCounts(t *testing.T) {
 // An active license that has not ended means no trial: no note is written, and an existing one is left (ADR-L9). Once it has ended, the trial starts.
 func TestAnActiveLicenseMeansNoTrial(t *testing.T) {
 	for name, place := range map[string]func(t *testing.T) string{
-		"of the org":           func(t *testing.T) string { return orgFile(t, "acme-2026") },
-		"of the app":           func(t *testing.T) string { return appFile(t, "designer", "acme-2026") },
-		"in the old org place": oldOrgFile,
-		"in the old app place": oldAppFile,
+		"of the org": func(t *testing.T) string { return orgFile(t, "acme-2026") },
+		"of the app": func(t *testing.T) string { return appFile(t, "designer", "acme-2026") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bin := install(t)
@@ -211,12 +209,13 @@ func TestAnActiveLicenseMeansNoTrial(t *testing.T) {
 	}
 }
 
-// A license refused, or an old trial file, plays no part: the trial starts beside it.
+// A license refused, a trial key or a file in an old place, plays no part: the trial starts beside it.
 func TestARefusedFileOrOldTrialDoesNotStopTheTrial(t *testing.T) {
 	bin := install(t)
 	k, release, _ := signer(t)
-	old := signOld(t, k, oldReleaseTrial)
+	old := signAs(t, k, licenses.FileAPIVersion, oldTrial)
 	put(t, oldAppFile(t), old)
+	put(t, appFile(t, "designer", "designer-1-trial"), old)
 	put(t, orgFile(t, "broken"), []byte("not json"))
 	want(t, startTrial(t, release, "2026-12-03", bin), licenses.TrialStarted)
 	if raw, _ := os.ReadFile(oldAppFile(t)); !bytes.Equal(raw, old) {
@@ -230,21 +229,13 @@ func TestAReleaseWithNoLineHasNoTrial(t *testing.T) {
 	_, release, dev := signer(t)
 	put(t, notePath(t), noteOn("designer", "2026-12-01"))
 	noLine := checkerOf(t, "designer", release, "2026-12-03", 0)
-	want(t, noLine.StartTrial(context.Background(), nil, bin), licenses.TrialFailed)
+	want(t, noLine.StartTrial(context.Background(), bin), licenses.TrialFailed)
 	if f, err := noLine.Read(); err != nil || f.Trial != nil {
 		t.Fatalf("found = %+v, %v", f, err)
 	}
 	if f, err := checkerOf(t, "designer", dev, "2026-12-03", 0).Read(); err != nil || f.Trial == nil {
 		t.Fatalf("a dev build with no line: %+v, %v", f, err)
 	}
-}
-
-// The key StartTrial took is ignored: any bytes, or none, start the same trial.
-func TestTheKeyIsIgnored(t *testing.T) {
-	bin := install(t)
-	_, release, _ := signer(t)
-	got := checker(t, release, "2026-12-03").StartTrial(context.Background(), []byte("anything"), bin)
-	want(t, got, licenses.TrialStarted)
 }
 
 func TestAFailedWriteLeavesTheOldNoteWhole(t *testing.T) {
@@ -299,7 +290,7 @@ func TestStartsAtOnceWriteOneTrial(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i] = c.StartTrial(context.Background(), nil, bin)
+			got[i] = c.StartTrial(context.Background(), bin)
 		}()
 	}
 	wg.Wait()
@@ -339,7 +330,7 @@ func TestAnActiveLicenseThatDoesNotRunHereLeavesTheTrial(t *testing.T) {
 			if f, _ := ch.Read(); active(f) != c.l.ID {
 				t.Fatalf("active = %q", active(f))
 			}
-			want(t, ch.StartTrial(context.Background(), nil, bin), licenses.TrialStarted)
+			want(t, ch.StartTrial(context.Background(), bin), licenses.TrialStarted)
 		})
 	}
 }

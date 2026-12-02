@@ -21,7 +21,7 @@ three, instead of being made three times.
 | `split` | The border between the list and the pane: `[` widens the pane, `]` the list, `=` resets, or drag the border; the list keeps its width when the window grows, saved in `<app folder>/split` |
 | `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own. `settings/cli` adds `<app> config list` and `<app> config set <key> <value>` |
 | `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a shell line with the selection filled in. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. One schema for all apps: [`usercmd/commands.schema.json`](usercmd/commands.schema.json) |
-| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository; and the old forms of renamed commands, for one release |
+| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository |
 | `build` | Whether the running binary is a release or a dev build: `build.Released()`, set only by the release tag stamped at build, and the product line it is sold as: `build.Line()` (see [Release or dev build](#release-or-dev-build)) |
 | `home` | Where the org's apps keep their files: the org's config and data folders and a folder per product, `<product id>-dev` in a dev build; it names paths and writes nothing |
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
@@ -196,7 +196,7 @@ short line first, then its verbs and its own things, its flags and `More:`.
 `<app> <verb> --help` keep cobra's full help.
 
 `<app> help -o json` (or `-o yaml`) prints the same commands and flags as
-data, with the hidden old forms marked old: contracts mankit/v1 `Help`.
+data: contracts mankit/v1 `Help`, whose `old` is always an empty list.
 `<app> help <thing> -o json` holds only that thing. It is the app's answer, in
 the app's envelope, so the app hands helpout its printer:
 
@@ -253,27 +253,6 @@ if err != nil {
 }
 os.Exit(code)
 ```
-
-### Old forms of renamed commands
-
-A renamed command keeps its old form for one release (G-STACK-5). The app
-marks the full command with its old words, after the app's name:
-
-```go
-helpout.Old(listCmd, "servers")       // server list
-helpout.Old(stopCmd, "servers stop")  // server stop
-```
-
-An old form that stood for a verb with an argument names it:
-`helpout.OldArgs(setCmd, "config queue wait", "wait")` runs `queue set wait`.
-`Execute` makes each old form a hidden command: it is never listed in help, it
-runs its full form with the rest of the line, and it says `<app>: servers stop
-is now server stop` on stderr, so stdout is the same as the full form's. An old
-form that is a command of its own is the app's mistake, and `Execute` refuses
-to run. `helpout.OldForms(root)` lists them. `helptest.Check(t, newRoot)`
-checks an app's old forms: each names a command, none is listed in help, and
-each gives the same stdout as its full form (run with `--help`, so nothing is
-done). Old forms, `helpout.Old` and `helptest` go at mankit's next major.
 
 ## Ask before a change
 
@@ -493,9 +472,8 @@ What serve does for every app:
   minutes, and any other id asks again (`ask.Questions` keeps them, one per
   server). `confirm=<id>&remember=yes` also stops asking for the type
   (`Site.Remember`). A program's yes in one call is `confirm=yes` with its token
-  in `Authorization: Bearer`, as a script or `curl` sends it, HTTP's `--yes`.
-  From the page's cookie, `confirm=yes` and `confirm=remember` are old forms,
-  still taken in v4 and gone at the next major once every page sends the id.
+  in `Authorization: Bearer`, as a script or `curl` sends it, HTTP's `--yes`;
+  from the page's cookie it is no yes, and the change is asked.
   The guard already refuses a request from another page (`Origin`,
   `Sec-Fetch-Site`); the id is defence in depth, and makes a person's yes count
   for exactly the change they were shown. Every change route names its action type; `Handler`
@@ -736,10 +714,6 @@ The files, in a release (a dev build uses `elderlygate-dev/` and
   trial                           the trial note
 ```
 
-For one release the old single files, `home.OrgDir()/license` and the app's
-`license`, are read as licenses too, and old v1 org and product files as
-licenses; an old trial file is refused (`retired_kind`).
-
 - `licenses.License` is the one Go type of a license; `licenses.Sign(l,
   signer)` writes a file, `licenses.Verify(raw, trust)` reads one, and
   `License.Check` refuses what `Sign` refuses, without a signer.
@@ -763,9 +737,9 @@ licenses; an old trial file is refused (`retired_kind`).
   list`, GET `{id}` is `license show <id>`, POST (`?org=true`) is `license
   add`, POST `{id}/use` and DELETE `{id}` are use and remove, asking the CLI's
   questions; each GET is the CLI's `-o json` byte for byte.
-- `Checker.StartTrial(ctx, nil, binary)` is the one call an app makes at
+- `Checker.StartTrial(ctx, binary)` is the one call an app makes at
   start, with its executable's path (`os.Executable()` as it is: StartTrial
-  resolves links itself); its key argument is deprecated and ignored. What it
+  resolves links itself). What it
   does is ADR-L9's and its Go doc's; it returns a `TrialStart` for the start
   log and never stops the app.
 

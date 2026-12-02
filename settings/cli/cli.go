@@ -23,12 +23,12 @@ func AddToE(root *cobra.Command, keys []settings.Key, path func() string) error 
 	return add(root, keys, path, true)
 }
 
-// add puts list and set under the thing config, each with its old form for one release (G-STACK-5); strict refuses clashes, else it works around them.
+// add puts list and set under the thing config; strict refuses clashes, else it works around them.
 func add(root *cobra.Command, keys []settings.Key, path func() string, strict bool) error {
 	verbs := []struct {
-		name, old string
-		build     func([]settings.Key, func() string, string) *cobra.Command
-	}{{"list", "get config", listConfig}, {"set", "set config", setConfig}}
+		name  string
+		build func([]settings.Key, func() string, string) *cobra.Command
+	}{{"list", listConfig}, {"set", setConfig}}
 	config := child(root, "config")
 	parent := config
 	if parent == nil {
@@ -55,7 +55,7 @@ func add(root *cobra.Command, keys []settings.Key, path func() string, strict bo
 		if child(config, v.name) != nil {
 			continue // kept as it is
 		}
-		config.AddCommand(helpout.Old(v.build(keys, path, shorthand), v.old))
+		config.AddCommand(v.build(keys, path, shorthand))
 	}
 	return nil
 }

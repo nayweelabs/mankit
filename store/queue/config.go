@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/helpout"
 	"github.com/tugbayatilla/mankit/v4/problem"
 	"github.com/tugbayatilla/mankit/v4/serve"
 	"github.com/tugbayatilla/mankit/v4/settings"
@@ -50,7 +49,7 @@ func Waits(path string) (wait, limit string, err error) {
 }
 
 // Command is the thing queue: `show` shows queue.wait and queue.limit, `set <wait|limit> <duration>` sets one and `unset <wait|limit>` puts it back to its default, in the app's config.yaml at path after confirm asks.
-// Each has its old form under config queue for one release (G-STACK-5). An app with a queue of its own adds its verbs, such as list, to the thing.
+// An app with a queue of its own adds its verbs, such as list, to the thing.
 // It lives here, beside the rule Settings checks, and prints through serve's Printer, so every app shows and answers it the same way.
 func Command(a serve.App, path func() string, confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	cmd := &cobra.Command{
@@ -89,11 +88,6 @@ func Command(a serve.App, path func() string, confirm func(*cobra.Command, ask.A
 	}
 	set := setCommand(a, path, confirm, false)
 	unset := setCommand(a, path, confirm, true)
-	helpout.Old(show, "config queue")
-	helpout.OldArgs(set, "config queue wait", "wait")
-	helpout.OldArgs(set, "config queue limit", "limit")
-	helpout.OldArgs(unset, "config queue wait default", "wait")
-	helpout.OldArgs(unset, "config queue limit default", "limit")
 	cmd.AddCommand(show, set, unset)
 	return cmd
 }

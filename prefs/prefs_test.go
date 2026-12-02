@@ -13,8 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/helpout"
-	"github.com/tugbayatilla/mankit/v4/helpout/helptest"
 	"github.com/tugbayatilla/mankit/v4/home"
 	settingscli "github.com/tugbayatilla/mankit/v4/settings/cli"
 	"github.com/tugbayatilla/mankit/v4/store"
@@ -86,7 +84,7 @@ func TestATypeWithChangesToTheSystemSaysTheyAskForTheName(t *testing.T) {
 	root.SetOut(&out)
 	root.SetArgs([]string{"confirm", "list"})
 	if err := root.Execute(); err != nil || !strings.Contains(out.String(), "never — a change to the system itself still asks for the name") {
-		t.Fatalf("get confirm (%v):\n%s", err, out.String())
+		t.Fatalf("confirm list (%v):\n%s", err, out.String())
 	}
 }
 
@@ -185,7 +183,7 @@ func TestTheOldStyleHoldsUntilTheYesThenTheOldFileIsCopied(t *testing.T) {
 	config := sandbox(t)
 	oldConfig(t, "confirm:\n  edit: never\n")
 	if out, err := cliWith(t, config, homeAsker(config), "confirm", "list"); err != nil || !strings.Contains(out, "never") {
-		t.Fatalf("get confirm before the first change shows the old style (%v):\n%s", err, out)
+		t.Fatalf("confirm list before the first change shows the old style (%v):\n%s", err, out)
 	}
 	var asked ask.Style
 	k := homeAsker(config)
@@ -218,7 +216,7 @@ func TestADryRunAsksNothingAndWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, err := cliWith(t, config, homeAsker(config), "config", "set", "confirm.delete", "never", "--yes", "--dry-run"); err != nil || !strings.Contains(out, "dry run") {
-		t.Fatalf("set config --dry-run (%v):\n%s", err, out)
+		t.Fatalf("config set --dry-run (%v):\n%s", err, out)
 	}
 	dir, _ := home.Dir()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -268,7 +266,7 @@ func cliWith(t *testing.T, config string, asker Asker, args ...string) (string, 
 func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	config := sandbox(t)
 	if _, err := cli(t, config, "config", "set", "confirm.delete", "yes-no"); !errors.Is(err, ask.ErrRefused) {
-		t.Fatalf("set config asks first: %v", err)
+		t.Fatalf("config set asks first: %v", err)
 	}
 	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "name (product)") {
 		t.Fatalf("set: %v\n%s", err, out)
@@ -313,19 +311,4 @@ func TestGetLocationsShowsTheAppsConfigAndItsData(t *testing.T) {
 	if strings.Contains(out, "global-config.yaml") {
 		t.Errorf("a shared config is shown:\n%s", out)
 	}
-}
-
-// The old forms get config, set config, get confirm and get locations still run, for one release, as their full forms do (G-STACK-5).
-func TestTheOldGetAndSetFormsRunTheirFullForms(t *testing.T) {
-	config := filepath.Join(t.TempDir(), "config.yaml")
-	helptest.Check(t, func() *cobra.Command {
-		root := &cobra.Command{Use: "app"}
-		settingscli.AddTo(root, nil, func() string { return config })
-		if err := AddTo(root, Options{App: "app", Config: func() string { return config }, Types: []ask.Type{ask.Delete},
-			Asker: Asker{Config: func() string { return config }}}); err != nil {
-			t.Fatal(err)
-		}
-		helpout.Apply(root, helpout.Info{What: "a test app"})
-		return root
-	})
 }

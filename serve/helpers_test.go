@@ -135,6 +135,20 @@ func refusal(t *testing.T, w *httptest.ResponseRecorder, status int, typ, reason
 	return e.Errors[0]
 }
 
+// remembered sends the request with the user's yes and "Remember my answer": the Question it is asked first, then confirm=<id>&remember=yes; a request that is not asked goes through at once.
+func remembered(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := call(t, h, method, target, body, nil)
+	if w.Code != http.StatusPreconditionRequired {
+		return w
+	}
+	sep := "?"
+	if strings.Contains(target, "?") {
+		sep = "&"
+	}
+	return call(t, h, method, target+sep+"confirm="+asked(t, w).ID+"&remember=yes", body, nil)
+}
+
 // asked checks w is the 428 Question answer (contracts question/v1) and returns its data.
 func asked(t *testing.T, w *httptest.ResponseRecorder) ask.Question {
 	t.Helper()

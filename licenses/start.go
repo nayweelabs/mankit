@@ -47,8 +47,7 @@ type TrialStart struct {
 func (s TrialStart) String() string { return fmt.Sprintf("license: trial %s: %s", s.Outcome, s.Reason) }
 
 // StartTrial is the call an app makes at start with its executable's path, as os.Executable gives it (ADR-L9). An active license that runs in this build (Taken.Running: it has started, has not ended and names this app and line) means no trial; one that does not run, such as a license of an older line after an upgrade, leaves the trial to run. Else a note of this app whose stamp is this binary's is kept, and any other, missing, broken or future-dated, gives way to a new note from today, stamped with the binary's path and file time. A release build with no line stamped starts no trial.
-// The key parameter is deprecated and ignored, as the trial is a rule in mankit and nothing about it is signed; pass nil.
-func (c *Checker) StartTrial(ctx context.Context, key []byte, binary string) TrialStart {
+func (c *Checker) StartTrial(ctx context.Context, binary string) TrialStart {
 	path, err := home.File(c.c.Folder, note)
 	if err != nil {
 		return failed("", "the app's folder cannot be found", err)

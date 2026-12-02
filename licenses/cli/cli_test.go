@@ -103,12 +103,12 @@ func (w *world) note(on string) {
 	w.write(filepath.Join(w.dir, home.Folder("designer"), "trial"), []byte(`{"apiVersion":"elderlygate/mankit/trial/v1","kind":"TrialStarted","metadata":{"id":"designer"},"spec":{"day":"`+on+`","binary":"/home/ada/.local/bin/designer","fileTime":"`+on+`T09:14:05Z"}}`))
 }
 
-// old is a license file of the old form holding body.
+// old is a license file of the form v4 read for one release, holding body.
 func (w *world) old(body string) []byte {
 	var p struct{ ID string }
 	_ = json.Unmarshal([]byte(body), &p)
 	sig, _ := w.keys.Sign("test-2026", []byte(body))
-	raw, _ := json.Marshal(map[string]any{"apiVersion": licenses.APIVersion, "kind": licenses.FileKind, "metadata": map[string]any{"id": p.ID}, "spec": map[string]any{"payload": []byte(body), "signature": sig}})
+	raw, _ := json.Marshal(map[string]any{"apiVersion": oldAPIVersion, "kind": licenses.FileKind, "metadata": map[string]any{"id": p.ID}, "spec": map[string]any{"payload": []byte(body), "signature": sig}})
 	return raw
 }
 
@@ -129,10 +129,6 @@ func (w *world) putApp(raw []byte) {
 func (w *world) putOrg(raw []byte) {
 	w.write(filepath.Join(w.org, "licenses", id(raw)+".license"), raw)
 }
-
-// putOldApp and putOldOrg put the license in the old single files, read for one release.
-func (w *world) putOldApp(raw []byte) { w.write(filepath.Join(w.appDir(), "license"), raw) }
-func (w *world) putOldOrg(raw []byte) { w.write(filepath.Join(w.org, "license"), raw) }
 
 // choose makes id the app's choice, as license use leaves it.
 func (w *world) choose(id string) {
@@ -311,9 +307,6 @@ func TestShowTheStateAndWarnOfEachCase(t *testing.T) {
 			w.putApp(w.licenseOf("ada-2026", "Ada", []string{"events"}, "2026-01-01", "2026-12-01"))
 			running(w)
 		}, licenses.StateLicensed, false, "", licensed},
-		{"an old org license", "2026-12-07", func(w *world) { w.putOldOrg(w.old(oldOrg)) }, licenses.StateLicensed, false, "", licensed},
-		{"an old product license ended", "2027-03-02", func(w *world) { w.putOldApp(w.old(oldProduct)) }, licenses.StateFree, true, "2027-03-01", "The license for Acme Ltd ended on 2027-03-01"},
-		{"an old release-trial is refused", "2026-12-07", func(w *world) { w.putOldApp(w.old(oldReleaseTrial)) }, licenses.StateFree, false, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t, c.today)
@@ -452,25 +445,24 @@ func TestShowSaysTheAppsName(t *testing.T) {
 	}
 }
 
-// A refused file is shown with its file and reason, an old trial as retired_kind.
+// A refused file is shown with its file and reason, a file of v4's old form as unreadable.
 func TestShowARefusedFile(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOldOrg([]byte("garbage"))
-	w.putOldApp(w.old(oldPersonTrial))
+	w.write(filepath.Join(w.org, "licenses", "broken.license"), []byte("garbage"))
+	w.putApp(w.old(oldOrg))
 	s, l := w.show(), w.list()
 	if s.State != licenses.StateFree || s.License != nil || len(l.Licenses) != 0 || len(l.Refused) != 2 ||
-		l.Refused[0].Reason != licenses.ReasonRetiredKind || l.Refused[0].File != filepath.Join(w.appDir(), "license") || l.Refused[0].ID != "ada-trial" ||
-		l.Refused[1].Reason != licenses.ReasonUnreadable || l.Refused[1].File != filepath.Join(w.org, "license") || l.Refused[1].ID != "old-org" {
+		l.Refused[0].Reason != licenses.ReasonUnreadable || l.Refused[0].File != filepath.Join(w.appDir(), "licenses", "acme-2026.license") || l.Refused[0].ID != "acme-2026" ||
+		l.Refused[1].Reason != licenses.ReasonUnreadable || l.Refused[1].File != filepath.Join(w.org, "licenses", "broken.license") || l.Refused[1].ID != "broken" {
 		t.Fatalf("show = %+v, list = %+v", s, l)
 	}
 }
 
-// The old form's payloads, as nw-license signed them before (licenses.APIVersion).
+// The form v4 read for one release and its payloads, as nw-license signed them before (ADR-L8).
 const (
-	oldOrg          = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
-	oldProduct      = `{"id":"acme-designer","kind":"product","for":"Acme Ltd","products":{"designer":["sync"]},"issued":"2026-03-01","until":"2027-03-01","keyId":"test-2026"}`
-	oldReleaseTrial = `{"id":"designer-v1.2.0-trial","kind":"release-trial","for":"designer v1.2.0","products":{"designer":[]},"issued":"2026-11-23","until":"2027-11-23","days":14,"keyId":"test-2026"}`
-	oldPersonTrial  = `{"id":"ada-trial","kind":"trial","for":"ada@acme.example","issued":"2026-11-19","until":"2026-12-02","keyId":"test-2026"}`
+	oldAPIVersion  = "elderlygate/mankit/license/v1"
+	oldOrg         = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
+	oldPersonTrial = `{"id":"ada-trial","kind":"trial","for":"ada@acme.example","issued":"2026-11-19","until":"2026-12-02","keyId":"test-2026"}`
 )
 
 func (w *world) file(raw []byte) string {
@@ -519,7 +511,7 @@ func TestAddChecksAsksAndKeeps(t *testing.T) {
 func TestAddRefusesWhatItCannotTakeNamingTheFile(t *testing.T) {
 	w := newWorld(t, "2026-11-19")
 	for name, c := range map[string]struct{ file, want string }{
-		"an old trial":       {w.file(w.old(oldPersonTrial)), licenses.ReasonRetiredKind},
+		"an old trial":       {w.file(w.old(oldPersonTrial)), licenses.ReasonUnreadable},
 		"an old org license": {w.file(w.old(oldOrg)), licenses.ReasonUnreadable},
 		"a missing file":     {filepath.Join(t.TempDir(), "gone"), licenses.ReasonUnreadable},
 	} {
@@ -679,23 +671,6 @@ func TestListShowAndShowIDGiveOneRow(t *testing.T) {
 	}
 	if table := w.mustRun("list"); !regexp.MustCompile(`(?m)^REFUSED +ID +REASON\n.*junk\.license +junk +`).MatchString(table) {
 		t.Fatalf("list table %q", table)
-	}
-}
-
-// A broken old single file keeps its id old-org or old-app in list and show <id>: refused, not not_found (remove <id> is checked in licenses).
-func TestAnOldFileWithNoIDIsKnownByItsPlaceEverywhere(t *testing.T) {
-	w := newWorld(t, "2026-12-07")
-	w.putOldOrg([]byte("not a license"))
-	w.putOldApp([]byte(`{"metadata":{}}`))
-	l := w.list()
-	if len(l.Refused) != 2 || l.Refused[0].ID != "old-app" || l.Refused[1].ID != "old-org" {
-		t.Fatalf("list = %+v", l)
-	}
-	for _, id := range []string{"old-org", "old-app"} {
-		var p *problem.Problem
-		if _, err := w.run("show", id, "-o", "json"); !errors.As(err, &p) || p.Type != problem.TypeRefused {
-			t.Fatalf("show %s: %v", id, err)
-		}
 	}
 }
 

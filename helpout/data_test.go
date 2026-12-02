@@ -36,7 +36,7 @@ func answering() *cobra.Command {
 	return root
 }
 
-func TestHelpAsJSONIsTheLayoutsCommandsAndTheOldForms(t *testing.T) {
+func TestHelpAsJSONIsTheLayoutsCommandsAndNoOldForm(t *testing.T) {
 	out, errOut, code, err := execute(answering(), "help", "-o", "json")
 	if code != 0 || err != nil || errOut != "" {
 		t.Fatalf("code %d, err %v, stderr %q", code, err, errOut)
@@ -57,7 +57,7 @@ func TestHelpAsJSONIsTheLayoutsCommandsAndTheOldForms(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	if strings.Join(names, " ") != "config help server status up" {
-		t.Errorf("commands %v: the layout's, with no old form or hidden one", names)
+		t.Errorf("commands %v: the layout's, with no hidden one", names)
 	}
 	server := d.Commands[2]
 	if len(server.Commands) != 4 || server.Commands[1].Name != "list" || server.Commands[1].Usage != "server list" || server.Commands[2].Usage != "server stop [addr]" {
@@ -69,8 +69,8 @@ func TestHelpAsJSONIsTheLayoutsCommandsAndTheOldForms(t *testing.T) {
 	if len(d.Flags) != 2 || d.Flags[0].Name != "theme" || d.Flags[0].Shorthand != "t" || d.Flags[1].Name != "debug" {
 		t.Errorf("root flags: %+v", d.Flags)
 	}
-	if len(d.Old) != 4 || !reflect.DeepEqual(d.Old[1], OldForm{Words: "queue wait", Now: "config get", Args: []string{"queue.wait"}}) {
-		t.Errorf("old: %+v", d.Old)
+	if !strings.Contains(out, `"old":[]`) || len(d.Old) != 0 {
+		t.Errorf("old: %+v, want an empty list, as mankit/v1 requires the field\n%s", d.Old, out)
 	}
 }
 
@@ -80,8 +80,8 @@ func TestHelpAsJSONOfAThingIsThatThing(t *testing.T) {
 	if code != 0 || err != nil || json.Unmarshal([]byte(out), &got) != nil || len(got.Data.Commands) != 1 || got.Data.Commands[0].Name != "server" {
 		t.Errorf("code %d, err %v:\n%s", code, err, out)
 	}
-	if len(got.Data.Old) != 2 || got.Data.Old[0].Words != "servers" || got.Data.Old[1].Words != "servers stop" {
-		t.Errorf("old under server: %+v, want servers and servers stop only", got.Data.Old)
+	if !strings.Contains(out, `"old":[]`) {
+		t.Errorf("old under server: %+v, want an empty list", got.Data.Old)
 	}
 }
 

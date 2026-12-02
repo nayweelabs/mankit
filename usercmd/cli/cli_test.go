@@ -7,10 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
-	"github.com/tugbayatilla/mankit/v4/helpout"
-	"github.com/tugbayatilla/mankit/v4/helpout/helptest"
 	"github.com/tugbayatilla/mankit/v4/usercmd"
 )
 
@@ -76,16 +72,4 @@ func TestCommandAtUsesThePathGiven(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// The old forms under commands still run, for one release, as their full forms under command do (G-STACK-5).
-func TestTheOldCommandsFormsRunTheirFullForms(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	helptest.Check(t, func() *cobra.Command {
-		root := &cobra.Command{Use: "testapp"}
-		root.AddCommand(Command("testapp", []byte(starter), spec, func() map[string][]string { return nil }))
-		helpout.Apply(root, helpout.Info{What: "a test app"})
-		return root
-	})
 }

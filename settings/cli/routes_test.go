@@ -235,11 +235,8 @@ func TestPutAlwaysAsksAndIsNeverRemembered(t *testing.T) {
 	// The next PUT asks again.
 	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 	question(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text+"# more\n", f.Version)))
-	// The old form confirm=remember is a yes in v4, as on every route, and still remembers nothing.
-	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
-	if len(s.remembered) != 0 {
-		t.Fatalf("remembered %v", s.remembered)
-	}
+	// confirm=remember, v4's old form, is no yes: it asks.
+	question(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
 }
 
 // Text the door refuses is answered 400 at its line, without a question, and nothing is written.

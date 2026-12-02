@@ -563,11 +563,11 @@ func TestServeRefusesAChangeWithoutTheUsersYes(t *testing.T) {
 }
 
 func TestServeTakesAChangeWithTheUsersYes(t *testing.T) {
-	for _, answer := range []string{serve.ConfirmYes, serve.ConfirmRemember} {
-		w := call(t, handler(t, nil), "POST", "/api/greeting?confirm="+answer, `{"text":"hi"}`, nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("confirm=%s: %d %s", answer, w.Code, w.Body)
-		}
+	if w := call(t, handler(t, nil), "POST", "/api/greeting?confirm="+serve.ConfirmYes, `{"text":"hi"}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("confirm=yes: %d %s", w.Code, w.Body)
+	}
+	if w := remembered(t, handler(t, nil), "POST", "/api/greeting", `{"text":"hi"}`); w.Code != http.StatusOK {
+		t.Fatalf("confirm=<id>&remember=yes: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -765,11 +765,11 @@ func TestActionForRefusesABodyLargerThanServeTakes(t *testing.T) {
 func TestRememberKeepsTheTypeActionForGave(t *testing.T) {
 	var saved []ask.Type
 	h, changed := actionForWith(t, nil, false, func(t ask.Type) error { saved = append(saved, t); return nil })
-	if w := call(t, h, "POST", "/api/x?as=create&confirm=remember", "", nil); w.Code != http.StatusOK || !*changed {
+	if w := remembered(t, h, "POST", "/api/x?as=create", ""); w.Code != http.StatusOK || !*changed {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 	// A request that does not ask goes through as it is, so remember on it remembers nothing.
-	call(t, h, "POST", "/api/x?follows=1&as=connect&confirm=remember", "", nil)
+	call(t, h, "POST", "/api/x?follows=1&as=connect&remember=yes", "", nil)
 	if len(saved) != 1 || saved[0] != ask.Create {
 		t.Fatalf("remembered %v, want create only", saved)
 	}
@@ -894,11 +894,11 @@ func TestServeRemembersTheAnswerInTheAppsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := call(t, h, "POST", "/api/greeting?confirm=remember", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
+	if w := remembered(t, h, "POST", "/api/greeting", `{"text":"hi"}`); w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 	// A change to the system itself is never remembered.
-	call(t, h, "DELETE", "/api/greeting?confirm=remember", "", nil)
+	remembered(t, h, "DELETE", "/api/greeting", "")
 	if len(saved) != 1 || saved[0] != ask.Edit {
 		t.Fatalf("remembered %v, want edit only", saved)
 	}
@@ -913,7 +913,7 @@ func TestServeKeepsTheChangeWhenTheAnswerCannotBeSaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := call(t, h, "POST", "/api/x?confirm=remember", "", nil)
+	w := remembered(t, h, "POST", "/api/x", "")
 	if w.Code != http.StatusOK || !changed || !strings.Contains(log.String(), "config.yaml: read-only") {
 		t.Fatalf("status %d, changed %t, log %q: %s", w.Code, changed, log.String(), w.Body)
 	}
@@ -934,15 +934,11 @@ func TestServeRemembersOnlyAfterTheChangeWorked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			q := asked(t, call(t, h, "POST", "/api/x", "", nil))
-			if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != tc.status {
+			if w := remembered(t, h, "POST", "/api/x", ""); w.Code != tc.status {
 				t.Fatalf("status %d: %s", w.Code, w.Body)
 			}
-			if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != tc.status {
-				t.Fatalf("old form status %d: %s", w.Code, w.Body)
-			}
-			if len(saved) != 2*tc.want {
-				t.Fatalf("saved %v, want %d", saved, 2*tc.want)
+			if len(saved) != tc.want {
+				t.Fatalf("saved %v, want %d", saved, tc.want)
 			}
 		})
 	}
@@ -957,7 +953,7 @@ func TestServeRemembersAfterAHandlerThatWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
+	if w := remembered(t, h, "POST", "/api/x", ""); w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 	if len(saved) != 1 || saved[0] != ask.Edit {
@@ -977,12 +973,8 @@ func TestServeNeverRemembersASystemChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := asked(t, call(t, h, "POST", "/api/x", "", nil))
-	if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != http.StatusOK || !changed {
+	if w := remembered(t, h, "POST", "/api/x", ""); w.Code != http.StatusOK || !changed {
 		t.Fatalf("status %d, changed %t: %s", w.Code, changed, w.Body)
-	}
-	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
-		t.Fatalf("old form status %d: %s", w.Code, w.Body)
 	}
 	if len(saved) != 0 {
 		t.Fatalf("remembered %v, want nothing", saved)
@@ -1216,7 +1208,7 @@ func TestAQuestionsIDRunsTheChangeOnce(t *testing.T) {
 	asked(t, call(t, h, "POST", "/api/greeting?confirm=AAAAAAAAAAAAAAAAAAAAAA", `{"text":"hi"}`, nil))
 }
 
-// confirm=<id>&remember=yes runs the change and stops asking for its type; confirm=remember, the old form, still does for one release.
+// confirm=<id>&remember=yes runs the change and stops asking for its type; confirm=remember, v4's old form, is no yes and asks.
 func TestRememberWithAQuestionsIDSavesTheType(t *testing.T) {
 	var saved []ask.Type
 	s := site(nil)
@@ -1229,11 +1221,9 @@ func TestRememberWithAQuestionsIDSavesTheType(t *testing.T) {
 	if w := call(t, h, "POST", "/api/greeting?confirm="+q.ID+"&remember=yes", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
 		t.Fatalf("remember with the id: %d %s", w.Code, w.Body)
 	}
-	if w := call(t, h, "POST", "/api/greeting?confirm=remember", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
-		t.Fatalf("the old form: %d %s", w.Code, w.Body)
-	}
-	if len(saved) != 2 || saved[0] != ask.Edit || saved[1] != ask.Edit {
-		t.Fatalf("saved %v, want edit twice", saved)
+	asked(t, call(t, h, "POST", "/api/greeting?confirm=remember", `{"text":"hi"}`, nil))
+	if len(saved) != 1 || saved[0] != ask.Edit {
+		t.Fatalf("saved %v, want edit once", saved)
 	}
 }
 
@@ -1258,8 +1248,8 @@ func TestAnOversizeBodyOnARouteThatAsksIsTooLarge(t *testing.T) {
 	}
 }
 
-// confirm=yes with the token in Authorization: Bearer is a program's yes in one call, for good; from the page's cookie it still runs in v4, an old form the next major removes.
-func TestConfirmYesWithBearerStaysAndFromTheCookieIsAnOldForm(t *testing.T) {
+// confirm=yes with the token in Authorization: Bearer is a program's yes in one call; from the page's cookie it is no yes, and the change is asked (ADR-S04).
+func TestConfirmYesIsAYesWithBearerOnlyAndFromTheCookieAsks(t *testing.T) {
 	h := handler(t, nil)
 	if w := call(t, h, "POST", "/api/greeting?confirm=yes", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
 		t.Fatalf("with Bearer: %d %s", w.Code, w.Body)
@@ -1277,7 +1267,5 @@ func TestConfirmYesWithBearerStaysAndFromTheCookieIsAnOldForm(t *testing.T) {
 	req.AddCookie(cookies[0])
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("from the cookie, the old form: %d %s", w.Code, w.Body)
-	}
+	asked(t, w)
 }
