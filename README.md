@@ -94,14 +94,19 @@ checks and writes the file; the app plugs in what only it knows:
   text lists and calls `write`, mankit's one writer, last. Nil writes the text.
 
 `GET` answers a `ConfigFile` (contracts mankit/v3 config-file): the text with
-secrets hidden and its `version`. `PUT` takes `{"text", "version"}`. A refusal
+secrets hidden and its `version`, the sum of that shown text, so it gives no
+secret away. A config takes no key written twice in a section, and no anchor,
+alias or merge key, which could carry a secret past the key that hides it: a
+file holding one is not shown (a failure naming its line, to be put right with
+`config apply <file>`), and a write of one is refused at its line. `PUT` takes `{"text", "version"}`. A refusal
 is answered before anything is asked, and nothing is written: 400 at its line
 (`at[].line`) for text the check refuses, 409 with reason `changed` when the
 file is no longer at `version`, so a page offers to reload. Every other `PUT`
 asks as a change to the system itself: the user's `never` does not silence it
 and the answer is never remembered, because the config holds those styles
 itself. The file is replaced in one step, in the config folder's turn
-(ADR-S14), and only if it is still at `version` then.
+(ADR-S14), only if it is still at `version` then, and each hidden secret takes
+the value the file holds in that turn. No refusal shows a secret value.
 
 ```go
 door := settings.Door{Path: func() string { return settings.Path("hubman", "") }, Keys: keys, Check: check, Apply: apply}

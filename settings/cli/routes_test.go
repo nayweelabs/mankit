@@ -190,7 +190,7 @@ func refusal(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.P
 func TestGetAnswersTheFileWithSecretsHidden(t *testing.T) {
 	s := newSite(t)
 	f := file(t, call(t, s.server(nil), http.MethodGet, cli.ConfigPath, ""))
-	if f.Text != "theme: nord\ntoken: <hidden> # the sync token\n" || f.Version != store.SumOf([]byte(original)) || f.Path != s.path || f.Hidden != settings.Hidden {
+	if f.Text != "theme: nord\ntoken: <hidden> # the sync token\n" || f.Version != store.SumOf([]byte(f.Text)) || f.Path != s.path || f.Hidden != settings.Hidden {
 		t.Fatalf("got %#v", f)
 	}
 }
@@ -210,7 +210,7 @@ func TestPutAsksThenWrites(t *testing.T) {
 	}
 	got := file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID, body))
 	want := strings.Replace(original, "nord", "dracula", 1)
-	if s.file() != want || got.Version != store.SumOf([]byte(want)) || strings.Contains(got.Text, "abc") {
+	if s.file() != want || got.Version != store.SumOf([]byte(strings.Replace(want, "abc", settings.Hidden, 1))) || strings.Contains(got.Text, "abc") {
 		t.Fatalf("file %q, answer %#v", s.file(), got)
 	}
 }
@@ -338,5 +338,29 @@ func TestPutFromThePageTakesOnlyTheQuestionsID(t *testing.T) {
 	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=yes", put(t, "theme: nord\n", f.Version)))
 	if s.file() != "theme: nord\n" {
 		t.Fatalf("a script's yes wrote nothing: %q", s.file())
+	}
+}
+
+// A config the door cannot read fails, GET and PUT alike, and a PUT that fails is answered with its failure before any question; nothing is written.
+func TestAFailingConfigIsAnsweredWithoutAQuestion(t *testing.T) {
+	s := newSite(t)
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	if err := os.WriteFile(s.path, []byte("token: aaa\ntoken: bbb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := refusal(t, call(t, h, http.MethodGet, cli.ConfigPath, ""), http.StatusInternalServerError)
+	if p.Type != problem.TypeFailed || p.At[0].Line != 2 || strings.Contains(p.Detail, "bbb") {
+		t.Fatalf("problem %#v", p)
+	}
+	// A config path that is a folder cannot be read at all.
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if p := refusal(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: x\n", f.Version)), http.StatusInternalServerError); p.Type != problem.TypeFailed {
+		t.Fatalf("problem %#v", p)
 	}
 }

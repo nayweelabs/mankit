@@ -164,6 +164,8 @@ func check(k Key, value string) error {
 		return fmt.Errorf("%s cannot be set here: %s", k.Name, k.Help)
 	case value == "":
 		return nil
+	case k.Secret && value == Hidden:
+		return fmt.Errorf("%s: %s is how the value is shown, never a value; set the value itself", k.Name, Hidden)
 	case len(k.Values) > 0 && !slices.Contains(k.Values, value):
 		return fmt.Errorf("%s: %q is not one of %s", k.Name, value, strings.Join(k.Values, ", "))
 	case strings.IndexFunc(value, func(r rune) bool { return r != ' ' && !unicode.IsGraphic(r) }) >= 0:

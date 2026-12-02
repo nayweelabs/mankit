@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/tugbayatilla/mankit/v4/problem"
 	"github.com/tugbayatilla/mankit/v4/settings"
 	"github.com/tugbayatilla/mankit/v4/store"
@@ -57,7 +59,7 @@ func refusedAtLine(t *testing.T, err error, path string, n int) {
 
 const withSecret = "# the sync\ntheme: nord\ntoken: \"abc,123\" # keep me\nserver: example.test\n"
 
-// Read shows the file as it is, but for the secret, hidden in place with its comment, and names the version of the bytes on disk.
+// Read shows the file as it is, but for the secret, hidden in place with its comment, and names the version of the text it shows, so the version gives no secret away.
 func TestReadHidesSecretsInPlace(t *testing.T) {
 	path := configAt(t, withSecret)
 	f, err := door(path).Read()
@@ -65,7 +67,7 @@ func TestReadHidesSecretsInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "# the sync\ntheme: nord\ntoken: \"<hidden>\" # keep me\nserver: example.test\n"
-	if f.Text != want || f.Path != path || f.Hidden != settings.Hidden || f.Version != store.SumOf([]byte(withSecret)) {
+	if f.Text != want || f.Path != path || f.Hidden != settings.Hidden || f.Version != store.SumOf([]byte(want)) {
 		t.Fatalf("read %#v", f)
 	}
 }
@@ -254,7 +256,9 @@ func TestReplaceTakesTheFoldersTurnAndLeavesNothingBeside(t *testing.T) {
 		})
 	}()
 	<-holding
-	go func() { done <- settings.Replace(path, []byte("theme: dracula\n"), settings.AnyVersion) }()
+	go func() {
+		done <- door(path).Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion)
+	}()
 	select {
 	case err := <-done:
 		t.Fatalf("written while another change held the turn: %v", err)
@@ -281,5 +285,152 @@ func TestLoadHidesASecret(t *testing.T) {
 	rows, err := settings.Load(path, []settings.Key{{Name: "secret", Secret: true}})
 	if err != nil || rows[0].Value != settings.Hidden || !rows[0].Set {
 		t.Fatalf("rows %#v %v", rows, err)
+	}
+}
+
+// secret is the value of a test config's token, an app's real secret.
+const secret = "SECRET-VALUE"
+
+// noSecret fails when err, or the file Read shows, holds the secret.
+func noSecret(t *testing.T, what string, err error) {
+	t.Helper()
+	var p *problem.Problem
+	if errors.As(err, &p) && (strings.Contains(p.Detail, secret) || strings.Contains(p.Title, secret)) || err != nil && strings.Contains(err.Error(), secret) {
+		t.Fatalf("%s: the secret shows: %v", what, err)
+	}
+}
+
+// A key written twice, an anchor, an alias or a merge key could carry a secret past the key that hides it: Read fails naming the line and shows no text, and a write refuses at the line.
+func TestNoKeyTwiceAnchorAliasOrMergeKey(t *testing.T) {
+	for _, c := range []struct {
+		name, text string
+		line       int
+	}{
+		{"twice", "token: aaa\ntoken: " + secret + "\n", 2},
+		{"anchor and alias", "x: &t " + secret + "\ntoken: *t\n", 1},
+		{"merge key", "base: {a: 1}\nother:\n  <<: {token: " + secret + "}\n", 3},
+		{"twice in a section", "confirm:\n  delete: name\n  delete: never\n", 3},
+	} {
+		path := configAt(t, c.text)
+		d := door(path)
+		f, err := d.Read()
+		var p *problem.Problem
+		if !errors.As(err, &p) || p.Type != problem.TypeFailed || p.At[0].Line != c.line || f.Text != "" || !strings.Contains(p.Detail, "config apply") {
+			t.Fatalf("%s: read %#v %v", c.name, f, err)
+		}
+		noSecret(t, c.name+" read", err)
+		good := configAt(t, "theme: nord\n")
+		gf, _ := door(good).Read()
+		err = door(good).Write(context.Background(), []byte(c.text), gf.Version)
+		refusedAtLine(t, err, good, c.line)
+		noSecret(t, c.name+" write", err)
+		if err := door(good).Write(context.Background(), []byte(c.text), settings.AnyVersion); err == nil {
+			t.Fatalf("%s: config apply took it", c.name)
+		}
+	}
+}
+
+// No refusal holds a secret: not a Check that quotes the text, nor YAML that quotes a value, nor an app's own Problem.
+func TestNoRefusalHoldsASecret(t *testing.T) {
+	path := configAt(t, "theme: nord\ntoken: "+secret+"\n")
+	d := door(path)
+	f, _ := d.Read()
+	d.Check = func(_ string, text []byte) error { return errors.New("line 2: cannot take " + string(text)) }
+	noSecret(t, "check", d.Write(context.Background(), []byte(f.Text), f.Version))
+	d.Check = func(_ string, text []byte) error {
+		return problem.FailAt(problem.TypeRefused, "own", path, "own: "+string(text))
+	}
+	err := d.Write(context.Background(), []byte(f.Text), f.Version)
+	noSecret(t, "own problem", err)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Reason != "own" {
+		t.Fatalf("own reason lost: %v", err)
+	}
+	d.Check = func(_ string, text []byte) error { return errors.New("sent " + string(text)) }
+	noSecret(t, "a secret sent", d.Write(context.Background(), []byte("token: other-SECRET-VALUE-x\n"), f.Version))
+}
+
+// The version gives no secret away: two files told apart only by their secret have the same version, and a secret changed after the read is still kept as it is when the text sent says Hidden.
+func TestTheVersionIsOfTheShownText(t *testing.T) {
+	a, _ := door(configAt(t, "token: aaa\n")).Read()
+	b, _ := door(configAt(t, "token: bbb\n")).Read()
+	if a.Version != b.Version || a.Version != store.SumOf([]byte("token: <hidden>\n")) {
+		t.Fatalf("versions %s %s", a.Version, b.Version)
+	}
+	path := configAt(t, "theme: nord\ntoken: old\n")
+	d := door(path)
+	f, _ := d.Read()
+	if err := os.WriteFile(path, []byte("theme: nord\ntoken: rotated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Write(context.Background(), []byte(strings.Replace(f.Text, "nord", "dracula", 1)), f.Version); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, path); got != "theme: dracula\ntoken: rotated\n" {
+		t.Fatalf("file %q", got)
+	}
+}
+
+// The value a Hidden keeps is the one the file holds in the write's own turn: a secret changed while the app's Apply runs is kept as it is then.
+func TestHiddenTakesTheValueInTheTurn(t *testing.T) {
+	path := configAt(t, "token: old\n")
+	d := door(path)
+	d.Apply = func(_ context.Context, text []byte, write func([]byte) error) error {
+		if err := os.WriteFile(path, []byte("token: rotated\n"), 0o600); err != nil {
+			return err
+		}
+		return write(text)
+	}
+	f, _ := d.Read()
+	if err := d.Write(context.Background(), []byte(f.Text+"theme: nord\n"), f.Version); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, path); got != "token: rotated\ntheme: nord\n" {
+		t.Fatalf("file %q", got)
+	}
+}
+
+// The app's Apply can write only the text the door checked.
+func TestApplyWritesOnlyTheCheckedText(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	d := door(path)
+	d.Apply = func(_ context.Context, _ []byte, write func([]byte) error) error {
+		return write([]byte("theme: sneaked\n"))
+	}
+	f, _ := d.Read()
+	var p *problem.Problem
+	if err := d.Write(context.Background(), []byte("theme: dracula\n"), f.Version); !errors.As(err, &p) || p.Type != problem.TypeFailed {
+		t.Fatalf("want failed, got %v", err)
+	}
+	if got := content(t, path); got != "theme: nord\n" {
+		t.Fatalf("written: %q", got)
+	}
+}
+
+// A kept secret holding a line break is written double-quoted with escapes, on its key's line, and reads back as it was.
+func TestAKeptSecretWithALineBreak(t *testing.T) {
+	path := configAt(t, "token: |\n  line one\n  line \"two\"\n")
+	d := door(path)
+	f, err := d.Read()
+	if err != nil || strings.Contains(f.Text, "line one") {
+		t.Fatalf("read %#v %v", f, err)
+	}
+	if err := d.Write(context.Background(), []byte("token: <hidden>\ntheme: nord\n"), f.Version); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, path); got != "token: \"line one\\nline \\\"two\\\"\\n\"\ntheme: nord\n" {
+		t.Fatalf("file %q", got)
+	}
+	var back struct{ Token string }
+	if err := yaml.Unmarshal([]byte(content(t, path)), &back); err != nil || back.Token != "line one\nline \"two\"\n" {
+		t.Fatalf("reads back %q %v", back.Token, err)
+	}
+}
+
+// config set never takes Hidden as a secret's value.
+func TestSetRefusesHiddenForASecret(t *testing.T) {
+	path := configAt(t, "token: abc\n")
+	if err := settings.Set(path, settings.Keys("app", token), "token", settings.Hidden); err == nil || content(t, path) != "token: abc\n" {
+		t.Fatalf("set took %s: %v", settings.Hidden, err)
 	}
 }
