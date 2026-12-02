@@ -12,6 +12,7 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // confirmKey starts a key of `config set` that sets a type's style.
@@ -44,6 +45,9 @@ func AddTo(root *cobra.Command, o Options) error {
 
 // locations is the `location list` answer.
 func (o Options) locations() ([]Location, error) {
+	if o.Config() == "" {
+		return nil, settings.ErrNoConfigDir
+	}
 	var extra []Location
 	if o.Extra != nil {
 		extra = o.Extra()
@@ -54,6 +58,9 @@ func (o Options) locations() ([]Location, error) {
 // confirmList is the `confirm list` answer.
 func (o Options) confirmList() (Confirm, error) {
 	path := o.Asker.read()
+	if path == "" {
+		return Confirm{}, settings.ErrNoConfigDir
+	}
 	rows, err := Rows(path, o.Types, o.System)
 	return Confirm{File: path, Rows: rows}, err
 }

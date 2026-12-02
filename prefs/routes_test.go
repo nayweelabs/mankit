@@ -2,6 +2,8 @@ package prefs_test
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"go.naywee.com/mankit/v5/internal/routetest"
 	"go.naywee.com/mankit/v5/prefs"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 	settingscli "go.naywee.com/mankit/v5/settings/cli"
 )
 
@@ -134,4 +137,33 @@ func TestRouteCommandsAreTheCLICommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	routetest.Commands(t, root, prefs.Routes(o))
+}
+
+// With no config folder there is no file to name: confirm list and location list are refused, never answered with an empty file.
+func TestNoConfigFolderIsRefusedNotAnEmptyFile(t *testing.T) {
+	o, _, _ := served(t)
+	o.Config = func() string { return "" }
+	o.Asker = prefs.Asker{Config: o.Config}
+	h, err := app.Handler(serve.Site{Routes: prefs.Routes(o)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{prefs.ConfirmPath, prefs.LocationPath} {
+		if rec := call(t, h, "GET", path); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "no config folder") {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	root := &cobra.Command{Use: "nw-designer"}
+	settingscli.AddTo(root, app, nil, o.Config)
+	if err := prefs.AddTo(root, o); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"confirm", "list"}, {"location", "list"}, {"config", "list"}} {
+		root.SetArgs(append(args, "-o", "json"))
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		if err := root.Execute(); !errors.Is(err, settings.ErrNoConfigDir) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
 }
