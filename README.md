@@ -37,34 +37,9 @@ three, instead of being made three times.
 
 ## Settings
 
-`config.yaml` is the one file of each app a person edits. Since v5 it is a
-Resource, contracts mankit/v3 app-config, one form per app:
-
-```yaml
-apiVersion: naywee/designer/config/v1
-kind: Config
-metadata:
-  id: designer        # the app's product ID
-spec:                 # the keys: mankit's (theme, background, confirm, commands, queue) and the app's
-  theme: nord
-  confirm:
-    delete: name
-```
-
-A bare `config.yaml`, the form before it with the keys at the top, is moved
-into `spec` once, by itself (built from yaml.v3's node tree, its comments kept
-where yaml.v3 keeps them; a file that would not read back as exactly the same
-keys, or holds more than one document, stays bare and the move warns; a file
-of comments and no key stays bare until a key is written; blank lines between
-keys and CRLF line ends are not kept), when the app first asks for its folders (with the
-folder move below), and the move is said on stderr. Every reader takes both
-forms, every write keeps the file's form, and a new file is written as a
-Resource. The config door and `config apply` take the Resource form, and a bare
-text sent to them is moved into `spec` the same way before it is written. The
-new forms start with `naywee/` while mankit's own files and answers keep
-`elderlygate/` until contracts moves them.
-
-`settings` lists its
+`config.yaml` is the one file of each app a person edits: a Resource,
+contracts mankit/v3 app-config; a bare one is moved into `spec` once
+(`configdoc.Wrap`). `settings` lists its
 keys, with the value in the file or the default, and changes one key at a
 time: a value the key does not allow is refused, naming the allowed ones, and
 an empty value puts the key back to its default. Only that key's line changes;
@@ -164,40 +139,12 @@ ID in a release, `<product id>-dev` in a dev build (ADR-L5), so a dev build
 never reads or writes a release's config and data. The org's own files, the
 org's licenses among them, are in `home.OrgDir()`: the org's config folder in a
 release, `naywee-dev` beside it in a dev build. The logs folders are the
-same in both. Everything mankit writes is in a `naywee` form, which does not
-follow the folders: its server record, queue and store files and trial note
-in contracts mankit/v4. `home.ReleasedForms` (`elderlygate`) is the word of the
-forms released before naywee, kept for reading only. A server record, a queue
-ticket, a store journal and an unfinished mark in their released form are read
-and never rewritten, as each lives only for its server or its change and an
-app on mankit v4 may still read it. The queue's backend marker and an app's
-trial note are rewritten once in their naywee form; when the rewrite would not
-read back the same, the old file stays, is still read, and a warning says so.
+same in both. mankit's own files are in naywee forms (contracts mankit/v4,
+`internal/forms` says what is read and what is rewritten).
 
-Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
-The first time anything asks for an app's config, data or logs folder
-(`home.Product`, `ProductData`, `ProductLogs`, and so `File` and `Config`),
-mankit moves the app's config, data and logs folders and its Migrate marks
-(`home.Moves(id)`) to their `naywee` places, by itself, once per process, and
-says each move on stderr: `moved <from> to <to>`. Another ask for the same
-app while the move runs waits for it. No app calls anything; the move is
-`store.MoveOld`, which store hands to home (`home.MoveWith`), so it runs in
-every app that links the store, as every app that keeps a file does.
-
-Since v5 an app's folders are named by its product ID. An app whose old
-folders had another name says so once, in an init, before anything asks for
-its folders: `home.Renamed("designer", "e-designer")` moves
-`elderlygate/e-designer` to `naywee/designer` in the same one step.
-
-A folder moves only while it holds something and its new place does not (a
-cut-short copy's `.queue` or `.store` aside), so it moves once and never over a
-folder made since; when both hold files it moves nothing and warns once,
-naming both. Once the config folder moved, the app's licenses, its choice and
-its trial note (`store.KeepBack`, which licenses calls) are copied back to the
-old folder, so a rollback to a v4 build keeps them; the settings stay moved.
-The org's licenses (the `licenses` folder and v4's old single `license` file)
-are copied, not moved, as apps still on v4 read them in the old place. The
-`-dev` folders move the same way, a dev build's to the dev places.
+Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`); the
+first ask for an app's folders moves them once (`store.MoveOld`,
+`home.Renamed`).
 
 `home.File(id, name)` is `<app folder>/<name>`, a path and nothing more: it
 never copies or makes a file, so a read-only verb changes nothing.
@@ -253,8 +200,7 @@ their one-line help come from cobra, hidden and deprecated ones left out. A
 command with commands of its own (G-STACK-5), answers `<app> <thing> help`,
 `<app> <thing> --help` and `<app> help <thing>` in the same layout: its own
 short line first, then its verbs and its own things, its flags and `More:`.
-`Apply` gives every thing its `help` verb, and `Execute` one, with the Info
-`Apply` kept for the root, to a thing added after it. `<app> help <verb>` and
+`Apply` gives every thing its `help` verb. `<app> help <verb>` and
 `<app> <verb> --help` keep cobra's full help.
 
 `<app> help -o json` (or `-o yaml`) prints the same commands and flags as
@@ -420,27 +366,7 @@ back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
 `-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
 mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
 
-`prefs.Routes(o)` is the same over HTTP, added to the Site's routes: `GET
-/api/confirm` and `GET /api/locations` answer as `confirm list` and `location
-list` do, and `PUT /api/confirm/<type>/<style>` is `config set
-confirm.<type> <style>`, asked first with the CLI's words and answered with the
-list again; `PUT /api/confirm` with `{"styles": {"<type>": "<style>"}}`
-(contracts mankit/v3 confirm-put) sets several types as one change, asked once.
-Each runs the Asker's `Migrate` after the yes and before it writes, as the CLI
-does. A style that is not one is refused 400 (`out_of_range`) unasked. A page
-reads and changes the styles there, with no code of its own.
-
-Nothing is copied or written before the yes. Until the first change the styles
-are read from `Read`, the old file in place (`home.Current`), so `confirm list`
-shows the style in use; a no, or no terminal without `--yes`, writes nothing.
-`Migrate` runs only after the yes, before the change is made.
-`Options.System` names the types some verb of which changes the system
-itself (`System: true`, such as `delete` for an uninstall): `confirm list` then
-says how that change asks where the type's style does not hold for it, e.g.
-`never — a change to the system itself still asks for the name`.
-
-A command run with `--dry-run` asks nothing and writes nothing: no copy, no
-mark, no remembered answer, and `config set` only says what it would change.
+`prefs.Routes(o)` is the same over HTTP (its doc comment).
 
 ```go
 read := func() string { p, _ := home.Current("gitman", "config.yaml"); return p }
@@ -487,7 +413,7 @@ comes from; contracts envelope/v3 describes its fields), `data` and `errors`.
 The CLI builds the same answer with `app.Answer` or `app.Failure` and writes it
 with `serve.Encode`, so both doors give the same bytes.
 
-Each error is a Problem (contracts `problem/v2`, and `problem/v1` on envelope/v2), from the package `problem`,
+Each error is a Problem (contracts problem/v2), from the package `problem`,
 which sits below everything that makes one: `problem.Fail(type, reason,
 detail)` makes one, with a few general types (`problem.TypeRefused`,
 `TypeFailed`, `TypeNotFound`, `TypeUnsupportedContract` …) and a reason when a
@@ -508,32 +434,14 @@ Problem and the app's command alone, never from the request, so the token a
 link carries never reaches it; it is not kept (`no-store`) and sends no
 referrer. `serve.WriteError` gives it too.
 
-Each of `App.Contracts` is a `serve.Contract{Version, Org, Envelope}`, oldest
-first, the last the default. Org is the word the contract version's apiVersion
-starts with, as contracts names it, so the app's answers in it are
-`<Org>/<ID>/app/<Version>`: `naywee` for every new contract version, while a
-released one keeps its word, such as `elderlygate`, until its next version.
-Envelope is `v1`, `v2` or `v3`; empty is `v1`. envelope/v3 is envelope/v2
-with each Problem a `problem/v2`; a contract on it answers its version in
-`version/v2`, a change waiting for a yes in `question/v2`, and a server list's
-records and a queue list's tickets in their naywee forms (contracts mankit/v4).
-A contract on envelope/v2 keeps `problem/v1`, `version/v1`, `question/v1` and
-the released file forms. A
-contract an app has released keeps its shape and its name (contracts CT-RULE-1), so an app
-moves to envelope/v3 with its next contract, such as
-`[]serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}`,
-which answers `elderlygate/designer/app/v1` and `naywee/designer/app/v2`. For an app
-contracts knows, each of those names must be a form contracts
-`apiversion/v2/forms.yaml` lists, so a wrong word fails at start. `Handler`,
-`Commands` and a `Printer` refuse a contract with no Org, and `Encode` refuses
-an answer whose apiVersion is not `<org>/<app>/<family>/v<n>`. A
+Each of `App.Contracts` is a `serve.Contract`, oldest first, the last the
+default; its doc comment says how its Org names its answers and which
+envelope it is answered in. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader
-decoding `serve.Envelope` reads any of them. `Handler` and `Commands` refuse an
-envelope serve does not write, a version given twice, a contract with no org
-word, no contract, and an envelope going back, since a reader moving forward never meets an older one.
-When envelope/v3 comes, it is a new Envelope value, never a new field.
+decoding `serve.Envelope` reads any of them. `Handler`, `Commands` and a
+`Printer` refuse an App whose contracts are not as `serve.Contract` says.
 
 One server may serve many things, such as one per project: it names each
 answer's thing with `serve.WriteNamed` / `serve.WriteErrorNamed`; an empty name,
@@ -551,13 +459,11 @@ What serve does for every app:
   `not_json`) is in the contract the reader asked for when the app answers it;
 - answers the contract asked for in `Accept-Contract`, else 406
   `unsupported_contract`; `GET /api/version` is never refused a contract: it is
-  the one version answer (contracts `version/v2` on envelope/v3, and before
-  it `version/v1`, on envelope/v1 for good),
+  the one version answer (`VersionAPIVersion`),
   listing the contracts the app answers in `data.supportedContracts`, in the
   contract asked for when served, else the newest;
 - answers a change (POST, PUT, PATCH, DELETE) that asks with 428 and a
-  Question answer (contracts `question/v2` on envelope/v3, `question/v1`
-  before it, its wrapper in the asked contract), unless the user picked `never` for its type. The Question holds a
+  Question answer (`QuestionAPIVersion`), unless the user picked `never` for its type. The Question holds a
   one-time id bound to the request (method, path, query, body and type), the
   change's type, whether it changes the system itself, how it asks
   (`type_name` or `yes_no`) and what will change. A person's yes on the page

@@ -43,7 +43,7 @@ func TestEachContractAnswersWithItsOwnAPIVersion(t *testing.T) {
 			}
 		}
 		if !forms[want.apiVersion] {
-			t.Errorf("%s is not a form contracts apiversion/v1 lists", want.apiVersion)
+			t.Errorf("%s is not a form contracts apiversion/v2 lists", want.apiVersion)
 		}
 	}
 }
@@ -106,10 +106,10 @@ func TestEnvelopeV3AnswersVersionAndQuestionInTheirNayweeForms(t *testing.T) {
 	}
 }
 
-// listedForms are the current forms contracts apiversion/v1 lists.
+// listedForms are the current forms contracts apiversion/v2 lists.
 func listedForms(t *testing.T) map[string]bool {
 	t.Helper()
-	raw, err := contracts.FS.ReadFile("apiversion/v1/forms.yaml")
+	raw, err := contracts.FS.ReadFile("apiversion/v2/forms.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,6 @@
 // Package forms names mankit's own file forms, each in its naywee form (contracts mankit/v4) and in the released form it is still read in (contracts apiversion/v2), so serve, the store and licenses share one list.
+// mankit writes only the naywee forms. A server record, a queue ticket, a store journal and an unfinished mark in the released form are read and never rewritten: each lives only for its server or its change, and an app on mankit v4 may still read it.
+// The queue's backend marker and an app's trial note are rewritten once; when the rewrite would not read back the same, the old file stays, is still read, and a warning says so.
 package forms
 
 import "go.naywee.com/mankit/v5/home"

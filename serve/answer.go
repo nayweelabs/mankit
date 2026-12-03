@@ -34,7 +34,8 @@ type App struct {
 // Org is the word contracts names this version with, the one home of its name: naywee for every new contract version; a released one keeps its word, such as elderlygate, until its next version (CT-RULE-1).
 // Envelope is "v1" (ran, error/v1 items), "v2" (source, problem/v1) or "v3" (source, problem/v2, with version/v2 and question/v2); empty is "v1", so a plain {Version: "v1", Org: "elderlygate"} stays on today's envelope.
 // A contract an app has released keeps its shape (CT-RULE-1), so an app moves to a newer envelope with its next contract version.
-// When envelope/v3 comes, it is a new Envelope value, never a new field.
+// A new envelope is a new Envelope value, never a new field.
+// Handler, Commands and a Printer refuse an App whose contracts break this: an envelope serve does not write, a version given twice, no Org, an envelope going back, or, for an app contracts knows, an answer form contracts apiversion/v2 does not list; Encode refuses an answer whose apiVersion is not <org>/<app>/<family>/v<n>.
 type Contract struct {
 	Version  string
 	Org      string
