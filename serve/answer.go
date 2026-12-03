@@ -15,7 +15,6 @@ import (
 	contractsv2 "go.naywee.com/contracts/v2"
 	"gopkg.in/yaml.v3"
 
-	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -131,9 +130,9 @@ type Envelope struct {
 }
 
 // APIVersion is the apiVersion of the app's answers in contract: <org>/<id>/app/<contract>, with the Org its Contract names.
-// Only a contract Contract has taken reaches it; any other, as for an answer made outside Handler, starts with home.ReleasedForms, as form answers it in v1.
+// Only a contract Contract has taken reaches it; any other, as for an answer made outside Handler, starts with naywee, the word of every new form.
 func (a App) APIVersion(contract string) string {
-	org := home.ReleasedForms
+	org := "naywee"
 	if i := slices.IndexFunc(a.Contracts, func(c Contract) bool { return c.Version == contract }); i >= 0 {
 		org = a.Contracts[i].Org
 	}

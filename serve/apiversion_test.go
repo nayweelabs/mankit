@@ -48,6 +48,13 @@ func TestEachContractAnswersWithItsOwnAPIVersion(t *testing.T) {
 	}
 }
 
+// An answer in a contract the app lists none for, as one made outside Handler, starts with naywee, the word of every new form.
+func TestAnUnlistedContractAnswersAsNaywee(t *testing.T) {
+	if got := moved.APIVersion("v9"); got != "naywee/designer/app/v9" {
+		t.Fatalf("APIVersion(v9) = %q, want naywee/designer/app/v9", got)
+	}
+}
+
 // A refusal of a contract the app does not answer is in the default contract, with that contract's apiVersion.
 func TestAnUnansweredContractIsRefusedInTheDefaultsAPIVersion(t *testing.T) {
 	body := call(t, movedHandler(t), "GET", "/api/greeting", "", map[string]string{serve.ContractHeader: "v9"}).Body.Bytes()
@@ -84,13 +91,17 @@ func TestAContractWithNoOrgIsNeverPrinted(t *testing.T) {
 	}
 }
 
-// An app whose newest contract is on envelope/v3 answers its version as version/v2 and a change waiting for a yes as question/v2, both on envelope/v3; asked for a contract before it, version/v1 and question/v1.
+// An app whose newest contract is on envelope/v3 answers its version, asked in that contract, as version/v2 and a change waiting for a yes as question/v2, both on envelope/v3; asked for a contract before it, version/v1 and question/v1.
 func TestEnvelopeV3AnswersVersionAndQuestionInTheirNayweeForms(t *testing.T) {
 	v3 := moved
 	v3.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
 	h, err := serveHandler(t, v3, site(nil), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A probe that names no contract gets the released version/v1, so an outside check never breaks.
+	if body := call(t, h, "GET", "/api/version", "", nil).Body.Bytes(); contracts.Validate("version/v1/version.schema.json", body) != nil {
+		t.Errorf("the version answer to no contract is not version/v1:\n%s", body)
 	}
 	for contract, want := range map[string]struct{ version, question string }{
 		"v1": {"version/v1/version.schema.json", "question/v1/question.schema.json"},

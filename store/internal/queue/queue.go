@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -87,7 +86,7 @@ const (
 
 var idPattern = regexp.MustCompile(`^[0-9]{20}$`)
 
-// APIVersion is the form the queue writes its files in, a ticket or the backend marker, told apart by kind (contracts mankit/v4). Two app versions share them: a ticket in the released form is read and never rewritten, as it lives for one change; the marker is rewritten once (backend).
+// APIVersion is the form the queue writes its files in, a ticket or the backend marker, told apart by kind (contracts mankit/v4). Two app versions share them, so one in the released form is read and never rewritten.
 func APIVersion() string { return forms.Queue }
 
 // Queue is the queue of one served thing, as one app sees it.
@@ -217,30 +216,7 @@ func (q Queue) backend() (backend, error) {
 	if m.Spec.Type != BackendFiles {
 		return nil, refuse(fmt.Sprintf("names the backend %q, which this build does not run", m.Spec.Type))
 	}
-	if m.APIVersion != APIVersion() {
-		if err := q.rewriteMarker(path, data); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: the change queue's marker %s stays in %s: %v\n", path, m.APIVersion, err)
-		}
-	}
 	return files{}, nil
-}
-
-// rewriteMarker writes the marker raw, in the released form, in APIVersion once, every other field as it is; it writes nothing unless the new marker reads back as the old one but for its apiVersion, and the old one is still read when it writes nothing.
-func (q Queue) rewriteMarker(path string, raw []byte) error {
-	var old map[string]any
-	if err := json.Unmarshal(raw, &old); err != nil {
-		return err
-	}
-	old["apiVersion"] = APIVersion()
-	data, err := encode.JSON(old)
-	if err != nil {
-		return err
-	}
-	var back map[string]any
-	if err := json.Unmarshal(data, &back); err != nil || !reflect.DeepEqual(back, old) {
-		return fmt.Errorf("the marker in %s would not read back the same", APIVersion())
-	}
-	return writeWhole(q.dir(), path, data)
 }
 
 // files takes turns with files and their locks in the queue's folder (contracts README, The change queue on disk).

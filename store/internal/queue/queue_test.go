@@ -3,14 +3,12 @@ package queue_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -861,24 +859,16 @@ func TestAMarkerNamingFilesKeepsTheFileQueueAndStays(t *testing.T) {
 	}
 }
 
-// A marker in the released form, elderlygate/mankit/queue/v1, is still read, and rewritten once in naywee/mankit/queue/v2, every other field as it was.
-func TestAMarkerInTheReleasedFormIsRewrittenOnce(t *testing.T) {
+// A marker in the released form, elderlygate/mankit/queue/v1, as an app on mankit v4 reads it, is read and never rewritten.
+func TestAMarkerInTheReleasedFormIsReadNeverRewritten(t *testing.T) {
 	q, _ := newQueue(t)
 	released := strings.Replace(markerOf(queue.BackendFiles), "naywee/mankit/queue/v2", "elderlygate/mankit/queue/v1", 1)
 	path := marker(t, q, released)
 	if err := q.Change(context.Background(), "add item", nothing, nothing); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := contracts.Validate("mankit/v4/queue-backend.schema.json", raw); err != nil {
-		t.Fatalf("the marker is not rewritten in naywee/mankit/queue/v2: %v\n%s", err, raw)
-	}
-	var got, want map[string]any
-	if json.Unmarshal(raw, &got) != nil || json.Unmarshal([]byte(markerOf(queue.BackendFiles)), &want) != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("the rewritten marker %s, want %s", raw, markerOf(queue.BackendFiles))
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != released {
+		t.Fatalf("the marker changed to %s (%v), want it left as %s", raw, err, released)
 	}
 }
 

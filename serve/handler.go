@@ -129,7 +129,7 @@ type VersionData struct {
 	SupportedContracts []string `json:"supportedContracts"`
 }
 
-// VersionAPIVersion is the form of the version answer for a contract on envelope/v3, the same for every app (contracts version/v2); a contract on envelope/v1 or v2 answers ReleasedVersionAPIVersion (version/v1), on envelope/v1 for good.
+// VersionAPIVersion is the form of the version answer to a reader that asks for a contract on envelope/v3, the same for every app (contracts version/v2); a contract on envelope/v1 or v2, and a request that names no contract, get ReleasedVersionAPIVersion (version/v1), on envelope/v1 for good.
 const (
 	VersionAPIVersion         = "naywee/contracts/version/v2"
 	ReleasedVersionAPIVersion = "elderlygate/contracts/version/v1"
@@ -157,8 +157,8 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		s := answering(r, "")
 		e := a.Answer(s.name, s.contract, VersionKind, VersionData{SupportedContracts: a.versions()})
 		e.APIVersion = VersionAPIVersion
-		// version/v1 stays on envelope/v1 for good, for every contract before envelope/v3.
-		if e.form != "v3" {
+		// version/v1 stays on envelope/v1 for good, for every contract before envelope/v3 and for a probe that names no contract, so an outside check never breaks.
+		if e.form != "v3" || strings.TrimSpace(r.Header.Get(ContractHeader)) == "" {
 			e.APIVersion, e.form = ReleasedVersionAPIVersion, "v1"
 		}
 		writeEnvelope(w, http.StatusOK, e)
