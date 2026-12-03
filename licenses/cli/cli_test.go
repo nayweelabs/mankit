@@ -144,7 +144,7 @@ func (w *world) write(path string, raw []byte) {
 	}
 }
 
-// door is the Checker and the feature list an app mounts the thing license with, on the world's day and line; the events feature is switched on, as an owner would.
+// door is the Checker and the feature list an app mounts the thing license with, on the world's day and line, with the machine's variables (EnvOff); the events feature is switched on, as an owner would.
 func (w *world) door() (*licenses.Checker, *features.List) {
 	w.t.Helper()
 	cli.SetNow(w.t, func() time.Time { return day(w.today) })
@@ -154,7 +154,7 @@ func (w *world) door() (*licenses.Checker, *features.List) {
 		w.t.Fatal(err)
 	}
 	store := features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return []string{"events"}, nil }}
-	return c, features.New(all, store, c.Closer(all))
+	return c, features.New(all, store, c.Closer(all), features.EnvOff(all, w.app.FeatureOffVariable))
 }
 
 // run runs `license` words as an app mounts the thing; the events feature is switched on, as an owner would.

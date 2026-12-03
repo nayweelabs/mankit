@@ -156,7 +156,7 @@ type Closer struct {
 	By       string
 	Closed   func() ([]string, error)
 	Lock     bool
-	Variable func(id string) string // for a closer by a machine's variable, the variable that holds id off, named in its State; nil for none
+	Variable func(id string) string // for a closer by Env, the variable that holds id off, named in its State; nil for none, and read for no other closer
 }
 
 // locks reports whether c is a lock: by License, or Lock set.
@@ -246,7 +246,7 @@ func (l *List) States() ([]State, error) {
 		for _, id := range ids {
 			if r, ok := ranks[id]; (!ok || c.rank() < r || c.rank() == r && c.By == License && by[id] != License) && closes(c, byID[id]) {
 				by[id], ranks[id], variables[id] = c.By, c.rank(), ""
-				if c.Variable != nil {
+				if c.By == Env && c.Variable != nil {
 					variables[id] = c.Variable(id)
 				}
 			}
