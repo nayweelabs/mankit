@@ -18,8 +18,9 @@ const Org = "naywee"
 // OldOrg is the name the org's folders had up to mankit v4; Moves names an app's folders under it, for the app to move them once.
 const OldOrg = "elderlygate"
 
-// Forms is the org's word that starts the apiVersion of every file and answer mankit writes; contracts names those forms, so it changes only with them, never with the folders (ADR-S15).
-const Forms = "elderlygate"
+// ReleasedForms is the old org word that starts the forms contracts released before naywee, such as mankit's server, store and queue files; contracts names those forms, so each keeps it until its next version (CT-RULE-1), never following the folders (ADR-S15).
+// A new form starts with naywee, written where it is named; an app's answers start with the Org of their serve.Contract.
+const ReleasedForms = "elderlygate"
 
 // Dir is the config folder: $XDG_CONFIG_HOME/<Org>, else ~/.config/<Org>, the same on Linux and macOS.
 func Dir() (string, error) { return config(Org) }

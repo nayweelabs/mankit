@@ -95,3 +95,38 @@ func TestHelpAsJSONWithNoAnswerIsRefusedAndHelpStaysTheLayout(t *testing.T) {
 		t.Errorf("code %d, err %v:\n%s", code, err, out)
 	}
 }
+
+// `<app> <thing> help -o json` is the same answer as `<app> help <thing> -o json` (H-1 gives both forms).
+func TestAThingsHelpVerbAsJSONIsThatThing(t *testing.T) {
+	want, _, _, _ := execute(answering(), "help", "server", "-o", "json")
+	out, errOut, code, err := execute(answering(), "server", "help", "-o", "json")
+	if code != 0 || err != nil || errOut != "" {
+		t.Fatalf("code %d, err %v, stderr %q", code, err, errOut)
+	}
+	var got struct{ Data HelpData }
+	if json.Unmarshal([]byte(out), &got) != nil || len(got.Data.Commands) != 1 || got.Data.Commands[0].Name != "server" {
+		t.Errorf("not server's help:\n%s", out)
+	}
+	if out != want {
+		t.Errorf("server help -o json:\n%s\nwant help server -o json:\n%s", out, want)
+	}
+	if out, _, code, err := execute(answering(), "server", "help"); code != 0 || err != nil || !strings.HasPrefix(out, "demo server") {
+		t.Errorf("the table stays the layout: code %d, err %v:\n%s", code, err, out)
+	}
+	if _, _, code, err := execute(things(), "server", "help", "-o", "json"); code != 1 || err != errNoAnswer {
+		t.Errorf("with no Answer: code %d, err %v", code, err)
+	}
+}
+
+// A thing added after Apply gets a help verb with the Info Apply kept, so `<app> <thing> help -o json` answers there too.
+func TestAThingAddedAfterApplyAnswersHelpAsJSON(t *testing.T) {
+	root := answering()
+	late := &cobra.Command{Use: "late", Short: "a thing added after Apply"}
+	late.AddCommand(&cobra.Command{Use: "show", Short: "show it", Run: func(*cobra.Command, []string) {}})
+	root.AddCommand(late)
+	out, errOut, code, err := execute(root, "late", "help", "-o", "json")
+	var got struct{ Data HelpData }
+	if code != 0 || err != nil || errOut != "" || json.Unmarshal([]byte(out), &got) != nil || len(got.Data.Commands) != 1 || got.Data.Commands[0].Name != "late" || got.Data.What != "a demo dashboard" {
+		t.Errorf("code %d, err %v, stderr %q:\n%s", code, err, errOut, out)
+	}
+}

@@ -28,7 +28,7 @@ import (
 // The tests of <app> store unfinished list, in ADR-S19's six parts; the helpers are shared with the remove tests.
 
 // serving is the app as its server and its CLI name it.
-var serving = serve.App{ID: app.ID, Command: "nw-" + app.ID, Version: app.Version, Contracts: []serve.Contract{{Version: "v1"}}}
+var serving = serve.App{ID: app.ID, Command: "nw-" + app.ID, Version: app.Version, Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
 
 func opener(dir string) func() (*store.Scope, error) {
 	root := filepath.Join(dir, "served")

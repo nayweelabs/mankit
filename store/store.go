@@ -36,7 +36,7 @@ const (
 )
 
 // APIVersion is the form of the store's own files, a journal's lines and a change's marks, told apart by kind; two app versions share them, so it never changes (ADR-S15).
-func APIVersion() string { return home.Forms + "/mankit/store/v1" }
+func APIVersion() string { return home.ReleasedForms + "/mankit/store/v1" }
 
 // The kinds of the store's files (contracts mankit/v1).
 const (

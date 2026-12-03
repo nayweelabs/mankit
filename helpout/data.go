@@ -54,13 +54,24 @@ type (
 // errNoAnswer is help -o json or yaml in an app that gave helpout no Answer.
 var errNoAnswer = errors.New("this app does not answer help -o json or yaml yet; plain help shows the same commands")
 
-// answerHelp gives root's help command -o, and with -o json or yaml prints the commands as data through info.Answer; a table is the layout, as before.
+// answerHelp gives root's help command -o, and with -o json or yaml prints the commands as data through info.Answer, only the topic's when one is named; a table is the layout, as before.
 func answerHelp(root *cobra.Command, info Info) {
 	root.InitDefaultHelpCmd()
 	help := child(root, "help")
 	if help == nil || help.Flags().Lookup("output") != nil {
 		return
 	}
+	giveOutput(root, help, info, func(args []string) (*cobra.Command, error) {
+		if len(args) == 0 {
+			return nil, nil
+		}
+		topic, _, err := root.Find(args)
+		return topic, err
+	})
+}
+
+// giveOutput gives help, root's help command or a thing's help verb, -o: a table runs it as before, and json or yaml prints root's commands as data through info.Answer, only topic's when topic names one.
+func giveOutput(root, help *cobra.Command, info Info, topic func(args []string) (*cobra.Command, error)) {
 	var out Answerer
 	var output string
 	if info.Answer != nil {
@@ -84,12 +95,12 @@ func answerHelp(root *cobra.Command, info Info) {
 			return err
 		}
 		data := helpData(root, info)
-		if len(args) > 0 {
-			topic, _, err := root.Find(args)
-			if err != nil {
-				return err
-			}
-			data.Commands = []HelpCommand{command(root, topic)}
+		t, err := topic(args)
+		if err != nil {
+			return err
+		}
+		if t != nil {
+			data.Commands = []HelpCommand{command(root, t)}
 		}
 		return out.Print(c.OutOrStdout(), "", HelpKind, data, func(io.Writer) {})
 	}

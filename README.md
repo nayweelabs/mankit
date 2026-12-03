@@ -164,8 +164,10 @@ ID in a release, `<product id>-dev` in a dev build (ADR-L5), so a dev build
 never reads or writes a release's config and data. The org's own files, the
 org's licenses among them, are in `home.OrgDir()`: the org's config folder in a
 release, `naywee-dev` beside it in a dev build. The logs folders are the
-same in both. The apiVersions mankit writes start with `home.Forms`, which
-contracts names and which does not follow the folders.
+same in both. The forms contracts released before naywee, such as mankit's
+server, store and queue files, start with `home.ReleasedForms` (`elderlygate`)
+until their next version; a new form starts with `naywee`. Neither follows the
+folders.
 
 Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
 The first time anything asks for an app's config, data or logs folder
@@ -246,12 +248,14 @@ their one-line help come from cobra, hidden and deprecated ones left out. A
 command with commands of its own (G-STACK-5), answers `<app> <thing> help`,
 `<app> <thing> --help` and `<app> help <thing>` in the same layout: its own
 short line first, then its verbs and its own things, its flags and `More:`.
-`Execute` gives every thing its `help` verb. `<app> help <verb>` and
+`Apply` gives every thing its `help` verb, and `Execute` one, with the Info
+`Apply` kept for the root, to a thing added after it. `<app> help <verb>` and
 `<app> <verb> --help` keep cobra's full help.
 
 `<app> help -o json` (or `-o yaml`) prints the same commands and flags as
 data: contracts mankit/v1 `Help`, whose `old` is always an empty list.
-`<app> help <thing> -o json` holds only that thing. It is the app's answer, in
+`<app> help <thing> -o json` and `<app> <thing> help -o json` hold only that
+thing, the same answer. It is the app's answer, in
 the app's envelope, so the app hands helpout its printer:
 
 ```go
@@ -451,7 +455,7 @@ if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", N
 contract or server commands. The app gives its routes; serve adds the rest.
 
 ```go
-app := serve.App{ID: "designer", Command: "e-designer", Version: version, Contracts: []serve.Contract{{Version: "v1"}}, Addr: "127.0.0.1:7480"}
+app := serve.App{ID: "designer", Command: "e-designer", Version: version, Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}, Addr: "127.0.0.1:7480"}
 open := func(cmd *cobra.Command) (serve.Site, error) {
 	return serve.Site{
 		Name: "shop",
@@ -499,17 +503,26 @@ Problem and the app's command alone, never from the request, so the token a
 link carries never reaches it; it is not kept (`no-store`) and sends no
 referrer. `serve.WriteError` gives it too.
 
-Each of `App.Contracts` is a `serve.Contract{Version, Envelope}`, oldest
-first, the last the default. Envelope is `v1` or `v2`; empty is `v1`. A
-contract an app has released keeps its shape (contracts CT-RULE-1), so an app
+Each of `App.Contracts` is a `serve.Contract{Version, Org, Envelope}`, oldest
+first, the last the default. Org is the word the contract version's apiVersion
+starts with, as contracts names it, so the app's answers in it are
+`<Org>/<ID>/app/<Version>`: `naywee` for every new contract version, while a
+released one keeps its word, such as `elderlygate`, until its next version.
+Envelope is `v1` or `v2`; empty is `v1`. A
+contract an app has released keeps its shape and its name (contracts CT-RULE-1), so an app
 moves to envelope/v2 with its next contract, such as
-`[]serve.Contract{{Version: "v1"}, {Version: "v2", Envelope: "v2"}}`. A
+`[]serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v2"}}`,
+which answers `elderlygate/designer/app/v1` and `naywee/designer/app/v2`. For an app
+contracts knows, each of those names must be a form contracts
+`apiversion/v1/forms.yaml` lists, so a wrong word fails at start. `Handler`,
+`Commands` and a `Printer` refuse a contract with no Org, and `Encode` refuses
+an answer whose apiVersion is not `<org>/<app>/<family>/v<n>`. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader
 decoding `serve.Envelope` reads either. `Handler` and `Commands` refuse an
-envelope serve does not write, a version given twice, no contract, and an
-envelope going back, since a reader moving forward never meets an older one.
+envelope serve does not write, a version given twice, a contract with no org
+word, no contract, and an envelope going back, since a reader moving forward never meets an older one.
 When envelope/v3 comes, it is a new Envelope value, never a new field.
 
 One server may serve many things, such as one per project: it names each

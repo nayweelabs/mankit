@@ -36,7 +36,7 @@ const (
 	shutdownFor = 5 * time.Second
 )
 
-func recordAPIVersion() string { return home.Forms + "/mankit/server/v1" }
+func recordAPIVersion() string { return home.ReleasedForms + "/mankit/server/v1" }
 
 type record struct {
 	APIVersion string         `json:"apiVersion"`

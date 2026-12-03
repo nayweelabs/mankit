@@ -52,7 +52,7 @@ func cliOnlySite(ran *int) serve.Site {
 }
 
 // cliApp answers on envelope/v2, as an app with the config door does, so a refusal carries its type and reason.
-var cliApp = serve.App{ID: "designer", Command: "nw-designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}, Addr: "127.0.0.1:0"}
+var cliApp = serve.App{ID: "designer", Command: "nw-designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}, Addr: "127.0.0.1:0"}
 
 const greetingSet = "NW_DESIGNER_GREETING_SET_CLI_ONLY"
 
