@@ -3,6 +3,7 @@ package features
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 )
@@ -70,11 +71,20 @@ const Default = "default"
 // License is the closer that keeps locked an enterprise feature no valid license opens; it never closes a free feature (ADR-L2).
 const License = "license"
 
+// Env is the closer EnvOff makes: this machine switched the feature off with its variable, whatever the license or config says (ADR-E9).
+const Env = "env"
+
+// OffValue is the one value of a feature's off variable that switches it off; unset or any other value leaves it as the rest of the order says.
+const OffValue = "true"
+
 // ReasonNeedsValues is the reason of NeedsValues, with the type failed; a program decides by type and reason, never by the message (G-STACK-15).
 const ReasonNeedsValues = "feature_needs_values"
 
 // ReasonLocked is the reason of the refusal to switch on a feature a license keeps closed (Locked), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-L2).
 const ReasonLocked = "feature_locked"
+
+// ReasonEnvOff is the reason of the refusal to switch on a feature this machine switched off with its variable (EnvOff), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-E9).
+const ReasonEnvOff = "feature_env_off"
 
 // NeedsValues is a feature switched on, or on, without values it needs; Missing names every one.
 type NeedsValues struct {
@@ -129,7 +139,20 @@ type Closer struct {
 	Closed func() ([]string, error)
 }
 
-// List is an app's features with what can close them: the owner's switch or the feature's default first, then each closer in order.
+// EnvOff is the closer by Env of the features of all whose variable, as variable names it, is OffValue: NW_{PRODUCT}_FEATURE_{FEATURE}_OFF=true,
+// built by serve's App.FeatureOffVariable. It reads every variable here, once, as the app starts, so a change needs a restart (ADR-E9);
+// it switches a feature off only and never opens one a license keeps locked (G-STACK-19).
+func EnvOff(all []Feature, variable func(id string) string) Closer {
+	var off []string
+	for _, f := range all {
+		if os.Getenv(variable(f.ID)) == OffValue {
+			off = append(off, f.ID)
+		}
+	}
+	return Closer{By: Env, Closed: func() ([]string, error) { return off, nil }}
+}
+
+// List is an app's features with what can close them: the owner's switch, the feature's default and each closer, named in the order States says.
 // Attach and WithLookup come before serving; after that the list is safe for concurrent use.
 type List struct {
 	all     []Feature
@@ -172,8 +195,9 @@ func (l *List) wired() error {
 	return nil
 }
 
-// States is every feature in the list's order: off by the owner's switch, else by its default, else by the first closer that closes it,
-// else on, and broken when it misses a value. A closer by License closes enterprise features only.
+// States is every feature in the list's order, off by the strongest of what closes it, else on, and broken when it misses a value.
+// The order is G-STACK-19's, strongest first: a license lock (License, which closes enterprise features only), this machine's variable (Env),
+// the owner's switch in the config (Switch), the feature's start (Default); any other closer, such as public mode, after those, in the order handed in.
 func (l *List) States() ([]State, error) {
 	if err := l.wired(); err != nil {
 		return nil, err
@@ -189,7 +213,7 @@ func (l *List) States() ([]State, error) {
 			return nil, err
 		}
 		for _, id := range ids {
-			if _, named := by[id]; !named && closes(c, byID[id]) {
+			if named, ok := by[id]; (!ok || rank(c.By) < rank(named)) && closes(c, byID[id]) {
 				by[id] = c.By
 			}
 		}
@@ -205,7 +229,7 @@ func (l *List) States() ([]State, error) {
 	for i, f := range l.all {
 		s := State{Feature: f, By: by[f.ID]}
 		s.StartsOff = f.startsOff()
-		if s.By != Switch && s.StartsOff && !slices.Contains(on, f.ID) {
+		if rank(s.By) > rank(Default) && s.StartsOff && !slices.Contains(on, f.ID) {
 			s.By = Default
 		}
 		s.On = s.By == ""
@@ -217,12 +241,36 @@ func (l *List) States() ([]State, error) {
 	return out, nil
 }
 
+// rank is where by stands in the order States names, strongest first; nothing closing ranks last.
+func rank(by string) int {
+	switch by {
+	case License:
+		return 0
+	case Env:
+		return 1
+	case Switch:
+		return 2
+	case Default:
+		return 3
+	case "":
+		return 5
+	}
+	return 4
+}
+
 // closes reports whether the closer c may close the feature f: a closer by License closes enterprise features only, any other closer closes any.
 func closes(c Closer, f Feature) bool { return c.By != License || f.Enterprise() }
 
 // Locked reports whether a license keeps the feature id closed whatever the owner switches: id is enterprise and any closer by License closes it, whatever the order of the closers;
 // a door refuses to switch on what stays locked before it asks.
-func (l *List) Locked(id string) (bool, error) {
+func (l *List) Locked(id string) (bool, error) { return l.closedBy(id, License) }
+
+// OffByEnv reports whether this machine switched the feature id off with its variable (EnvOff), whatever the owner switches;
+// a door refuses to switch on what the variable keeps off before it asks, as for Locked.
+func (l *List) OffByEnv(id string) (bool, error) { return l.closedBy(id, Env) }
+
+// closedBy reports whether a closer named by closes the feature id and may close it, whatever the order of the closers.
+func (l *List) closedBy(id, by string) (bool, error) {
 	f, err := l.feature(id)
 	if err != nil {
 		return false, err
@@ -231,7 +279,7 @@ func (l *List) Locked(id string) (bool, error) {
 		return false, err
 	}
 	for _, c := range l.closers {
-		if !closes(c, f) || c.By != License {
+		if !closes(c, f) || c.By != by {
 			continue
 		}
 		ids, err := c.Closed()

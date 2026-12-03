@@ -17,23 +17,42 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 )
 
-// The variable is NW_, the app's command without a leading nw- (else whole, else its ID), the thing-first command, then _CLI_ONLY, in capitals with spaces and dashes as _.
+// The variable is NW_, the app's command without a leading nw- (else whole, else its ID), _COMMAND_, the thing-first command, then _CLI_ONLY, in capitals with spaces and dashes as _.
 func TestCLIOnlyVariableIsBuiltFromTheCommand(t *testing.T) {
 	for _, c := range []struct {
 		app     serve.App
 		command string
 		want    string
 	}{
-		{serve.App{ID: "designer", Command: "nw-designer"}, "config apply", "NW_DESIGNER_CONFIG_APPLY_CLI_ONLY"},
-		{serve.App{ID: "designer", Command: "nw-designer"}, "store unfinished remove", "NW_DESIGNER_STORE_UNFINISHED_REMOVE_CLI_ONLY"},
+		{serve.App{ID: "designer", Command: "nw-designer"}, "config apply", "NW_DESIGNER_COMMAND_CONFIG_APPLY_CLI_ONLY"},
+		{serve.App{ID: "designer", Command: "nw-designer"}, "store unfinished remove", "NW_DESIGNER_COMMAND_STORE_UNFINISHED_REMOVE_CLI_ONLY"},
 		// An invented command, for a dash inside a word.
-		{serve.App{ID: "designer", Command: "nw-designer"}, "widget re-index", "NW_DESIGNER_WIDGET_RE_INDEX_CLI_ONLY"},
-		{serve.App{ID: "control-room", Command: "nw-control-room"}, "work list", "NW_CONTROL_ROOM_WORK_LIST_CLI_ONLY"},
-		{serve.App{ID: "control-room", Command: "e-control-room"}, "work list", "NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY"},
-		{serve.App{ID: "kanban"}, "card move", "NW_KANBAN_CARD_MOVE_CLI_ONLY"},
+		{serve.App{ID: "designer", Command: "nw-designer"}, "widget re-index", "NW_DESIGNER_COMMAND_WIDGET_RE_INDEX_CLI_ONLY"},
+		{serve.App{ID: "control-room", Command: "nw-control-room"}, "work list", "NW_CONTROL_ROOM_COMMAND_WORK_LIST_CLI_ONLY"},
+		{serve.App{ID: "control-room", Command: "e-control-room"}, "work list", "NW_E_CONTROL_ROOM_COMMAND_WORK_LIST_CLI_ONLY"},
+		{serve.App{ID: "kanban"}, "card move", "NW_KANBAN_COMMAND_CARD_MOVE_CLI_ONLY"},
 	} {
 		if got := c.app.CLIOnlyVariable(c.command); got != c.want {
 			t.Errorf("%s %q: got %s, want %s", c.app.Command, c.command, got, c.want)
+		}
+	}
+}
+
+// A feature's off variable is built as the CLI-only one: NW_, the same PRODUCT, _FEATURE_, the feature's id, then _OFF, in capitals with dashes as _ (ADR-E9).
+func TestFeatureOffVariableIsBuiltFromTheFeature(t *testing.T) {
+	for _, c := range []struct {
+		app  serve.App
+		id   string
+		want string
+	}{
+		{serve.App{ID: "designer", Command: "nw-designer"}, "events", "NW_DESIGNER_FEATURE_EVENTS_OFF"},
+		// An invented feature, for a dash inside an id.
+		{serve.App{ID: "designer", Command: "nw-designer"}, "live-share", "NW_DESIGNER_FEATURE_LIVE_SHARE_OFF"},
+		{serve.App{ID: "control-room", Command: "e-control-room"}, "sync", "NW_E_CONTROL_ROOM_FEATURE_SYNC_OFF"},
+		{serve.App{ID: "kanban"}, "telemetry", "NW_KANBAN_FEATURE_TELEMETRY_OFF"},
+	} {
+		if got := c.app.FeatureOffVariable(c.id); got != c.want {
+			t.Errorf("%s %q: got %s, want %s", c.app.Command, c.id, got, c.want)
 		}
 	}
 }
@@ -54,7 +73,7 @@ func cliOnlySite(ran *int) serve.Site {
 // cliApp answers on envelope/v2, as an app with the config door does, so a refusal carries its type and reason.
 var cliApp = serve.App{ID: "designer", Command: "nw-designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}, Addr: "127.0.0.1:0"}
 
-const greetingSet = "NW_DESIGNER_GREETING_SET_CLI_ONLY"
+const greetingSet = "NW_DESIGNER_COMMAND_GREETING_SET_CLI_ONLY"
 
 // cliOnly checks w is the 403 refused cli_only answer (problem/v1 on envelope/v2) and returns its Problem.
 func cliOnly(t *testing.T, w *httptest.ResponseRecorder) problem.Problem {
@@ -101,7 +120,7 @@ func TestACLIOnlyRouteRefusesNamingItsVariable(t *testing.T) {
 
 // A read names its command too, and is refused the same way.
 func TestACLIOnlyReadRefuses(t *testing.T) {
-	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
+	t.Setenv("NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "true")
 	var ran int
 	h, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
 	if err != nil {
@@ -153,7 +172,7 @@ func TestTheVariableIsReadOnceAtStart(t *testing.T) {
 
 // A browser gets the refusal as a readable page, with the same status, naming the command to run.
 func TestACLIOnlyRefusalIsAPageInABrowser(t *testing.T) {
-	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
+	t.Setenv("NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "true")
 	var ran int
 	h, err := serveHandler(t, cliApp, cliOnlySite(&ran), nil)
 	if err != nil {
@@ -216,12 +235,12 @@ func TestCommandsListsEveryCommandAndWhichAreCLIOnly(t *testing.T) {
 	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "greeting set=false,greeting show=false" {
 		t.Fatalf("got %v", got)
 	}
-	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "true")
+	t.Setenv("NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "true")
 	if h, err = serveHandler(t, cliApp, s, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Read once at start: unset now, the list still says it is CLI only until a restart.
-	t.Setenv("NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "")
+	t.Setenv("NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "")
 	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "greeting set=false,greeting show=true" {
 		t.Fatalf("got %v", got)
 	}
@@ -249,7 +268,7 @@ func TestAnAppCannotServeTheCommandList(t *testing.T) {
 
 // A route a feature's module adds is made CLI only like any other: it refuses while the feature is on, and the list names it.
 func TestAFeatureRouteMadeCLIOnlyRefuses(t *testing.T) {
-	t.Setenv("NW_DESIGNER_HEARD_SHOW_CLI_ONLY", "true")
+	t.Setenv("NW_DESIGNER_COMMAND_HEARD_SHOW_CLI_ONLY", "true")
 	list := features.New([]features.Feature{{ID: "hear", Title: "Hear", Covers: "changes"}}, features.Store{
 		Off:  func() ([]string, error) { return nil, nil },
 		Keep: func(string, bool) error { return nil },
@@ -286,8 +305,8 @@ func (commanded) Skipped(serve.Answered) {}
 // An app command without nw- is its PRODUCT whole, and an app with no command its ID: neither is refused, its routes are made CLI only by that name, and the refusal and the list name the same command to run.
 func TestAnAppWithoutNWIsMadeCLIOnlyByItsOwnName(t *testing.T) {
 	for _, c := range []struct{ command, variable, named string }{
-		{"e-designer", "NW_E_DESIGNER_GREETING_SHOW_CLI_ONLY", "e-designer"},
-		{"", "NW_DESIGNER_GREETING_SHOW_CLI_ONLY", "designer"},
+		{"e-designer", "NW_E_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "e-designer"},
+		{"", "NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "designer"},
 	} {
 		t.Run(c.command, func(t *testing.T) {
 			t.Setenv(c.variable, "true")
@@ -316,7 +335,7 @@ func TestTwoCommandsGivingOneVariableAreRefused(t *testing.T) {
 		{Pattern: "GET /api/a", Command: "greeting re-index", Handler: ok},
 		{Pattern: "GET /api/b", Command: "greeting re index", Handler: ok},
 	}}
-	if _, err := serveHandler(t, cliApp, s, nil); err == nil || !strings.Contains(err.Error(), "NW_DESIGNER_GREETING_RE_INDEX_CLI_ONLY") {
+	if _, err := serveHandler(t, cliApp, s, nil); err == nil || !strings.Contains(err.Error(), "NW_DESIGNER_COMMAND_GREETING_RE_INDEX_CLI_ONLY") {
 		t.Fatalf("err %v", err)
 	}
 	s.Routes[1].Command = "greeting re-index"
