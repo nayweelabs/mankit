@@ -80,7 +80,7 @@ const OffValue = "true"
 // ReasonNeedsValues is the reason of NeedsValues, with the type failed; a program decides by type and reason, never by the message (G-STACK-15).
 const ReasonNeedsValues = "feature_needs_values"
 
-// ReasonLocked is the reason of the refusal to switch on a feature a lock keeps closed, the license or another (Locked), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-L2).
+// ReasonLocked is the reason of the refusal to switch on a feature a lock keeps closed: the license or the build's mode (Locked), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-L2, G-STACK-19).
 const ReasonLocked = "feature_locked"
 
 // ReasonEnvOff is the reason of the refusal to switch on a feature this machine switched off with its variable (EnvOff), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-E9).
@@ -210,7 +210,7 @@ func (l *List) wired() error {
 
 // States is every feature in the list's order, off by the strongest of what closes it, else on, and broken when it misses a value.
 // The order is G-STACK-19's, strongest first: a lock (License, which closes enterprise features only, or a closer with Lock), this machine's variable (Env),
-// the owner's switch in the config (Switch), the feature's start (Default); any other closer, such as public mode, after those. Closers of one rank are named in the order handed in.
+// the owner's switch in the config (Switch), the feature's start (Default); any other closer, such as public mode, after those. Among locks the license is named first, as LockedBy names it; other closers of one rank in the order handed in.
 func (l *List) States() ([]State, error) {
 	if err := l.wired(); err != nil {
 		return nil, err
@@ -226,7 +226,7 @@ func (l *List) States() ([]State, error) {
 			return nil, err
 		}
 		for _, id := range ids {
-			if r, ok := ranks[id]; (!ok || c.rank() < r) && closes(c, byID[id]) {
+			if r, ok := ranks[id]; (!ok || c.rank() < r || c.rank() == r && c.By == License && by[id] != License) && closes(c, byID[id]) {
 				by[id], ranks[id] = c.By, c.rank()
 			}
 		}
@@ -279,8 +279,13 @@ func (l *List) Locked(id string) (bool, error) {
 	return by != "", err
 }
 
-// LockedBy is the By of the first lock, in the order handed in, that keeps the feature id closed, or empty when none does, so a refusal names it.
+// LockedBy is the By of a lock that keeps the feature id closed, or empty when none does, so a refusal names it: License when the license does, whatever the order handed in,
+// so the refusal keeps its `license show` hint; else the first other lock in that order.
 func (l *List) LockedBy(id string) (string, error) {
+	by, err := l.closing(id, func(c Closer) bool { return c.By == License })
+	if by != "" || err != nil {
+		return by, err
+	}
 	return l.closing(id, Closer.locks)
 }
 

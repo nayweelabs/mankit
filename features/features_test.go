@@ -562,3 +562,19 @@ func TestALockCloserRanksWithTheLicense(t *testing.T) {
 		}
 	}
 }
+
+// With the license and another lock both closing a feature, LockedBy and States name the license, whatever the order the closers are handed in.
+func TestLockedByNamesTheLicenseFirst(t *testing.T) {
+	feats := []features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	build := features.Closer{By: "build", Lock: true, Closed: func() ([]string, error) { return []string{"sync"}, nil }}
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"sync"}, nil }}
+	for name, closers := range map[string][]features.Closer{"build first": {build, license}, "license first": {license, build}} {
+		list := features.New(feats, memory(), closers...)
+		if by, err := list.LockedBy("sync"); err != nil || by != features.License {
+			t.Fatalf("%s: locked by %q, %v; want license", name, by, err)
+		}
+		if got := states(t, list); got[0].By != features.License {
+			t.Fatalf("%s: sync = %+v, want off by license, as LockedBy says", name, got[0])
+		}
+	}
+}
