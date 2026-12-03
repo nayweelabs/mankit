@@ -180,7 +180,7 @@ func refusal(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.P
 	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Errors) != 1 {
 		t.Fatalf("%v\n%s", err, rec.Body)
 	}
-	if e.Errors[0].APIVersion != problem.APIVersion || e.Errors[0].Kind != problem.Kind {
+	if e.Errors[0].APIVersion != problem.ReleasedAPIVersion || e.Errors[0].Kind != problem.Kind {
 		t.Fatalf("not a problem/v1: %+v", e.Errors[0])
 	}
 	return e.Errors[0]

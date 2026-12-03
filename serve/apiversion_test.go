@@ -43,8 +43,15 @@ func TestEachContractAnswersWithItsOwnAPIVersion(t *testing.T) {
 			}
 		}
 		if !forms[want.apiVersion] {
-			t.Errorf("%s is not a form contracts apiversion/v1 lists", want.apiVersion)
+			t.Errorf("%s is not a form contracts apiversion/v2 lists", want.apiVersion)
 		}
+	}
+}
+
+// An answer in a contract the app lists none for, as one made outside Handler, starts with naywee, the word of every new form.
+func TestAnUnlistedContractAnswersAsNaywee(t *testing.T) {
+	if got := moved.APIVersion("v9"); got != "naywee/designer/app/v9" {
+		t.Fatalf("APIVersion(v9) = %q, want naywee/designer/app/v9", got)
 	}
 }
 
@@ -84,10 +91,36 @@ func TestAContractWithNoOrgIsNeverPrinted(t *testing.T) {
 	}
 }
 
-// listedForms are the current forms contracts apiversion/v1 lists.
+// An app whose newest contract is on envelope/v3 answers its version, asked in that contract, as version/v2 and a change waiting for a yes as question/v2, both on envelope/v3; asked for a contract before it, version/v1 and question/v1.
+func TestEnvelopeV3AnswersVersionAndQuestionInTheirNayweeForms(t *testing.T) {
+	v3 := moved
+	v3.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	h, err := serveHandler(t, v3, site(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A probe that names no contract gets the released version/v1, so an outside check never breaks.
+	if body := call(t, h, "GET", "/api/version", "", nil).Body.Bytes(); contracts.Validate("version/v1/version.schema.json", body) != nil {
+		t.Errorf("the version answer to no contract is not version/v1:\n%s", body)
+	}
+	for contract, want := range map[string]struct{ version, question string }{
+		"v1": {"version/v1/version.schema.json", "question/v1/question.schema.json"},
+		"v2": {"version/v2/version.schema.json", "question/v2/question.schema.json"},
+	} {
+		asked := map[string]string{serve.ContractHeader: contract}
+		if body := call(t, h, "GET", "/api/version", "", asked).Body.Bytes(); contracts.Validate(want.version, body) != nil {
+			t.Errorf("contract %s: the version answer is not %s:\n%s", contract, want.version, body)
+		}
+		if body := call(t, h, "DELETE", "/api/greeting", "", asked).Body.Bytes(); contracts.Validate(want.question, body) != nil {
+			t.Errorf("contract %s: the question is not %s:\n%s", contract, want.question, body)
+		}
+	}
+}
+
+// listedForms are the current forms contracts apiversion/v2 lists.
 func listedForms(t *testing.T) map[string]bool {
 	t.Helper()
-	raw, err := contracts.FS.ReadFile("apiversion/v1/forms.yaml")
+	raw, err := contracts.FS.ReadFile("apiversion/v2/forms.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

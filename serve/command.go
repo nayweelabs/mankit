@@ -442,7 +442,7 @@ that address and fails unless the server answers.`,
 				}
 			}
 		}
-		if err := out.printWith(cmd.OutOrStdout(), "", ServerListKind, live, problems, func(w io.Writer) {
+		if err := out.printWith(cmd.OutOrStdout(), "", ServerListKind, statuses(live), problems, func(w io.Writer) {
 			if len(live) == 0 && len(args) == 1 {
 				fmt.Fprintf(w, "no record names %s\n", args[0])
 				return

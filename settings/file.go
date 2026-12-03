@@ -325,7 +325,7 @@ func refusedLine(path string, n int, detail string) error {
 	return &problem.Problem{Type: problem.TypeRefused, Detail: fmt.Sprintf("%s: line %d: %s", path, n, detail), At: []problem.Place{{File: fileOf(path), Line: n}}}
 }
 
-// fileOf is the config at path as a refusal's place names it: by its name in the app's config folder, never the machine path problem/v1 forbids; the detail names the path for a person.
+// fileOf is the config at path as a refusal's place names it: by its name in the app's config folder, never the machine path problem/v2 forbids; the detail names the path for a person.
 func fileOf(path string) string { return filepath.Base(path) }
 
 // mapping is b's one document, nil when b has no keys; anything but keys at the top, a second document, a key written twice in one section, or an anchor, alias or merge key is refused, naming its line.

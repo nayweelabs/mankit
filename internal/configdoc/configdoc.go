@@ -20,7 +20,7 @@ import (
 // Kind is the kind of an app's config file.
 const Kind = "Config"
 
-// APIVersion is the form of the config file of the app whose product ID is id: naywee/<id>/config/v1, one per app (contracts apiversion/v1 forms.yaml).
+// APIVersion is the form of the config file of the app whose product ID is id: naywee/<id>/config/v1, one per app (contracts apiversion/v2 forms.yaml).
 func APIVersion(id string) string { return "naywee/" + id + "/config/v1" }
 
 // idForm is the form of a product ID.
@@ -141,6 +141,7 @@ func Decode(b []byte, v any) error {
 
 // Wrap is the bare config b in the Resource form of the app id: b's keys, with the comments yaml.v3 keeps on them, under spec, built from the node tree; a file already a Resource is given back as it is.
 // The text it gives reads back as exactly b's keys, or it is refused: a file of more than one document, keys not at the top or written in {braces}, or anything that would not read back the same stays bare, and the error says why.
+// Blank lines between keys and CRLF line ends are not kept. Every reader takes both forms and every write keeps the file's form; the config door and config apply move a bare text sent to them the same way before writing it.
 func Wrap(b []byte, id string) ([]byte, error) {
 	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
 	doc, err := one(b)

@@ -21,13 +21,14 @@ import (
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store/internal/disk"
 	"go.naywee.com/mankit/v5/store/internal/queue"
 )
 
-// The reasons of the store's Problems (contracts problem/v1); a program decides by type and reason, never by the detail (G-STACK-15).
+// The reasons of the store's Problems (contracts problem/v2); a program decides by type and reason, never by the detail (G-STACK-15).
 const (
 	ReasonOutside    = "outside"           // the key leaves the scope or leads through a link
 	ReasonChanged    = "changed"           // the thing no longer holds what the writer read
@@ -35,8 +36,8 @@ const (
 	ReasonUnfinished = "unfinished_change" // a change cut short waits to be put back by the user who made it
 )
 
-// APIVersion is the form of the store's own files, a journal's lines and a change's marks, told apart by kind; two app versions share them, so it never changes (ADR-S15).
-func APIVersion() string { return home.ReleasedForms + "/mankit/store/v1" }
+// APIVersion is the form the store writes a journal's lines in, told apart by kind (contracts mankit/v4); a change's marks are shared, in forms.Mark. A journal in the released form is read too and never rewritten (internal/forms).
+func APIVersion() string { return forms.Store }
 
 // The kinds of the store's files (contracts mankit/v1).
 const (

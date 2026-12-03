@@ -14,9 +14,11 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"go.naywee.com/mankit/v5/internal/forms"
 )
 
-// journalHead is a journal's first line (contracts mankit/v1 store-journal).
+// journalHead is a journal's first line (contracts mankit/v4 store-journal).
 type journalHead struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -32,7 +34,7 @@ type journalHead struct {
 	} `json:"spec"`
 }
 
-// journalLine is one write of a change, logged before it is made (contracts mankit/v1 store-journal-change).
+// journalLine is one write of a change, logged before it is made (contracts mankit/v4 store-journal-change).
 type journalLine struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -65,7 +67,7 @@ func content(body []byte) *[]byte {
 	return &b
 }
 
-// mark is the file .unfinished-<id>.json the store writes in the .queue/ of every turn a change holds (contracts mankit/v1 store-unfinished).
+// mark is the file .unfinished-<id>.json the store writes in the .queue/ of every turn a change holds (contracts mankit/v1 store-unfinished, a shared form, forms.Mark).
 type mark struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -128,7 +130,7 @@ func userName() string {
 
 func newMark(id, journal string, folder bool, keys []Key) mark {
 	var m mark
-	m.APIVersion, m.Kind = APIVersion(), UnfinishedKind
+	m.APIVersion, m.Kind = forms.Mark, UnfinishedKind
 	m.Metadata.ID = id
 	m.Spec.User, m.Spec.Host, m.Spec.Journal, m.Spec.Folder, m.Spec.Keys = userName(), hostname(), journal, folder, keys
 	return m
@@ -141,8 +143,8 @@ func readMark(data []byte, id string) (mark, error) {
 		return m, fmt.Errorf("is not JSON: %v", err)
 	}
 	s := m.Spec
-	if m.APIVersion != APIVersion() || m.Kind != UnfinishedKind || m.Metadata.ID != id || s.User == "" || s.Host == "" || !journalID.MatchString(s.Journal) || len(s.Keys) == 0 {
-		return m, fmt.Errorf("is not a %s %s whose id is its file name, with a user, a host, a journal and its keys", APIVersion(), UnfinishedKind)
+	if !forms.Reads(forms.Mark, m.APIVersion) || m.Kind != UnfinishedKind || m.Metadata.ID != id || s.User == "" || s.Host == "" || !journalID.MatchString(s.Journal) || len(s.Keys) == 0 {
+		return m, fmt.Errorf("is not a %s %s whose id is its file name, with a user, a host, a journal and its keys", forms.Mark, UnfinishedKind)
 	}
 	for _, k := range s.Keys {
 		if err := k.check(); err != nil {
@@ -196,7 +198,7 @@ func parseJournal(raw []byte) (journalHead, []line, error) {
 		last := i == len(lines)-1
 		if i == 0 {
 			err := json.Unmarshal(b, &head)
-			if err == nil && (head.APIVersion != APIVersion() || head.Kind != JournalKind || !journalID.MatchString(head.Metadata.ID) || head.Metadata.PID < 1 || head.Metadata.Host == "" || head.Spec.Scope == "" || !markID.MatchString(head.Spec.Mark)) {
+			if err == nil && (!forms.Reads(APIVersion(), head.APIVersion) || head.Kind != JournalKind || !journalID.MatchString(head.Metadata.ID) || head.Metadata.PID < 1 || head.Metadata.Host == "" || head.Spec.Scope == "" || !markID.MatchString(head.Spec.Mark)) {
 				err = fmt.Errorf("is not a %s %s", APIVersion(), JournalKind)
 			}
 			if err != nil {
@@ -206,7 +208,7 @@ func parseJournal(raw []byte) (journalHead, []line, error) {
 		}
 		var jl journalLine
 		err := json.Unmarshal(b, &jl)
-		if err == nil && (jl.APIVersion != APIVersion() || jl.Kind != JournalChangeKind || jl.Spec.Key.check() != nil || jl.Spec.From != "" && jl.Spec.From.check() != nil) {
+		if err == nil && (!forms.Reads(APIVersion(), jl.APIVersion) || jl.Kind != JournalChangeKind || jl.Spec.Key.check() != nil || jl.Spec.From != "" && jl.Spec.From.check() != nil) {
 			err = fmt.Errorf("is not a %s %s", APIVersion(), JournalChangeKind)
 		}
 		if err == nil && jl.Metadata.ID != len(out)+1 {

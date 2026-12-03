@@ -87,7 +87,7 @@ func want(t *testing.T, got licenses.TrialStart, outcome licenses.TrialOutcome) 
 	}
 }
 
-// With no license the app writes its trial note, plain, of contracts mankit/v3 trial-started: today, the binary and its file time; the trial runs 14 days, its first day counted (ADR-L9).
+// With no license the app writes its trial note, plain, of contracts mankit/v4 trial-started: today, the binary and its file time; the trial runs 14 days, its first day counted (ADR-L9).
 func TestWithNoLicenseTheTrialStarts(t *testing.T) {
 	bin := install(t)
 	_, release, _ := signer(t)
@@ -97,7 +97,7 @@ func TestWithNoLicenseTheTrialStarts(t *testing.T) {
 		t.Fatalf("start = %+v", got)
 	}
 	raw, _ := readNote(t)
-	if err := contracts.Validate("mankit/v3/trial-started.schema.json", raw); err != nil {
+	if err := contracts.Validate("mankit/v4/trial-started.schema.json", raw); err != nil {
 		t.Fatalf("the note does not meet its schema: %v\n%s", err, raw)
 	}
 	tr := trialOn(t, release, "2026-12-03")
@@ -106,6 +106,34 @@ func TestWithNoLicenseTheTrialStarts(t *testing.T) {
 	}
 	if tr := trialOn(t, release, "2026-12-17"); tr == nil || !tr.Ended || tr.DaysLeft != 0 {
 		t.Fatalf("trial after its last day = %+v", tr)
+	}
+}
+
+// A note this install wrote in the released form, elderlygate/mankit/trial/v1, is the same trial, and the next start rewrites it once in naywee/mankit/trial/v2, its day kept.
+func TestANoteInTheReleasedFormIsRewrittenOnce(t *testing.T) {
+	bin := install(t)
+	_, release, _ := signer(t)
+	want(t, startTrial(t, release, "2026-12-03", bin), licenses.TrialStarted)
+	written, _ := readNote(t)
+	put(t, notePath(t), bytes.Replace(written, []byte("naywee/mankit/trial/v2"), []byte("elderlygate/mankit/trial/v1"), 1))
+	if tr := trialOn(t, release, "2026-12-05"); tr == nil || !tr.Day.Equal(day("2026-12-03")) {
+		t.Fatalf("the released note is not read: %+v", tr)
+	}
+	got := startTrial(t, release, "2026-12-05", bin)
+	want(t, got, licenses.TrialKept)
+	if !strings.Contains(got.Reason, "rewritten") {
+		t.Fatalf("start = %+v", got)
+	}
+	after, _ := readNote(t)
+	if !bytes.Equal(after, written) {
+		t.Fatalf("the rewritten note\n%s\nis not the note this install wrote\n%s", after, written)
+	}
+	if err := contracts.Validate("mankit/v4/trial-started.schema.json", after); err != nil {
+		t.Fatal(err)
+	}
+	want(t, startTrial(t, release, "2026-12-06", bin), licenses.TrialKept)
+	if again, _ := readNote(t); !bytes.Equal(again, written) {
+		t.Fatal("the note changed again")
 	}
 }
 
@@ -157,7 +185,7 @@ func TestANoteThatDoesNotCountGivesAFreshTrial(t *testing.T) {
 		"broken":              []byte("not json"),
 		"future-dated":        noteOn("designer", "2026-12-24"),
 		"of another app":      noteOn("kanban", "2026-12-01"),
-		"of another form":     bytes.Replace(noteOn("designer", "2026-12-01"), []byte("trial/v1"), []byte("trial/v2"), 1),
+		"of another form":     bytes.Replace(noteOn("designer", "2026-12-01"), []byte("trial/v2"), []byte("trial/v3"), 1),
 		"with a closed field": bytes.Replace(noteOn("designer", "2026-12-01"), []byte(`"kind"`), []byte(`"extra":1,"kind"`), 1),
 		"without a binary":    bytes.Replace(noteOn("designer", "2026-12-01"), []byte("/home/ada/.local/bin/designer"), nil, 1),
 	} {
