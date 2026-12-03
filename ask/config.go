@@ -27,7 +27,7 @@ func Load(path string) (map[Type]Style, error) {
 	set := map[Type]Style{}
 	var confirm *yaml.Node
 	if keys := configdoc.Keys(doc.Content[0]); keys != nil {
-		confirm = lookup(keys, Section)
+		confirm = configdoc.Lookup(keys, Section)
 	}
 	if confirm == nil || confirm.Tag == "!!null" {
 		return set, nil
@@ -87,34 +87,34 @@ func SetAll(path string, picks []Pick) error {
 				return nil, err
 			}
 		}
-		doc, err := parse(path, start)
+		doc, err := configdoc.Parse(path, start)
 		if err != nil {
 			return nil, err
 		}
 		resource := configdoc.IsResource(doc.Content[0])
 		root := configdoc.Writable(doc.Content[0])
-		confirm := lookup(root, Section)
+		confirm := configdoc.Lookup(root, Section)
 		switch {
 		case confirm == nil && !adds:
 			return old, nil
 		case confirm == nil:
 			confirm = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			root.Content = append(root.Content, scalar(Section), confirm)
+			root.Content = append(root.Content, configdoc.Scalar(Section), confirm)
 		case confirm.Tag == "!!null":
 			*confirm = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		case confirm.Kind != yaml.MappingNode:
 			return nil, fmt.Errorf("%s: %s is not a map of type: style", path, Section)
 		}
 		for _, p := range picks {
-			at := keyAt(confirm, string(p.Type))
+			at := configdoc.KeyAt(confirm, string(p.Type))
 			switch {
 			case p.Style == "" && at >= 0:
 				confirm.Content = slices.Delete(confirm.Content, at, at+2)
 			case p.Style == "":
 			case at >= 0:
-				confirm.Content[at+1] = scalar(string(p.Style))
+				confirm.Content[at+1] = configdoc.Scalar(string(p.Style))
 			default:
-				confirm.Content = append(confirm.Content, scalar(string(p.Type)), scalar(string(p.Style)))
+				confirm.Content = append(confirm.Content, configdoc.Scalar(string(p.Type)), configdoc.Scalar(string(p.Style)))
 			}
 		}
 		if len(confirm.Content) == 0 {
@@ -137,40 +137,5 @@ func read(path string) (*yaml.Node, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	return parse(path, b)
+	return configdoc.Parse(path, b)
 }
-
-// parse is the config.yaml at path as b holds it: keys at the top, an empty file an empty map.
-func parse(path string, b []byte) (*yaml.Node, error) {
-	doc := &yaml.Node{}
-	if err := yaml.Unmarshal(b, doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if len(doc.Content) == 0 {
-		doc = &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
-	}
-	if doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s: expected keys at the top", path)
-	}
-	return doc, nil
-}
-
-// keyAt is the index of key in mapping m, or -1.
-func keyAt(m *yaml.Node, key string) int {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return i
-		}
-	}
-	return -1
-}
-
-// lookup is the value of key in mapping m, or nil.
-func lookup(m *yaml.Node, key string) *yaml.Node {
-	if i := keyAt(m, key); i >= 0 {
-		return m.Content[i+1]
-	}
-	return nil
-}
-
-func scalar(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }

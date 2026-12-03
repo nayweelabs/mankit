@@ -33,6 +33,9 @@ func (f Feature) Enterprise() bool { return f.Tier == Enterprise }
 // startsOff is whether the feature waits off for the owner's on, the one home of "an enterprise feature never starts off".
 func (f Feature) startsOff() bool { return f.StartsOff && !f.Enterprise() }
 
+// WaitsForOn reports whether the feature is off until the owner's on is kept, for a Store that keeps it in On rather than Off: StartsOff, never for an enterprise feature.
+func (f Feature) WaitsForOn() bool { return f.startsOff() }
+
 // TierOrFree is the feature's tier as an answer names it, the one home of "an empty tier is free".
 func (f Feature) TierOrFree() Tier {
 	if f.Tier == "" {
@@ -106,7 +109,7 @@ func Missing(needs []Value, lookup Lookup) []Value {
 	return out
 }
 
-// Store keeps the owner's switches; the app says where. Its funcs are called from every request, so they must be safe for concurrent use.
+// Store keeps the owner's switches; the app says where, and features/config's Store keeps them in the app's config.yaml, as every app does. Its funcs are called from every request, so they must be safe for concurrent use.
 //
 // A feature that starts off is on only while the owner's on is kept, so a list holding one needs On,
 // and its Keep(id, false) keeps id in On as well as taking it out of Off; Keep(id, true) takes it out of On.

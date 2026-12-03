@@ -1,0 +1,175 @@
+// Package config keeps an app's feature switches in its config.yaml, as spec.features {off, on} (contracts mankit/v3 app-config says what each holds), so every app keeps them alike.
+// It writes through the store, in the config folder's turn, keeping every other key, comment and the file's form, as every writer of config.yaml does.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+
+	"gopkg.in/yaml.v3"
+
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/encode"
+	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/store"
+)
+
+// Key is the key of config.yaml that holds the switches; Off and On are its lists.
+const (
+	Key = "features"
+	Off = "off"
+	On  = "on"
+)
+
+// Store is the features.Store of the app whose config.yaml is at path (settings.Path), for the features of all: Off reads features.off, On features.on,
+// and Keep keeps a switch in the list it belongs to. A feature that waits for the owner's on (Feature.WaitsForOn) is kept only in features.on while switched on and in neither list once off;
+// any other is kept in features.off while off and in neither list once on. A missing file, key or list switches nothing; a switch that changes nothing writes nothing.
+// Each func reads or writes the file when called, so the store is safe for concurrent use; path "" is settings.ErrNoConfigDir on every call.
+func Store(path string, all []features.Feature) features.Store {
+	waits := func(id string) bool {
+		return slices.ContainsFunc(all, func(f features.Feature) bool { return f.ID == id && f.WaitsForOn() })
+	}
+	return features.Store{
+		Off:  func() ([]string, error) { return ids(path, Off) },
+		On:   func() ([]string, error) { return ids(path, On) },
+		Keep: func(id string, off bool) error { return keep(path, id, off && !waits(id), !off && waits(id)) },
+	}
+}
+
+// ids is the feature ids features.<list> holds in the file at path, in its order.
+func ids(path, list string) ([]string, error) {
+	if path == "" {
+		return nil, settings.ErrNoConfigDir
+	}
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	doc, err := configdoc.Parse(path, b)
+	if err != nil {
+		return nil, err
+	}
+	seq, err := listIn(path, configdoc.Keys(doc.Content[0]), list, false)
+	if err != nil || seq == nil {
+		return []string{}, err
+	}
+	out := make([]string, 0, len(seq.Content))
+	for _, n := range seq.Content {
+		out = append(out, n.Value)
+	}
+	return out, nil
+}
+
+// keep puts id in features.off when inOff says so and takes it out otherwise, and the same for features.on, in one edit of the file at path;
+// a list left empty is removed, and features too once both are.
+func keep(path, id string, inOff, inOn bool) error {
+	if path == "" {
+		return settings.ErrNoConfigDir
+	}
+	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
+	return store.EditFile(path, func(old []byte, _ bool) ([]byte, error) {
+		start := old
+		if len(bytes.TrimSpace(old)) == 0 && (inOff || inOn) {
+			var err error
+			if start, err = configdoc.Form(path, old); err != nil { // a new file is a Resource
+				return nil, err
+			}
+		}
+		doc, err := configdoc.Parse(path, start)
+		if err != nil {
+			return nil, err
+		}
+		resource := configdoc.IsResource(doc.Content[0])
+		root := configdoc.Writable(doc.Content[0])
+		changed := false
+		for _, l := range []struct {
+			name string
+			in   bool
+		}{{Off, inOff}, {On, inOn}} {
+			seq, err := listIn(path, root, l.name, l.in)
+			if err != nil {
+				return nil, err
+			}
+			if seq == nil {
+				continue
+			}
+			at := slices.IndexFunc(seq.Content, func(n *yaml.Node) bool { return n.Value == id })
+			switch {
+			case l.in && at < 0:
+				seq.Content = append(seq.Content, configdoc.Scalar(id))
+				changed = true
+			case !l.in && at >= 0:
+				seq.Content = slices.Delete(seq.Content, at, at+1)
+				changed = true
+			}
+			if len(seq.Content) == 0 {
+				drop(root, l.name)
+				changed = true
+			}
+		}
+		if !changed {
+			return old, nil
+		}
+		if len(root.Content) == 0 && !resource {
+			return []byte{}, nil
+		}
+		return encode.YAML(doc)
+	})
+}
+
+// listIn is the list features.<name> among keys, made (with features) when create is set and it is missing; nil when it is missing and not made.
+// A features that is not a mapping, a list that is not a list of ids, is refused naming its line.
+func listIn(path string, keys *yaml.Node, name string, create bool) (*yaml.Node, error) {
+	if keys == nil {
+		return nil, nil
+	}
+	fs := configdoc.Lookup(keys, Key)
+	missing := fs == nil || fs.Tag == "!!null"
+	switch {
+	case missing && !create:
+		return nil, nil
+	case fs == nil:
+		fs = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		keys.Content = append(keys.Content, configdoc.Scalar(Key), fs)
+	case missing:
+		*fs = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	case fs.Kind != yaml.MappingNode:
+		return nil, fmt.Errorf("%s: line %d: %s is not a map of %s and %s", path, fs.Line, Key, Off, On)
+	}
+	seq := configdoc.Lookup(fs, name)
+	missing = seq == nil || seq.Tag == "!!null"
+	switch {
+	case missing && !create:
+		return nil, nil
+	case seq == nil:
+		seq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		fs.Content = append(fs.Content, configdoc.Scalar(name), seq)
+	case missing:
+		*seq = yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	case seq.Kind != yaml.SequenceNode:
+		return nil, fmt.Errorf("%s: line %d: %s.%s is not a list of feature ids", path, seq.Line, Key, name)
+	}
+	for _, n := range seq.Content {
+		if n.Kind != yaml.ScalarNode || n.Value == "" {
+			return nil, fmt.Errorf("%s: line %d: %s.%s is not a list of feature ids", path, n.Line, Key, name)
+		}
+	}
+	return seq, nil
+}
+
+// drop removes features.<name> from keys, and features once it holds nothing.
+func drop(keys *yaml.Node, name string) {
+	fs := configdoc.Lookup(keys, Key)
+	if i := configdoc.KeyAt(fs, name); i >= 0 {
+		fs.Content = slices.Delete(fs.Content, i, i+2)
+	}
+	if len(fs.Content) == 0 {
+		i := configdoc.KeyAt(keys, Key)
+		keys.Content = slices.Delete(keys.Content, i, i+2)
+	}
+}
