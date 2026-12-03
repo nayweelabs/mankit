@@ -242,10 +242,8 @@ func pair(doc *yaml.Node, key string) (k, v *yaml.Node) {
 		}
 		key = t
 	}
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i], m.Content[i+1]
-		}
+	if i := configdoc.KeyAt(m, key); i >= 0 {
+		return m.Content[i], m.Content[i+1]
 	}
 	return nil, nil
 }

@@ -76,7 +76,7 @@ func ofApp(b []byte, id string) error {
 
 // IsResource reports whether root, a file's top mapping, is the Resource form: it has apiVersion and spec.
 func IsResource(root *yaml.Node) bool {
-	return root != nil && root.Kind == yaml.MappingNode && lookup(root, "apiVersion") != nil && hasKey(root, "spec")
+	return root != nil && root.Kind == yaml.MappingNode && Lookup(root, "apiVersion") != nil && hasKey(root, "spec")
 }
 
 // Keys is the mapping that holds the app's keys in root, a file's top mapping: spec in the Resource form, root itself in the bare one; nil for a Resource whose spec is empty or not a mapping, which holds no key.
@@ -84,27 +84,42 @@ func Keys(root *yaml.Node) *yaml.Node {
 	if !IsResource(root) {
 		return root
 	}
-	if spec := lookup(root, "spec"); spec != nil && spec.Kind == yaml.MappingNode {
+	if spec := Lookup(root, "spec"); spec != nil && spec.Kind == yaml.MappingNode {
 		return spec
 	}
 	return nil
 }
 
-// Writable is Keys for a change to the node tree: a Resource whose spec is empty or null gets a mapping there, which it gives back.
-func Writable(root *yaml.Node) *yaml.Node {
+// CheckSpec refuses root, a file's top mapping, when it is a Resource whose spec is neither a mapping nor empty (null or ""), naming its line: such a spec holds no key, and no write may drop what it holds.
+func CheckSpec(root *yaml.Node) error {
+	if !IsResource(root) {
+		return nil
+	}
+	if spec := Lookup(root, "spec"); !emptySpec(spec) && spec.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: spec is not a map of keys", spec.Line)
+	}
+	return nil
+}
+
+// emptySpec reports whether spec, a Resource's spec, holds nothing: null or "".
+func emptySpec(spec *yaml.Node) bool {
+	return spec.Tag == "!!null" || spec.Kind == yaml.ScalarNode && spec.Value == ""
+}
+
+// Writable is Keys for a change to the node tree: a Resource whose spec is empty (null or "") gets a mapping there, which it gives back; any other spec that is not a mapping is refused (CheckSpec).
+func Writable(root *yaml.Node) (*yaml.Node, error) {
+	if err := CheckSpec(root); err != nil {
+		return nil, err
+	}
 	if keys := Keys(root); keys != nil {
 		if len(keys.Content) == 0 {
 			keys.Style = 0 // spec: {} takes its first key in block style
 		}
-		return keys
+		return keys, nil
 	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "spec" {
-			root.Content[i+1] = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			return root.Content[i+1]
-		}
-	}
-	return root
+	i := KeyAt(root, "spec")
+	root.Content[i+1] = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	return root.Content[i+1], nil
 }
 
 // Map is the keys of m, a file decoded as a map: spec's in the Resource form, m's in the bare one.
@@ -152,10 +167,10 @@ func Wrap(b []byte, id string) ([]byte, error) {
 		return b, nil // comments and no key: yaml.v3 has no node to keep them on, so the file stays bare until a key is written
 	}
 	header := []*yaml.Node{
-		scalar("apiVersion"), scalar(APIVersion(id)),
-		scalar("kind"), scalar(Kind),
-		scalar("metadata"), {Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{scalar("id"), scalar(id)}},
-		scalar("spec"),
+		Scalar("apiVersion"), Scalar(APIVersion(id)),
+		Scalar("kind"), Scalar(Kind),
+		Scalar("metadata"), {Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{Scalar("id"), Scalar(id)}},
+		Scalar("spec"),
 	}
 	spec := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
 	out := &yaml.Node{Kind: yaml.DocumentNode}
@@ -223,7 +238,8 @@ func same(bare, text []byte) error {
 	return nil
 }
 
-func scalar(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
+// Scalar is the string v as a node of a config written from its node tree.
+func Scalar(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
 
 // KeysText is the keys of b, a config.yaml in either form, as a bare text of their own, for a reader that decodes strictly; an empty file is empty.
 // For a Resource whose spec is its last part, written in block style, each key stays on its own line number, so an error names the line of the file; any other is the keys written anew.
@@ -286,20 +302,37 @@ func AppendKeys(cur, add []byte) (out []byte, ok bool) {
 	return merged, true
 }
 
-func hasKey(m *yaml.Node, key string) bool {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return true
-		}
+func hasKey(m *yaml.Node, key string) bool { return KeyAt(m, key) >= 0 }
+
+// Parse is the config.yaml at path as b holds it, for a writer that changes its node tree: keys at the top, an empty file an empty map.
+func Parse(path string, b []byte) (*yaml.Node, error) {
+	doc := &yaml.Node{}
+	if err := yaml.Unmarshal(b, doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return false
+	if len(doc.Content) == 0 {
+		doc = &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+	}
+	if doc.Content[0].Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s: expected keys at the top", path)
+	}
+	return doc, nil
 }
 
-func lookup(m *yaml.Node, key string) *yaml.Node {
+// KeyAt is the index of key in mapping m, or -1.
+func KeyAt(m *yaml.Node, key string) int {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
-			return m.Content[i+1]
+			return i
 		}
+	}
+	return -1
+}
+
+// Lookup is the value of key in mapping m, or nil.
+func Lookup(m *yaml.Node, key string) *yaml.Node {
+	if i := KeyAt(m, key); i >= 0 {
+		return m.Content[i+1]
 	}
 	return nil
 }
