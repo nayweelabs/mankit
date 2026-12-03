@@ -11,8 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ElderlyGate/contracts"
-	contractsv2 "go.naywee.com/contracts/v2"
+	"go.naywee.com/contracts/v2"
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/internal/forms"
@@ -52,7 +51,7 @@ var apiVersionForm = regexp.MustCompile(`^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[a-z][
 
 // appForms are the answer forms contracts apiversion/v2 lists, <org>/<app>/app/<v>, by app: the one home of each contract version's name.
 var appForms = sync.OnceValues(func() (map[string][]string, error) {
-	raw, err := contractsv2.FS.ReadFile("apiversion/v2/forms.yaml")
+	raw, err := contracts.FS.ReadFile("apiversion/v2/forms.yaml")
 	if err != nil {
 		return nil, err
 	}
