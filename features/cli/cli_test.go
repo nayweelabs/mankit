@@ -457,3 +457,31 @@ func TestSwitchOnRefusedWhileALockCloses(t *testing.T) {
 		t.Fatalf("problem = %+v, writes %d", p, w.writes)
 	}
 }
+
+// On envelope/v3 the list names the variable of a feature off by env (mankit/v4 feature-list); the released contract answers mankit/v3's, without it.
+func TestHTTPListOnEnvelopeV3NamesTheVariable(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EXPORT_OFF", "true")
+	w := newWorld(t)
+	w.app.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	h := w.server(nil, nil)
+	for _, c := range []struct{ contract, schema, variable string }{
+		{"v2", "mankit/v4/feature-list.schema.json", "NW_DESIGNER_FEATURE_EXPORT_OFF"},
+		{"v1", "mankit/v3/feature-list.schema.json", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(serve.ContractHeader, c.contract)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if err := contracts.Validate(c.schema, rec.Body.Bytes()); err != nil {
+			t.Fatalf("contract %s: %v\n%s", c.contract, err, rec.Body)
+		}
+		var e struct{ Data []features.State }
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Data[1].ID != "export" || e.Data[1].Variable != c.variable || e.Data[0].Variable != "" {
+			t.Fatalf("contract %s: %+v", c.contract, e.Data)
+		}
+	}
+}

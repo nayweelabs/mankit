@@ -3,6 +3,7 @@ package licenses
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,6 +128,15 @@ type FeatureRow struct {
 	features.State `yaml:",inline"`
 	From           From   `json:"from" yaml:"from"`
 	Until          string `json:"until,omitempty" yaml:"until,omitempty"`
+}
+
+// Released is s without each feature's Variable, as mankit/v3 license-show holds it (serve's inReleased).
+func (s Show) Released() any {
+	s.Features = slices.Clone(s.Features)
+	for i := range s.Features {
+		s.Features[i].Variable = ""
+	}
+	return s
 }
 
 // Show is the answer for the features list holds, which the Checker's Closer closes: its active license as List's row, its trial as read now, the state and warn as verdict works them out once, and each feature's state and where it is unlocked from.

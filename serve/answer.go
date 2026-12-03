@@ -165,10 +165,18 @@ type inForms interface {
 	WithForms(f func(apiVersion string) string) any
 }
 
+// inReleased is data with a field only its envelope/v3 form has, such as a CLI-only command's variable, that gives its copy without it for the released forms before it.
+type inReleased interface {
+	Released() any
+}
+
 // Answer is a good answer of kind about the thing name (empty is the app's ID), in contract.
 func (a App) Answer(name, contract, kind string, data any) Envelope {
 	if name == "" {
 		name = a.ID
+	}
+	if d, ok := data.(inReleased); ok && a.form(contract) != "v3" {
+		data = d.Released()
 	}
 	if files, ok := data.(inForms); ok {
 		mapped := forms.Released

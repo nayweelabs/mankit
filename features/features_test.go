@@ -477,6 +477,12 @@ func TestEnvOffBeatsALicenseYesAndAConfigOn(t *testing.T) {
 	if got[0].On || got[0].By != features.Env || got[1].On || got[1].By != features.Env || !got[2].On {
 		t.Fatalf("states = %+v, want sync and tracing off by env, edit on", got)
 	}
+	if got[0].Variable != "NW_DESIGNER_FEATURE_SYNC_OFF" || got[1].Variable != "NW_DESIGNER_FEATURE_TRACING_OFF" || got[2].Variable != "" {
+		t.Fatalf("variables %q %q %q, want each feature off by env to name its own, and no other", got[0].Variable, got[1].Variable, got[2].Variable)
+	}
+	if released := features.StateList(got).Released().(features.StateList); released[0].Variable != "" || got[0].Variable == "" {
+		t.Fatalf("Released keeps the variable, or changed the states it was given: %+v", released)
+	}
 	if off, err := list.OffByEnv("tracing"); err != nil || !off {
 		t.Fatalf("tracing off by env %v, %v", off, err)
 	}
@@ -493,7 +499,7 @@ func TestEnvOffNeverOpensALockedFeature(t *testing.T) {
 		t.Setenv("NW_DESIGNER_FEATURE_SYNC_OFF", value)
 		for name, closers := range map[string][]features.Closer{"license first": {locked, features.EnvOff(feats, offVariable)}, "env first": {features.EnvOff(feats, offVariable), locked}} {
 			got := states(t, features.New(feats, memory(), closers...))
-			if got[0].On || got[0].By != features.License {
+			if got[0].On || got[0].By != features.License || got[0].Variable != "" {
 				t.Fatalf("%q, %s: sync = %+v, want off by license", value, name, got[0])
 			}
 		}

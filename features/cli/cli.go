@@ -118,7 +118,7 @@ func answer(cc *cobra.Command, out serve.Printer, list *features.List) error {
 	if err != nil {
 		return err
 	}
-	return out.Print(cc.OutOrStdout(), "", ListKind, states, func(w io.Writer) {
+	return out.Print(cc.OutOrStdout(), "", ListKind, features.StateList(states), func(w io.Writer) {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "FEATURE\tTIER\tON\tBY\tCOVERS")
 		for _, s := range states {

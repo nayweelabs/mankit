@@ -60,6 +60,20 @@ type State struct {
 	On      bool    `json:"on" yaml:"on"`
 	By      string  `json:"by,omitempty" yaml:"by,omitempty"`
 	Missing []Value `json:"missing,omitempty" yaml:"missing,omitempty"`
+	// Variable is the variable that holds the feature off when By is Env (the closer's Variable); answered on envelope/v3 only (mankit/v4 defs featureState), so a writer hands a StateList, never the bare slice.
+	Variable string `json:"variable,omitempty" yaml:"variable,omitempty"`
+}
+
+// StateList is the feature states an answer gives, as a FeatureList: each with its Variable on envelope/v3, without it in the released forms (serve's inReleased).
+type StateList []State
+
+// Released is l without each state's Variable, as mankit/v1 defs' featureState holds it.
+func (l StateList) Released() any {
+	out := slices.Clone(l)
+	for i := range out {
+		out[i].Variable = ""
+	}
+	return out
 }
 
 // Broken is a feature that is on but cannot run, since values it needs are missing.
@@ -139,9 +153,10 @@ type Lookup func(name string) bool
 // Closer is one more source that can close features, such as public mode or a license; it closes and never opens.
 // A closer by License is a lock; Lock makes any other one a lock too, such as the build's mode (ADR-L5): a lock stands above the rest of the order and no switch opens what it closes (G-STACK-19).
 type Closer struct {
-	By     string
-	Closed func() ([]string, error)
-	Lock   bool
+	By       string
+	Closed   func() ([]string, error)
+	Lock     bool
+	Variable func(id string) string // for a closer by Env, the variable that holds id off, named in its State; nil for none, and read for no other closer
 }
 
 // locks reports whether c is a lock: by License, or Lock set.
@@ -165,7 +180,7 @@ func EnvOff(all []Feature, variable func(id string) string) Closer {
 			off = append(off, f.ID)
 		}
 	}
-	return Closer{By: Env, Closed: func() ([]string, error) { return off, nil }}
+	return Closer{By: Env, Closed: func() ([]string, error) { return off, nil }, Variable: variable}
 }
 
 // List is an app's features with what can close them: the owner's switch, the feature's default and each closer, named in the order States says.
@@ -222,7 +237,7 @@ func (l *List) States() ([]State, error) {
 	for _, f := range l.all {
 		byID[f.ID] = f
 	}
-	by, ranks := map[string]string{}, map[string]int{}
+	by, ranks, variables := map[string]string{}, map[string]int{}, map[string]string{}
 	for _, c := range l.closers {
 		ids, err := c.Closed()
 		if err != nil {
@@ -230,7 +245,10 @@ func (l *List) States() ([]State, error) {
 		}
 		for _, id := range ids {
 			if r, ok := ranks[id]; (!ok || c.rank() < r || c.rank() == r && c.By == License && by[id] != License) && closes(c, byID[id]) {
-				by[id], ranks[id] = c.By, c.rank()
+				by[id], ranks[id], variables[id] = c.By, c.rank(), ""
+				if c.By == Env && c.Variable != nil {
+					variables[id] = c.Variable(id)
+				}
 			}
 		}
 	}
@@ -249,6 +267,9 @@ func (l *List) States() ([]State, error) {
 			s.By = Default
 		}
 		s.On = s.By == ""
+		if s.By == by[f.ID] {
+			s.Variable = variables[f.ID]
+		}
 		if s.On {
 			s.Missing = Missing(f.Needs, l.lookup)
 		}
