@@ -1,5 +1,3 @@
-github.com/ElderlyGate/contracts v0.46.0 h1:l/3vgK97kf8vSIeFNcZLoVGEqkj41NgZSYJo69JMv9Q=
-github.com/ElderlyGate/contracts v0.46.0/go.mod h1:XmruStYgbIDJ0hrw7hZ6oHJtNmaAGBOf5/pGGFTd7QY=
 github.com/atotto/clipboard v0.1.4 h1:EH0zSVneZPSuFR11BlR9YppQTVDbh5+16AmcJi4g1z4=
 github.com/atotto/clipboard v0.1.4/go.mod h1:ZY9tmq7sm5xIbd9bOK4onWV4S6X0u6GY7Vn0Yu86PYI=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=

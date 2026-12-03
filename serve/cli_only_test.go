@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ElderlyGate/contracts"
-	naywee "go.naywee.com/contracts/v2"
+	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/features"
@@ -202,7 +201,7 @@ func commandList(t *testing.T, w *httptest.ResponseRecorder, command string) str
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
-	if err := naywee.Validate("mankit/v3/commands.schema.json", w.Body.Bytes()); err != nil {
+	if err := contracts.Validate("mankit/v3/commands.schema.json", w.Body.Bytes()); err != nil {
 		t.Fatalf("not a CommandList: %v\n%s", err, w.Body)
 	}
 	var e struct {
@@ -258,7 +257,7 @@ func TestCommandsOnEnvelopeV3NameEachVariable(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := call(t, h, http.MethodGet, serve.CommandsPath, "", map[string]string{serve.ContractHeader: "v2"})
-	if err := naywee.Validate("mankit/v4/commands.schema.json", w.Body.Bytes()); err != nil {
+	if err := contracts.Validate("mankit/v4/commands.schema.json", w.Body.Bytes()); err != nil {
 		t.Fatalf("not a v4 CommandList: %v\n%s", err, w.Body)
 	}
 	var e struct{ Data serve.CommandsData }
