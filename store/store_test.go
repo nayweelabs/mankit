@@ -321,7 +321,7 @@ func markOf(t *testing.T, line, user, host string, folder bool, keys ...string) 
 	t.Helper()
 	id := "17000000000000000001"
 	m := map[string]any{
-		"apiVersion": store.APIVersion(), "kind": store.UnfinishedKind,
+		"apiVersion": "elderlygate/mankit/store/v1", "kind": store.UnfinishedKind,
 		"metadata": map[string]any{"id": id},
 		"spec":     map[string]any{"user": user, "host": host, "journal": id, "keys": keys},
 	}
@@ -329,7 +329,7 @@ func markOf(t *testing.T, line, user, host string, folder bool, keys ...string) 
 		m["spec"].(map[string]any)["folder"] = true
 	}
 	data, _ := json.Marshal(m)
-	if err := contracts.Validate("mankit/v4/store-unfinished.schema.json", data); err != nil {
+	if err := contracts.Validate("mankit/v1/store-unfinished.schema.json", data); err != nil {
 		t.Fatalf("the test's own mark: %v", err)
 	}
 	dir := filepath.Join(line, ".queue")
@@ -448,7 +448,7 @@ func TestTheJournalAndTheMarksAreInTheirContractShape(t *testing.T) {
 	}
 	for _, m := range marks {
 		data, _ := os.ReadFile(m)
-		if err := contracts.Validate("mankit/v4/store-unfinished.schema.json", data); err != nil {
+		if err := contracts.Validate("mankit/v1/store-unfinished.schema.json", data); err != nil {
 			t.Fatalf("%s: %v", m, err)
 		}
 	}
@@ -661,7 +661,7 @@ func TestAJournalNamingTheScopeThroughALinkIsPutBack(t *testing.T) {
 	}
 }
 
-// A journal and its marks in the released form, elderlygate/mankit/store/v1, as an app on mankit v4 left them, are put back like any other, and never rewritten before.
+// A journal in the released form, elderlygate/mankit/store/v1, as an app on mankit v4 left it beside its marks, is put back like any other, and never rewritten before.
 func TestAChangeCutShortInTheReleasedFormIsPutBack(t *testing.T) {
 	dir := fresh(t)
 	s := served(t, dir)

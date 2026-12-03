@@ -67,7 +67,7 @@ func content(body []byte) *[]byte {
 	return &b
 }
 
-// mark is the file .unfinished-<id>.json the store writes in the .queue/ of every turn a change holds (contracts mankit/v4 store-unfinished).
+// mark is the file .unfinished-<id>.json the store writes in the .queue/ of every turn a change holds (contracts mankit/v1 store-unfinished, a shared form, forms.Mark).
 type mark struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -130,7 +130,7 @@ func userName() string {
 
 func newMark(id, journal string, folder bool, keys []Key) mark {
 	var m mark
-	m.APIVersion, m.Kind = APIVersion(), UnfinishedKind
+	m.APIVersion, m.Kind = forms.Mark, UnfinishedKind
 	m.Metadata.ID = id
 	m.Spec.User, m.Spec.Host, m.Spec.Journal, m.Spec.Folder, m.Spec.Keys = userName(), hostname(), journal, folder, keys
 	return m
@@ -143,8 +143,8 @@ func readMark(data []byte, id string) (mark, error) {
 		return m, fmt.Errorf("is not JSON: %v", err)
 	}
 	s := m.Spec
-	if !forms.Reads(APIVersion(), m.APIVersion) || m.Kind != UnfinishedKind || m.Metadata.ID != id || s.User == "" || s.Host == "" || !journalID.MatchString(s.Journal) || len(s.Keys) == 0 {
-		return m, fmt.Errorf("is not a %s %s whose id is its file name, with a user, a host, a journal and its keys", APIVersion(), UnfinishedKind)
+	if !forms.Reads(forms.Mark, m.APIVersion) || m.Kind != UnfinishedKind || m.Metadata.ID != id || s.User == "" || s.Host == "" || !journalID.MatchString(s.Journal) || len(s.Keys) == 0 {
+		return m, fmt.Errorf("is not a %s %s whose id is its file name, with a user, a host, a journal and its keys", forms.Mark, UnfinishedKind)
 	}
 	for _, k := range s.Keys {
 		if err := k.check(); err != nil {

@@ -36,7 +36,7 @@ const (
 	ReasonUnfinished = "unfinished_change" // a change cut short waits to be put back by the user who made it
 )
 
-// APIVersion is the form the store writes its own files in, a journal's lines and a change's marks, told apart by kind (contracts mankit/v4). Two app versions share them, so one in the released form is read too and never rewritten: each lives only until its change is put back (ADR-S15).
+// APIVersion is the form the store writes a journal's lines in, told apart by kind (contracts mankit/v4); a change's marks are shared, in forms.Mark. A journal in the released form is read too and never rewritten (internal/forms).
 func APIVersion() string { return forms.Store }
 
 // The kinds of the store's files (contracts mankit/v1).

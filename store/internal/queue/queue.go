@@ -86,7 +86,7 @@ const (
 
 var idPattern = regexp.MustCompile(`^[0-9]{20}$`)
 
-// APIVersion is the form the queue writes its files in, a ticket or the backend marker, told apart by kind (contracts mankit/v4). Two app versions share them, so one in the released form is read and never rewritten.
+// APIVersion is the form of the queue's files, a ticket or the backend marker, told apart by kind: shared by app versions, so the released form (internal/forms).
 func APIVersion() string { return forms.Queue }
 
 // Queue is the queue of one served thing, as one app sees it.
@@ -128,15 +128,6 @@ type Spec struct {
 type Listing struct {
 	Tickets []Place `json:"tickets"`
 	Bad     []Bad   `json:"bad"`
-}
-
-// WithForms is l with each ticket's apiVersion mapped by f, so an answer shows them in its envelope's forms (serve).
-func (l Listing) WithForms(f func(string) string) any {
-	l.Tickets = slices.Clone(l.Tickets)
-	for i := range l.Tickets {
-		l.Tickets[i].Ticket.APIVersion = f(l.Tickets[i].Ticket.APIVersion)
-	}
-	return l
 }
 
 // Place is a ticket in the line, whether its change runs now, and since when.
@@ -830,6 +821,8 @@ func read(path string, e os.DirEntry) (Ticket, string) {
 		m.App == "" || m.PID < 1 || m.Host == "" || s.Change == "" || s.JoinedAt.IsZero() {
 		return t, fmt.Sprintf("is not a %s %s whose 20-digit id is its file name, with an app, a pid, a host, a change and when it joined", APIVersion(), Kind)
 	}
+	// A ticket an unreleased build wrote in the naywee form is shown in the shared form, as every answer gives tickets.
+	t.APIVersion = APIVersion()
 	return t, ""
 }
 

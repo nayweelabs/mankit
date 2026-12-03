@@ -232,7 +232,7 @@ func plant(t *testing.T, q queue.Queue, name, body string, touched time.Time) st
 const firstID = "00000000000000000001"
 
 func ticketBody(id string) string {
-	return `{"apiVersion":"naywee/mankit/queue/v2","kind":"QueueTicket","metadata":{"id":"` + id + `","app":"shop","pid":4242,"host":"build-01"},` +
+	return `{"apiVersion":"elderlygate/mankit/queue/v1","kind":"QueueTicket","metadata":{"id":"` + id + `","app":"shop","pid":4242,"host":"build-01"},` +
 		`"spec":{"change":"left behind","joinedAt":"2026-11-11T12:00:00Z"}}`
 }
 
@@ -382,7 +382,7 @@ func TestTicketsOnDiskAndTheListMeetTheContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := contracts.Validate("mankit/v4/queue-ticket.schema.json", doc); err != nil {
+		if err := contracts.Validate("mankit/v1/queue-ticket.schema.json", doc); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
@@ -397,7 +397,7 @@ func TestTicketsOnDiskAndTheListMeetTheContract(t *testing.T) {
 	if err := contracts.Validate("mankit/v1/queue-list.schema.json", answer.Bytes()); err != nil {
 		t.Errorf("the list: %v\n%s", err, answer.String())
 	}
-	// On envelope/v3 the list shows its tickets in their naywee form (mankit/v4).
+	// On envelope/v3 the list is mankit/v4's, its tickets in their shared, released form.
 	answer.Reset()
 	v3 := serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}}}
 	if err := serve.Encode(&answer, v3.Answer("", "v1", queue.ListKind, l)); err != nil {
@@ -506,7 +506,7 @@ func TestAnUnreadableTicketIsMovedToBadSaidAndSkipped(t *testing.T) {
 		"another kind":    strings.Replace(ticketBody(firstID), `"QueueTicket"`, `"Command"`, 1),
 		"the marker kind": strings.Replace(ticketBody(firstID), `"QueueTicket"`, `"QueueBackend"`, 1),
 		"another id":      ticketBody("00000000000000000002"),
-		"another header":  strings.Replace(ticketBody(firstID), "naywee/mankit/queue/v2", "naywee/mankit/queue/v3", 1),
+		"another header":  strings.Replace(ticketBody(firstID), "elderlygate/mankit/queue/v1", "elderlygate/mankit/queue/v2", 1),
 		"no change":       strings.Replace(ticketBody(firstID), `"change":"left behind",`, "", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -838,13 +838,13 @@ func marker(t *testing.T, q queue.Queue, body string) string {
 }
 
 func markerOf(kind string) string {
-	return `{"apiVersion":"naywee/mankit/queue/v2","kind":"QueueBackend","spec":{"type":"` + kind + `"}}`
+	return `{"apiVersion":"elderlygate/mankit/queue/v1","kind":"QueueBackend","spec":{"type":"` + kind + `"}}`
 }
 
 func TestAMarkerNamingFilesKeepsTheFileQueueAndStays(t *testing.T) {
 	q, log := newQueue(t)
 	path := marker(t, q, markerOf(queue.BackendFiles))
-	if err := contracts.Validate("mankit/v4/queue-backend.schema.json", []byte(markerOf(queue.BackendFiles))); err != nil {
+	if err := contracts.Validate("mankit/v1/queue-backend.schema.json", []byte(markerOf(queue.BackendFiles))); err != nil {
 		t.Fatalf("the marker the test writes breaks the contract: %v", err)
 	}
 	if err := q.Change(context.Background(), "add item", nothing, nothing); err != nil {
@@ -859,29 +859,29 @@ func TestAMarkerNamingFilesKeepsTheFileQueueAndStays(t *testing.T) {
 	}
 }
 
-// A marker in the released form, elderlygate/mankit/queue/v1, as an app on mankit v4 reads it, is read and never rewritten.
-func TestAMarkerInTheReleasedFormIsReadNeverRewritten(t *testing.T) {
+// A marker in the naywee form an unreleased build wrote is read, and left as it is.
+func TestAMarkerAnUnreleasedBuildWroteIsReadAndLeft(t *testing.T) {
 	q, _ := newQueue(t)
-	released := strings.Replace(markerOf(queue.BackendFiles), "naywee/mankit/queue/v2", "elderlygate/mankit/queue/v1", 1)
-	path := marker(t, q, released)
+	unreleased := strings.Replace(markerOf(queue.BackendFiles), "elderlygate/mankit/queue/v1", "naywee/mankit/queue/v2", 1)
+	path := marker(t, q, unreleased)
 	if err := q.Change(context.Background(), "add item", nothing, nothing); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := os.ReadFile(path); err != nil || string(raw) != released {
-		t.Fatalf("the marker changed to %s (%v), want it left as %s", raw, err, released)
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != unreleased {
+		t.Fatalf("the marker changed to %s (%v), want it left as %s", raw, err, unreleased)
 	}
 }
 
-// A ticket in the released form, as a running app on mankit v4 writes it, is a ticket like any other: never set aside as bad.
-func TestATicketInTheReleasedFormIsRead(t *testing.T) {
+// A ticket in the naywee form an unreleased build wrote is a ticket like any other: never set aside as bad.
+func TestATicketAnUnreleasedBuildWroteIsRead(t *testing.T) {
 	q, log := newQueue(t)
-	released := strings.Replace(ticketBody(firstID), "naywee/mankit/queue/v2", "elderlygate/mankit/queue/v1", 1)
-	plant(t, q, firstID+".json", released, time.Now())
+	unreleased := strings.Replace(ticketBody(firstID), "elderlygate/mankit/queue/v1", "naywee/mankit/queue/v2", 1)
+	plant(t, q, firstID+".json", unreleased, time.Now())
 	if err := q.Change(context.Background(), "add item", nothing, nothing); err != nil {
 		t.Fatal(err)
 	}
 	if l, err := q.List(context.Background()); err != nil || len(l.Bad) != 0 {
-		t.Fatalf("bad %v, %v; a released ticket is not bad", l.Bad, err)
+		t.Fatalf("bad %v, %v; an unreleased build's ticket is not bad", l.Bad, err)
 	}
 	if !strings.Contains(log.String(), "ended") {
 		t.Errorf("said %q, want it read as a ticket whose process ended", log.String())
@@ -894,7 +894,7 @@ func TestABackendThisBuildDoesNotRunIsRefusedNeverTakenForFiles(t *testing.T) {
 		"unknown type":       markerOf("carrier-pigeon"),
 		"not JSON":           "{",
 		"another kind":       strings.Replace(markerOf(queue.BackendFiles), `"QueueBackend"`, `"QueueTicket"`, 1),
-		"another apiVersion": strings.Replace(markerOf(queue.BackendFiles), "queue/v2", "queue/v3", 1),
+		"another apiVersion": strings.Replace(markerOf(queue.BackendFiles), "queue/v1", "queue/v3", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			q, _ := newQueue(t)

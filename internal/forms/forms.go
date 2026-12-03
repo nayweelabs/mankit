@@ -1,28 +1,35 @@
-// Package forms names mankit's own file forms, each in its naywee form (contracts mankit/v4) and in the released form it is still read in (contracts apiversion/v2), so serve, the store and licenses share one list.
-// mankit writes only the naywee forms. A server record, a queue ticket and backend marker, a store journal and an unfinished mark in the released form are read and never rewritten, as an app on mankit v4 may still read them.
-// An app's trial note, its own alone, is rewritten once (licenses StartTrial).
+// Package forms names mankit's own file forms, so serve, the store and licenses share one list (contracts apiversion/v2).
+// A file private to one app is written in its naywee form (contracts mankit/v4): the server record, a store journal, the trial note. One in the released form is read; only the trial note, the app's alone, is rewritten (licenses StartTrial).
+// The queue's files and the store's unfinished mark are signals in a served folder that app versions share, so they keep their released forms until mankit's next major (ADR-S15); a naywee one an unreleased build wrote is read too.
 package forms
 
 import "go.naywee.com/mankit/v5/home"
 
-// The forms mankit writes, and the released form each replaces.
+// The forms of the files private to one app, and the released form each replaces.
 const (
 	Server         = "naywee/mankit/server/v2"
 	ReleasedServer = home.ReleasedForms + "/mankit/server/v1"
-	Queue          = "naywee/mankit/queue/v2"
-	ReleasedQueue  = home.ReleasedForms + "/mankit/queue/v1"
-	Store          = "naywee/mankit/store/v2"
+	Store          = "naywee/mankit/store/v2" // a store journal's lines
 	ReleasedStore  = home.ReleasedForms + "/mankit/store/v1"
 	Trial          = "naywee/mankit/trial/v2"
 	ReleasedTrial  = home.ReleasedForms + "/mankit/trial/v1"
 )
 
-// next is each released form's naywee form.
-var next = map[string]string{ReleasedServer: Server, ReleasedQueue: Queue, ReleasedStore: Store, ReleasedTrial: Trial}
+// The forms of the shared signal files: the queue's ticket and marker, and the store's unfinished mark.
+const (
+	Queue = home.ReleasedForms + "/mankit/queue/v1"
+	Mark  = ReleasedStore
+)
 
-// Reads is whether a reader of form takes a file in apiVersion: form itself, or the released form it replaces.
+// next is each released private form's naywee form; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form.
+var (
+	next   = map[string]string{ReleasedServer: Server, ReleasedStore: Store, ReleasedTrial: Trial}
+	shared = map[string]string{"naywee/mankit/queue/v2": Queue, Store: Mark}
+)
+
+// Reads is whether a reader of form takes a file in apiVersion: form itself, the released form it replaces, or for a shared file the naywee form an unreleased build wrote.
 func Reads(form, apiVersion string) bool {
-	return apiVersion == form || next[apiVersion] == form
+	return apiVersion == form || next[apiVersion] == form || shared[apiVersion] == form
 }
 
 // Released is the released form form replaces; form itself when it replaces none.
@@ -35,7 +42,7 @@ func Released(form string) string {
 	return form
 }
 
-// Next is the naywee form of a released form; form itself when it is none.
+// Next is the naywee form of a released private form; form itself when it is none.
 func Next(form string) string {
 	if n, ok := next[form]; ok {
 		return n
