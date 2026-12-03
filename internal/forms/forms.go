@@ -15,15 +15,22 @@ const (
 	ReleasedTrial  = home.ReleasedForms + "/mankit/trial/v1"
 )
 
+// The license file's form, the released form read beside it for good, never rewritten (contracts mankit/v4 license-file says why), and the form before that, refused with the way out (licenses Verify).
+const (
+	License         = "naywee/mankit/license/v3"
+	ReleasedLicense = home.ReleasedForms + "/mankit/license/v2"
+	RefusedLicense  = home.ReleasedForms + "/mankit/license/v1"
+)
+
 // The forms of the shared signal files: the queue's ticket and marker, and the store's unfinished mark.
 const (
 	Queue = home.ReleasedForms + "/mankit/queue/v1"
 	Mark  = ReleasedStore
 )
 
-// next is each released private form's naywee form; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form.
+// next is each released form's naywee form, a private file's or the license's; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form.
 var (
-	next   = map[string]string{ReleasedServer: Server, ReleasedStore: Store, ReleasedTrial: Trial}
+	next   = map[string]string{ReleasedServer: Server, ReleasedStore: Store, ReleasedTrial: Trial, ReleasedLicense: License}
 	shared = map[string]string{"naywee/mankit/queue/v2": Queue, Store: Mark}
 )
 
@@ -33,6 +40,7 @@ func Reads(form, apiVersion string) bool {
 }
 
 // Released is the released form form replaces; form itself when it replaces none.
+// The license form is mapped here too (next), though no answer holds a license file.
 func Released(form string) string {
 	for old, n := range next {
 		if n == form {
@@ -43,6 +51,7 @@ func Released(form string) string {
 }
 
 // Next is the naywee form of a released private form; form itself when it is none.
+// The license form is mapped here too (next), though no answer holds a license file.
 func Next(form string) string {
 	if n, ok := next[form]; ok {
 		return n
