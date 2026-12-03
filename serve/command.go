@@ -38,7 +38,7 @@ const (
 	LinkKind       = "Link"
 )
 
-// Commands are serve and the thing server for the app's root: open builds what serve serves, confirm (such as prefs.Asker.Ask) asks before a change.
+// Commands are serve, the thing server and mcp for the app's root: open builds what serve and mcp serve, confirm (such as prefs.Asker.Ask) asks before a change.
 func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) ([]*cobra.Command, error) {
 	if err := a.check(); err != nil {
 		return nil, err
@@ -46,8 +46,14 @@ func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cob
 	if open == nil || confirm == nil {
 		return nil, errors.New("serve: Commands needs open, which builds what serve serves, and confirm, which asks before server stop and server token renew")
 	}
-	return []*cobra.Command{a.serveCommand(open), a.serverCommand(confirm)}, nil
+	return []*cobra.Command{a.serveCommand(open), a.serverCommand(confirm), a.mcpCommand(open)}, nil
 }
+
+// The flags of a command that prints an answer: its format and the contract it answers in; mcp gives both to every command it runs.
+const (
+	outputFlag   = "output"
+	contractFlag = "contract"
+)
 
 // printing are the flags of a command that prints an answer.
 type printing struct {
@@ -61,8 +67,8 @@ func (a App) printing(c *cobra.Command) *printing { return a.printingShort(c, "o
 // printingShort is printing with -o's shorthand short, "" for none.
 func (a App) printingShort(c *cobra.Command, short string) *printing {
 	p := &printing{app: a}
-	c.Flags().StringVarP(&p.output, "output", short, "table", "output format: table, json or yaml")
-	c.Flags().StringVar(&p.contract, "contract", "", "the contract version to answer with -o json or yaml, such as v1")
+	c.Flags().StringVarP(&p.output, outputFlag, short, "table", "output format: table, json or yaml")
+	c.Flags().StringVar(&p.contract, contractFlag, "", "the contract version to answer with -o json or yaml, such as v1")
 	return p
 }
 
@@ -356,7 +362,7 @@ func childArgs(cmd *cobra.Command) []string {
 	args := strings.Fields(cmd.CommandPath())[1:]
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		switch f.Name {
-		case "detach", "output", "contract":
+		case "detach", outputFlag, contractFlag:
 			return
 		}
 		if s, ok := f.Value.(pflag.SliceValue); ok {
