@@ -177,6 +177,10 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	all, err := mount(site, parts)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	variables := map[string]string{} // each CLI-only variable, and the command it was built from
 	add := func(rt Route, h http.Handler) error {
@@ -196,34 +200,23 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		return nil
 	}
 	questions := ask.NewQuestions()
-	// commands is every command a route names, and whether it is CLI only, from the variables read once here as the server starts; one command on two routes has one variable.
-	commands := map[string]bool{}
-	cliOnly := func(rt Route, next http.Handler) http.Handler {
-		h, only := a.cliOnly(rt, next)
-		if rt.Command != "" {
-			commands[rt.Command] = only
+	for _, m := range all {
+		// A module is told of the Site's own changes, never of a module's.
+		told := parts
+		if m.feature != "" {
+			told = nil
 		}
-		return h
-	}
-	for _, rt := range site.Routes {
-		if err := add(rt, cliOnly(rt, a.gate(site, rt, parts, questions))); err != nil {
+		h := a.cliOnly(m.Route, a.gate(site, m.Route, told, questions))
+		if m.feature != "" {
+			h = a.feature(site.Features, m.feature, h)
+		}
+		if err := add(m.Route, h); err != nil {
 			return nil, err
 		}
 	}
-	for _, p := range parts {
-		routes, err := p.part.Mount(site.Routes)
-		if err != nil {
-			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
-		}
-		for _, rt := range routes {
-			if err := add(rt, a.feature(site.Features, p.id, cliOnly(rt, a.gate(site, rt, nil, questions)))); err != nil {
-				return nil, err
-			}
-		}
-	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
-	for _, name := range slices.Sorted(maps.Keys(commands)) {
-		listed.Commands = append(listed.Commands, CommandData{Name: name, CLIOnly: commands[name], Variable: a.CLIOnlyVariable(name)})
+	for _, c := range a.served(all) {
+		listed.Commands = append(listed.Commands, CommandData{Name: c.name, CLIOnly: c.cliOnly, Variable: a.CLIOnlyVariable(c.name)})
 	}
 	mux.HandleFunc(http.MethodGet+" "+CommandsPath, func(w http.ResponseWriter, r *http.Request) {
 		Write(w, r, http.StatusOK, CommandsKind, listed)
@@ -366,6 +359,71 @@ func attached(list *features.List) ([]part, error) {
 	return out, nil
 }
 
+// mounted is a route and the feature whose module added it, "" for the Site's own.
+type mounted struct {
+	Route
+	feature string
+}
+
+// mount is every route of site: its own, then each module's, Mounted once.
+func mount(site Site, parts []part) ([]mounted, error) {
+	all := make([]mounted, 0, len(site.Routes))
+	for _, rt := range site.Routes {
+		all = append(all, mounted{Route: rt})
+	}
+	for _, p := range parts {
+		routes, err := p.part.Mount(site.Routes)
+		if err != nil {
+			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
+		}
+		for _, rt := range routes {
+			all = append(all, mounted{Route: rt, feature: p.id})
+		}
+	}
+	return all, nil
+}
+
+// command is one command the routes name, as every door sees it (GET CommandsPath, mcp): one command on two routes is one command.
+type command struct {
+	name        string
+	cliOnly     bool   // CLI only on this machine, read as the door starts
+	changes     bool   // a route of it changes something (POST, PUT, PATCH, DELETE)
+	destructive bool   // a change of it is to the system itself, or deletes, archives or closes
+	feature     string // the feature whose module adds it, "" for the Site's own
+}
+
+// served is every command the routes in all name, sorted by name.
+func (a App) served(all []mounted) []command {
+	byName := map[string]*command{}
+	for _, m := range all {
+		if m.Command == "" {
+			continue
+		}
+		c := byName[m.Command]
+		if c == nil {
+			c = &command{name: m.Command, cliOnly: a.cliOnlyHere(m.Command)}
+			byName[m.Command] = c
+		}
+		method, _, _ := strings.Cut(m.Pattern, " ")
+		if writing[method] {
+			c.changes = true
+			switch m.Action.Type {
+			case ask.Delete, ask.Archive, ask.Close:
+				c.destructive = true
+			}
+			c.destructive = c.destructive || m.Action.System
+		}
+		if m.feature != "" {
+			c.feature = m.feature
+		}
+	}
+	out := make([]command, 0, len(byName))
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		out = append(out, *byName[name])
+	}
+	return out
+}
+
 // feature serves next only while the feature id is on; off, the route answers as if it were not there, and broken, it names the values it misses.
 func (a App) feature(list *features.List, id string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -423,15 +481,17 @@ func (a App) checkCommand(rt Route, variables map[string]string) error {
 	return nil
 }
 
-// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed, and says whether it does; the variable is read here, once, as the server starts, so changing it needs a restart.
-func (a App) cliOnly(rt Route, next http.Handler) (http.Handler, bool) {
-	if rt.Command == "" {
-		return next, false
+// cliOnlyHere reports whether this machine makes command CLI only now; a route that names no command never is.
+func (a App) cliOnlyHere(command string) bool {
+	return command != "" && os.Getenv(a.CLIOnlyVariable(command)) == CLIOnlyValue
+}
+
+// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed; the variable is read here, once, as the server starts, so changing it needs a restart.
+func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
+	if !a.cliOnlyHere(rt.Command) {
+		return next
 	}
 	name := a.CLIOnlyVariable(rt.Command)
-	if os.Getenv(name) != CLIOnlyValue {
-		return next, false
-	}
 	run := a.command() + " " + rt.Command
 	refusal := problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s in a terminal; unset %s and restart the server to run it here", rt.Command, name, CLIOnlyValue, run, name))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -441,7 +501,7 @@ func (a App) cliOnly(rt Route, next http.Handler) (http.Handler, bool) {
 			return
 		}
 		WriteError(w, r, http.StatusForbidden, refusal)
-	}), true
+	})
 }
 
 type answeredKey struct{}

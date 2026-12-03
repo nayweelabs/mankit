@@ -38,7 +38,7 @@ const (
 	LinkKind       = "Link"
 )
 
-// Commands are serve and the thing server for the app's root: open builds what serve serves, confirm (such as prefs.Asker.Ask) asks before a change.
+// Commands are serve, the thing server and mcp for the app's root: open builds what serve and mcp serve, confirm (such as prefs.Asker.Ask) asks before a change.
 func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) ([]*cobra.Command, error) {
 	if err := a.check(); err != nil {
 		return nil, err
@@ -46,7 +46,7 @@ func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cob
 	if open == nil || confirm == nil {
 		return nil, errors.New("serve: Commands needs open, which builds what serve serves, and confirm, which asks before server stop and server token renew")
 	}
-	return []*cobra.Command{a.serveCommand(open), a.serverCommand(confirm)}, nil
+	return []*cobra.Command{a.serveCommand(open), a.serverCommand(confirm), a.mcpCommand(open)}, nil
 }
 
 // printing are the flags of a command that prints an answer.

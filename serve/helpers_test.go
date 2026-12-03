@@ -341,6 +341,7 @@ func (b *syncBuffer) String() string {
 var _ io.Writer = (*syncBuffer)(nil)
 
 func TestMain(m *testing.M) {
+	runMCPChild()
 	// The child of serve --detach is this test binary started again: it runs the app's root, as a real app's binary would.
 	if os.Getenv("SERVE_TEST_CHILD") == "1" && len(os.Args) > 1 && os.Args[1] == "serve" {
 		if err := root(nil).Execute(); err != nil {
