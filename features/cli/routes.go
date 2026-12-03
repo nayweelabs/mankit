@@ -24,7 +24,7 @@ func Routes(a serve.App, list *features.List) []serve.Route {
 			serve.WriteError(w, r, serve.StatusOf(err), err)
 			return
 		}
-		serve.Write(w, r, http.StatusOK, ListKind, states)
+		serve.Write(w, r, http.StatusOK, ListKind, features.StateList(states))
 	}
 	routes := []serve.Route{{Pattern: http.MethodGet + " " + Path, Command: "feature list", Handler: show}}
 	for _, id := range list.IDs() {

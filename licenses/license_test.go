@@ -13,6 +13,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
+	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/licenses"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -316,5 +317,14 @@ func TestANewerFileWithFieldsItDoesNotKnowIsTaken(t *testing.T) {
 	})
 	if _, err := licenses.Verify(changed, release); reason(err) != licenses.ReasonSignature {
 		t.Fatalf("a changed unknown field: err = %v, want refused for its signature", err)
+	}
+}
+
+// The released forms of license show answer each feature without its variable (mankit/v3 license-show); the answer it was made from keeps it.
+func TestShowReleasedLeavesOutEachVariable(t *testing.T) {
+	s := licenses.Show{Features: []licenses.FeatureRow{{State: features.State{Feature: features.Feature{ID: "sync"}, By: features.Env, Variable: "NW_DESIGNER_FEATURE_SYNC_OFF"}}}}
+	released := s.Released().(licenses.Show)
+	if released.Features[0].Variable != "" || s.Features[0].Variable == "" {
+		t.Fatalf("released %+v, from %+v", released.Features, s.Features)
 	}
 }

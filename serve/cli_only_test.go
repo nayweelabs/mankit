@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -242,6 +243,37 @@ func TestCommandsListsEveryCommandAndWhichAreCLIOnly(t *testing.T) {
 	// Read once at start: unset now, the list still says it is CLI only until a restart.
 	t.Setenv("NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "")
 	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "greeting set=false,greeting show=true" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// On envelope/v3 each command names its CLI-only variable (mankit/v4 commands), made CLI only or not; the released forms answer without it.
+func TestCommandsOnEnvelopeV3NameEachVariable(t *testing.T) {
+	var ran int
+	v3 := cliApp
+	v3.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	t.Setenv("NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY", "true")
+	h, err := serveHandler(t, v3, cliOnlySite(&ran), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, h, http.MethodGet, serve.CommandsPath, "", map[string]string{serve.ContractHeader: "v2"})
+	if err := naywee.Validate("mankit/v4/commands.schema.json", w.Body.Bytes()); err != nil {
+		t.Fatalf("not a v4 CommandList: %v\n%s", err, w.Body)
+	}
+	var e struct{ Data serve.CommandsData }
+	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range e.Data.Commands {
+		got = append(got, c.Variable)
+	}
+	if want := []string{"NW_DESIGNER_COMMAND_GREETING_SET_CLI_ONLY", "NW_DESIGNER_COMMAND_GREETING_SHOW_CLI_ONLY"}; !slices.Equal(got, want) {
+		t.Fatalf("variables %v, want %v", got, want)
+	}
+	// The released contract answers mankit/v3 commands, whose command has no variable.
+	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", map[string]string{serve.ContractHeader: "v1"}), cliApp.Command); got != "greeting set=false,greeting show=true" {
 		t.Fatalf("got %v", got)
 	}
 }

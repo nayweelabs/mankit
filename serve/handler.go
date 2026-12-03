@@ -58,8 +58,18 @@ type CommandsData struct {
 
 // CommandData is one command of the GET CommandsPath answer.
 type CommandData struct {
-	Name    string `json:"name"`
-	CLIOnly bool   `json:"cliOnly"`
+	Name     string `json:"name"`
+	CLIOnly  bool   `json:"cliOnly"`
+	Variable string `json:"variable,omitempty"` // CLIOnlyVariable; on envelope/v3 only (mankit/v4 commands)
+}
+
+// Released is d without each command's variable, as mankit/v3 commands answers it (inReleased).
+func (d CommandsData) Released() any {
+	d.Commands = slices.Clone(d.Commands)
+	for i := range d.Commands {
+		d.Commands[i].Variable = ""
+	}
+	return d
 }
 
 // Route is one API route of an app; a change (POST, PUT, PATCH, DELETE) names the action type it asks as, a read names none.
@@ -213,7 +223,7 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
 	for _, name := range slices.Sorted(maps.Keys(commands)) {
-		listed.Commands = append(listed.Commands, CommandData{Name: name, CLIOnly: commands[name]})
+		listed.Commands = append(listed.Commands, CommandData{Name: name, CLIOnly: commands[name], Variable: a.CLIOnlyVariable(name)})
 	}
 	mux.HandleFunc(http.MethodGet+" "+CommandsPath, func(w http.ResponseWriter, r *http.Request) {
 		Write(w, r, http.StatusOK, CommandsKind, listed)
