@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -57,7 +58,7 @@ func newWorld(t *testing.T) *world {
 		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}}
 }
 
-// list is the app's feature list over the world's switches, closed by the world's license.
+// list is the app's feature list over the world's switches, closed by the world's license and by this machine's off variables, read as the list is made.
 func (w *world) list() *features.List {
 	store := features.Store{
 		Off: func() ([]string, error) { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.off), nil },
@@ -76,7 +77,8 @@ func (w *world) list() *features.List {
 			return nil
 		},
 	}
-	return features.New(all, store, features.Closer{By: features.License, Closed: func() ([]string, error) { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.locked), nil }})
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.locked), nil }}
+	return features.New(all, store, license, features.EnvOff(all, w.app.FeatureOffVariable))
 }
 
 // run runs `feature` words as an app mounts the thing; the question is answered yes only with --yes.
@@ -411,4 +413,47 @@ func TestRouteCommandsAreTheCLICommands(t *testing.T) {
 	root := &cobra.Command{Use: "nw-designer"}
 	root.AddCommand(cli.Command(w.app, w.list(), nil))
 	routetest.Commands(t, root, cli.Routes(w.app, w.list()))
+}
+
+// A feature this machine switched off is answered by env, and switching it on is refused before anything is asked, naming the variable; switching it off still asks and switches (ADR-E9).
+func TestSwitchOnRefusedWhileTheVariableIsSet(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EXPORT_OFF", "true")
+	w := newWorld(t)
+	out, err := w.run("list", "-o", "json")
+	if err != nil || states(t, []byte(out))[1].By != features.Env {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	_, err = w.run("enable", "export", "--yes")
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != features.ReasonEnvOff || !strings.Contains(p.Detail, "NW_DESIGNER_FEATURE_EXPORT_OFF") || w.asked != "" || w.writes != 0 {
+		t.Fatalf("err %v, asked %q, writes %d", err, w.asked, w.writes)
+	}
+	if _, err := w.run("disable", "export", "--yes"); err != nil || w.writes != 1 {
+		t.Fatalf("disable: %v, writes %d", err, w.writes)
+	}
+}
+
+// Over HTTP the list answers by env, so a page greys the switch, and enable is refused unasked, naming the variable.
+func TestHTTPSwitchOnRefusedWhileTheVariableIsSet(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EXPORT_OFF", "true")
+	w := newWorld(t)
+	h := w.server(nil, nil)
+	if rec := call(t, h, http.MethodGet, cli.Path); rec.Code != http.StatusOK || states(t, rec.Body.Bytes())[1].By != features.Env {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/export/enable"), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || p.Reason != features.ReasonEnvOff || !strings.Contains(p.Detail, "NW_DESIGNER_FEATURE_EXPORT_OFF") || w.writes != 0 {
+		t.Fatalf("problem = %+v, writes %d", p, w.writes)
+	}
+}
+
+// A feature another lock keeps closed is refused as a license-closed one is, unasked, reason feature_locked, naming the lock.
+func TestSwitchOnRefusedWhileALockCloses(t *testing.T) {
+	w := newWorld(t)
+	build := features.Closer{By: "build", Lock: true, Closed: func() ([]string, error) { return []string{"export"}, nil }}
+	h := w.serverOf(features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, On: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { w.writes++; return nil }}, build), nil, nil)
+	p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/export/enable"), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || p.Reason != features.ReasonLocked || !strings.Contains(p.Detail, "locked by build") || w.writes != 0 {
+		t.Fatalf("problem = %+v, writes %d", p, w.writes)
+	}
 }

@@ -400,14 +400,14 @@ func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
 
 // Made CLI only on this machine, the PUT refuses 403 with reason cli_only before it asks, and writes nothing; the door's Write, which the app's `config apply` calls, still writes.
 func TestPutMadeCLIOnlyRefusesAndTheDoorsWriteStillWrites(t *testing.T) {
-	t.Setenv("NW_DESIGNER_CONFIG_APPLY_CLI_ONLY", "true")
+	t.Setenv("NW_DESIGNER_COMMAND_CONFIG_APPLY_CLI_ONLY", "true")
 	s := newSite(t)
 	h := s.server(nil)
 	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
 	for _, target := range []string{cli.ConfigPath, cli.ConfigPath + "?confirm=yes"} {
 		p := onV2(t, call(t, h, http.MethodPut, target, body), http.StatusForbidden)
-		if p.Type != problem.TypeRefused || p.Reason != serve.ReasonCLIOnly || !strings.Contains(p.Detail, "NW_DESIGNER_CONFIG_APPLY_CLI_ONLY") {
+		if p.Type != problem.TypeRefused || p.Reason != serve.ReasonCLIOnly || !strings.Contains(p.Detail, "NW_DESIGNER_COMMAND_CONFIG_APPLY_CLI_ONLY") {
 			t.Fatalf("problem %#v", p)
 		}
 	}

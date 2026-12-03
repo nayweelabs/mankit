@@ -27,7 +27,7 @@ three, instead of being made three times.
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
 | `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server token renew` (see [Serve](#serve)) |
-| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free or enterprise; the owner's switch first, then each closer handed in (public mode, a license); it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
+| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
@@ -532,10 +532,7 @@ Any command can be made CLI only on a machine (ADR-S04): its HTTP route
 refuses, and the CLI still runs it. Each `serve.Route` names the thing-first
 command it runs in `Route.Command`; a route naming none is never CLI only.
 `App.CLIOnlyVariable(command)` builds the variable from it, so no app keeps a
-list: `NW_{PRODUCT}_{COMMAND}_CLI_ONLY=true`. PRODUCT is `App.Command` with a
-leading `nw-` taken off, else the whole command, else `App.ID`, in capitals
-with dashes as `_`: an `nw-` app gets `NW_DESIGNER_CONFIG_APPLY_CLI_ONLY`, and
-an app on another name its own, such as `NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY`.
+list; its doc comment says how the name is made.
 `Handler` refuses at start two commands that give the same variable.
 
 `Handler` reads each variable once, when the server starts, so a change needs
@@ -608,9 +605,9 @@ starts on unless it says `StartsOff`; an enterprise feature starts on whatever
 license opens it at once (ADR-E9). A feature that starts off is on only
 while the owner's on is kept, so a list holding one needs `Store.On`, and its
 `Keep(id, false)` keeps the id there as well as taking it out of `Off`;
-`Keep(id, true)` takes it out of `On`. Off by the owner's switch is named
-`features.Switch` in `State.By`, off by its start `features.Default`, else the
-first closer that closes it. A closer only closes: switching a feature back on
+`Keep(id, true)` takes it out of `On`. `State.By` names the strongest of what
+closes a feature, in the order `List.States` says; `features.EnvOff` is the
+closer of a machine's off variables. A closer only closes: switching a feature back on
 never opens what another closer closed. A list with a feature that needs values
 needs `WithLookup`, and one with a feature that starts off needs `Store.On`;
 `Attach` refuses a list without them, so a wrong wiring shows at start.
@@ -649,7 +646,8 @@ GET `/api/features` (the CLI's `-o json`, byte for byte) and POST
 `/api/features/<id>/enable` and `/disable`, one pair per feature on the
 list, asking the CLI's question through serve's gate. An unknown id is
 not_found; switching on a feature a license keeps closed (`List.Locked`) is
-refused, reason `feature_locked`, before anything is asked.
+refused, reason `feature_locked`, before anything is asked, as is one a
+machine's variable keeps off (`List.OffByEnv`).
 
 The switches and the license routes are `serve.Route.Gated`: serve's
 question is their only one, so serve asks them by `Site.UserStyles`, the

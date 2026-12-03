@@ -381,13 +381,23 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 // CLIOnlyValue is the one value of a CLI-only variable that makes its command CLI only; unset or any other value leaves the route served.
 const CLIOnlyValue = "true"
 
-// CLIOnlyVariable is the environment variable that makes command CLI only on this machine (ADR-S04): NW_{PRODUCT}_{COMMAND}_CLI_ONLY,
-// PRODUCT the app's command without a leading nw-, else the whole command (its ID when it has none), COMMAND the thing-first command, each in capitals with spaces and dashes as _:
-// config apply on nw-designer is NW_DESIGNER_CONFIG_APPLY_CLI_ONLY, and work list on e-control-room NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY.
+// CLIOnlyVariable is the environment variable that makes command CLI only on this machine (ADR-S04): NW_{PRODUCT}_COMMAND_{COMMAND}_CLI_ONLY,
+// PRODUCT as envProduct says, COMMAND the thing-first command in capitals with spaces and dashes as _:
+// config apply on nw-designer is NW_DESIGNER_COMMAND_CONFIG_APPLY_CLI_ONLY, and work list on e-control-room NW_E_CONTROL_ROOM_COMMAND_WORK_LIST_CLI_ONLY.
 // The name is built from the route's Command, so no app keeps a list of them; the CLI never reads it.
 func (a App) CLIOnlyVariable(command string) string {
-	return "NW_" + envWord(strings.TrimPrefix(a.command(), "nw-")) + "_" + envWord(command) + "_CLI_ONLY"
+	return a.envProduct() + "_COMMAND_" + envWord(command) + "_CLI_ONLY"
 }
+
+// FeatureOffVariable is the environment variable that switches the feature id off on this machine (ADR-E9): NW_{PRODUCT}_FEATURE_{FEATURE}_OFF,
+// PRODUCT as envProduct says, FEATURE the feature's id in capitals with dashes as _: events on nw-designer is NW_DESIGNER_FEATURE_EVENTS_OFF.
+// An app hands it to features.EnvOff, which reads each once at start.
+func (a App) FeatureOffVariable(id string) string {
+	return a.envProduct() + "_FEATURE_" + envWord(id) + "_OFF"
+}
+
+// envProduct is NW_ and the PRODUCT of a machine's variables: the app's command without a leading nw-, else the whole command (its ID when it has none), in capitals with dashes as _.
+func (a App) envProduct() string { return "NW_" + envWord(strings.TrimPrefix(a.command(), "nw-")) }
 
 var envWords = strings.NewReplacer(" ", "_", "-", "_")
 
