@@ -84,6 +84,28 @@ func TestAContractWithNoOrgIsNeverPrinted(t *testing.T) {
 	}
 }
 
+// An app whose newest contract is on envelope/v3 answers its version as version/v2 and a change waiting for a yes as question/v2, both on envelope/v3; asked for a contract before it, version/v1 and question/v1.
+func TestEnvelopeV3AnswersVersionAndQuestionInTheirNayweeForms(t *testing.T) {
+	v3 := moved
+	v3.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	h, err := serveHandler(t, v3, site(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for contract, want := range map[string]struct{ version, question string }{
+		"v1": {"version/v1/version.schema.json", "question/v1/question.schema.json"},
+		"v2": {"version/v2/version.schema.json", "question/v2/question.schema.json"},
+	} {
+		asked := map[string]string{serve.ContractHeader: contract}
+		if body := call(t, h, "GET", "/api/version", "", asked).Body.Bytes(); contracts.Validate(want.version, body) != nil {
+			t.Errorf("contract %s: the version answer is not %s:\n%s", contract, want.version, body)
+		}
+		if body := call(t, h, "DELETE", "/api/greeting", "", asked).Body.Bytes(); contracts.Validate(want.question, body) != nil {
+			t.Errorf("contract %s: the question is not %s:\n%s", contract, want.question, body)
+		}
+	}
+}
+
 // listedForms are the current forms contracts apiversion/v1 lists.
 func listedForms(t *testing.T) map[string]bool {
 	t.Helper()

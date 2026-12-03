@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ElderlyGate/contracts"
 	"github.com/spf13/cobra"
+	contracts "go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
@@ -121,8 +121,8 @@ func TestServeLogsEachBrokenFeatureAtStartAndServes(t *testing.T) {
 		!strings.Contains(rec.Attributes.Problem.Detail, "HEAR_URL (where changes go)") {
 		t.Fatalf("the first record %q, want a WARN with the feature_needs_values Problem", first)
 	}
-	if err := contracts.Validate("problem/v1/problem.schema.json", mustJSON(t, rec.Attributes.Problem)); err != nil {
-		t.Fatalf("the logged Problem is not problem/v1: %v", err)
+	if err := contracts.Validate("problem/v2/problem.schema.json", mustJSON(t, rec.Attributes.Problem)); err != nil {
+		t.Fatalf("the logged Problem is not problem/v2: %v", err)
 	}
 }
 
@@ -315,12 +315,20 @@ func TestServeNeverAsks(t *testing.T) {
 // CLI and HTTP parity
 
 func TestServeDetachAnswersLikeHTTP(t *testing.T) {
-	machine(t)
+	dir := machine(t)
 	out, err := run(t, "serve", "--detach", "-o", "json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = run(t, "server", "stop", "--all", "--yes") })
+	// The record on disk is in its naywee form, whatever form the answer shows it in.
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("records %v, want one", files)
+	}
+	if onDisk, _ := os.ReadFile(files[0]); contracts.Validate("mankit/v4/server.schema.json", onDisk) != nil {
+		t.Fatalf("the record on disk is not naywee/mankit/server/v2:\n%s", onDisk)
+	}
 	var e serve.Envelope
 	if err := json.Unmarshal([]byte(out), &e); err != nil {
 		t.Fatal(err)

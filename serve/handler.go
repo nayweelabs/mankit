@@ -33,10 +33,11 @@ const (
 	ConfirmYes     = "yes" // with Bearer only
 )
 
-// QuestionKind and QuestionAPIVersion are the kind and the one form of the answer to a change waiting for a yes, the same for every app and every contract version (contracts question/v1).
+// QuestionKind and QuestionAPIVersion are the kind and the form of the answer to a change waiting for a yes, the same for every app (contracts question/v2); a contract on envelope/v1 or v2 answers it in its released form, ReleasedQuestionAPIVersion (question/v1).
 const (
-	QuestionKind       = "Question"
-	QuestionAPIVersion = "elderlygate/contracts/question/v1"
+	QuestionKind               = "Question"
+	QuestionAPIVersion         = "naywee/contracts/question/v2"
+	ReleasedQuestionAPIVersion = "elderlygate/contracts/question/v1"
 )
 
 // VersionKind is the kind of the GET /api/version answer.
@@ -123,13 +124,16 @@ type Site struct {
 	UserStyles func() (map[ask.Type]ask.Style, error)
 }
 
-// VersionData is the data of the GET /api/version answer (contracts version/v1): the app, its build and the contract the answer is in are in its ran.
+// VersionData is the data of the GET /api/version answer (contracts version/v2, and version/v1 before envelope/v3): the app, its build and the contract the answer is in are in its source, or ran.
 type VersionData struct {
 	SupportedContracts []string `json:"supportedContracts"`
 }
 
-// VersionAPIVersion is the one form of the version answer, the same for every app and every contract version (contracts version/v1).
-const VersionAPIVersion = "elderlygate/contracts/version/v1"
+// VersionAPIVersion is the form of the version answer for a contract on envelope/v3, the same for every app (contracts version/v2); a contract on envelope/v1 or v2 answers ReleasedVersionAPIVersion (version/v1), on envelope/v1 for good.
+const (
+	VersionAPIVersion         = "naywee/contracts/version/v2"
+	ReleasedVersionAPIVersion = "elderlygate/contracts/version/v1"
+)
 
 var writing = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 
@@ -151,9 +155,12 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		s := answering(r, "")
-		// version/v1 stays on envelope/v1 for good, whatever contract the app answers in.
 		e := a.Answer(s.name, s.contract, VersionKind, VersionData{SupportedContracts: a.versions()})
-		e.APIVersion, e.form = VersionAPIVersion, "v1"
+		e.APIVersion = VersionAPIVersion
+		// version/v1 stays on envelope/v1 for good, for every contract before envelope/v3.
+		if e.form != "v3" {
+			e.APIVersion, e.form = ReleasedVersionAPIVersion, "v1"
+		}
 		writeEnvelope(w, http.StatusOK, e)
 	})
 	parts, err := attached(site.Features)
@@ -552,6 +559,9 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		s := answering(r, "")
 		e := s.app.Answer(s.name, s.contract, QuestionKind, questions.Ask(action, style, req))
 		e.APIVersion = QuestionAPIVersion
+		if e.form != "v3" {
+			e.APIVersion = ReleasedQuestionAPIVersion
+		}
 		writeEnvelope(w, http.StatusPreconditionRequired, e)
 	})
 }

@@ -145,7 +145,7 @@ func named(id, issued string, ids ...string) licenses.License {
 
 // noteOn is a trial note of app started on the day, as the app writes it.
 func noteOn(app, on string) []byte {
-	return []byte(`{"apiVersion":"elderlygate/mankit/trial/v1","kind":"TrialStarted","metadata":{"id":"` + app + `"},"spec":{"day":"` + on + `","binary":"/home/ada/.local/bin/designer","fileTime":"` + on + `T09:14:05Z"}}`)
+	return []byte(`{"apiVersion":"naywee/mankit/trial/v2","kind":"TrialStarted","metadata":{"id":"` + app + `"},"spec":{"day":"` + on + `","binary":"/home/ada/.local/bin/designer","fileTime":"` + on + `T09:14:05Z"}}`)
 }
 
 func TestWithNoLicenseOnlyFreeFeaturesRun(t *testing.T) {

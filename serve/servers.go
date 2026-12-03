@@ -19,6 +19,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/encode"
+	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -36,7 +37,8 @@ const (
 	shutdownFor = 5 * time.Second
 )
 
-func recordAPIVersion() string { return home.ReleasedForms + "/mankit/server/v1" }
+// recordAPIVersion is the form a record is written in; one in the released form is read too and never rewritten, as it lives only while its server runs.
+func recordAPIVersion() string { return forms.Server }
 
 type record struct {
 	APIVersion string         `json:"apiVersion"`
@@ -64,6 +66,24 @@ type recordSpec struct {
 type status struct {
 	Record    record `json:"record"`
 	Answering bool   `json:"answering"`
+}
+
+// statuses is a ServerList's data, whose records an answer shows in its envelope's forms (inForms).
+type statuses []status
+
+// WithForms is r with its apiVersion mapped by f (inForms).
+func (r record) WithForms(f func(string) string) any {
+	r.APIVersion = f(r.APIVersion)
+	return r
+}
+
+// WithForms is s with each record's apiVersion mapped by f (inForms).
+func (s statuses) WithForms(f func(string) string) any {
+	out := slices.Clone(s)
+	for i := range out {
+		out[i].Record.APIVersion = f(out[i].Record.APIVersion)
+	}
+	return out
 }
 
 // stopped is what stopping one server did: Stale when the server was already gone and only its record went.
@@ -152,7 +172,7 @@ func readRecords(dir string) ([]record, error) {
 		if err := json.Unmarshal(data, &r); err != nil {
 			return nil, fmt.Errorf("server record %s is not JSON: %w; remove it if no server is on its address", path, err)
 		}
-		if r.APIVersion != recordAPIVersion() || r.Kind != recordKind || r.Metadata.Addr == "" || r.Metadata.PID < 1 {
+		if !forms.Reads(forms.Server, r.APIVersion) || r.Kind != recordKind || r.Metadata.Addr == "" || r.Metadata.PID < 1 {
 			return nil, fmt.Errorf("server record %s is not a %s %s with an address and a pid; remove it if no server is on its address", path, recordAPIVersion(), recordKind)
 		}
 		r.file = path

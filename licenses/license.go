@@ -21,7 +21,7 @@ type Kind string
 // KindLicense is the one kind of license (ADR-L8).
 const KindLicense Kind = "license"
 
-// The reasons a license file is refused, Problem reasons of type refused (contracts problem/v1).
+// The reasons a license file is refused, Problem reasons of type refused (contracts problem/v2).
 const (
 	ReasonSignature    = "signature"
 	ReasonUntrustedKey = "untrusted_key"
@@ -43,7 +43,7 @@ type License struct {
 	KeyID    string
 }
 
-// Started is when and on which install the app's trial started, as its trial note says (contracts mankit/v3 trial-started, ADR-L9).
+// Started is when and on which install the app's trial started, as its trial note says (contracts mankit/v4 trial-started, ADR-L9).
 type Started struct {
 	Day      time.Time
 	Binary   string
@@ -104,7 +104,7 @@ type file struct {
 	} `json:"spec"`
 }
 
-// The license file's form and kind (ADR-S15, contracts apiversion/v1 forms.yaml): Sign writes FileAPIVersion and Verify reads it.
+// The license file's form and kind (ADR-S15, contracts apiversion/v2 forms.yaml): Sign writes FileAPIVersion and Verify reads it.
 const (
 	FileAPIVersion = "elderlygate/mankit/license/v2"
 	FileKind       = "License"

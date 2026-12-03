@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ElderlyGate/contracts"
+	contracts "go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
@@ -329,7 +329,7 @@ func markOf(t *testing.T, line, user, host string, folder bool, keys ...string) 
 		m["spec"].(map[string]any)["folder"] = true
 	}
 	data, _ := json.Marshal(m)
-	if err := contracts.Validate("mankit/v1/store-unfinished.schema.json", data); err != nil {
+	if err := contracts.Validate("mankit/v4/store-unfinished.schema.json", data); err != nil {
 		t.Fatalf("the test's own mark: %v", err)
 	}
 	dir := filepath.Join(line, ".queue")
@@ -435,9 +435,9 @@ func TestTheJournalAndTheMarksAreInTheirContractShape(t *testing.T) {
 	raw, _ := os.ReadFile(journal)
 	scan := bufio.NewScanner(bytes.NewReader(raw))
 	for n := 0; scan.Scan(); n++ {
-		schema := "mankit/v1/store-journal-change.schema.json"
+		schema := "mankit/v4/store-journal-change.schema.json"
 		if n == 0 {
-			schema = "mankit/v1/store-journal.schema.json"
+			schema = "mankit/v4/store-journal.schema.json"
 		}
 		if err := contracts.Validate(schema, scan.Bytes()); err != nil {
 			t.Fatalf("journal line %d %s: %v", n+1, scan.Bytes(), err)
@@ -448,7 +448,7 @@ func TestTheJournalAndTheMarksAreInTheirContractShape(t *testing.T) {
 	}
 	for _, m := range marks {
 		data, _ := os.ReadFile(m)
-		if err := contracts.Validate("mankit/v1/store-unfinished.schema.json", data); err != nil {
+		if err := contracts.Validate("mankit/v4/store-unfinished.schema.json", data); err != nil {
 			t.Fatalf("%s: %v", m, err)
 		}
 	}
@@ -658,6 +658,34 @@ func TestAJournalNamingTheScopeThroughALinkIsPutBack(t *testing.T) {
 	}
 	if keys, _ := real.List(""); fmt.Sprint(keys) != "[shop/a.yml shop/e.yml]" {
 		t.Fatalf("after putting back: %v", keys)
+	}
+}
+
+// A journal and its marks in the released form, elderlygate/mankit/store/v1, as an app on mankit v4 left them, are put back like any other, and never rewritten before.
+func TestAChangeCutShortInTheReleasedFormIsPutBack(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	if err := put(t, s, "shop/a.yml", "a"); err != nil {
+		t.Fatal(err)
+	}
+	journal, marks := cutShort(t, s, 4)
+	for _, f := range append([]string{journal}, marks...) {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, bytes.ReplaceAll(raw, []byte("naywee/mankit/store/v2"), []byte("elderlygate/mankit/store/v1")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := put(t, s, "shop/e.yml", "e"); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _ := s.List(""); fmt.Sprint(keys) != "[shop/a.yml shop/e.yml]" {
+		t.Fatalf("after putting back: %v", keys)
+	}
+	if _, err := os.Stat(journal); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the released journal is still there: %v", err)
 	}
 }
 

@@ -32,7 +32,7 @@ three, instead of being made three times.
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
-| `problem` | A Problem (contracts problem/v1) and its types, below everything that makes one: the store and serve say what went wrong the same way |
+| `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
 
 ## Settings
@@ -135,7 +135,7 @@ itself. The file is replaced in one step, in the config folder's turn
 (ADR-S14), only if it is still at `version` then, and each hidden secret takes
 the value the file holds in that turn. No refusal shows a secret value, and a
 refusal's place names the file as `config.yaml`, never its machine path, which
-problem/v1 takes nowhere; its detail names the path.
+problem/v2 takes nowhere; its detail names the path.
 
 ```go
 door := settings.Door{Path: func() string { return settings.Path("hubman", "") }, Keys: keys, Check: check, Apply: apply}
@@ -164,10 +164,15 @@ ID in a release, `<product id>-dev` in a dev build (ADR-L5), so a dev build
 never reads or writes a release's config and data. The org's own files, the
 org's licenses among them, are in `home.OrgDir()`: the org's config folder in a
 release, `naywee-dev` beside it in a dev build. The logs folders are the
-same in both. The forms contracts released before naywee, such as mankit's
-server, store and queue files, start with `home.ReleasedForms` (`elderlygate`)
-until their next version; a new form starts with `naywee`. Neither follows the
-folders.
+same in both. Everything mankit writes is in a `naywee` form, which does not
+follow the folders: its server record, queue and store files and trial note
+in contracts mankit/v4. `home.ReleasedForms` (`elderlygate`) is the word of the
+forms released before naywee, kept for reading only. A server record, a queue
+ticket, a store journal and an unfinished mark in their released form are read
+and never rewritten, as each lives only for its server or its change and an
+app on mankit v4 may still read it. The queue's backend marker and an app's
+trial note are rewritten once in their naywee form; when the rewrite would not
+read back the same, the old file stays, is still read, and a warning says so.
 
 Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`).
 The first time anything asks for an app's config, data or logs folder
@@ -478,11 +483,11 @@ root.AddCommand(cmds...)
 A handler answers with `serve.Write(w, r, status, kind, data)` or
 `serve.WriteError(w, r, status, err)`. Every answer is the contracts envelope:
 `apiVersion` (`<org>/<app>/app/<contract>`), `kind`, `source` (where the answer
-comes from; contracts envelope/v2 describes its fields), `data` and `errors`.
+comes from; contracts envelope/v3 describes its fields), `data` and `errors`.
 The CLI builds the same answer with `app.Answer` or `app.Failure` and writes it
 with `serve.Encode`, so both doors give the same bytes.
 
-Each error is a Problem (contracts `problem/v1`), from the package `problem`,
+Each error is a Problem (contracts `problem/v2`, and `problem/v1` on envelope/v2), from the package `problem`,
 which sits below everything that makes one: `problem.Fail(type, reason,
 detail)` makes one, with a few general types (`problem.TypeRefused`,
 `TypeFailed`, `TypeNotFound`, `TypeUnsupportedContract` …) and a reason when a
@@ -508,19 +513,24 @@ first, the last the default. Org is the word the contract version's apiVersion
 starts with, as contracts names it, so the app's answers in it are
 `<Org>/<ID>/app/<Version>`: `naywee` for every new contract version, while a
 released one keeps its word, such as `elderlygate`, until its next version.
-Envelope is `v1` or `v2`; empty is `v1`. A
+Envelope is `v1`, `v2` or `v3`; empty is `v1`. envelope/v3 is envelope/v2
+with each Problem a `problem/v2`; a contract on it answers its version in
+`version/v2`, a change waiting for a yes in `question/v2`, and a server list's
+records and a queue list's tickets in their naywee forms (contracts mankit/v4).
+A contract on envelope/v2 keeps `problem/v1`, `version/v1`, `question/v1` and
+the released file forms. A
 contract an app has released keeps its shape and its name (contracts CT-RULE-1), so an app
-moves to envelope/v2 with its next contract, such as
-`[]serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v2"}}`,
+moves to envelope/v3 with its next contract, such as
+`[]serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}`,
 which answers `elderlygate/designer/app/v1` and `naywee/designer/app/v2`. For an app
 contracts knows, each of those names must be a form contracts
-`apiversion/v1/forms.yaml` lists, so a wrong word fails at start. `Handler`,
+`apiversion/v2/forms.yaml` lists, so a wrong word fails at start. `Handler`,
 `Commands` and a `Printer` refuse a contract with no Org, and `Encode` refuses
 an answer whose apiVersion is not `<org>/<app>/<family>/v<n>`. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader
-decoding `serve.Envelope` reads either. `Handler` and `Commands` refuse an
+decoding `serve.Envelope` reads any of them. `Handler` and `Commands` refuse an
 envelope serve does not write, a version given twice, a contract with no org
 word, no contract, and an envelope going back, since a reader moving forward never meets an older one.
 When envelope/v3 comes, it is a new Envelope value, never a new field.
@@ -541,12 +551,13 @@ What serve does for every app:
   `not_json`) is in the contract the reader asked for when the app answers it;
 - answers the contract asked for in `Accept-Contract`, else 406
   `unsupported_contract`; `GET /api/version` is never refused a contract: it is
-  the one version answer (contracts `version/v1`, on envelope/v1 for good),
+  the one version answer (contracts `version/v2` on envelope/v3, and before
+  it `version/v1`, on envelope/v1 for good),
   listing the contracts the app answers in `data.supportedContracts`, in the
   contract asked for when served, else the newest;
 - answers a change (POST, PUT, PATCH, DELETE) that asks with 428 and a
-  Question answer (contracts `question/v1`, its wrapper in the asked
-  contract), unless the user picked `never` for its type. The Question holds a
+  Question answer (contracts `question/v2` on envelope/v3, `question/v1`
+  before it, its wrapper in the asked contract), unless the user picked `never` for its type. The Question holds a
   one-time id bound to the request (method, path, query, body and type), the
   change's type, whether it changes the system itself, how it asks
   (`type_name` or `yes_no`) and what will change. A person's yes on the page
@@ -639,7 +650,7 @@ JSON object a line, through `log/slog` (`logs.New(w, id, version)`):
 `timestamp`, `severityText` and `severityNumber` (DEBUG 5, INFO 9, WARN 13,
 ERROR 17), `body`, `attributes` (flat, a group's keys joined by dots) and
 `resource` (`service.name`, `service.version`). A Problem in a record is an
-attribute in its own shape (contracts problem/v1), so a reader of the log
+attribute in its own shape (contracts problem/v2), so a reader of the log
 decides by its type and reason as a reader of an answer does.
 
 - A foreground `serve` logs to stdout, every other command to stderr (the
@@ -808,7 +819,7 @@ saying to ask for a new license file.
   signer)` writes a file, `licenses.Verify(raw, trust)` reads one, and
   `License.Check` refuses what `Sign` refuses, without a signer.
 - A file it cannot read or verify is refused with its file and a Problem
-  reason (`licenses.Reason…`, meanings in contracts problem/v1), never taken
+  reason (`licenses.Reason…`, meanings in contracts problem/v2), never taken
   for no license. A link is followed, as fleet puts the files in.
 - `Checker.Read` reads the licenses, the choice and the trial anew on every
   call; `Found.Active` is the active license, `Found.Has` and `Found.From`

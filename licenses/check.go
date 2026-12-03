@@ -26,7 +26,7 @@ const (
 	ext    = ".license"       // a license file's name is its id and this
 	old    = "license"        // the one file of each place up to mankit v4, which Read moves into the licenses folder once
 	choice = "license-active" // in the app's folder: the id of the license license use or add chose
-	note   = "trial"          // in the app's folder: the trial note (contracts mankit/v3 trial-started)
+	note   = "trial"          // in the app's folder: the trial note (contracts mankit/v4 trial-started)
 )
 
 // init makes store's move of an app's old folders copy its licenses, its choice and its trial note back to the old folder, so a rollback to an older build keeps them (store.KeepBack).

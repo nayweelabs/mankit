@@ -20,7 +20,7 @@ import (
 // Kind is the kind of an app's config file.
 const Kind = "Config"
 
-// APIVersion is the form of the config file of the app whose product ID is id: naywee/<id>/config/v1, one per app (contracts apiversion/v1 forms.yaml).
+// APIVersion is the form of the config file of the app whose product ID is id: naywee/<id>/config/v1, one per app (contracts apiversion/v2 forms.yaml).
 func APIVersion(id string) string { return "naywee/" + id + "/config/v1" }
 
 // idForm is the form of a product ID.

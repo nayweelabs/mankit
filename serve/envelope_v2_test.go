@@ -117,7 +117,7 @@ func TestAppContractsAreChecked(t *testing.T) {
 		"a capital V":                      {[]serve.Contract{{Version: "V1", Org: "elderlygate"}}, `contract "V1" is not vN`},
 		"a bare number":                    {[]serve.Contract{{Version: "1", Org: "elderlygate"}}, `contract "1" is not vN`},
 		"no org word":                      {[]serve.Contract{{Version: "v1"}}, `names the org word ""`},
-		"a form contracts does not list":   {[]serve.Contract{{Version: "v1", Org: "naywee"}}, "contracts apiversion/v1 does not list"},
+		"a form contracts does not list":   {[]serve.Contract{{Version: "v1", Org: "naywee"}}, "contracts apiversion/v2 does not list"},
 		"an org word in capitals":          {[]serve.Contract{{Version: "v1", Org: "Naywee"}}, `names the org word "Naywee"`},
 		// A reader moving to a newer contract never meets an older envelope.
 		"an envelope going back": {[]serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}}, "goes back"},
@@ -126,7 +126,7 @@ func TestAppContractsAreChecked(t *testing.T) {
 			wrong := moved
 			wrong.Contracts = c.contracts
 			// shop is an app contracts knows nothing of, so only the "does not list" case meets designer's forms.
-			if c.says != "contracts apiversion/v1 does not list" {
+			if c.says != "contracts apiversion/v2 does not list" {
 				wrong.ID = "shop"
 			}
 			if _, err := serveHandler(t, wrong, site(nil), nil); err == nil || !strings.Contains(err.Error(), c.says) {

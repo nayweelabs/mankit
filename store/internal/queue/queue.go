@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -21,8 +22,8 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/encode"
+	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store/internal/disk"
 )
@@ -86,8 +87,8 @@ const (
 
 var idPattern = regexp.MustCompile(`^[0-9]{20}$`)
 
-// APIVersion is the apiVersion of the queue's files, a ticket or the backend marker, told apart by kind; two app versions share them, so it never changes (ADR-S15).
-func APIVersion() string { return home.ReleasedForms + "/mankit/queue/v1" }
+// APIVersion is the form the queue writes its files in, a ticket or the backend marker, told apart by kind (contracts mankit/v4). Two app versions share them: a ticket in the released form is read and never rewritten, as it lives for one change; the marker is rewritten once (backend).
+func APIVersion() string { return forms.Queue }
 
 // Queue is the queue of one served thing, as one app sees it.
 type Queue struct {
@@ -128,6 +129,15 @@ type Spec struct {
 type Listing struct {
 	Tickets []Place `json:"tickets"`
 	Bad     []Bad   `json:"bad"`
+}
+
+// WithForms is l with each ticket's apiVersion mapped by f, so an answer shows them in its envelope's forms (serve).
+func (l Listing) WithForms(f func(string) string) any {
+	l.Tickets = slices.Clone(l.Tickets)
+	for i := range l.Tickets {
+		l.Tickets[i].Ticket.APIVersion = f(l.Tickets[i].Ticket.APIVersion)
+	}
+	return l
 }
 
 // Place is a ticket in the line, whether its change runs now, and since when.
@@ -201,13 +211,36 @@ func (q Queue) backend() (backend, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, refuse(fmt.Sprintf("is not JSON: %v", err))
 	}
-	if m.APIVersion != APIVersion() || m.Kind != BackendKind {
+	if !forms.Reads(APIVersion(), m.APIVersion) || m.Kind != BackendKind {
 		return nil, refuse(fmt.Sprintf("is not a %s %s", APIVersion(), BackendKind))
 	}
 	if m.Spec.Type != BackendFiles {
 		return nil, refuse(fmt.Sprintf("names the backend %q, which this build does not run", m.Spec.Type))
 	}
+	if m.APIVersion != APIVersion() {
+		if err := q.rewriteMarker(path, data); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: the change queue's marker %s stays in %s: %v\n", path, m.APIVersion, err)
+		}
+	}
 	return files{}, nil
+}
+
+// rewriteMarker writes the marker raw, in the released form, in APIVersion once, every other field as it is; it writes nothing unless the new marker reads back as the old one but for its apiVersion, and the old one is still read when it writes nothing.
+func (q Queue) rewriteMarker(path string, raw []byte) error {
+	var old map[string]any
+	if err := json.Unmarshal(raw, &old); err != nil {
+		return err
+	}
+	old["apiVersion"] = APIVersion()
+	data, err := encode.JSON(old)
+	if err != nil {
+		return err
+	}
+	var back map[string]any
+	if err := json.Unmarshal(data, &back); err != nil || !reflect.DeepEqual(back, old) {
+		return fmt.Errorf("the marker in %s would not read back the same", APIVersion())
+	}
+	return writeWhole(q.dir(), path, data)
 }
 
 // files takes turns with files and their locks in the queue's folder (contracts README, The change queue on disk).
@@ -817,7 +850,7 @@ func read(path string, e os.DirEntry) (Ticket, string) {
 		return t, fmt.Sprintf("is not JSON: %v", err)
 	}
 	m, s := t.Metadata, t.Spec
-	if t.APIVersion != APIVersion() || t.Kind != Kind || !idPattern.MatchString(m.ID) || m.ID+".json" != e.Name() ||
+	if !forms.Reads(APIVersion(), t.APIVersion) || t.Kind != Kind || !idPattern.MatchString(m.ID) || m.ID+".json" != e.Name() ||
 		m.App == "" || m.PID < 1 || m.Host == "" || s.Change == "" || s.JoinedAt.IsZero() {
 		return t, fmt.Sprintf("is not a %s %s whose 20-digit id is its file name, with an app, a pid, a host, a change and when it joined", APIVersion(), Kind)
 	}
