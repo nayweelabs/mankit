@@ -15,15 +15,21 @@ const (
 	ReleasedTrial  = home.ReleasedForms + "/mankit/trial/v1"
 )
 
+// The license file's form, and the released form read beside it for good, never rewritten (contracts mankit/v4 license-file says why).
+const (
+	License         = "naywee/mankit/license/v3"
+	ReleasedLicense = home.ReleasedForms + "/mankit/license/v2"
+)
+
 // The forms of the shared signal files: the queue's ticket and marker, and the store's unfinished mark.
 const (
 	Queue = home.ReleasedForms + "/mankit/queue/v1"
 	Mark  = ReleasedStore
 )
 
-// next is each released private form's naywee form; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form.
+// next is each released form's naywee form, a private file's or the license's; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form.
 var (
-	next   = map[string]string{ReleasedServer: Server, ReleasedStore: Store, ReleasedTrial: Trial}
+	next   = map[string]string{ReleasedServer: Server, ReleasedStore: Store, ReleasedTrial: Trial, ReleasedLicense: License}
 	shared = map[string]string{"naywee/mankit/queue/v2": Queue, Store: Mark}
 )
 

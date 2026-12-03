@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
 )
 
@@ -91,7 +92,7 @@ func (t Trust) check() error {
 	return nil
 }
 
-// file is a license file on disk (contracts mankit/v3 license-file).
+// file is a license file on disk (contracts mankit/v4 license-file).
 type file struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -104,9 +105,9 @@ type file struct {
 	} `json:"spec"`
 }
 
-// The license file's form and kind (ADR-S15, contracts apiversion/v2 forms.yaml): Sign writes FileAPIVersion and Verify reads it.
+// The license file's form and kind (ADR-S15, contracts apiversion/v2 forms.yaml): Sign writes FileAPIVersion; Verify reads it and the released form before it (forms.ReleasedLicense).
 const (
-	FileAPIVersion = "elderlygate/mankit/license/v2"
+	FileAPIVersion = forms.License
 	FileKind       = "License"
 )
 
@@ -171,7 +172,7 @@ func Verify(raw []byte, t Trust) (License, error) {
 	if err := decode(raw, &head, false); err == nil && head.APIVersion == oldFileAPIVersion {
 		return License{}, refused(ReasonUnreadable, fmt.Sprintf("it is a license of the old form %s, which mankit v5 no longer reads; ask for a new license file", oldFileAPIVersion))
 	}
-	if err := decode(raw, &head, true); err != nil || head.APIVersion != FileAPIVersion || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
+	if err := decode(raw, &head, true); err != nil || !forms.Reads(FileAPIVersion, head.APIVersion) || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
 		return License{}, refused(ReasonUnreadable, "it is not a license file")
 	}
 	f.Metadata.ID = head.Metadata.ID

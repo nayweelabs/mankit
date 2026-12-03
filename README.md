@@ -686,7 +686,7 @@ trial opens it. `licenses` checks them for every app; nw-license signs them.
 What a license is, that an app holds many with one active, and that the trial
 is a rule and not a license are the constitution's ADR-L1 to L10 (L8 and L9
 above all); what each field means is contracts mankit/v3 `license-payload`,
-`license-file`, `license-show` and `trial-started`.
+`license-show` and `trial-started`, and mankit/v4 `license-file`.
 
 ```go
 trust, err := licenses.Trusted() // the org's keys for this build

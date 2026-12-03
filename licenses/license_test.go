@@ -127,6 +127,23 @@ func TestAnOldFileOrATrialKeyIsUnreadable(t *testing.T) {
 	}
 }
 
+// A license signed before mankit v5, in the released form elderlygate/mankit/license/v2, is read as before: an issued license is never rewritten.
+func TestALicenseOfTheReleasedFormIsReadForGood(t *testing.T) {
+	k, release, _ := signer(t)
+	raw := edit(t, sign(t, k, license), func(f map[string]any) { f["apiVersion"] = "elderlygate/mankit/license/v2" })
+	if err := contracts.Validate("mankit/v3/license-file.schema.json", raw); err != nil {
+		t.Fatalf("not a license/v2 file: %v\n%s", err, raw)
+	}
+	got, err := licenses.Verify(raw, release)
+	if err != nil || got.ID != license.ID || !got.Names("designer", "events") || !got.Until.Equal(license.Until) {
+		t.Fatalf("a license/v2 file = %+v, %v", got, err)
+	}
+	other := edit(t, raw, func(f map[string]any) { f["apiVersion"] = "naywee/mankit/license/v9" })
+	if _, err := licenses.Verify(other, release); reason(err) != licenses.ReasonUnreadable {
+		t.Fatalf("a license of a form mankit does not know: err = %v, want unreadable", err)
+	}
+}
+
 // edit is the license file raw with change made to it as JSON, as someone with a text editor would.
 func edit(t *testing.T, raw []byte, change func(f map[string]any)) []byte {
 	t.Helper()
@@ -279,12 +296,12 @@ func TestAKeyThatIsNoEd25519KeyIsAnErrorNotAPanic(t *testing.T) {
 	}
 }
 
-// A signed file and its payload meet contracts mankit/v3 license-file and license-payload, the home of what each field means.
+// A signed file meets contracts mankit/v4 license-file and its payload mankit/v3 license-payload, the home of what each field means.
 func TestASignedFileMeetsItsSchema(t *testing.T) {
 	k, _, _ := signer(t)
 	for _, l := range []licenses.License{license, perpetual} {
 		raw := sign(t, k, l)
-		if err := contracts.Validate("mankit/v3/license-file.schema.json", raw); err != nil {
+		if err := contracts.Validate("mankit/v4/license-file.schema.json", raw); err != nil {
 			t.Fatalf("%s file: %v\n%s", l.ID, err, raw)
 		}
 		var f struct{ Spec struct{ Payload []byte } }
