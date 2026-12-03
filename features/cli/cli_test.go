@@ -446,3 +446,14 @@ func TestHTTPSwitchOnRefusedWhileTheVariableIsSet(t *testing.T) {
 		t.Fatalf("problem = %+v, writes %d", p, w.writes)
 	}
 }
+
+// A feature another lock keeps closed is refused as a license-closed one is, unasked, reason feature_locked, naming the lock.
+func TestSwitchOnRefusedWhileALockCloses(t *testing.T) {
+	w := newWorld(t)
+	build := features.Closer{By: "build", Lock: true, Closed: func() ([]string, error) { return []string{"export"}, nil }}
+	h := w.serverOf(features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, On: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { w.writes++; return nil }}, build), nil, nil)
+	p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/export/enable"), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || p.Reason != features.ReasonLocked || !strings.Contains(p.Detail, "locked by build") || w.writes != 0 {
+		t.Fatalf("problem = %+v, writes %d", p, w.writes)
+	}
+}

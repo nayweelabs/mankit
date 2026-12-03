@@ -540,3 +540,25 @@ func TestEnvOffIsReadOnceAtStart(t *testing.T) {
 		t.Fatalf("states after a restart = %+v, want edit on and export off by env", got)
 	}
 }
+
+// A closer that says Lock ranks with the license and no switch opens it, as a build mode would (ADR-L5): it closes a free feature too, and Locked names it.
+func TestALockCloserRanksWithTheLicense(t *testing.T) {
+	feats := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes", StartsOff: true}, {ID: "export", Title: "Export", Covers: "files"}}
+	t.Setenv(offVariable("edit"), "true")
+	build := features.Closer{By: "build", Lock: true, Closed: func() ([]string, error) { return []string{"edit"}, nil }}
+	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"export"}, nil }}
+	for name, closers := range map[string][]features.Closer{"lock first": {build, features.EnvOff(feats, offVariable), public}, "lock last": {features.EnvOff(feats, offVariable), public, build}} {
+		store := memory("edit")
+		store.On = func() ([]string, error) { return nil, nil }
+		list := features.New(feats, store, closers...)
+		if got := states(t, list); got[0].On || got[0].By != "build" || got[1].By != "public" {
+			t.Fatalf("%s: states = %+v, want edit off by build and export by public", name, got)
+		}
+		if by, err := list.LockedBy("edit"); err != nil || by != "build" {
+			t.Fatalf("%s: edit locked by %q, %v", name, by, err)
+		}
+		if locked, err := list.Locked("export"); err != nil || locked {
+			t.Fatalf("%s: export locked %v, %v; public is no lock", name, locked, err)
+		}
+	}
+}

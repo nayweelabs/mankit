@@ -65,19 +65,22 @@ func switchCmd(a serve.App, list *features.List, confirm func(*cobra.Command, as
 }
 
 // switching is the question enable or disable asks before it switches the feature id, from the CLI and over HTTP alike, or the Problem why it cannot:
-// not_found for an id the list does not hold, naming the ones it does, and refused for switching on a feature a license keeps closed (feature_locked)
+// not_found for an id the list does not hold, naming the ones it does, and refused for switching on a feature a lock keeps closed, the license or another (feature_locked),
 // or this machine switched off with its variable, which the refusal names (feature_env_off).
 func switching(a serve.App, list *features.List, id string, on bool) (ask.Action, error) {
 	if err := list.Known(id); err != nil {
 		return ask.Action{}, problem.Fail(problem.TypeNotFound, "", err.Error())
 	}
 	if on {
-		locked, err := list.Locked(id)
+		lock, err := list.LockedBy(id)
 		if err != nil {
 			return ask.Action{}, err
 		}
-		if locked {
+		if lock == features.License {
 			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
+		}
+		if lock != "" {
+			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is locked by %s: no switch opens it, so switching it on would change nothing", id, lock))
 		}
 		off, err := list.OffByEnv(id)
 		if err != nil {
