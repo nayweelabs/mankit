@@ -133,3 +133,24 @@ func TestACommentOnlyFileStaysBare(t *testing.T) {
 		t.Fatalf("with a key: %v\n%s", err, got)
 	}
 }
+
+// Writable gives an empty spec (null or "") a mapping, and refuses any other spec that is not a mapping, naming its line, so no write drops what it holds.
+func TestWritableTakesAnEmptySpecAndRefusesAnyOther(t *testing.T) {
+	head := "apiVersion: naywee/example/config/v1\nkind: Config\nmetadata:\n  id: example\n"
+	for spec, refused := range map[string]bool{"spec:\n": false, "spec: ''\n": false, "spec: {}\n": false, "spec: [theme]\n": true, "spec: dark\n": true} {
+		doc, err := Parse("config.yaml", []byte(head+spec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := Writable(doc.Content[0])
+		switch {
+		case refused && (err == nil || !strings.Contains(err.Error(), "line 5")):
+			t.Errorf("%q: Writable = %v, want a refusal naming line 5", spec, err)
+		case !refused && (err != nil || keys == nil || keys.Kind != yaml.MappingNode):
+			t.Errorf("%q: Writable = %v, %v; want a mapping", spec, keys, err)
+		}
+		if err := CheckSpec(doc.Content[0]); (err != nil) != refused {
+			t.Errorf("%q: CheckSpec = %v", spec, err)
+		}
+	}
+}

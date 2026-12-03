@@ -54,6 +54,9 @@ func ids(path, list string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := configdoc.CheckSpec(doc.Content[0]); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	seq, err := listIn(path, configdoc.Keys(doc.Content[0]), list, false)
 	if err != nil || seq == nil {
 		return []string{}, err
@@ -85,7 +88,10 @@ func keep(path, id string, inOff, inOn bool) error {
 			return nil, err
 		}
 		resource := configdoc.IsResource(doc.Content[0])
-		root := configdoc.Writable(doc.Content[0])
+		root, err := configdoc.Writable(doc.Content[0])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		changed := false
 		for _, l := range []struct {
 			name string
@@ -98,13 +104,13 @@ func keep(path, id string, inOff, inOn bool) error {
 			if seq == nil {
 				continue
 			}
-			at := slices.IndexFunc(seq.Content, func(n *yaml.Node) bool { return n.Value == id })
-			switch {
+			is := func(n *yaml.Node) bool { return n.Value == id }
+			switch at := slices.IndexFunc(seq.Content, is); {
 			case l.in && at < 0:
 				seq.Content = append(seq.Content, configdoc.Scalar(id))
 				changed = true
 			case !l.in && at >= 0:
-				seq.Content = slices.Delete(seq.Content, at, at+1)
+				seq.Content = slices.DeleteFunc(seq.Content, is) // every copy, so a hand-written duplicate does not keep it
 				changed = true
 			}
 			if len(seq.Content) == 0 {

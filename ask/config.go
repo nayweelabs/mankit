@@ -92,7 +92,10 @@ func SetAll(path string, picks []Pick) error {
 			return nil, err
 		}
 		resource := configdoc.IsResource(doc.Content[0])
-		root := configdoc.Writable(doc.Content[0])
+		root, err := configdoc.Writable(doc.Content[0])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		confirm := configdoc.Lookup(root, Section)
 		switch {
 		case confirm == nil && !adds:

@@ -133,9 +133,10 @@ func TestASwitchKeepsTheRestOfTheFile(t *testing.T) {
 // A features key that is not a map, or a list that holds no ids, is refused naming its line, and nothing is written.
 func TestABrokenFeaturesKeyIsRefused(t *testing.T) {
 	for name, text := range map[string]string{
-		"not a map":  "theme: dark\nfeatures: [export]\n",
-		"not a list": "features:\n  off: export\n",
-		"not ids":    "features:\n  off:\n    - {id: export}\n",
+		"not a map":      "theme: dark\nfeatures: [export]\n",
+		"not a list":     "features:\n  off: export\n",
+		"not ids":        "features:\n  off:\n    - {id: export}\n",
+		"spec not a map": "apiVersion: naywee/designer/config/v1\nkind: Config\nmetadata:\n  id: designer\nspec: [export]\n",
 	} {
 		path := appPath(t)
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
@@ -181,5 +182,20 @@ func TestAListSwitchesThroughTheStore(t *testing.T) {
 	}
 	if states[0].On || states[0].By != features.Switch || !states[1].On || !states[2].On {
 		t.Fatalf("states read afresh = %+v, want export off by switch, tracing and sync on", states)
+	}
+}
+
+// An id written twice by hand leaves the list whole when switched back on, so no copy keeps it switched.
+func TestSwitchingBackRemovesEveryCopy(t *testing.T) {
+	path := appPath(t)
+	if err := os.WriteFile(path, []byte("features:\n  off: [export, tracing, export]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := config.Store(path, all)
+	if err := s.Keep("export", false); err != nil {
+		t.Fatal(err)
+	}
+	if off, _ := lists(t, s); !reflect.DeepEqual(off, []string{"tracing"}) {
+		t.Fatalf("off %v, want tracing alone", off)
 	}
 }

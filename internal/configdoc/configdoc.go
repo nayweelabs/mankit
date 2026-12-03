@@ -90,21 +90,36 @@ func Keys(root *yaml.Node) *yaml.Node {
 	return nil
 }
 
-// Writable is Keys for a change to the node tree: a Resource whose spec is empty or null gets a mapping there, which it gives back.
-func Writable(root *yaml.Node) *yaml.Node {
+// CheckSpec refuses root, a file's top mapping, when it is a Resource whose spec is neither a mapping nor empty (null or ""), naming its line: such a spec holds no key, and no write may drop what it holds.
+func CheckSpec(root *yaml.Node) error {
+	if !IsResource(root) {
+		return nil
+	}
+	if spec := Lookup(root, "spec"); !emptySpec(spec) && spec.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: spec is not a map of keys", spec.Line)
+	}
+	return nil
+}
+
+// emptySpec reports whether spec, a Resource's spec, holds nothing: null or "".
+func emptySpec(spec *yaml.Node) bool {
+	return spec.Tag == "!!null" || spec.Kind == yaml.ScalarNode && spec.Value == ""
+}
+
+// Writable is Keys for a change to the node tree: a Resource whose spec is empty (null or "") gets a mapping there, which it gives back; any other spec that is not a mapping is refused (CheckSpec).
+func Writable(root *yaml.Node) (*yaml.Node, error) {
+	if err := CheckSpec(root); err != nil {
+		return nil, err
+	}
 	if keys := Keys(root); keys != nil {
 		if len(keys.Content) == 0 {
 			keys.Style = 0 // spec: {} takes its first key in block style
 		}
-		return keys
+		return keys, nil
 	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "spec" {
-			root.Content[i+1] = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			return root.Content[i+1]
-		}
-	}
-	return root
+	i := KeyAt(root, "spec")
+	root.Content[i+1] = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	return root.Content[i+1], nil
 }
 
 // Map is the keys of m, a file decoded as a map: spec's in the Resource form, m's in the bare one.
