@@ -383,8 +383,8 @@ func mount(site Site, parts []part) ([]mounted, error) {
 	return all, nil
 }
 
-// command is one command the routes name, as every door sees it (GET CommandsPath, mcp): one command on two routes is one command.
-type command struct {
+// servedCommand is one command the routes name, as every door sees it (GET CommandsPath, mcp): one command on two routes is one command.
+type servedCommand struct {
 	name        string
 	cliOnly     bool   // CLI only on this machine, read as the door starts
 	changes     bool   // a route of it changes something (POST, PUT, PATCH, DELETE)
@@ -393,15 +393,15 @@ type command struct {
 }
 
 // served is every command the routes in all name, sorted by name.
-func (a App) served(all []mounted) []command {
-	byName := map[string]*command{}
+func (a App) served(all []mounted) []servedCommand {
+	byName := map[string]*servedCommand{}
 	for _, m := range all {
 		if m.Command == "" {
 			continue
 		}
 		c := byName[m.Command]
 		if c == nil {
-			c = &command{name: m.Command, cliOnly: a.cliOnlyHere(m.Command)}
+			c = &servedCommand{name: m.Command, cliOnly: a.cliOnlyHere(m.Command)}
 			byName[m.Command] = c
 		}
 		method, _, _ := strings.Cut(m.Pattern, " ")
@@ -417,7 +417,7 @@ func (a App) served(all []mounted) []command {
 			c.feature = m.feature
 		}
 	}
-	out := make([]command, 0, len(byName))
+	out := make([]servedCommand, 0, len(byName))
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		out = append(out, *byName[name])
 	}

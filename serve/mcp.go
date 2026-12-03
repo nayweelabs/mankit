@@ -10,9 +10,11 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -26,7 +28,13 @@ import (
 const argsProperty = "args"
 
 // notTool are the flags a tool never takes: mcp gives -o json and the contract itself, --yes follows the person's yes in the assistant app, and help prints no answer.
-var notTool = []string{"output", "contract", "yes", "help"}
+var notTool = []string{outputFlag, contractFlag, "yes", "help"}
+
+// toolNames are the tool names assistant apps take.
+var toolNames = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// waitDelay is how long a call waits for its command's output once the command ends or the call is cancelled.
+const waitDelay = 5 * time.Second
 
 func (a App) mcpCommand(open func(*cobra.Command) (Site, error)) *cobra.Command {
 	var contract string
@@ -44,18 +52,21 @@ that fails is a tool error carrying that answer, whose errors say why.
 
 A tool that changes data says so, and is marked as changing data: the assistant
 app asks you before each call, and your yes counts as --yes, as an agent's does
-on the CLI. It runs on this machine, as you, in the folder the assistant app
-starts it in: it opens no port and needs no token. Flags given to mcp itself,
-such as one naming where the data is, are given to every command it runs.
+on the CLI. It runs on this machine, as you: it opens no port and needs no token.
+
+Flags given to mcp itself are given to every command it runs, and a tool cannot
+change them. The assistant app starts mcp in a folder you do not choose, so an
+app that finds its data by the folder it runs in needs the flag that names where
+its data is, such as a project folder, given here.
 
 To add it to Claude Desktop, open Settings, Developer, Edit Config, and add
 under "mcpServers" (the full path of ` + a.command() + ` when Claude Desktop does not
-find it on its PATH):
+find it on its PATH; its config has no field for the folder to start in):
 
-  "` + a.command() + `": {"command": "` + a.command() + `", "args": ["mcp"]}`,
+  "` + a.command() + `": {"command": "` + a.command() + `", "args": ["mcp", "--<data-location flag>", "<path>"]}`,
 		Args: cobra.NoArgs,
 	}
-	c.Flags().StringVar(&contract, "contract", "", "the contract version every tool answers in, such as v1 (default: the newest)")
+	c.Flags().StringVar(&contract, contractFlag, "", "the contract version every tool answers in, such as v1 (default: the newest)")
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := a.check(); err != nil {
 			return err
@@ -80,7 +91,8 @@ find it on its PATH):
 		if err != nil {
 			return fmt.Errorf("cannot find this binary to run its commands: %w", err)
 		}
-		r := runner{app: a, site: site, exe: exe, contract: chosen, given: givenFlags(cmd)}
+		given, givenNames := givenFlags(cmd)
+		r := runner{app: a, site: site, exe: exe, contract: chosen, given: given, givenNames: givenNames}
 		server := mcp.NewServer(&mcp.Implementation{Name: a.command(), Version: a.Version}, nil)
 		root := cmd.Root()
 		for _, sc := range a.served(all) {
@@ -97,7 +109,11 @@ find it on its PATH):
 					continue
 				}
 			}
-			server.AddTool(toolOf(a, sc, found), r.handler(sc, found))
+			tool := toolOf(a, sc, found, givenNames)
+			if !toolNames.MatchString(tool.Name) {
+				return fmt.Errorf("serve: the command %q gives the tool name %q, which assistant apps do not take: letters, digits, _ and -, at most 64", sc.name, tool.Name)
+			}
+			server.AddTool(tool, r.handler(sc, found))
 		}
 		t := &mcp.IOTransport{Reader: io.NopCloser(cmd.InOrStdin()), Writer: nopCloser{cmd.OutOrStdout()}}
 		ctx := cmd.Context()
@@ -113,16 +129,16 @@ type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
 
-// givenFlags is every flag set on the mcp command but --contract, as the words each command it runs is given first.
-func givenFlags(cmd *cobra.Command) []string {
-	var out []string
+// givenFlags is every flag set on the mcp command but --contract: the words each command it runs is given, and their names, which no tool takes.
+func givenFlags(cmd *cobra.Command) (words, names []string) {
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		if f.Name == "contract" {
+		if f.Name == contractFlag {
 			return
 		}
-		out = append(out, flagWords(f.Name, f.Value)...)
+		words = append(words, flagWords(f.Name, f.Value)...)
+		names = append(names, f.Name)
 	})
-	return out
+	return words, names
 }
 
 // flagWords is a flag set to v, one word per value of a list.
@@ -141,26 +157,27 @@ func flagWords(name string, v pflag.Value) []string {
 func toolName(command string) string { return strings.ReplaceAll(command, " ", "_") }
 
 // toolOf is the tool of sc, whose cobra command is c: its input and words come from c alone, so no tool is written by hand.
-func toolOf(a App, sc command, c *cobra.Command) *mcp.Tool {
+func toolOf(a App, sc servedCommand, c *cobra.Command, given []string) *mcp.Tool {
 	about := "Changes nothing."
 	if sc.changes {
 		about = "Changes data: the assistant app asks you before each call, and your yes counts as --yes."
 	}
 	desc := strings.TrimSpace(c.Short + "\n\n" + about + "\n\n" + c.Long)
-	ann := &mcp.ToolAnnotations{Title: a.command() + " " + sc.name, ReadOnlyHint: !sc.changes}
+	closed := false
+	ann := &mcp.ToolAnnotations{Title: a.command() + " " + sc.name, ReadOnlyHint: !sc.changes, IdempotentHint: !sc.changes, OpenWorldHint: &closed}
 	if sc.changes {
 		destructive := sc.destructive
 		ann.DestructiveHint = &destructive
 	}
-	return &mcp.Tool{Name: toolName(sc.name), Title: ann.Title, Description: desc, InputSchema: inputOf(c), Annotations: ann}
+	return &mcp.Tool{Name: toolName(sc.name), Title: ann.Title, Description: desc, InputSchema: inputOf(c, given), Annotations: ann}
 }
 
-// inputOf is the JSON Schema of c's tool input: one property per flag c takes, and args for its words when its Use line names any.
+// inputOf is the JSON Schema of c's tool input: one property per flag c takes but those given to mcp, and args for its words when its Use line names any.
 // cobra's Args checks are functions, so how many words it takes is not in the schema: the command's own usage mistake answers a wrong count.
-func inputOf(c *cobra.Command) map[string]any {
+func inputOf(c *cobra.Command, given []string) map[string]any {
 	props := map[string]any{}
 	add := func(f *pflag.Flag) {
-		if f.Hidden || slices.Contains(notTool, f.Name) {
+		if !takes(f, given) {
 			return
 		}
 		p := schemaOf(f)
@@ -214,16 +231,22 @@ func schemaOf(f *pflag.Flag) map[string]any {
 	return p
 }
 
-// runner runs a tool's command as the CLI runs it: this binary again, in the folder and the environment mcp has.
-type runner struct {
-	app      App
-	site     Site
-	exe      string
-	contract string
-	given    []string // the flags set on mcp itself, given first
+// takes reports whether a tool takes the flag f: not hidden, not one mcp gives, and not one given to mcp itself.
+func takes(f *pflag.Flag, given []string) bool {
+	return !f.Hidden && !slices.Contains(notTool, f.Name) && !slices.Contains(given, f.Name)
 }
 
-func (r runner) handler(sc command, c *cobra.Command) mcp.ToolHandler {
+// runner runs a tool's command as the CLI runs it: this binary again, in the folder and the environment mcp has.
+type runner struct {
+	app        App
+	site       Site
+	exe        string
+	contract   string
+	given      []string // the flags set on mcp itself, as words, given before the tool's own
+	givenNames []string // their names, which a tool cannot set
+}
+
+func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 	takesYes := c.Flag("yes") != nil
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if sc.feature != "" {
@@ -231,19 +254,24 @@ func (r runner) handler(sc command, c *cobra.Command) mcp.ToolHandler {
 				return r.failed(err), nil
 			}
 		}
-		words, err := wordsOf(c, req.Params.Arguments)
+		flags, args, err := wordsOf(c, req.Params.Arguments, r.givenNames)
 		if err != nil {
 			return r.failed(err), nil
 		}
+		// Every flag before --, so no word of args is read as one, and none after it as a word.
 		argv := append(strings.Fields(sc.name), r.given...)
-		argv = append(argv, words...)
-		argv = append(argv, "--output=json", "--contract="+r.contract)
+		argv = append(argv, "--"+outputFlag+"=json", "--"+contractFlag+"="+r.contract)
 		if sc.changes && takesYes {
 			argv = append(argv, "--yes")
+		}
+		argv = append(argv, flags...)
+		if len(args) > 0 {
+			argv = append(append(argv, "--"), args...)
 		}
 		var stdout, stderr bytes.Buffer
 		run := exec.CommandContext(ctx, r.exe, argv...)
 		run.Stdout, run.Stderr = &stdout, &stderr
+		run.WaitDelay = waitDelay
 		runErr := run.Run()
 		answer := bytes.TrimSpace(stdout.Bytes())
 		var env map[string]any
@@ -274,7 +302,7 @@ func (r runner) handler(sc command, c *cobra.Command) mcp.ToolHandler {
 }
 
 // featureOn refuses a call to sc while its feature is off, as the HTTP door does, or names the values it misses while it cannot run.
-func (r runner) featureOn(sc command) error {
+func (r runner) featureOn(sc servedCommand) error {
 	on, err := r.site.Features.On(sc.feature)
 	var nv *features.NeedsValues
 	switch {
@@ -302,26 +330,25 @@ func (r runner) failed(err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, StructuredContent: structured, IsError: true}
 }
 
-// wordsOf is a tool call's input as c's words: each flag as --name=value, one per value of a list, then args, after -- when one starts with a dash.
-func wordsOf(c *cobra.Command, raw json.RawMessage) ([]string, error) {
+// wordsOf is a tool call's input as c's flags, each as --name=value, one per value of a list, and its words; a flag given to mcp itself is refused, so it always wins.
+func wordsOf(c *cobra.Command, raw json.RawMessage, given []string) (flags, args []string, err error) {
 	in := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 && string(bytes.TrimSpace(raw)) != "null" {
 		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, problem.Fail(problem.TypeRefused, "", "the tool's input is not an object: "+err.Error())
+			return nil, nil, problem.Fail(problem.TypeRefused, "", "the tool's input is not an object: "+err.Error())
 		}
 	}
-	var flags, args []string
 	for _, name := range slices.Sorted(maps.Keys(in)) {
 		value := in[name]
 		if name == argsProperty {
 			if err := json.Unmarshal(value, &args); err != nil {
-				return nil, problem.Fail(problem.TypeRefused, "", "args is a list of words: "+err.Error())
+				return nil, nil, problem.Fail(problem.TypeRefused, "", "args is a list of words: "+err.Error())
 			}
 			continue
 		}
 		f := c.Flag(name)
-		if f == nil || f.Hidden || slices.Contains(notTool, name) {
-			return nil, problem.Fail(problem.TypeRefused, "", fmt.Sprintf("%s takes no %s", c.CommandPath(), name))
+		if f == nil || !takes(f, given) {
+			return nil, nil, problem.Fail(problem.TypeRefused, "", fmt.Sprintf("%s takes no %s here", c.CommandPath(), name))
 		}
 		var list []json.RawMessage
 		if json.Unmarshal(value, &list) != nil {
@@ -331,10 +358,7 @@ func wordsOf(c *cobra.Command, raw json.RawMessage) ([]string, error) {
 			flags = append(flags, "--"+name+"="+plain(one))
 		}
 	}
-	if slices.ContainsFunc(args, func(w string) bool { return strings.HasPrefix(w, "-") }) {
-		args = append([]string{"--"}, args...)
-	}
-	return append(flags, args...), nil
+	return flags, args, nil
 }
 
 // plain is a JSON value as a word: a string without its quotes, anything else as written.
