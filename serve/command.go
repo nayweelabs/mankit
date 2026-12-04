@@ -36,6 +36,7 @@ const (
 	ServerListKind = "ServerList"
 	StoppedKind    = "StoppedList"
 	LinkKind       = "Link"
+	ConnectorKind  = "Connector"
 )
 
 // Commands are serve, the thing server and mcp for the app's root: open builds what serve and mcp serve, confirm (such as prefs.Asker.Ask) asks before a change.
@@ -606,12 +607,25 @@ takes it out of the address, so the page never holds it.
 --base starts the link with another address than addr's, for a server that
 people reach through a proxy or a host's own name, such as
 https://board.example.com; the server answers to that name only when serve
-was given it with --host.`,
+was given it with --host.
+
+--mcp prints instead the three values to paste into Claude's custom connector
+dialog: the URL ending in /mcp, the request header Authorization: Bearer <token>,
+and the authentication "No sign in". For a connector Claude reaches from the
+internet, --base is the public https address; without it the URL is local.
+
+  serve --detach
+  ngrok http <port>          any tunnel; it is your own tool, mankit needs none
+  server link --mcp --base https://<tunnel host>
+
+Anyone who has the URL and the token can change data: keep both private.`,
 		Args: cobra.MaximumNArgs(1),
 	}
 	out := a.printing(c)
 	var base string
+	var connector bool
 	c.Flags().StringVar(&base, "base", "", "the scheme and host the link starts with, such as https://board.example.com (default: http:// and addr)")
+	c.Flags().BoolVar(&connector, "mcp", false, "print the URL, header and authentication of Claude's custom connector dialog instead of the page link")
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := out.check(); err != nil {
 			return err
@@ -621,6 +635,9 @@ was given it with --host.`,
 			b, err := baseOf(base)
 			if err != nil {
 				return err
+			}
+			if connector && !secureBase(b) {
+				return fmt.Errorf("--base with --mcp takes https://, or http:// for 127.0.0.1 or localhost only: the token goes in a header, which http would send in the clear")
 			}
 			start = b
 		}
@@ -635,6 +652,15 @@ was given it with --host.`,
 		addr := a.Addr
 		if len(args) == 1 {
 			addr = args[0]
+		}
+		if connector {
+			if start == "" {
+				start = "http://" + atLoopback(addr)[0]
+			}
+			data := map[string]string{"url": start + mcpPath, "header": "Authorization: Bearer " + token, "authentication": "No sign in"}
+			return out.print(cmd.OutOrStdout(), "", ConnectorKind, data, func(w io.Writer) {
+				fmt.Fprintf(w, "URL: %s\nRequest header: %s\nAuthentication: %s\n", data["url"], data["header"], data["authentication"])
+			})
 		}
 		link := pageLink(addr, token)
 		if start != "" {

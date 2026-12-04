@@ -120,3 +120,41 @@ func TestServersLinkHelpNamesItsDefaultAddress(t *testing.T) {
 		}
 	}
 }
+
+// --mcp prints what Claude's custom connector dialog asks for: the URL ending in /mcp, the Authorization header, and "No sign in".
+func TestServersLinkMCPPrintsTheConnectorValues(t *testing.T) {
+	machine(t)
+	addr := addrOf(detached(t))
+	own := answer(t, linkSchema, "server", "link", addr).Data.(map[string]any)["url"].(string)
+	_, token, _ := strings.Cut(own, "?token=")
+	table, err := run(t, "server", "link", addr, "--mcp")
+	want := "URL: http://" + addr + "/mcp\nRequest header: Authorization: Bearer " + token + "\nAuthentication: No sign in\n"
+	if err != nil || table != want {
+		t.Fatalf("local %q, %v", table, err)
+	}
+	table, err = run(t, "server", "link", addr, "--mcp", "--base", "https://tunnel.example.com/")
+	want = "URL: https://tunnel.example.com/mcp\nRequest header: Authorization: Bearer " + token + "\nAuthentication: No sign in\n"
+	if err != nil || table != want {
+		t.Fatalf("base %q, %v", table, err)
+	}
+	e := answer(t, "", "server", "link", addr, "--mcp", "--base", "https://tunnel.example.com")
+	data := e.Data.(map[string]any)
+	if e.Kind != serve.ConnectorKind || data["url"] != "https://tunnel.example.com/mcp" || data["header"] != "Authorization: Bearer "+token || data["authentication"] != "No sign in" {
+		t.Fatalf("json %v %v", e.Kind, data)
+	}
+	if e := answer(t, "", "server", "link", addr, "--mcp", "--base", "http://localhost:8080"); e.Data.(map[string]any)["url"] != "http://localhost:8080/mcp" {
+		t.Fatalf("localhost %v", e.Data)
+	}
+}
+
+// --mcp refuses a base that would send the token in the clear, and never repeats it.
+func TestServersLinkMCPRefusesAPlainHTTPBase(t *testing.T) {
+	machine(t)
+	addr := addrOf(detached(t))
+	for _, base := range []string{"http://tunnel.example.com", "http://192.168.1.5:8080"} {
+		out, err := run(t, "server", "link", addr, "--mcp", "--base", base)
+		if err == nil || !strings.Contains(err.Error(), "https://") || strings.Contains(out, "Bearer") {
+			t.Errorf("--base %s: %q, %v", base, out, err)
+		}
+	}
+}

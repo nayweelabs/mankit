@@ -50,6 +50,15 @@ func baseOf(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
+// secureBase reports whether base, as baseOf gave it, may carry a token in a header: https, or http to this machine alone.
+func secureBase(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "https" || u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+}
+
 // validPort reports whether u's host has no port, or one from 1 to 65535; a host ending in a bare colon has none to give.
 func validPort(u *url.URL) bool {
 	if u.Port() == "" {
