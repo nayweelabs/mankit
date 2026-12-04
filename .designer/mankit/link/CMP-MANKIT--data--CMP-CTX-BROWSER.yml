@@ -1,0 +1,13 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-MANKIT--data--CMP-CTX-BROWSER
+spec:
+  from: CMP-MANKIT
+  to: CMP-CTX-BROWSER
+  label: data
+  sides: b-t
+  badge:
+    text: "5"
+    description: |
+      A URL handed to the system's opener; mankit waits for nothing back.

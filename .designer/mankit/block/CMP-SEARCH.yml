@@ -1,0 +1,16 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-SEARCH
+  title: "search"
+spec:
+  place:
+    group: GRP-TUI
+  code:
+    implements: search/search.go
+  caption:
+    - "search the pane"
+    - "every hit marked, n and N"
+  description: |
+    Searches the pane: every hit marked, n and N between them, and the
+    status line.

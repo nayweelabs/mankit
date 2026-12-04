@@ -1,0 +1,8 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-USERCMD--calls--CMP-CONFIGFILE
+spec:
+  from: CMP-USERCMD
+  to: CMP-CONFIGFILE
+  label: calls

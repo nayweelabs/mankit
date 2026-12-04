@@ -1,0 +1,10 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-HELPOUT--calls--CMP-ASK
+spec:
+  from: CMP-HELPOUT
+  to: CMP-ASK
+  label: calls
+  description: |
+    Execute checks errors.Is(err, ask.ErrRefused) for exit 3.

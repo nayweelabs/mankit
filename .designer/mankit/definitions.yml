@@ -1,0 +1,31 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Definitions
+metadata:
+  id: definitions
+spec:
+  vocabulary:
+    link-label:
+      - calls
+      - imports
+      - data
+      - ships
+      - related
+  features:
+    edges:
+      label: edges
+      requires:
+        - Link
+      type: check
+      whenUndefined: invisible
+      selectors:
+        traverses:
+          by: link-label
+          values:
+            - calls
+            - imports
+            - data
+            - ships
+        annotates:
+          by: link-label
+          values:
+            - related

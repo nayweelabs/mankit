@@ -1,0 +1,15 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-SELECTION
+  title: "selection"
+spec:
+  place:
+    group: GRP-TUI
+  code:
+    implements: selection/selection.go
+  caption:
+    - "drag to select text and copy it"
+  description: |
+    Drag with the mouse to select text on the screen. It imports no mankit
+    package: the app hands the selection to desktop to copy.

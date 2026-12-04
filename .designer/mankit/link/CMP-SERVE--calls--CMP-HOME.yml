@@ -1,0 +1,10 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-SERVE--calls--CMP-HOME
+spec:
+  from: CMP-SERVE
+  to: CMP-HOME
+  label: calls
+  description: |
+    home.Org starts every apiVersion; home.ProductData holds the servers records and the token.

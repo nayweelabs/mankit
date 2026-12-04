@@ -1,0 +1,20 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-HOME
+  title: "home"
+spec:
+  place:
+    group: GRP-CONFIG
+  code:
+    implements: home/home.go
+  caption:
+    - "the org's config and data folders"
+    - "Migrate, Current, CopyOnce"
+  description: |
+    Dir, Data, Product, ProductData and File name the org's folders (XDG,
+    the same on Linux and macOS); a path and nothing more. Migrate copies
+    an app's old files once from the system's config folder and leaves a
+    mark; Current reads the old file until then; CopyOnce copies a file or
+    folder only where nothing is. The folder name is the one constant
+    home.Org.
