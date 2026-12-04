@@ -181,7 +181,7 @@ func drop(keys *yaml.Node, name string) {
 	}
 }
 
-// Check refuses text, a whole config.yaml about to be written at path, in either form, where its features key is not one Store would keep for the features of all: a list of the wrong shape, a feature all does not hold,
+// Check refuses text, a whole config.yaml about to be written at path, in either form, where its features key is not one Store would keep for the features of all, the app's with mankit's own (features.WithBuiltIn): a list of the wrong shape, a feature all does not hold,
 // or a feature in the list it does not belong in (one that waits for the owner's on belongs in features.on, any other in features.off), naming the line. An enterprise feature in features.on changes nothing and is taken, not refused:
 // an enterprise feature starts on once unlocked (ADR-E9), and a config written before kept a switched-on one there.
 func Check(path string, text []byte, all []features.Feature) error {
@@ -193,6 +193,7 @@ func Check(path string, text []byte, all []features.Feature) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	keys := configdoc.Keys(doc.Content[0])
+	all = features.WithBuiltIn(all)
 	for _, l := range []struct {
 		name string
 		on   bool

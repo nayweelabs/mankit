@@ -205,12 +205,12 @@ func TestCheckRefusesAFeatureStoreWouldNotKeepThere(t *testing.T) {
 	all := []features.Feature{{ID: "edit"}, {ID: "tracing", StartsOff: true}, {ID: "events", Tier: features.Enterprise}}
 	path := filepath.Join(t.TempDir(), "designer", "config.yaml")
 	for text, want := range map[string]string{
-		"features:\n  off: [edit, events]\n  on: [tracing]\n": "",
-		"features:\n  on:\n    - events\n":                    "",
-		"features:\n  off:\n    - nope\n":                     "line 3: features.off: unknown feature \"nope\"",
-		"features:\n  off:\n    - tracing\n":                  "line 3: features.off lists tracing, which belongs in features.on",
-		"features:\n  on:\n    - edit\n":                      "line 3: features.on lists edit, which belongs in features.off",
-		"features: [edit]\n":                                  "line 1: features is not a map",
+		"features:\n  off: [edit, events, mcp]\n  on: [tracing]\n": "",
+		"features:\n  on:\n    - events\n":                         "",
+		"features:\n  off:\n    - nope\n":                          "line 3: features.off: unknown feature \"nope\"",
+		"features:\n  off:\n    - tracing\n":                       "line 3: features.off lists tracing, which belongs in features.on",
+		"features:\n  on:\n    - edit\n":                           "line 3: features.on lists edit, which belongs in features.off",
+		"features: [edit]\n":                                       "line 1: features is not a map",
 	} {
 		err := config.Check(path, []byte(text), all)
 		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {

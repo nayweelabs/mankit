@@ -26,6 +26,7 @@ type App struct {
 	Version   string     // the app's version
 	Contracts []Contract // the contract versions it answers, each with its envelope, oldest first; the last is the default
 	Addr      string     // the address serve binds by default, such as 127.0.0.1:7480
+	DataFlag  string     // the flag, without its dashes, that names where the app's data is, such as project, for mcp's help; empty for an app that needs none
 }
 
 // Contract is one contract version an app answers, the org word its answers' apiVersion starts with, and the envelope they come in.
