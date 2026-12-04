@@ -235,9 +235,9 @@ command a tool runs, and no tool can change them.`,
 				ln.Close()
 				return err
 			}
-			fmt.Fprintf(w, "open: %s\npress ctrl-c to stop\n", pageLink(bound, token))
+			fmt.Fprintf(w, "open: %s\npress ctrl-c to stop\n", a.openHint(bound, token))
 		} else if !child {
-			log.Info("`"+a.command()+" server link "+bound+"` prints the link that opens the page", "link", a.command()+" server link "+bound)
+			log.Info(a.linkCommandFor(bound)+" prints the link that opens the page", "link", strings.Trim(a.linkCommandFor(bound), "`"))
 		}
 		return run(cmd.Context(), &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}, ln, drop)
 	}
@@ -355,13 +355,13 @@ func (a App) detach(cmd *cobra.Command, out *printing, dir, addr string) error {
 		return err
 	}
 	// The link carries the token, so it goes only to a person at a terminal; elsewhere the table names the command that prints it.
-	open := fmt.Sprintf("`%s server link %s` prints the link", a.command(), rec.Metadata.Addr)
+	open := a.linkCommandFor(rec.Metadata.Addr) + " prints the link"
 	if logs.Terminal(cmd.OutOrStdout()) {
 		token, err := a.readToken(dir)
 		if err != nil {
 			return err
 		}
-		open = pageLink(rec.Metadata.Addr, token)
+		open = a.openHint(rec.Metadata.Addr, token)
 	}
 	return out.print(cmd.OutOrStdout(), rec.Spec.Name, ServerKind, rec, func(w io.Writer) {
 		fmt.Fprintf(w, "%s serving on http://%s\n", a.command(), rec.Metadata.Addr)
@@ -597,7 +597,8 @@ func (a App) renewCommand(confirm func(*cobra.Command, ask.Action) error) *cobra
 		Short: "Replace the token with a new one, without restarting the servers",
 		Long: `Replace this machine's token with a new one and print the link that opens the
 page of the server on ` + a.Addr + ` with it; ` + "`server link <addr>`" + ` prints the link
-for another.
+for another. --base starts the link as server link's does, and the same rule holds:
+a link that would send the token unencrypted is refused.
 
 Every running server takes the new token on its next request and refuses the
 old one from then on, so every open page and every client needs the new link.
@@ -606,8 +607,15 @@ question.`,
 		Args: cobra.NoArgs,
 	}
 	out := a.printing(c)
+	var base string
+	c.Flags().StringVar(&base, "base", "", "the scheme and host the link starts with, such as https://board.example.com (default: http:// and the app's address)")
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := out.check(); err != nil {
+			return err
+		}
+		// Before anything changes: a link that would show the token unencrypted is refused, and the token stays as it is.
+		start, err := startOf(a.Addr, base)
+		if err != nil {
 			return err
 		}
 		dir, err := a.serversDir()
@@ -626,7 +634,7 @@ question.`,
 		if err != nil {
 			return err
 		}
-		link := pageLink(a.Addr, token)
+		link := linkAt(start, token)
 		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: []linkItem{pageItem(link)}}, func(w io.Writer) { fmt.Fprintln(w, link) })
 	}
 	ask.Flag(c)

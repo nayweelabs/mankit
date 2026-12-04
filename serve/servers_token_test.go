@@ -224,3 +224,22 @@ func unchanged(t *testing.T, dir string) {
 		t.Fatalf("the token changed: %q, %v", data, err)
 	}
 }
+
+// server token renew holds server link's rule: a link that would send the token unencrypted is refused before the token changes, and --base starts the link as it does there.
+func TestServersTokenRenewRefusesAnUnencryptedLink(t *testing.T) {
+	machine(t)
+	addr := addrOf(detached(t))
+	before := tokenOf(t, answer(t, linkSchema, "server", "link", addr))
+	out, err := run(t, "server", "token", "renew", "--yes", "--base", "http://board.example.com")
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || out != "" {
+		t.Fatalf("%q, %v", out, err)
+	}
+	if got := tokenOf(t, answer(t, linkSchema, "server", "link", addr)); got != before {
+		t.Fatal("the token changed though the link was refused")
+	}
+	e := answer(t, linkSchema, "server", "token", "renew", "--yes", "--base", "https://board.example.com")
+	if link := e.Data.(map[string]any)["url"].(string); !strings.HasPrefix(link, "https://board.example.com/?token=") {
+		t.Fatalf("link %q", link)
+	}
+}

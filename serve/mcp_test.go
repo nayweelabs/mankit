@@ -44,6 +44,7 @@ func slowRelease() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "sl
 func machineFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "machine") }
 
 // mcpEnvOff is the file whose being there makes this machine's variable switch mcp off, and mcpSwitchedOff the one that makes the owner's switch hold it off.
+func mcpModeLocked() string  { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-mode-locked") }
 func mcpEnvOff() string      { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-env-off") }
 func mcpSwitchedOff() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-switched-off") }
 
@@ -67,6 +68,11 @@ func mcpSite() serve.Site {
 		Keep: func(string, bool) error { return nil },
 	}, features.Closer{By: features.License, Closed: func() ([]string, error) {
 		if _, err := os.Stat(mcpLocked()); err == nil {
+			return []string{features.MCP.ID}, nil
+		}
+		return nil, nil
+	}}, features.Closer{By: "mode", Lock: true, Closed: func() ([]string, error) {
+		if _, err := os.Stat(mcpModeLocked()); err == nil {
 			return []string{features.MCP.ID}, nil
 		}
 		return nil, nil

@@ -29,11 +29,6 @@ func (a App) cookieName(host string) string {
 	return a.ID + "-token"
 }
 
-// pageLink is the link that opens the page of the server at addr; the server swaps the token for a cookie.
-func pageLink(addr, token string) string {
-	return linkAt("http://"+atLoopback(addr)[0], token)
-}
-
 // linkAt is the link that opens the page at base, a scheme and host that baseOf took.
 func linkAt(base, token string) string {
 	return base + "/?" + tokenParam + "=" + url.QueryEscape(token)

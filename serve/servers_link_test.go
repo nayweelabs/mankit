@@ -214,6 +214,7 @@ func TestServersLinkSaysWhyTheMCPDoorIsClosed(t *testing.T) {
 		block, closed string
 	}{
 		"locked":   {mcpLocked, "MCP\n  Locked:          needs the enterprise feature mcp (license or trial)\n", "locked"},
+		"mode":     {mcpModeLocked, "MCP\n  Locked:          locked by mode: no switch opens the feature mcp\n", "locked"},
 		"env":      {mcpEnvOff, "MCP\n  Closed:          switched off on this machine (" + app.FeatureOffVariable("mcp") + "=true)\n", "closed"},
 		"switched": {mcpSwitchedOff, "MCP\n  Closed:          switched off: `e-designer feature enable mcp` switches it on\n", "closed"},
 	} {

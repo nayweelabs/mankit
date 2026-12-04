@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -74,5 +75,25 @@ func TestAnEveryAddressServerIsKeptWhenNoLoopbackRefuses(t *testing.T) {
 	dialing(t, map[string]error{"127.0.0.1:7799": syscall.ENETUNREACH, "[::1]:7799": familyUnreachable[0]})
 	if p := (App{ID: "designer"}).probe("[::]:7799", 10*time.Millisecond); p.refused {
 		t.Fatalf("got %+v", p)
+	}
+}
+
+// A terminal's open line and a table's hint never give a link, or name a command, that would send the token unencrypted: an address other machines reach gets the reason and `server link --base https://<address>`; this machine's own gets its link, or the command with its address.
+func TestOpenHintsHoldTheSameRuleAsServerLink(t *testing.T) {
+	a := App{ID: "designer", Command: "e-designer"}
+	if got := a.openHint("127.0.0.1:7480", "s3cr3t"); got != "http://127.0.0.1:7480/?token=s3cr3t" {
+		t.Errorf("loopback: %q", got)
+	}
+	if got := a.linkCommandFor("[::1]:7480"); got != "`e-designer server link [::1]:7480`" {
+		t.Errorf("::1: %q", got)
+	}
+	for _, addr := range []string{"192.168.1.5:7480", "board.example.com:7480"} {
+		hint, cmd := a.openHint(addr, "s3cr3t"), a.linkCommandFor(addr)
+		if strings.Contains(hint, "s3cr3t") || strings.Contains(hint, "http://") || !strings.Contains(hint, "unencrypted") || !strings.Contains(hint, "server link --base https://<address>") {
+			t.Errorf("%s: %q", addr, hint)
+		}
+		if cmd != "`e-designer server link --base https://<address>`" {
+			t.Errorf("%s: %q", addr, cmd)
+		}
 	}
 }

@@ -82,16 +82,9 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 		if len(args) == 1 {
 			addr = args[0]
 		}
-		start := "http://" + atLoopback(addr)[0]
-		if base != "" {
-			b, err := baseOf(base)
-			if err != nil {
-				return err
-			}
-			start = b
-		}
-		if !secureBase(start) {
-			return linkRefused()
+		start, err := startOf(addr, base)
+		if err != nil {
+			return err
 		}
 		dir, err := a.serversDir()
 		if err != nil {
@@ -136,6 +129,39 @@ func unknownItem(err error) *linkItem {
 	return &linkItem{Name: "mcp", title: "MCP", Unknown: "feature_list_unreadable", rows: [][2]string{{"Unknown:", fmt.Sprintf("the feature list could not be read (%s)", why)}}}
 }
 
+// startOf is what every link to the server at addr starts with: base when given, else http:// and addr.
+// A start that would send the token unencrypted is refused, so no command prints a link that does: https, or http to this machine alone.
+func startOf(addr, base string) (string, error) {
+	start := "http://" + atLoopback(addr)[0]
+	if base != "" {
+		b, err := baseOf(base)
+		if err != nil {
+			return "", err
+		}
+		start = b
+	}
+	if !secureBase(start) {
+		return "", linkRefused()
+	}
+	return start, nil
+}
+
+// openHint is what a terminal's "open" line says for the server at addr: its page link, or, for an address that would send the token unencrypted, why it shows none and the command that gives a link.
+func (a App) openHint(addr, token string) string {
+	if start, err := startOf(addr, ""); err == nil {
+		return linkAt(start, token)
+	}
+	return "no link is shown: the token would travel unencrypted to " + addr + "; `" + a.command() + " server link --base https://<address>` prints one"
+}
+
+// linkCommandFor is the command that prints the link of the server at addr, for a log line or a table: with addr for this machine's own, with --base for another.
+func (a App) linkCommandFor(addr string) string {
+	if _, err := startOf(addr, ""); err != nil {
+		return "`" + a.command() + " server link --base https://<address>`"
+	}
+	return "`" + a.command() + " server link " + addr + "`"
+}
+
 // pageItem is the page's link at url, which carries the token once.
 func pageItem(url string) linkItem {
 	return linkItem{Name: "page", URL: url, SignIn: &linkSignIn{How: "link"}, title: "Page", rows: [][2]string{{"URL:", url}, {"Sign in:", "the token is in the link"}}}
@@ -156,7 +182,11 @@ func (a App) mcpLink(list *features.List, start, token string) (*linkItem, error
 		door.rows = [][2]string{{"URL:", door.URL}, {"Request header:", header}, {"Sign in:", `none (choose "No sign in" in the connector)`}}
 	case errors.As(err, &p) && p.Reason == features.ReasonLocked:
 		door.Locked = features.ReasonLocked
-		door.rows = [][2]string{{"Locked:", "needs the enterprise feature mcp (license or trial)"}}
+		why := "needs the enterprise feature mcp (license or trial)"
+		if lock, _ := list.LockedBy(features.MCP.ID); lock != features.License {
+			why = "locked by " + lock + ": no switch opens the feature mcp"
+		}
+		door.rows = [][2]string{{"Locked:", why}}
 	case errors.As(err, &p) && p.Reason == features.ReasonEnvOff:
 		door.Closed = "feature_off"
 		door.rows = [][2]string{{"Closed:", fmt.Sprintf("switched off on this machine (%s=%s)", a.FeatureOffVariable(features.MCP.ID), features.OffValue)}}
