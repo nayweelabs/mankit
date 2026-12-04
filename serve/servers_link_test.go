@@ -131,7 +131,13 @@ func TestServersLinkHelpNamesItsDefaultAddress(t *testing.T) {
 // linkRun runs server link as an app whose Site has the MCP tests' feature list, in the contract's form, and gives its output.
 func linkRun(t *testing.T, a serve.App, args ...string) (string, error) {
 	t.Helper()
-	cmds, err := a.Commands(func(*cobra.Command) (serve.Site, error) { return mcpSite(), nil }, func(*cobra.Command, ask.Action) error { return nil })
+	return linkRunWith(t, a, func(*cobra.Command) (serve.Site, error) { return mcpSite(), nil }, args...)
+}
+
+// linkRunWith is linkRun for an app whose open is open.
+func linkRunWith(t *testing.T, a serve.App, open func(*cobra.Command) (serve.Site, error), args ...string) (string, error) {
+	t.Helper()
+	cmds, err := a.Commands(open, func(*cobra.Command, ask.Action) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,5 +271,33 @@ func TestServersLinkRefusesAnUnencryptedLink(t *testing.T) {
 		if out, err := linkRun(t, app, args...); err != nil || !strings.Contains(out, "/mcp") {
 			t.Errorf("%v: %q, %v", args, out, err)
 		}
+	}
+}
+
+// An app whose site cannot be opened still gives the page's link, and the MCP door says it cannot tell.
+func TestServersLinkGivesThePageWhenTheSiteCannotBeOpened(t *testing.T) {
+	machine(t)
+	addr := addrOf(detached(t))
+	broken := func(*cobra.Command) (serve.Site, error) {
+		return serve.Site{}, errors.New("no project here\nsecond line")
+	}
+	out, err := linkRunWith(t, app, broken, addr)
+	page, door, _ := strings.Cut(out, "MCP\n")
+	if err != nil || !strings.Contains(page, "Page\n  URL:             http://"+addr+"/?token=") || door != "  Unknown:         the feature list could not be read (no project here)\n" {
+		t.Fatalf("table %q, %v", out, err)
+	}
+	out, err = linkRunWith(t, v3App(), broken, addr, "-o", "json", "--contract", "v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate(linkV4, []byte(out)); err != nil {
+		t.Fatalf("not a v4 link: %v\n%s", err, out)
+	}
+	var e struct {
+		Data struct{ Links []map[string]any }
+	}
+	_ = json.Unmarshal([]byte(out), &e)
+	if d := e.Data.Links[1]; len(d) != 2 || d["name"] != "mcp" || d["unknown"] != "feature_list_unreadable" {
+		t.Fatalf("door %v", d)
 	}
 }

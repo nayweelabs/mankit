@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -18,8 +19,10 @@ type linkItem struct {
 	SignIn *linkSignIn `json:"signIn,omitempty"`
 	Locked string      `json:"locked,omitempty"`
 	Closed string      `json:"closed,omitempty"`
-	title  string      // the heading of its rows in the table
-	rows   [][2]string // its rows in the table: a label and its value
+	// Unknown is set when the feature list could not be read, so mcp's state is not known.
+	Unknown string      `json:"unknown,omitempty"`
+	title   string      // the heading of its rows in the table
+	rows    [][2]string // its rows in the table: a label and its value
 }
 
 type linkSignIn struct {
@@ -98,14 +101,19 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 		if err != nil {
 			return err
 		}
-		site, err := open(cmd)
-		if err != nil {
-			return err
-		}
 		links := []linkItem{pageItem(linkAt(start, token))}
-		door, err := a.mcpLink(site.Features, start, token)
+		// The page's link needs nothing but the token: an app whose site cannot be opened still gives it, and the MCP door says it cannot tell.
+		var list *features.List
+		site, err := open(cmd)
+		if err == nil {
+			list = site.Features
+		}
+		door, derr := a.mcpLink(list, start, token)
+		if err == nil {
+			err = derr
+		}
 		if err != nil {
-			return err
+			door = unknownItem(err)
 		}
 		if door != nil {
 			links = append(links, *door)
@@ -120,6 +128,12 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 		})
 	}
 	return c
+}
+
+// unknownItem is the MCP door when the feature list could not be read: it gives no address and no token, only that it cannot tell, and why in a line.
+func unknownItem(err error) *linkItem {
+	why, _, _ := strings.Cut(err.Error(), "\n")
+	return &linkItem{Name: "mcp", title: "MCP", Unknown: "feature_list_unreadable", rows: [][2]string{{"Unknown:", fmt.Sprintf("the feature list could not be read (%s)", why)}}}
 }
 
 // pageItem is the page's link at url, which carries the token once.
