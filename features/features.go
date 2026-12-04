@@ -45,6 +45,13 @@ func (f Feature) TierOrFree() Tier {
 	return f.Tier
 }
 
+// MCP is mankit's own feature in every app: `<app> mcp`, the MCP door, an enterprise feature open only while a license or the trial names it (ADR-S24, ADR-E9).
+// No app names it: New, EnvOff and a license's closer add it to the app's features with WithBuiltIn.
+var MCP = Feature{ID: "mcp", Title: "Assistant apps", Covers: "the mcp command: the Model Context Protocol on standard input and output, for a local assistant app", Tier: Enterprise}
+
+// WithBuiltIn is all, an app's features, and after them mankit's own every app has (MCP): the one home of which features mankit adds.
+func WithBuiltIn(all []Feature) []Feature { return append(slices.Clip(all), MCP) }
+
 // Value is one value a feature needs, such as an environment variable or a settings row, and what it is for.
 type Value struct {
 	Name    string `json:"name" yaml:"name"`
@@ -175,7 +182,7 @@ func (c Closer) rank() int {
 // it switches a feature off only and never opens one a license keeps locked (G-STACK-19).
 func EnvOff(all []Feature, variable func(id string) string) Closer {
 	var off []string
-	for _, f := range all {
+	for _, f := range WithBuiltIn(all) {
 		if os.Getenv(variable(f.ID)) == OffValue {
 			off = append(off, f.ID)
 		}
@@ -199,9 +206,9 @@ type Part struct {
 	Part any
 }
 
-// New is the list all, switched in store, closed further by closers.
+// New is the list all with mankit's own features (WithBuiltIn), switched in store, closed further by closers.
 func New(all []Feature, store Store, closers ...Closer) *List {
-	return &List{all: all, store: store, closers: append([]Closer{{By: Switch, Closed: store.Off}}, closers...)}
+	return &List{all: WithBuiltIn(all), store: store, closers: append([]Closer{{By: Switch, Closed: store.Off}}, closers...)}
 }
 
 // WithLookup hands the list how the app finds a value, needed as soon as a feature needs one, before Attach; it returns the list.
@@ -210,9 +217,12 @@ func (l *List) WithLookup(lookup Lookup) *List {
 	return l
 }
 
-// wired refuses a list that cannot answer for its features: a tier it does not know, one that needs values without a lookup, or starts off without a store that keeps on.
+// wired refuses a list that cannot answer for its features: an id twice, such as an app naming one of mankit's own, a tier it does not know, one that needs values without a lookup, or starts off without a store that keeps on.
 func (l *List) wired() error {
-	for _, f := range l.all {
+	for i, f := range l.all {
+		if slices.ContainsFunc(l.all[:i], func(g Feature) bool { return g.ID == f.ID }) {
+			return fmt.Errorf("features: %s is in the list twice (mankit adds %s to every app itself)", f.ID, MCP.ID)
+		}
 		if f.Tier != "" && f.Tier != Free && f.Tier != Enterprise {
 			return fmt.Errorf("features: %s has the tier %q; the tiers are %s and %s", f.ID, f.Tier, Free, Enterprise)
 		}

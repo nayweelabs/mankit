@@ -43,6 +43,7 @@ func (a App) mcpCommand(open func(*cobra.Command) (Site, error)) *cobra.Command 
 		Short: "Serve the Model Context Protocol on standard input and output, for a local assistant app",
 		Long: `Serve the Model Context Protocol (MCP) on standard input and output, so a local
 assistant app, such as Claude Desktop, can use ` + a.command() + `.
+It is the enterprise feature mcp: it needs a license or the trial that opens it.
 
 Every command the HTTP door serves is one tool, with its flags and words as the
 tool's input; a command this machine makes CLI only is no tool, and a tool whose
@@ -77,6 +78,9 @@ find it on its PATH; its config has no field for the folder to start in):
 		}
 		site, err := open(cmd)
 		if err != nil {
+			return err
+		}
+		if err := a.mcpOpen(site.Features); err != nil {
 			return err
 		}
 		parts, err := attached(site.Features)
@@ -123,6 +127,25 @@ find it on its PATH; its config has no field for the folder to start in):
 		return server.Run(ctx, t)
 	}
 	return c
+}
+
+// mcpOpen refuses mcp while its feature is closed: a lock or this machine's variable as Closed says, else what else closes it, such as the owner's switch; mcp asks it as it starts and before each call, so a license or trial that ends closes it within the session (ADR-S24).
+func (a App) mcpOpen(list *features.List) error {
+	id := features.MCP.ID
+	if list == nil {
+		return fmt.Errorf("serve: %s serves no feature list, so nothing opens the feature %s that mcp is", a.command(), id)
+	}
+	if err := a.Closed(list, id, "mcp cannot run"); err != nil {
+		return err
+	}
+	on, err := list.On(id)
+	if err != nil {
+		return err
+	}
+	if !on {
+		return problem.Fail(problem.TypeRefused, "", fmt.Sprintf("the feature %s is off, so mcp cannot run; `%s feature enable %s` switches it on", id, a.command(), id))
+	}
+	return nil
 }
 
 type nopCloser struct{ io.Writer }
@@ -249,6 +272,9 @@ type runner struct {
 func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 	takesYes := c.Flag("yes") != nil
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if err := r.app.mcpOpen(r.site.Features); err != nil {
+			return r.failed(err), nil
+		}
 		if sc.feature != "" {
 			if err := r.featureOn(sc); err != nil {
 				return r.failed(err), nil

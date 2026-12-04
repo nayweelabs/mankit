@@ -332,7 +332,7 @@ func TestShowWithNoLicense(t *testing.T) {
 	if l := newWorld(t, "2026-11-19").list(); len(l.Licenses) != 0 || len(l.Refused) != 0 {
 		t.Fatalf("list = %+v", l)
 	}
-	if s.State != licenses.StateFree || !s.Build.Release || s.License != nil || s.Trial != nil || s.Counts != (licenses.Counts{Free: 1, Enterprise: 3, On: 1, Locked: 3}) {
+	if s.State != licenses.StateFree || !s.Build.Release || s.License != nil || s.Trial != nil || s.Counts != (licenses.Counts{Free: 1, Enterprise: 4, On: 1, Locked: 4}) {
 		t.Fatalf("show = %+v", s)
 	}
 }
@@ -344,7 +344,7 @@ func TestShowSaysWhereEachFeatureIsUnlockedFrom(t *testing.T) {
 	w.putApp(w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06"))
 	w.note("2026-12-03")
 	s := w.show()
-	if got := from(s); got != "edit=none events=license multi-design=license sync=trial" {
+	if got := from(s); got != "edit=none events=license multi-design=license sync=trial mcp=trial" {
 		t.Fatalf("from = %s", got)
 	}
 	if s.Features[0].Until != "" || s.Features[1].Until != "2027-11-06" || s.Features[3].Until != "2026-12-16" || s.Counts.Locked != 0 {
@@ -553,7 +553,7 @@ func TestUseAsksAndChooses(t *testing.T) {
 	if err != nil || contracts.Validate(schema, []byte(out)) != nil {
 		t.Fatalf("err = %v, out =\n%s", err, out)
 	}
-	if s, l := w.show(), w.list(); !l.Licenses[0].Active || l.Licenses[1].Active || from(s) != "edit=none events=none multi-design=none sync=license" {
+	if s, l := w.show(), w.list(); !l.Licenses[0].Active || l.Licenses[1].Active || from(s) != "edit=none events=none multi-design=none sync=license mcp=none" {
 		t.Fatalf("show = %+v", s)
 	}
 	var p *problem.Problem

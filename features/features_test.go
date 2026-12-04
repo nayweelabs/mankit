@@ -38,7 +38,7 @@ func states(t *testing.T, l *features.List) []features.State {
 }
 
 func TestEveryFeatureIsOnUntilSomethingClosesIt(t *testing.T) {
-	want := []features.State{{Feature: all[0], On: true}, {Feature: all[1], On: true}}
+	want := []features.State{{Feature: all[0], On: true}, {Feature: all[1], On: true}, {Feature: features.MCP, On: true}}
 	if got := states(t, features.New(all, memory())); !reflect.DeepEqual(got, want) {
 		t.Fatalf("states = %+v", got)
 	}
@@ -69,7 +69,7 @@ func TestTheSwitchIsNamedFirstWhenSeveralClose(t *testing.T) {
 func TestAnUnknownIdIsRefusedWithTheListAndNothingIsKept(t *testing.T) {
 	kept := false
 	l := features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { kept = true; return nil }})
-	if err := l.Set("nope", false); err == nil || err.Error() != `unknown feature "nope"; the features are edit, export` || kept {
+	if err := l.Set("nope", false); err == nil || err.Error() != `unknown feature "nope"; the features are edit, export, mcp` || kept {
 		t.Fatalf("err = %v, kept = %v", err, kept)
 	}
 }
@@ -402,8 +402,8 @@ func TestATierIsAnsweredAndFreeIsLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(raw); strings.Count(got, `"tier"`) != 1 || !strings.Contains(got, `"tier":"enterprise"`) {
-		t.Fatalf("answer = %s, want only sync's tier, enterprise", got)
+	if got := string(raw); strings.Count(got, `"tier"`) != 2 || strings.Count(got, `"tier":"enterprise"`) != 2 {
+		t.Fatalf("answer = %s, want only sync's and mcp's tier, enterprise", got)
 	}
 }
 
@@ -525,7 +525,7 @@ func TestTheStrongestCloserIsNamed(t *testing.T) {
 	for name, closers := range map[string][]features.Closer{"strongest first": {license, env, public}, "weakest first": {public, env, license}} {
 		store := memory("a", "b", "c")
 		store.On = func() ([]string, error) { return nil, nil }
-		for i, s := range states(t, features.New(feats, store, closers...)) {
+		for i, s := range states(t, features.New(feats, store, closers...))[:len(feats)] {
 			if s.On || s.By != want[i] {
 				t.Errorf("%s: %s = %+v, want off by %s", name, s.ID, s, want[i])
 			}
@@ -582,5 +582,17 @@ func TestLockedByNamesTheLicenseFirst(t *testing.T) {
 		if got := states(t, list); got[0].By != features.License {
 			t.Fatalf("%s: sync = %+v, want off by license, as LockedBy says", name, got[0])
 		}
+	}
+}
+
+// mcp is mankit's own feature in every list, which no app names: an app naming it too is refused, and its variable closes it though the app handed EnvOff only its own features (ADR-S24).
+func TestEveryListHoldsMCP(t *testing.T) {
+	if _, err := features.New([]features.Feature{{ID: "mcp", Title: "Mine", Covers: "free"}}, memory()).States(); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatalf("an app naming mcp: %v", err)
+	}
+	t.Setenv(offVariable("mcp"), "true")
+	got := states(t, features.New(all, memory(), features.EnvOff(all, offVariable)))
+	if last := got[len(got)-1]; last.ID != "mcp" || last.On || last.By != features.Env || last.Tier != features.Enterprise {
+		t.Fatalf("mcp = %+v, want enterprise, off by env", last)
 	}
 }

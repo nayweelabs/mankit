@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -216,7 +217,7 @@ func TestListAnswersTheContract(t *testing.T) {
 		}
 		if o == "json" {
 			ss := states(t, []byte(out))
-			if len(ss) != len(all) || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.License {
+			if len(ss) != len(all)+1 || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.License {
 				t.Fatalf("states = %+v", ss)
 			}
 		} else if !bytes.Contains([]byte(out), []byte("kind: FeatureList")) {
@@ -226,6 +227,35 @@ func TestListAnswersTheContract(t *testing.T) {
 	out, err := w.run("list")
 	if err != nil || !bytes.Contains([]byte(out), []byte("FEATURE")) || !bytes.Contains([]byte(out), []byte("license")) {
 		t.Fatalf("table %v:\n%s", err, out)
+	}
+}
+
+// mcp, mankit's own enterprise feature, is a row of every app's list though the app names it not (ADR-S24); a license that keeps it closed names it by license, and enable refuses it as feature_locked.
+func TestListHoldsMCPAsAnEnterpriseFeature(t *testing.T) {
+	w := newWorld(t)
+	out, err := w.run("list", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss := states(t, []byte(out))
+	if i := slices.IndexFunc(ss, func(s features.State) bool { return s.ID == "mcp" }); i < 0 || ss[i].Tier != features.Enterprise || !ss[i].On {
+		t.Fatalf("states = %+v, want mcp on, enterprise", ss)
+	}
+	out, err = w.run("list")
+	if err != nil || !regexp.MustCompile(`(?m)^mcp +enterprise +on +`).MatchString(out) {
+		t.Fatalf("table %v:\n%s", err, out)
+	}
+	w.locked = append(w.locked, "mcp")
+	if out, err = w.run("list", "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	ss = states(t, []byte(out))
+	if i := slices.IndexFunc(ss, func(s features.State) bool { return s.ID == "mcp" }); ss[i].On || ss[i].By != features.License {
+		t.Fatalf("mcp = %+v, want off by license", ss[i])
+	}
+	var p *problem.Problem
+	if _, err := w.run("enable", "mcp", "--yes"); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != features.ReasonLocked {
+		t.Fatalf("enable mcp: %v", err)
 	}
 }
 

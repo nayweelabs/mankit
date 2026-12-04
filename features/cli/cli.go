@@ -72,23 +72,8 @@ func switching(a serve.App, list *features.List, id string, on bool) (ask.Action
 		return ask.Action{}, problem.Fail(problem.TypeNotFound, "", err.Error())
 	}
 	if on {
-		lock, err := list.LockedBy(id)
-		if err != nil {
+		if err := a.Closed(list, id, "switching it on would change nothing"); err != nil {
 			return ask.Action{}, err
-		}
-		if lock == features.License {
-			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
-		}
-		if lock != "" {
-			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is locked by %s: no switch opens it, so switching it on would change nothing", id, lock))
-		}
-		off, err := list.OffByEnv(id)
-		if err != nil {
-			return ask.Action{}, err
-		}
-		if off {
-			name := a.FeatureOffVariable(id)
-			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, as %s=%s says: switching it on would change nothing; unset %s and restart the server to switch it on", id, name, features.OffValue, name))
 		}
 	}
 	return switchAction(a, id, on), nil
