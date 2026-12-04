@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/features"
-	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/problem"
 )
 
@@ -89,7 +88,7 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 			start = b
 		}
 		if !secureBase(start) {
-			return a.linkRefused(cmd, out)
+			return linkRefused()
 		}
 		dir, err := a.serversDir()
 		if err != nil {
@@ -156,14 +155,5 @@ func (a App) mcpLink(list *features.List, start, token string) (*linkItem, error
 	return door, nil
 }
 
-// linkRefused is the refusal of a link that would send the token unencrypted: no link, no token, type refused, and with -o json an answer whose data is empty and whose errors hold the refusal.
-func (a App) linkRefused(cmd *cobra.Command, out *printing) error {
-	err := problem.Fail(problem.TypeRefused, "", unencrypted)
-	if out.output == "table" {
-		return err
-	}
-	if perr := out.printWith(cmd.OutOrStdout(), "", LinkKind, linkData{Links: []linkItem{}}, []error{err}, nil); perr != nil {
-		return perr
-	}
-	return helpout.Printed{Err: err}
-}
+// linkRefused is the refusal of a link that would send the token unencrypted: no link and no token, type refused, as any command refuses.
+func linkRefused() error { return problem.Fail(problem.TypeRefused, "", unencrypted) }

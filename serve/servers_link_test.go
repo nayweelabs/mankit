@@ -244,7 +244,7 @@ func TestServersLinkSaysWhyTheMCPDoorIsClosed(t *testing.T) {
 	}
 }
 
-// A link that would send the token unencrypted is refused whatever the state of mcp: no link, no token, and with -o json empty data and one refused error.
+// A link that would send the token unencrypted is refused whatever the state of mcp: no link and no token, as any command refuses.
 func TestServersLinkRefusesAnUnencryptedLink(t *testing.T) {
 	mcpMachine(t)
 	addr := addrOf(detached(t))
@@ -255,18 +255,9 @@ func TestServersLinkRefusesAnUnencryptedLink(t *testing.T) {
 		if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Detail != msg || out != "" {
 			t.Errorf("%v: %q, %v", args, out, err)
 		}
+		// With -o json it is no Link: the refusal is the one every refused command gives, and nothing is printed.
 		out, err = linkRun(t, v3App(), append(args, "-o", "json", "--contract", "v2")...)
-		if err == nil || strings.Contains(out, token) || strings.Contains(out, "token=") {
-			t.Errorf("%v json: %q, %v", args, out, err)
-		}
-		if err := contracts.Validate(linkV4, []byte(out)); err != nil {
-			t.Errorf("%v: not a v4 link: %v\n%s", args, err, out)
-		}
-		var e struct {
-			Data   struct{ Links []any }
-			Errors []map[string]any
-		}
-		if err := json.Unmarshal([]byte(out), &e); err != nil || len(e.Data.Links) != 0 || len(e.Errors) != 1 || e.Errors[0]["type"] != "refused" {
+		if !errors.As(err, &p) || p.Type != problem.TypeRefused || out != "" {
 			t.Errorf("%v json: %q, %v", args, out, err)
 		}
 	}
