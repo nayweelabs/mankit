@@ -134,7 +134,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show,heard_show" {
+	if got := strings.Join(names, ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,heard_show" {
 		t.Fatalf("tools %s", got)
 	}
 	res, env := callTool(t, s, "greeting_show", nil)
@@ -152,7 +152,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 	if err := os.WriteFile(hearOff(), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show" {
+	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow" {
 		t.Fatalf("tools after hear went off %s", got)
 	}
 }
@@ -275,5 +275,139 @@ func TestMCPOverHTTPMarksTheChangingTools(t *testing.T) {
 		if changing && (tool.Annotations.DestructiveHint == nil || !strings.Contains(tool.Description, "Changes data:")) {
 			t.Errorf("%s not marked as changing data: %+v", tool.Name, tool.Annotations)
 		}
+	}
+}
+
+// The HTTP door serves one folder and takes what a route takes: over /mcp no tool takes a flag of serve's, set or not, nor a CLI-only flag, and a call naming one is refused with nothing written.
+func TestMCPOverHTTPReachesNoMoreThanTheRoute(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	s := mcpRemote(t, addr, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := s.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		schema, _ := json.Marshal(tool.InputSchema)
+		for _, flag := range []string{`"place"`, `"file"`, `"filename"`} {
+			if strings.Contains(string(schema), flag) {
+				t.Errorf("%s takes %s over /mcp: %s", tool.Name, flag, schema)
+			}
+		}
+		if tool.Name == "greeting_set" && !strings.Contains(string(schema), `"times"`) {
+			t.Errorf("greeting_set lost the flag its route takes: %s", schema)
+		}
+	}
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	for tool, in := range map[string]map[string]any{
+		"greeting_set":    {"args": []string{"pwned"}, "place": elsewhere},
+		"greeting_export": {"file": elsewhere},
+	} {
+		if res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: in}); err == nil && !res.IsError {
+			t.Errorf("%s ran with %v over /mcp", tool, in)
+		}
+	}
+	if _, err := os.Stat(elsewhere); err == nil {
+		t.Fatal("a call over /mcp wrote a file the route does not take")
+	}
+	if _, err := os.Stat(greetingFile()); err == nil {
+		t.Fatal("a refused call changed the greeting")
+	}
+}
+
+// On standard input and output a flag that writes is a tool input, and the tool is marked as changing data though its route is a read.
+func TestMCPStdioMarksAFlagThatWrites(t *testing.T) {
+	mcpMachine(t)
+	s := mcpSession(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := s.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if tool.Name != "greeting_export" {
+			continue
+		}
+		if schema, _ := json.Marshal(tool.InputSchema); !strings.Contains(string(schema), `"file"`) || tool.Annotations.ReadOnlyHint || !strings.Contains(tool.Description, "Changes data:") {
+			t.Fatalf("export %s %+v", schema, tool.Annotations)
+		}
+		return
+	}
+	t.Fatal("no greeting_export tool")
+}
+
+// /mcp takes the token as a header only: the page's cookie is no token.
+func TestMCPOverHTTPTakesNoCookie(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	link, _ := url.Parse(answer(t, "", "server", "link", addr).Data.(map[string]any)["url"].(string))
+	resp, err := http.Get(link.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var cookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		cookie = c
+	}
+	if cookie == nil {
+		t.Fatal("the link left no cookie")
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.AddCookie(cookie)
+	got, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Body.Close()
+	if got.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("cookie only: %d", got.StatusCode)
+	}
+	if status, _ := initialize(t, "http://"+addr+"/mcp", "", token); status != http.StatusOK {
+		t.Fatalf("header: %d", status)
+	}
+}
+
+// Past four calls running at once a call is a tool error saying busy, and the rest answer.
+func TestMCPOverHTTPLimitsConcurrentCalls(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	s := mcpRemote(t, addr, token)
+	results := make(chan *mcp.CallToolResult, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "greeting_slow"})
+			if err != nil {
+				res = &mcp.CallToolResult{IsError: true}
+			}
+			results <- res
+		}()
+	}
+	busy, ok := 0, 0
+	for i := 0; i < 8; i++ {
+		res := <-results
+		text := ""
+		for _, c := range res.Content {
+			if tc, isText := c.(*mcp.TextContent); isText {
+				text += tc.Text
+			}
+		}
+		switch {
+		case !res.IsError:
+			ok++
+		case strings.Contains(text, "too many tool calls"):
+			busy++
+		}
+	}
+	if busy == 0 || ok == 0 || ok > 4 {
+		t.Fatalf("%d answered, %d busy", ok, busy)
 	}
 }

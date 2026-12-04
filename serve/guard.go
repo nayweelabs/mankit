@@ -50,13 +50,14 @@ func baseOf(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// secureBase reports whether base, as baseOf gave it, may carry a token in a header: https, or http to this machine alone.
+// secureBase reports whether base, as baseOf gave it, may carry a token in a header: https, or http to a loopback address or localhost alone.
 func secureBase(base string) bool {
 	u, err := url.Parse(base)
 	if err != nil {
 		return false
 	}
-	return u.Scheme == "https" || u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "https" || u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 // validPort reports whether u's host has no port, or one from 1 to 65535; a host ending in a bare colon has none to give.
@@ -141,7 +142,8 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			return
 		}
 		t := bearer(r)
-		if c, err := r.Cookie(cookie); t == "" && err == nil {
+		// The MCP door takes the header only: a script on the page has the cookie, and /mcp reaches more than the API (ADR-S24).
+		if c, err := r.Cookie(cookie); t == "" && err == nil && r.URL.Path != mcpPath {
 			t = c.Value
 		}
 		if !valid(t) {

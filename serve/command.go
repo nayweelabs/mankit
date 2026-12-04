@@ -615,11 +615,9 @@ Anyone who has the URL and the token can change data.`,
 			if err != nil {
 				return err
 			}
-			if connector && !secureBase(b) {
-				return fmt.Errorf("--base with --mcp takes https://, or http:// for 127.0.0.1 or localhost only: the token goes in a header, which http would send in the clear")
-			}
 			start = b
 		}
+		const clear = "--mcp takes an https:// address, or http:// for a loopback address or localhost only: the token goes in a header, which http would send in the clear"
 		dir, err := a.serversDir()
 		if err != nil {
 			return err
@@ -635,6 +633,9 @@ Anyone who has the URL and the token can change data.`,
 		if connector {
 			if start == "" {
 				start = "http://" + atLoopback(addr)[0]
+			}
+			if !secureBase(start) {
+				return errors.New(clear)
 			}
 			data := map[string]string{"url": start + mcpPath, "header": "Authorization: Bearer " + token, "authentication": "No sign in"}
 			return out.print(cmd.OutOrStdout(), "", ConnectorKind, data, func(w io.Writer) {

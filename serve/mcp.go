@@ -71,8 +71,7 @@ its data is, such as a project folder, given here.
 
 From an assistant elsewhere (such as Claude voice mode), which reaches remote
 servers only: serve gives the same tools at /mcp, behind its token, without this
-machine's own commands (license, feature, config, the project list), which stay
-on the CLI and here.
+machine's own commands, which stay on the CLI and here.
 
   Once:
     1. a license or the trial names the feature mcp
@@ -82,7 +81,7 @@ on the CLI and here.
        the request header and the authentication
     4. in the assistant, add a custom connector with those three values
   Each time:
-    1. cd <project> && ` + a.command() + ` serve --detach
+    1. cd <project> && ` + a.command() + ` serve --detach --host <address>
     2. start the tunnel to the port ` + a.command() + ` server list shows
     3. use the assistant; changes land in the local files, which you review
        and commit as usual
@@ -127,7 +126,7 @@ find it on its PATH; its config has no field for the folder to start in):
 		if err != nil {
 			return err
 		}
-		server, err := a.mcpServer(cmd.Root(), all, r, asksTheAssistant, true)
+		server, err := a.mcpServer(cmd.Root(), all, r, asksTheAssistant)
 		if err != nil {
 			return err
 		}
@@ -158,11 +157,11 @@ func (a App) mcpRunner(site Site, chosen string, given, names []string) (runner,
 
 // mcpServer is the MCP server of the commands the routes in all name, each a tool of the command root has, saying changes of a tool that changes data.
 // A command this machine makes CLI only gives no tool, nor does one whose feature is off, or cannot run, now; one that goes off later refuses its calls.
-// A command for the machine itself (Route.Machine) is a tool only when machine is true, as on standard input and output, never over /mcp (ADR-S24).
-func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes string, machine bool) (*mcp.Server, error) {
+// A command for the machine itself (Route.Machine) is no tool over /mcp, nor is a flag the HTTP route does not take (ADR-S24).
+func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes string) (*mcp.Server, error) {
 	server := mcp.NewServer(&mcp.Implementation{Name: a.command(), Version: a.Version}, nil)
 	for _, sc := range a.served(all) {
-		if sc.cliOnly || sc.machine && !machine {
+		if sc.cliOnly || sc.machine && r.remote {
 			continue
 		}
 		found, _, err := root.Find(strings.Fields(sc.name))
@@ -174,7 +173,7 @@ func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes str
 				continue
 			}
 		}
-		tool := toolOf(a, sc, found, r.givenNames, changes)
+		tool := toolOf(a, sc, found, r.givenNames, r.remote, changes)
 		if !toolNames.MatchString(tool.Name) {
 			return nil, fmt.Errorf("serve: the command %q gives the tool name %q, which assistant apps do not take: letters, digits, _ and -, at most 64", sc.name, tool.Name)
 		}
@@ -211,6 +210,8 @@ type mcpServerKey struct{}
 // mcpHTTP is the MCP door at mcpPath of the server that runs serve: the tools of the commands the routes in all name, as mcp on standard input and output gives them, run by r.
 // It keeps no session: each request builds its tools again, so a feature that goes off, or a license that ends, counts at the next request, and each call checks again too.
 func (a App) mcpHTTP(root *cobra.Command, all []mounted, r runner) http.Handler {
+	r.remote = true
+	r.slots = make(chan struct{}, maxRemoteCalls)
 	door := mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
 		s, _ := req.Context().Value(mcpServerKey{}).(*mcp.Server)
 		return s
@@ -225,7 +226,7 @@ func (a App) mcpHTTP(root *cobra.Command, all []mounted, r runner) http.Handler 
 			WriteError(w, req, StatusOf(err), err)
 			return
 		}
-		server, err := a.mcpServer(root, all, r, takesTheToken, false)
+		server, err := a.mcpServer(root, all, r, takesTheToken)
 		if err != nil {
 			WriteError(w, req, http.StatusInternalServerError, err)
 			return
@@ -234,15 +235,18 @@ func (a App) mcpHTTP(root *cobra.Command, all []mounted, r runner) http.Handler 
 	})
 }
 
-// servedFlags is every flag set on serve that it inherits from the app, such as where its data is, but those a tool never takes: the words each command /mcp runs is given, and their names, which no tool takes.
+// servedFlags is every flag serve inherits from the app, such as where its data is, but those a tool never takes: the words each command /mcp runs is given, for those set, and every name, set or not, which no tool takes,
+// so /mcp reaches the folder serve serves and no other, as the HTTP door does.
 // serve's own flags, such as --addr, are serve's alone.
 func servedFlags(cmd *cobra.Command) (words, names []string) {
 	cmd.InheritedFlags().VisitAll(func(f *pflag.Flag) {
-		if !f.Changed || slices.Contains(notTool, f.Name) {
+		if slices.Contains(notTool, f.Name) {
 			return
 		}
-		words = append(words, flagWords(f.Name, f.Value)...)
 		names = append(names, f.Name)
+		if f.Changed {
+			words = append(words, flagWords(f.Name, f.Value)...)
+		}
 	})
 	return words, names
 }
@@ -279,27 +283,29 @@ func flagWords(name string, v pflag.Value) []string {
 func toolName(command string) string { return strings.ReplaceAll(command, " ", "_") }
 
 // toolOf is the tool of sc, whose cobra command is c, saying changes when it changes data: its input and words come from c alone, so no tool is written by hand.
-func toolOf(a App, sc servedCommand, c *cobra.Command, given []string, changes string) *mcp.Tool {
+func toolOf(a App, sc servedCommand, c *cobra.Command, given []string, remote bool, changes string) *mcp.Tool {
+	changing := changesOf(sc, c, given, remote)
 	about := "Changes nothing."
-	if sc.changes {
+	if changing {
 		about = changes
 	}
 	desc := strings.TrimSpace(c.Short + "\n\n" + about + "\n\n" + c.Long)
 	closed := false
-	ann := &mcp.ToolAnnotations{Title: a.command() + " " + sc.name, ReadOnlyHint: !sc.changes, IdempotentHint: !sc.changes, OpenWorldHint: &closed}
-	if sc.changes {
-		destructive := sc.destructive
+	ann := &mcp.ToolAnnotations{Title: a.command() + " " + sc.name, ReadOnlyHint: !changing, IdempotentHint: !changing, OpenWorldHint: &closed}
+	if changing {
+		// A flag that writes, on a route that only reads, overwrites what it names.
+		destructive := sc.destructive || !sc.changes
 		ann.DestructiveHint = &destructive
 	}
-	return &mcp.Tool{Name: toolName(sc.name), Title: ann.Title, Description: desc, InputSchema: inputOf(c, given), Annotations: ann}
+	return &mcp.Tool{Name: toolName(sc.name), Title: ann.Title, Description: desc, InputSchema: inputOf(c, given, remote), Annotations: ann}
 }
 
 // inputOf is the JSON Schema of c's tool input: one property per flag c takes but those given to mcp, and args for its words when its Use line names any.
 // cobra's Args checks are functions, so how many words it takes is not in the schema: the command's own usage mistake answers a wrong count.
-func inputOf(c *cobra.Command, given []string) map[string]any {
+func inputOf(c *cobra.Command, given []string, remote bool) map[string]any {
 	props := map[string]any{}
 	add := func(f *pflag.Flag) {
-		if !takes(f, given) {
+		if !takes(f, given, remote) {
 			return
 		}
 		p := schemaOf(f)
@@ -354,9 +360,55 @@ func schemaOf(f *pflag.Flag) map[string]any {
 }
 
 // takes reports whether a tool takes the flag f: not hidden, not one mcp gives, and not one given to mcp itself.
-func takes(f *pflag.Flag, given []string) bool {
-	return !f.Hidden && !slices.Contains(notTool, f.Name) && !slices.Contains(given, f.Name)
+// Over /mcp it takes only a flag marked RemoteFlag, the flags the HTTP route takes too.
+func takes(f *pflag.Flag, given []string, remote bool) bool {
+	return !f.Hidden && !slices.Contains(notTool, f.Name) && !slices.Contains(given, f.Name) && (!remote || f.Annotations[remoteAnnotation] != nil)
 }
+
+// remoteAnnotation marks a flag the HTTP route of its command takes too, so /mcp gives it to a tool; writesAnnotation marks a flag that makes its command write beyond its answer, such as a file.
+const (
+	remoteAnnotation = "mankit-remote"
+	writesAnnotation = "mankit-writes"
+)
+
+// RemoteFlag marks f as a flag the HTTP route of its command takes too: /mcp gives it to the tool, which otherwise takes no flag, as the HTTP door takes nothing the route does not (ADR-S24).
+// Unmarked, a flag is for the CLI and standard input and output alone, where the person's own machine is the reach.
+func RemoteFlag(f *pflag.Flag) {
+	if f == nil {
+		panic("serve: RemoteFlag of a flag that is not there")
+	}
+	annotate(f, remoteAnnotation)
+}
+
+// WritesFlag marks f as a flag that makes its command write beyond its answer, such as export's --file: a tool that takes it is marked as changing data, whatever the route's method is.
+func WritesFlag(f *pflag.Flag) {
+	if f == nil {
+		panic("serve: WritesFlag of a flag that is not there")
+	}
+	annotate(f, writesAnnotation)
+}
+
+func annotate(f *pflag.Flag, key string) {
+	if f.Annotations == nil {
+		f.Annotations = map[string][]string{}
+	}
+	f.Annotations[key] = []string{"true"}
+}
+
+// changesOf reports whether a tool of sc changes data: its route does, or it takes a flag that writes.
+func changesOf(sc servedCommand, c *cobra.Command, given []string, remote bool) bool {
+	if sc.changes {
+		return true
+	}
+	writes := false
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		writes = writes || f.Annotations[writesAnnotation] != nil && takes(f, given, remote)
+	})
+	return writes
+}
+
+// maxRemoteCalls is how many tool calls run at once over /mcp; one past it is a tool error saying busy, as each call runs this binary again.
+const maxRemoteCalls = 4
 
 // runner runs a tool's command as the CLI runs it: this binary again, in the folder and the environment mcp has.
 type runner struct {
@@ -364,8 +416,10 @@ type runner struct {
 	site       Site
 	exe        string
 	contract   string
-	given      []string // the flags set on mcp itself, as words, given before the tool's own
-	givenNames []string // their names, which a tool cannot set
+	given      []string      // the flags set on mcp itself, as words, given before the tool's own
+	givenNames []string      // their names, which a tool cannot set
+	remote     bool          // over /mcp: no command of the machine, and only the flags the HTTP route takes too (RemoteFlag)
+	slots      chan struct{} // over /mcp: one for each call that runs now
 }
 
 func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
@@ -379,14 +433,22 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 				return r.failed(err), nil
 			}
 		}
-		flags, args, err := wordsOf(c, req.Params.Arguments, r.givenNames)
+		if r.slots != nil {
+			select {
+			case r.slots <- struct{}{}:
+				defer func() { <-r.slots }()
+			default:
+				return r.failed(problem.Fail(problem.TypeFailed, "busy", "too many tool calls are running; try again in a moment")), nil
+			}
+		}
+		flags, args, err := wordsOf(c, req.Params.Arguments, r.givenNames, r.remote)
 		if err != nil {
 			return r.failed(err), nil
 		}
 		// Every flag before --, so no word of args is read as one, and none after it as a word.
 		argv := append(strings.Fields(sc.name), r.given...)
 		argv = append(argv, "--"+outputFlag+"=json", "--"+contractFlag+"="+r.contract)
-		if sc.changes && takesYes {
+		if changesOf(sc, c, r.givenNames, r.remote) && takesYes {
 			argv = append(argv, "--yes")
 		}
 		argv = append(argv, flags...)
@@ -456,7 +518,7 @@ func (r runner) failed(err error) *mcp.CallToolResult {
 }
 
 // wordsOf is a tool call's input as c's flags, each as --name=value, one per value of a list, and its words; a flag given to mcp itself is refused, so it always wins.
-func wordsOf(c *cobra.Command, raw json.RawMessage, given []string) (flags, args []string, err error) {
+func wordsOf(c *cobra.Command, raw json.RawMessage, given []string, remote bool) (flags, args []string, err error) {
 	in := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 && string(bytes.TrimSpace(raw)) != "null" {
 		if err := json.Unmarshal(raw, &in); err != nil {
@@ -472,7 +534,7 @@ func wordsOf(c *cobra.Command, raw json.RawMessage, given []string) (flags, args
 			continue
 		}
 		f := c.Flag(name)
-		if f == nil || !takes(f, given) {
+		if f == nil || !takes(f, given, remote) {
 			return nil, nil, problem.Fail(problem.TypeRefused, "", fmt.Sprintf("%s takes no %s here", c.CommandPath(), name))
 		}
 		var list []json.RawMessage

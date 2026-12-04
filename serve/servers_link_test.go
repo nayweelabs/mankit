@@ -181,3 +181,18 @@ func TestServersLinkMCPRefusesAPlainHTTPBase(t *testing.T) {
 		}
 	}
 }
+
+// With no --base the URL is the server's own address, and the same loopback rule holds: a LAN address would send the token in the clear, and ::1 is this machine.
+func TestServersLinkMCPChecksTheOwnAddressToo(t *testing.T) {
+	machine(t)
+	detached(t)
+	out, err := run(t, "server", "link", "192.168.1.5:7480", "--mcp")
+	if err == nil || !strings.Contains(err.Error(), "https://") || strings.Contains(out, "Bearer") {
+		t.Errorf("LAN address: %q, %v", out, err)
+	}
+	for _, args := range [][]string{{"[::1]:7480"}, {"7480", "--base", "http://[::1]:8080"}, {"127.0.0.1:7480", "--base", "http://127.0.0.1:8080"}} {
+		if out, err := run(t, append([]string{"server", "link", "--mcp"}, args...)...); err != nil || !strings.Contains(out, "/mcp") {
+			t.Errorf("%v: %q, %v", args, out, err)
+		}
+	}
+}

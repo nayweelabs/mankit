@@ -66,6 +66,8 @@ func mcpSite() serve.Site {
 		{Pattern: "DELETE /api/greeting", Command: "greeting remove", Action: ask.Action{Type: ask.Delete}, Handler: h},
 		{Pattern: "GET /api/greeting/hidden", Command: "greeting hide", Handler: h},
 		{Pattern: "GET /api/greeting/broken", Command: "greeting fail", Handler: h},
+		{Pattern: "GET /api/greeting/export", Command: "greeting export", Handler: h},
+		{Pattern: "GET /api/greeting/slow", Command: "greeting slow", Handler: h},
 		{Pattern: "GET /api/machine", Command: "machine show", Machine: true, Handler: h},
 		{Pattern: "POST /api/machine", Command: "machine set", Machine: true, Action: ask.Action{Type: ask.Settings}, Handler: h},
 	}}
@@ -89,6 +91,7 @@ func mcpRoot() *cobra.Command {
 	showOut := app.Printer(show)
 	var loud bool
 	show.Flags().BoolVar(&loud, "loud", false, "in capitals")
+	serve.RemoteFlag(show.Flags().Lookup("loud"))
 	show.RunE = func(cmd *cobra.Command, _ []string) error {
 		text := "hello"
 		if b, err := os.ReadFile(file()); err == nil {
@@ -104,6 +107,7 @@ func mcpRoot() *cobra.Command {
 	setOut := app.Printer(set)
 	var times int
 	set.Flags().IntVar(&times, "times", 1, "how many times to say it")
+	serve.RemoteFlag(set.Flags().Lookup("times"))
 	ask.Flag(set)
 	set.RunE = func(cmd *cobra.Command, args []string) error {
 		if _, err := ask.Change(cmd, ask.Action{Type: ask.Edit, What: "change the greeting"}, ask.YesNo); err != nil {
@@ -133,7 +137,28 @@ func mcpRoot() *cobra.Command {
 
 	heard := &cobra.Command{Use: "heard", Short: "What was heard"}
 	heard.AddCommand(&cobra.Command{Use: "show", Short: "Show what was heard", RunE: func(*cobra.Command, []string) error { return nil }})
-	thing.AddCommand(show, set, remove, hide, fail)
+	// export reads the greeting, and writes it to --file when given: a flag of the CLI the HTTP route does not take. --filename only names a file to read, and is no more the route's.
+	var file2, filename string
+	export := &cobra.Command{Use: "export", Short: "Export the greeting", Args: cobra.NoArgs}
+	exportOut := app.Printer(export)
+	export.Flags().StringVar(&file2, "file", "", "write the greeting to this file")
+	serve.WritesFlag(export.Flags().Lookup("file"))
+	export.Flags().StringVar(&filename, "filename", "", "read the greeting from this file")
+	export.RunE = func(cmd *cobra.Command, _ []string) error {
+		if file2 != "" {
+			if err := os.WriteFile(file2, []byte("exported"), 0o600); err != nil {
+				return err
+			}
+		}
+		return exportOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "exported"}, func(w io.Writer) { fmt.Fprintln(w, "exported") })
+	}
+	slow := &cobra.Command{Use: "slow", Short: "Answer after a while", Args: cobra.NoArgs}
+	slowOut := app.Printer(slow)
+	slow.RunE = func(cmd *cobra.Command, _ []string) error {
+		time.Sleep(2 * time.Second)
+		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })
+	}
+	thing.AddCommand(show, set, remove, hide, fail, export, slow)
 	machine := &cobra.Command{Use: "machine", Short: "The machine itself"}
 	machineSet := &cobra.Command{Use: "set", Short: "Change the machine", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
 	ask.Flag(machineSet)
@@ -222,7 +247,7 @@ func TestMCPListsTheServedCommandsAsTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show,machine_set,machine_show" {
+	if got := strings.Join(names, ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
 		t.Fatalf("tools %s", got)
 	}
 	show, set, remove := tools["greeting_show"], tools["greeting_set"], tools["greeting_remove"]
@@ -469,7 +494,7 @@ func TestMCPHelpHasTheStepsAndTheOthersPointToIt(t *testing.T) {
 		}
 		return c.Long
 	}
-	if got := help("mcp"); !strings.Contains(got, "e-designer server link --mcp --base https://<address>") || !strings.Contains(got, "/mcp") {
+	if got := help("mcp"); !strings.Contains(got, "e-designer server link --mcp --base https://<address>") || !strings.Contains(got, "serve --detach --host <address>") || !strings.Contains(got, "/mcp") {
 		t.Errorf("mcp's help has no steps:\n%s", got)
 	}
 	for _, args := range [][]string{{"serve"}, {"server", "link"}} {
