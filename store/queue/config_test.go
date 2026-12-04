@@ -200,3 +200,14 @@ func TestQueueSetRefusesDefaultAndNamesUnset(t *testing.T) {
 		t.Fatalf("an unknown setting: %v", err)
 	}
 }
+
+// The queue's keys refuse in every writer what Duration refuses, so a whole config checked with settings.CheckText says it at its line.
+func TestTheQueueKeysRefuseWhatDurationRefuses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme", "config.yaml")
+	if err := settings.CheckText(path, []byte("queue.wait: 45s\nqueue.limit: 3m\n"), []settings.Key{queue.WaitKey, queue.LimitKey}); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.CheckText(path, []byte("queue.wait: 45s\nqueue.limit: 1ms\n"), []settings.Key{queue.WaitKey, queue.LimitKey}); err == nil || !strings.Contains(err.Error(), "line 2: queue.limit is \"1ms\"") {
+		t.Fatalf("1ms: %v", err)
+	}
+}

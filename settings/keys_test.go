@@ -1,6 +1,7 @@
 package settings_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,5 +53,33 @@ func TestFormWritesTheAppsResource(t *testing.T) {
 	}
 	if _, err := settings.Form(path, []byte("apiVersion: naywee/other/config/v1\nkind: Config\nmetadata:\n  id: other\nspec: {}\n")); err == nil {
 		t.Fatal("another app's Resource was taken")
+	}
+}
+
+// CheckText refuses a value Set would refuse, or a list where one value goes, naming its line in either form, and takes a key left out or empty.
+func TestCheckTextRefusesWhatSetRefusesAtItsLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme", "config.yaml")
+	keys := []settings.Key{
+		{Name: "theme", Values: []string{"nord", "dracula"}},
+		{Name: "wait", Check: func(k settings.Key, v string) error {
+			if v != "1s" {
+				return fmt.Errorf("%s takes 1s", k.Name)
+			}
+			return nil
+		}},
+	}
+	head := "apiVersion: naywee/acme/config/v1\nkind: Config\nmetadata:\n  id: acme\nspec:\n"
+	for text, want := range map[string]string{
+		"theme: nord\nwait: 1s\n":                        "",
+		head + "  theme:\n  other: [1]\n":                "",
+		"theme: solar\n":                                 "line 1: theme: \"solar\" is not one of nord, dracula",
+		head + "  wait: 2s\n":                            "line 6: wait takes 1s",
+		head + "  theme: [nord]\n":                       "line 6: theme is not a single value",
+		"apiVersion: naywee/acme/config/v1\nspec: [1]\n": "line 2: spec is not a map of keys",
+	} {
+		err := settings.CheckText(path, []byte(text), keys)
+		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
+		}
 	}
 }

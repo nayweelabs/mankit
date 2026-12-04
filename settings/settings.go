@@ -28,6 +28,8 @@ type Key struct {
 	Help     string
 	ReadOnly bool // shown, but changed elsewhere
 	Secret   bool // its value is shown Hidden, in `config list` and the config door alike
+	// Check, when set, refuses a value beyond Values, such as the queue's durations; Set, CheckText and every other writer of the key ask it.
+	Check func(k Key, value string) error
 }
 
 // Row is a key as config.yaml has it now.
@@ -181,6 +183,8 @@ func check(k Key, value string) error {
 		return fmt.Errorf("%s: %q is not one of %s", k.Name, value, strings.Join(k.Values, ", "))
 	case strings.IndexFunc(value, func(r rune) bool { return r != ' ' && !unicode.IsGraphic(r) }) >= 0:
 		return fmt.Errorf("%s: the value has a control or invisible character", k.Name)
+	case k.Check != nil:
+		return k.Check(k, value)
 	}
 	return nil
 }
