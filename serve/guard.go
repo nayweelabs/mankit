@@ -29,11 +29,6 @@ func (a App) cookieName(host string) string {
 	return a.ID + "-token"
 }
 
-// pageLink is the link that opens the page of the server at addr; the server swaps the token for a cookie.
-func pageLink(addr, token string) string {
-	return linkAt("http://"+atLoopback(addr)[0], token)
-}
-
 // linkAt is the link that opens the page at base, a scheme and host that baseOf took.
 func linkAt(base, token string) string {
 	return base + "/?" + tokenParam + "=" + url.QueryEscape(token)
@@ -48,6 +43,20 @@ func baseOf(raw string) (string, error) {
 		return "", fmt.Errorf("--base takes http:// or https:// and a host, with an optional port and no path, query or user, such as https://board.example.com")
 	}
 	return u.Scheme + "://" + u.Host, nil
+}
+
+// secureBase reports whether base, as baseOf gave it, may carry a token in a header: https, or http to 127.0.0.1, localhost or ::1 alone.
+func secureBase(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	// The three the contracts' link schema names: 127.0.0.1, localhost and ::1; another loopback address, such as 127.0.0.2, is not this machine's own by name.
+	switch u.Hostname() {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return u.Scheme == "https"
 }
 
 // validPort reports whether u's host has no port, or one from 1 to 65535; a host ending in a bare colon has none to give.
@@ -96,7 +105,8 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonHost, fmt.Sprintf("%s answers on this machine's own address only; serve --host <name> names another", a.command())))
 			return
 		}
-		page := !strings.HasPrefix(r.URL.Path, "/api/")
+		// The MCP door is read by programs, as the API is: its token comes as Authorization: Bearer, which a custom connector sends as a request header.
+		page := !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != mcpPath
 		// Read on every request, so a renewed token counts at once; a file that cannot be trusted lets nobody in.
 		token, err := a.readToken(dir)
 		if err != nil {
@@ -131,7 +141,8 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			return
 		}
 		t := bearer(r)
-		if c, err := r.Cookie(cookie); t == "" && err == nil {
+		// The MCP door takes the header only: a script on the page has the cookie, and /mcp reaches more than the API (ADR-S24).
+		if c, err := r.Cookie(cookie); t == "" && err == nil && r.URL.Path != mcpPath {
 			t = c.Value
 		}
 		if !valid(t) {

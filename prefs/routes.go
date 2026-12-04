@@ -28,8 +28,8 @@ const (
 // a style that is not one, or a body not of that shape, is refused 400, out_of_range, without a question, and nothing is written. It is Gated, as mankit's own routes are, so it asks in the user's style.
 func Routes(o Options) []serve.Route {
 	routes := []serve.Route{
-		{Pattern: http.MethodGet + " " + ConfirmPath, Command: "confirm list", Handler: func(w http.ResponseWriter, r *http.Request) { writeConfirm(w, r, o) }},
-		{Pattern: http.MethodGet + " " + LocationPath, Command: "location list", Handler: func(w http.ResponseWriter, r *http.Request) {
+		{Pattern: http.MethodGet + " " + ConfirmPath, Command: "confirm list", Machine: true, Handler: func(w http.ResponseWriter, r *http.Request) { writeConfirm(w, r, o) }},
+		{Pattern: http.MethodGet + " " + LocationPath, Command: "location list", Machine: true, Handler: func(w http.ResponseWriter, r *http.Request) {
 			locs, err := o.locations()
 			if err != nil {
 				serve.WriteError(w, r, http.StatusInternalServerError, err)
@@ -55,6 +55,7 @@ func Routes(o Options) []serve.Route {
 	routes = append(routes, serve.Route{
 		Pattern: http.MethodPut + " " + ConfirmPath,
 		Command: "config set",
+		Machine: true,
 		Action:  o.action(nil),
 		Gated:   true,
 		ActionFor: func(r *http.Request) (ask.Action, bool) {
@@ -74,6 +75,7 @@ func Routes(o Options) []serve.Route {
 		routes = append(routes, serve.Route{
 			Pattern: http.MethodPut + " " + ConfirmPath + "/" + string(t) + "/{style}",
 			Command: "config set",
+			Machine: true,
 			Action:  o.action([]pair{{t, "<style>"}}),
 			Gated:   true,
 			ActionFor: func(r *http.Request) (ask.Action, bool) {

@@ -46,7 +46,7 @@ func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cob
 	if open == nil || confirm == nil {
 		return nil, errors.New("serve: Commands needs open, which builds what serve serves, and confirm, which asks before server stop and server token renew")
 	}
-	return []*cobra.Command{a.serveCommand(open), a.serverCommand(confirm), a.mcpCommand(open)}, nil
+	return []*cobra.Command{a.serveCommand(open), a.serverCommand(open, confirm), a.mcpCommand(open)}, nil
 }
 
 // The flags of a command that prints an answer: its format and the contract it answers in; mcp gives both to every command it runs.
@@ -145,7 +145,12 @@ every machine that reaches it can then try the token.
 
 --detach returns to the prompt with the server still up, in its own session. It
 waits until the server serves, so an address in use fails the command. ` + "`server list`" + `
-lists the detached servers and ` + "`server stop`" + ` stops one.`,
+lists the detached servers and ` + "`server stop`" + ` stops one.
+
+It also serves the Model Context Protocol at /mcp, behind the same token, as the
+enterprise feature mcp: ` + "`mcp --help`" + ` says how to use it from an assistant elsewhere.
+The app's flags given to serve, such as where its data is, are given to every
+command a tool runs, and no tool can change them.`,
 		Args: cobra.NoArgs,
 	}
 	out := a.printing(c)
@@ -192,7 +197,14 @@ lists the detached servers and ` + "`server stop`" + ` stops one.`,
 		if site.Log == nil {
 			site.Log = logs.Writer(log, slog.LevelError)
 		}
-		handler, err := a.Handler(site, hosts)
+		newest, _ := a.Contract("")
+		given, names := servedFlags(cmd)
+		r, err := a.mcpRunner(site, newest, given, names)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		handler, err := a.handler(site, hosts, func(all []mounted) http.Handler { return a.mcpHTTP(cmd.Root(), all, r) })
 		if err != nil {
 			ln.Close()
 			return err
@@ -223,9 +235,9 @@ lists the detached servers and ` + "`server stop`" + ` stops one.`,
 				ln.Close()
 				return err
 			}
-			fmt.Fprintf(w, "open: %s\npress ctrl-c to stop\n", pageLink(bound, token))
+			fmt.Fprintf(w, "open: %s\npress ctrl-c to stop\n", a.openHint(bound, token))
 		} else if !child {
-			log.Info("`"+a.command()+" server link "+bound+"` prints the link that opens the page", "link", a.command()+" server link "+bound)
+			log.Info(a.linkCommandFor(bound)+" prints the link that opens the page", "link", strings.Trim(a.linkCommandFor(bound), "`"))
 		}
 		return run(cmd.Context(), &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}, ln, drop)
 	}
@@ -343,13 +355,13 @@ func (a App) detach(cmd *cobra.Command, out *printing, dir, addr string) error {
 		return err
 	}
 	// The link carries the token, so it goes only to a person at a terminal; elsewhere the table names the command that prints it.
-	open := fmt.Sprintf("`%s server link %s` prints the link", a.command(), rec.Metadata.Addr)
+	open := a.linkCommandFor(rec.Metadata.Addr) + " prints the link"
 	if logs.Terminal(cmd.OutOrStdout()) {
 		token, err := a.readToken(dir)
 		if err != nil {
 			return err
 		}
-		open = pageLink(rec.Metadata.Addr, token)
+		open = a.openHint(rec.Metadata.Addr, token)
 	}
 	return out.print(cmd.OutOrStdout(), rec.Spec.Name, ServerKind, rec, func(w io.Writer) {
 		fmt.Fprintf(w, "%s serving on http://%s\n", a.command(), rec.Metadata.Addr)
@@ -377,10 +389,10 @@ func childArgs(cmd *cobra.Command) []string {
 }
 
 // serverCommand is the thing server: list, stop, link and token renew.
-func (a App) serverCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
+func (a App) serverCommand(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	server := &cobra.Command{Use: "server", Short: "The servers of this app on this machine"}
 	token := a.tokenCommand(confirm)
-	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(), token)
+	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(open), token)
 	return server
 }
 
@@ -566,57 +578,6 @@ so. It asks first, as a change of type run.`,
 	return c
 }
 
-func (a App) linkCommand() *cobra.Command {
-	c := &cobra.Command{
-		Use:   "link [addr]",
-		Short: "Print the link that opens a server's page",
-		Long: `Print the link that opens the page of the server on addr (` + a.Addr + ` by default).
-
-The link carries this machine's token once: the server swaps it for a cookie and
-takes it out of the address, so the page never holds it.
-
---base starts the link with another address than addr's, for a server that
-people reach through a proxy or a host's own name, such as
-https://board.example.com; the server answers to that name only when serve
-was given it with --host.`,
-		Args: cobra.MaximumNArgs(1),
-	}
-	out := a.printing(c)
-	var base string
-	c.Flags().StringVar(&base, "base", "", "the scheme and host the link starts with, such as https://board.example.com (default: http:// and addr)")
-	c.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := out.check(); err != nil {
-			return err
-		}
-		start := ""
-		if base != "" {
-			b, err := baseOf(base)
-			if err != nil {
-				return err
-			}
-			start = b
-		}
-		dir, err := a.serversDir()
-		if err != nil {
-			return err
-		}
-		token, err := a.readToken(dir)
-		if err != nil {
-			return err
-		}
-		addr := a.Addr
-		if len(args) == 1 {
-			addr = args[0]
-		}
-		link := pageLink(addr, token)
-		if start != "" {
-			link = linkAt(start, token)
-		}
-		return out.print(cmd.OutOrStdout(), "", LinkKind, map[string]string{"url": link}, func(w io.Writer) { fmt.Fprintln(w, link) })
-	}
-	return c
-}
-
 func (a App) tokenCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "token",
@@ -636,7 +597,9 @@ func (a App) renewCommand(confirm func(*cobra.Command, ask.Action) error) *cobra
 		Short: "Replace the token with a new one, without restarting the servers",
 		Long: `Replace this machine's token with a new one and print the link that opens the
 page of the server on ` + a.Addr + ` with it; ` + "`server link <addr>`" + ` prints the link
-for another.
+for another address of this machine, and one reached from another machine needs
+--base https://<address>. --base starts the link as server link's does, and the same rule holds:
+a link that would send the token unencrypted is refused.
 
 Every running server takes the new token on its next request and refuses the
 old one from then on, so every open page and every client needs the new link.
@@ -645,8 +608,15 @@ question.`,
 		Args: cobra.NoArgs,
 	}
 	out := a.printing(c)
+	var base string
+	c.Flags().StringVar(&base, "base", "", "the scheme and host the link starts with, such as https://board.example.com (default: http:// and the app's address)")
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
 		if err := out.check(); err != nil {
+			return err
+		}
+		// Before anything changes: a link that would show the token unencrypted is refused, and the token stays as it is.
+		start, err := startOf(a.Addr, base)
+		if err != nil {
 			return err
 		}
 		dir, err := a.serversDir()
@@ -665,8 +635,8 @@ question.`,
 		if err != nil {
 			return err
 		}
-		link := pageLink(a.Addr, token)
-		return out.print(cmd.OutOrStdout(), "", LinkKind, map[string]string{"url": link}, func(w io.Writer) { fmt.Fprintln(w, link) })
+		link := linkAt(start, token)
+		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: []linkItem{pageItem(link)}}, func(w io.Writer) { fmt.Fprintln(w, link) })
 	}
 	ask.Flag(c)
 	return c

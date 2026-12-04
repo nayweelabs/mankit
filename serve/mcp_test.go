@@ -37,19 +37,47 @@ func hearOff() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "hear-o
 // mcpLocked is the file whose being there makes the license close mcp, so a test ends the license while mcp runs.
 func mcpLocked() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-locked") }
 
-// mcpSite names a command on every route: a read, a change, a delete, a read this machine makes CLI only in the tests, a read that fails, and a feature's read.
+// slowRelease is the file whose being there lets greeting slow answer, so a test holds calls running without a clock.
+func slowRelease() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "slow-release") }
+
+// machineFile is where machine set writes, so the test sees whether a tool ran it.
+func machineFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "machine") }
+
+// mcpEnvOff is the file whose being there makes this machine's variable switch mcp off, and mcpSwitchedOff the one that makes the owner's switch hold it off.
+func mcpModeLocked() string  { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-mode-locked") }
+func mcpEnvOff() string      { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-env-off") }
+func mcpSwitchedOff() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-switched-off") }
+
+// writeFile leaves an empty marker file at path.
+func writeFile(path string) error { return os.WriteFile(path, nil, 0o600) }
+
+// mcpSite names a command on every route: a read, a change, a delete, a read this machine makes CLI only in the tests, a read that fails, a feature's read, and a read and a change for the machine itself.
 func mcpSite() serve.Site {
 	h := func(w http.ResponseWriter, r *http.Request) {}
 	list := features.New([]features.Feature{{ID: "hear", Title: "Hear", Covers: "changes"}}, features.Store{
 		Off: func() ([]string, error) {
+			var off []string
 			if _, err := os.Stat(hearOff()); err == nil {
-				return []string{"hear"}, nil
+				off = append(off, "hear")
 			}
-			return nil, nil
+			if _, err := os.Stat(mcpSwitchedOff()); err == nil {
+				off = append(off, features.MCP.ID)
+			}
+			return off, nil
 		},
 		Keep: func(string, bool) error { return nil },
 	}, features.Closer{By: features.License, Closed: func() ([]string, error) {
 		if _, err := os.Stat(mcpLocked()); err == nil {
+			return []string{features.MCP.ID}, nil
+		}
+		return nil, nil
+	}}, features.Closer{By: "mode", Lock: true, Closed: func() ([]string, error) {
+		if _, err := os.Stat(mcpModeLocked()); err == nil {
+			return []string{features.MCP.ID}, nil
+		}
+		return nil, nil
+	}}, features.Closer{By: features.Env, Closed: func() ([]string, error) {
+		if _, err := os.Stat(mcpEnvOff()); err == nil {
 			return []string{features.MCP.ID}, nil
 		}
 		return nil, nil
@@ -63,6 +91,10 @@ func mcpSite() serve.Site {
 		{Pattern: "DELETE /api/greeting", Command: "greeting remove", Action: ask.Action{Type: ask.Delete}, Handler: h},
 		{Pattern: "GET /api/greeting/hidden", Command: "greeting hide", Handler: h},
 		{Pattern: "GET /api/greeting/broken", Command: "greeting fail", Handler: h},
+		{Pattern: "GET /api/greeting/export", Command: "greeting export", Handler: h},
+		{Pattern: "GET /api/greeting/slow", Command: "greeting slow", Handler: h},
+		{Pattern: "GET /api/machine", Command: "machine show", Machine: true, Handler: h},
+		{Pattern: "POST /api/machine", Command: "machine set", Machine: true, Action: ask.Action{Type: ask.Settings}, Handler: h},
 	}}
 }
 
@@ -84,6 +116,7 @@ func mcpRoot() *cobra.Command {
 	showOut := app.Printer(show)
 	var loud bool
 	show.Flags().BoolVar(&loud, "loud", false, "in capitals")
+	serve.RemoteFlag(show.Flags().Lookup("loud"))
 	show.RunE = func(cmd *cobra.Command, _ []string) error {
 		text := "hello"
 		if b, err := os.ReadFile(file()); err == nil {
@@ -99,6 +132,7 @@ func mcpRoot() *cobra.Command {
 	setOut := app.Printer(set)
 	var times int
 	set.Flags().IntVar(&times, "times", 1, "how many times to say it")
+	serve.RemoteFlag(set.Flags().Lookup("times"))
 	ask.Flag(set)
 	set.RunE = func(cmd *cobra.Command, args []string) error {
 		if _, err := ask.Change(cmd, ask.Action{Type: ask.Edit, What: "change the greeting"}, ask.YesNo); err != nil {
@@ -127,9 +161,44 @@ func mcpRoot() *cobra.Command {
 	}
 
 	heard := &cobra.Command{Use: "heard", Short: "What was heard"}
+	// A flag heard show inherits, and that writes: it counts as one of the tool's own.
+	heard.PersistentFlags().String("log", "", "write what was heard to this file")
+	serve.WritesFlag(heard.PersistentFlags().Lookup("log"))
 	heard.AddCommand(&cobra.Command{Use: "show", Short: "Show what was heard", RunE: func(*cobra.Command, []string) error { return nil }})
-	thing.AddCommand(show, set, remove, hide, fail)
-	r.AddCommand(thing, heard)
+	// export reads the greeting, and writes it to --file when given: a flag of the CLI the HTTP route does not take. --filename only names a file to read, and is no more the route's.
+	var file2, filename string
+	export := &cobra.Command{Use: "export", Short: "Export the greeting", Args: cobra.NoArgs}
+	exportOut := app.Printer(export)
+	export.Flags().StringVar(&file2, "file", "", "write the greeting to this file")
+	serve.WritesFlag(export.Flags().Lookup("file"))
+	export.Flags().StringVar(&filename, "filename", "", "read the greeting from this file")
+	export.RunE = func(cmd *cobra.Command, _ []string) error {
+		if file2 != "" {
+			if err := os.WriteFile(file2, []byte("exported"), 0o600); err != nil {
+				return err
+			}
+		}
+		return exportOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "exported"}, func(w io.Writer) { fmt.Fprintln(w, "exported") })
+	}
+	slow := &cobra.Command{Use: "slow", Short: "Answer once released", Args: cobra.NoArgs}
+	slowOut := app.Printer(slow)
+	// An unmarked flag of the CLI: a tool that takes it is never read-only.
+	slow.Flags().String("note", "", "a note only the CLI takes")
+	slow.RunE = func(cmd *cobra.Command, _ []string) error {
+		// Wait for the test to release it: the file's being there.
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(slowRelease()); err == nil {
+				break
+			}
+		}
+		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })
+	}
+	thing.AddCommand(show, set, remove, hide, fail, export, slow)
+	machine := &cobra.Command{Use: "machine", Short: "The machine itself"}
+	machineSet := &cobra.Command{Use: "set", Short: "Change the machine", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
+	ask.Flag(machineSet)
+	machine.AddCommand(&cobra.Command{Use: "show", Short: "Show the machine", RunE: func(*cobra.Command, []string) error { return nil }}, machineSet)
+	r.AddCommand(thing, heard, machine)
 	return r
 }
 
@@ -213,7 +282,7 @@ func TestMCPListsTheServedCommandsAsTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show" {
+	if got := strings.Join(names, ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
 		t.Fatalf("tools %s", got)
 	}
 	show, set, remove := tools["greeting_show"], tools["greeting_set"], tools["greeting_remove"]
@@ -446,6 +515,26 @@ func TestMCPHelpNamesTheAppsDataFlag(t *testing.T) {
 		i := slices.IndexFunc(cmds, func(c *cobra.Command) bool { return c.Name() == "mcp" })
 		if i < 0 || !strings.Contains(cmds[i].Long, want) || strings.Contains(cmds[i].Long, "data-location") {
 			t.Errorf("DataFlag %q: mcp's help is\n%s\nwant %s", flag, cmds[i].Long, want)
+		}
+	}
+}
+
+// The steps for an assistant elsewhere live in mcp's help alone; serve's and server link's help point there.
+func TestMCPHelpHasTheStepsAndTheOthersPointToIt(t *testing.T) {
+	r := mcpRoot()
+	help := func(args ...string) string {
+		c, _, err := r.Find(args)
+		if err != nil || c == r {
+			t.Fatalf("no command %v: %v", args, err)
+		}
+		return c.Long
+	}
+	if got := help("mcp"); !strings.Contains(got, "e-designer server link --base https://<address>") || !strings.Contains(got, "serve --detach --host <address>") || !strings.Contains(got, "/mcp") {
+		t.Errorf("mcp's help has no steps:\n%s", got)
+	}
+	for _, args := range [][]string{{"serve"}, {"server", "link"}} {
+		if got := help(args...); !strings.Contains(got, "`mcp --help`") || strings.Contains(got, "ngrok") {
+			t.Errorf("%v's help should point to mcp --help and hold no steps:\n%s", args, got)
 		}
 	}
 }
