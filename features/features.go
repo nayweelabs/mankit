@@ -104,10 +104,12 @@ const OffValue = "true"
 // ReasonNeedsValues is the reason of NeedsValues, with the type failed; a program decides by type and reason, never by the message (G-STACK-15).
 const ReasonNeedsValues = "feature_needs_values"
 
-// ReasonLocked is the reason of the refusal to switch on a feature a lock keeps closed: the license or the build's mode (Locked), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-L2, G-STACK-19).
+// ReasonLocked is the reason of the refusal to switch on a feature a lock keeps closed: the license or the build's mode (Locked), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-L2, G-STACK-19);
+// and of a door that is such a feature, such as `<app> mcp`, refused as it starts or is called (ADR-S24).
 const ReasonLocked = "feature_locked"
 
-// ReasonEnvOff is the reason of the refusal to switch on a feature this machine switched off with its variable (EnvOff), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-E9).
+// ReasonEnvOff is the reason of the refusal to switch on a feature this machine switched off with its variable (EnvOff), with the type refused: no switch opens it, so nothing is asked and nothing kept (ADR-E9);
+// and of a door that is such a feature, such as `<app> mcp`, refused as it starts or is called (ADR-S24).
 const ReasonEnvOff = "feature_env_off"
 
 // NeedsValues is a feature switched on, or on, without values it needs; Missing names every one.
@@ -221,7 +223,10 @@ func (l *List) WithLookup(lookup Lookup) *List {
 func (l *List) wired() error {
 	for i, f := range l.all {
 		if slices.ContainsFunc(l.all[:i], func(g Feature) bool { return g.ID == f.ID }) {
-			return fmt.Errorf("features: %s is in the list twice (mankit adds %s to every app itself)", f.ID, MCP.ID)
+			if f.ID == MCP.ID {
+				return fmt.Errorf("features: %s is in the list twice (mankit adds %s to every app itself)", f.ID, MCP.ID)
+			}
+			return fmt.Errorf("features: %s is in the list twice", f.ID)
 		}
 		if f.Tier != "" && f.Tier != Free && f.Tier != Enterprise {
 			return fmt.Errorf("features: %s has the tier %q; the tiers are %s and %s", f.ID, f.Tier, Free, Enterprise)

@@ -132,6 +132,7 @@ find it on its PATH; its config has no field for the folder to start in):
 // mcpOpen refuses mcp while its feature is closed: a lock or this machine's variable as Closed says, else what else closes it, such as the owner's switch; mcp asks it as it starts and before each call, so a license or trial that ends closes it within the session (ADR-S24).
 func (a App) mcpOpen(list *features.List) error {
 	id := features.MCP.ID
+	// No list is the app's wiring mistake, not a closed feature, so it is a plain error like serve's other wiring checks, never a Problem a person acts on.
 	if list == nil {
 		return fmt.Errorf("serve: %s serves no feature list, so nothing opens the feature %s that mcp is", a.command(), id)
 	}

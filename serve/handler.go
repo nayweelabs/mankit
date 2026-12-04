@@ -466,7 +466,7 @@ func (a App) Closed(list *features.List, id, result string) error {
 	}
 	if off {
 		name := a.FeatureOffVariable(id)
-		return problem.Fail(problem.TypeRefused, features.ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, as %s=%s says, so %s; unset %s, and it opens at the next start", id, name, features.OffValue, result, name))
+		return problem.Fail(problem.TypeRefused, features.ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, as %s=%s says, so %s; unset %s and start again", id, name, features.OffValue, result, name))
 	}
 	return nil
 }
