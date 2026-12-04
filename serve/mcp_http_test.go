@@ -1,0 +1,233 @@
+package serve_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"go.naywee.com/mankit/v5/features"
+)
+
+// mcpServe runs `e-designer serve` with flags on the app of the MCP tests, in this process, and gives its address and token; mcpMachine comes first.
+func mcpServe(t *testing.T, flags ...string) (addr, token string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &syncBuffer{}
+	r := mcpRoot()
+	r.SetOut(out)
+	r.SetErr(out)
+	r.SetArgs(append([]string{"serve", "--addr", "127.0.0.1:0"}, flags...))
+	done := make(chan error, 1)
+	go func() { done <- r.ExecuteContext(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	deadline := time.Now().Add(30 * time.Second)
+	for addr == "" && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		addr = servingAt(out.String())
+	}
+	if addr == "" {
+		t.Fatalf("serve did not start:\n%s", out.String())
+	}
+	link, err := url.Parse(answer(t, "", "server", "link", addr).Data.(map[string]any)["url"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return addr, link.Query().Get("token")
+}
+
+// bearing sends token on every request as Authorization: Bearer, as a custom connector sends its request header.
+type bearing struct{ token string }
+
+func (b bearing) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// mcpRemote connects to the server's /mcp with token, as a remote assistant does.
+func mcpRemote(t *testing.T, addr, token string) *mcp.ClientSession {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp", HTTPClient: &http.Client{Transport: bearing{token}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
+}
+
+// initialize posts an MCP initialize to target, /mcp of a server, with Host host and token, when given, and gives the status and body.
+func initialize(t *testing.T, target, host, token string) (int, string) {
+	t.Helper()
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	req, err := http.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if host != "" {
+		req.Host = host
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func toolNamesOf(t *testing.T, s *mcp.ClientSession) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := s.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// A round trip over HTTP: /mcp gives the tools mcp gives, a read answers with the command's -o json answer, and a change runs with --yes, the token being the guard.
+func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	s := mcpRemote(t, addr, token)
+	if got := s.InitializeResult().ServerInfo.Name; got != "e-designer" {
+		t.Fatalf("server %q", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := s.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+		if tool.Name == "greeting_set" && !strings.Contains(tool.Description, "only the holder of the server's token can call it") {
+			t.Fatalf("set says %q", tool.Description)
+		}
+	}
+	slices.Sort(names)
+	if got := strings.Join(names, ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show,heard_show" {
+		t.Fatalf("tools %s", got)
+	}
+	res, env := callTool(t, s, "greeting_show", nil)
+	if res.IsError || env["kind"] != "Greeting" || env["apiVersion"] != apiVersion || env["data"].(map[string]any)["text"] != "hello" {
+		t.Fatalf("show %v %v", res.IsError, env)
+	}
+	res, env = callTool(t, s, "greeting_set", map[string]any{"args": []string{"hi"}, "times": 2})
+	if res.IsError || env["data"].(map[string]any)["text"] != "hi hi" {
+		t.Fatalf("set %v %v", res.IsError, env)
+	}
+	if b, err := os.ReadFile(greetingFile()); err != nil || string(b) != "hi hi" {
+		t.Fatalf("file %q %v", b, err)
+	}
+	// Each request builds its tools again: a feature switched off is gone from the next list.
+	if err := os.WriteFile(hearOff(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show" {
+		t.Fatalf("tools after hear went off %s", got)
+	}
+}
+
+// The app's flags given to serve go to every command a tool runs, and no tool takes them; serve's own, such as --addr, go to none.
+func TestMCPOverHTTPGivesServesFlags(t *testing.T) {
+	mcpMachine(t)
+	place := filepath.Join(t.TempDir(), "elsewhere")
+	addr, token := mcpServe(t, "--place", place)
+	s := mcpRemote(t, addr, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := s.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if schema, _ := json.Marshal(tool.InputSchema); strings.Contains(string(schema), `"place"`) || strings.Contains(string(schema), `"addr"`) {
+			t.Fatalf("%s takes a flag given to serve: %s", tool.Name, schema)
+		}
+	}
+	if res, env := callTool(t, s, "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
+		t.Fatalf("set %v", env)
+	}
+	if b, err := os.ReadFile(place); err != nil || string(b) != "hi" {
+		t.Fatalf("place %q %v", b, err)
+	}
+}
+
+// /mcp is behind the server's token, as the API is: without it, or with another, it is refused before anything runs, and the token is taken from the header only.
+func TestMCPOverHTTPNeedsTheToken(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	for name, given := range map[string]string{"none": "", "wrong": "not-the-token"} {
+		if status, body := initialize(t, "http://"+addr+"/mcp", "", given); status != http.StatusUnauthorized || !strings.Contains(body, "token") {
+			t.Errorf("%s: %d %s", name, status, body)
+		}
+	}
+	if status, body := initialize(t, "http://"+addr+"/mcp?token="+url.QueryEscape(token), "", ""); status != http.StatusUnauthorized {
+		t.Errorf("token in the query: %d %s", status, body)
+	}
+	if status, body := initialize(t, "http://"+addr+"/mcp", "", token); status != http.StatusOK || !strings.Contains(body, `"serverInfo"`) {
+		t.Fatalf("with the token: %d %s", status, body)
+	}
+}
+
+// The guard's Host check holds on /mcp: another name is refused, and a name serve --host gives, such as a tunnel's, is served.
+func TestMCPOverHTTPChecksTheHost(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t, "--host", "tunnel.example")
+	if status, body := initialize(t, "http://"+addr+"/mcp", "evil.example", token); status != http.StatusForbidden || !strings.Contains(body, "--host") {
+		t.Errorf("another host: %d %s", status, body)
+	}
+	if status, body := initialize(t, "http://"+addr+"/mcp", "tunnel.example", token); status != http.StatusOK || !strings.Contains(body, `"serverInfo"`) {
+		t.Errorf("the tunnel's host: %d %s", status, body)
+	}
+}
+
+// While the license closes mcp, /mcp refuses every request with feature_locked, as mcp refuses to start, and a call made in a session already open runs nothing.
+func TestMCPOverHTTPIsRefusedWhileItsFeatureIsClosed(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	s := mcpRemote(t, addr, token)
+	if err := os.WriteFile(mcpLocked(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := initialize(t, "http://"+addr+"/mcp", "", token); status != http.StatusBadRequest || !strings.Contains(body, features.ReasonLocked) || !strings.Contains(body, "mcp cannot run") {
+		t.Errorf("initialize: %d %s", status, body)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "greeting_set", Arguments: map[string]any{"args": []string{"hi"}}}); err == nil && !res.IsError {
+		t.Fatalf("a call ran while mcp was closed: %+v", res)
+	}
+	if _, err := os.Stat(greetingFile()); err == nil {
+		t.Fatal("a call changed the greeting while mcp was closed")
+	}
+}

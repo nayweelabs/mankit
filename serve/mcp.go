@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
@@ -68,6 +69,9 @@ change them. The assistant app starts mcp in a folder you do not choose, so an
 app that finds its data by the folder it runs in needs the flag that names where
 its data is, such as a project folder, given here.
 
+serve gives the same tools at /mcp on its own server, behind its token, for a
+remote assistant, such as a custom connector in Claude: ` + "`serve --help`" + ` says how.
+
 To add it to Claude Desktop, open Settings, Developer, Edit Config, and add
 under "mcpServers" (the full path of ` + a.command() + ` when Claude Desktop does not
 find it on its PATH; its config has no field for the folder to start in):
@@ -99,33 +103,14 @@ find it on its PATH; its config has no field for the folder to start in):
 		if err != nil {
 			return err
 		}
-		exe, err := os.Executable()
+		given, names := givenFlags(cmd)
+		r, err := a.mcpRunner(site, chosen, given, names)
 		if err != nil {
-			return fmt.Errorf("cannot find this binary to run its commands: %w", err)
+			return err
 		}
-		given, givenNames := givenFlags(cmd)
-		r := runner{app: a, site: site, exe: exe, contract: chosen, given: given, givenNames: givenNames}
-		server := mcp.NewServer(&mcp.Implementation{Name: a.command(), Version: a.Version}, nil)
-		root := cmd.Root()
-		for _, sc := range a.served(all) {
-			if sc.cliOnly {
-				continue
-			}
-			found, _, err := root.Find(strings.Fields(sc.name))
-			if err != nil || found == root || found.CommandPath() != root.Name()+" "+sc.name {
-				return fmt.Errorf("serve: a route names the command %q, which %s does not have", sc.name, a.command())
-			}
-			// A feature that is off, or cannot run, as mcp starts gives no tool; one that goes off later refuses its calls.
-			if sc.feature != "" {
-				if on, err := site.Features.On(sc.feature); err != nil || !on {
-					continue
-				}
-			}
-			tool := toolOf(a, sc, found, givenNames)
-			if !toolNames.MatchString(tool.Name) {
-				return fmt.Errorf("serve: the command %q gives the tool name %q, which assistant apps do not take: letters, digits, _ and -, at most 64", sc.name, tool.Name)
-			}
-			server.AddTool(tool, r.handler(sc, found))
+		server, err := a.mcpServer(cmd.Root(), all, r, asksTheAssistant)
+		if err != nil {
+			return err
 		}
 		t := &mcp.IOTransport{Reader: io.NopCloser(cmd.InOrStdin()), Writer: nopCloser{cmd.OutOrStdout()}}
 		ctx := cmd.Context()
@@ -135,6 +120,47 @@ find it on its PATH; its config has no field for the folder to start in):
 		return server.Run(ctx, t)
 	}
 	return c
+}
+
+// What a tool that changes data says of a call to it, by the way mcp is served: on standard input and output the assistant app asks the person, over /mcp the token is the guard (ADR-S24).
+const (
+	asksTheAssistant = "Changes data: the assistant app asks you before each call, and your yes counts as --yes."
+	takesTheToken    = "Changes data: a call counts as --yes, and only the holder of the server's token can call it."
+)
+
+// mcpRunner runs the tools of site in the contract chosen, on this binary again, giving every command the flags given, as words, whose names no tool takes.
+func (a App) mcpRunner(site Site, chosen string, given, names []string) (runner, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return runner{}, fmt.Errorf("cannot find this binary to run its commands: %w", err)
+	}
+	return runner{app: a, site: site, exe: exe, contract: chosen, given: given, givenNames: names}, nil
+}
+
+// mcpServer is the MCP server of the commands the routes in all name, each a tool of the command root has, saying changes of a tool that changes data.
+// A command this machine makes CLI only gives no tool, nor does one whose feature is off, or cannot run, now; one that goes off later refuses its calls.
+func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes string) (*mcp.Server, error) {
+	server := mcp.NewServer(&mcp.Implementation{Name: a.command(), Version: a.Version}, nil)
+	for _, sc := range a.served(all) {
+		if sc.cliOnly {
+			continue
+		}
+		found, _, err := root.Find(strings.Fields(sc.name))
+		if err != nil || found == root || found.CommandPath() != root.Name()+" "+sc.name {
+			return nil, fmt.Errorf("serve: a route names the command %q, which %s does not have", sc.name, a.command())
+		}
+		if sc.feature != "" {
+			if on, err := r.site.Features.On(sc.feature); err != nil || !on {
+				continue
+			}
+		}
+		tool := toolOf(a, sc, found, r.givenNames, changes)
+		if !toolNames.MatchString(tool.Name) {
+			return nil, fmt.Errorf("serve: the command %q gives the tool name %q, which assistant apps do not take: letters, digits, _ and -, at most 64", sc.name, tool.Name)
+		}
+		server.AddTool(tool, r.handler(sc, found))
+	}
+	return server, nil
 }
 
 // mcpOpen refuses mcp while its feature is closed: a lock or this machine's variable as Closed says, else what else closes it, such as the owner's switch; mcp asks it as it starts and before each call, so a license or trial that ends closes it within the session (ADR-S24).
@@ -155,6 +181,50 @@ func (a App) mcpOpen(list *features.List) error {
 		return problem.Fail(problem.TypeRefused, "", fmt.Sprintf("the feature %s is off, so mcp cannot run; `%s feature enable %s` switches it on", id, a.command(), id))
 	}
 	return nil
+}
+
+// mcpPath is where serve answers the Model Context Protocol over HTTP, for a remote assistant, behind its guard and token as the API is (ADR-S24).
+const mcpPath = "/mcp"
+
+type mcpServerKey struct{}
+
+// mcpHTTP is the MCP door at mcpPath of the server that runs serve: the tools of the commands the routes in all name, as mcp on standard input and output gives them, run by r.
+// It keeps no session: each request builds its tools again, so a feature that goes off, or a license that ends, counts at the next request, and each call checks again too.
+func (a App) mcpHTTP(root *cobra.Command, all []mounted, r runner) http.Handler {
+	door := mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
+		s, _ := req.Context().Value(mcpServerKey{}).(*mcp.Server)
+		return s
+	}, &mcp.StreamableHTTPOptions{
+		Stateless:    true,
+		JSONResponse: true,
+		// The guard checks the Host against this machine and the names serve --host gives, such as a tunnel's, which the SDK's own check refuses.
+		DisableLocalhostProtection: true,
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if err := a.mcpOpen(r.site.Features); err != nil {
+			WriteError(w, req, StatusOf(err), err)
+			return
+		}
+		server, err := a.mcpServer(root, all, r, takesTheToken)
+		if err != nil {
+			WriteError(w, req, http.StatusInternalServerError, err)
+			return
+		}
+		door.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), mcpServerKey{}, server)))
+	})
+}
+
+// servedFlags is every flag set on serve that it inherits from the app, such as where its data is, but those a tool never takes: the words each command /mcp runs is given, and their names, which no tool takes.
+// serve's own flags, such as --addr, are serve's alone.
+func servedFlags(cmd *cobra.Command) (words, names []string) {
+	cmd.InheritedFlags().VisitAll(func(f *pflag.Flag) {
+		if !f.Changed || slices.Contains(notTool, f.Name) {
+			return
+		}
+		words = append(words, flagWords(f.Name, f.Value)...)
+		names = append(names, f.Name)
+	})
+	return words, names
 }
 
 type nopCloser struct{ io.Writer }
@@ -188,11 +258,11 @@ func flagWords(name string, v pflag.Value) []string {
 // toolName is command's words joined by _, as config_apply, within the names assistant apps take.
 func toolName(command string) string { return strings.ReplaceAll(command, " ", "_") }
 
-// toolOf is the tool of sc, whose cobra command is c: its input and words come from c alone, so no tool is written by hand.
-func toolOf(a App, sc servedCommand, c *cobra.Command, given []string) *mcp.Tool {
+// toolOf is the tool of sc, whose cobra command is c, saying changes when it changes data: its input and words come from c alone, so no tool is written by hand.
+func toolOf(a App, sc servedCommand, c *cobra.Command, given []string, changes string) *mcp.Tool {
 	about := "Changes nothing."
 	if sc.changes {
-		about = "Changes data: the assistant app asks you before each call, and your yes counts as --yes."
+		about = changes
 	}
 	desc := strings.TrimSpace(c.Short + "\n\n" + about + "\n\n" + c.Long)
 	closed := false

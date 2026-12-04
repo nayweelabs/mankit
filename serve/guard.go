@@ -96,7 +96,8 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonHost, fmt.Sprintf("%s answers on this machine's own address only; serve --host <name> names another", a.command())))
 			return
 		}
-		page := !strings.HasPrefix(r.URL.Path, "/api/")
+		// The MCP door is read by programs, as the API is: its token comes as Authorization: Bearer, which a custom connector sends as a request header.
+		page := !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != mcpPath
 		// Read on every request, so a renewed token counts at once; a file that cannot be trusted lets nobody in.
 		token, err := a.readToken(dir)
 		if err != nil {

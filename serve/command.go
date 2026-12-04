@@ -145,7 +145,26 @@ every machine that reaches it can then try the token.
 
 --detach returns to the prompt with the server still up, in its own session. It
 waits until the server serves, so an address in use fails the command. ` + "`server list`" + `
-lists the detached servers and ` + "`server stop`" + ` stops one.`,
+lists the detached servers and ` + "`server stop`" + ` stops one.
+
+It also serves the Model Context Protocol at /mcp, for a remote assistant, such
+as a custom connector in Claude: the tools ` + "`mcp`" + ` gives, in the newest contract,
+behind the same token. It is the enterprise feature mcp, refused while closed. A
+call to a tool that changes data counts as --yes, so only the token's holder can
+make one. The app's flags given to serve, such as where its data is, are given to
+every command a tool runs, and no tool can change them.
+
+Claude reaches a connector from the internet, on port 443. Opening the server to
+it is your own choice and setup, such as a tunnel:
+
+  1. serve --host <tunnel host>, and run a tunnel to its address, such as
+     cloudflared tunnel --url http://` + a.Addr + ` or ngrok http ` + a.Addr + `
+  2. ` + "`server link`" + ` prints the link: the token is the value after token=
+  3. in Claude's settings, add a custom connector: the URL is
+     https://<tunnel host>/mcp, the request header is Authorization with
+     Bearer <token>, and it needs no sign-in
+
+The token goes in the header only, never in the URL.`,
 		Args: cobra.NoArgs,
 	}
 	out := a.printing(c)
@@ -192,7 +211,14 @@ lists the detached servers and ` + "`server stop`" + ` stops one.`,
 		if site.Log == nil {
 			site.Log = logs.Writer(log, slog.LevelError)
 		}
-		handler, err := a.Handler(site, hosts)
+		newest, _ := a.Contract("")
+		given, names := servedFlags(cmd)
+		r, err := a.mcpRunner(site, newest, given, names)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		handler, err := a.handler(site, hosts, func(all []mounted) http.Handler { return a.mcpHTTP(cmd.Root(), all, r) })
 		if err != nil {
 			ln.Close()
 			return err
