@@ -1,0 +1,10 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-EVENTS--calls--CMP-SERVE
+spec:
+  from: CMP-EVENTS
+  to: CMP-SERVE
+  label: calls
+  description: |
+    a serve.Part: Mount adds GET /api/events behind the guard, Changed hears each change, Skipped one missed while off; serve.Stopping ends a stream.

@@ -1,0 +1,30 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-QUEUE
+  title: "queue"
+spec:
+  place:
+    group: GRP-CLI
+  code:
+    implements: queue/queue.go
+  caption:
+    - "the change queue (ADR-S14)"
+    - "one change at a time per served thing"
+  description: |
+    Change writes a QueueTicket (contracts mankit/v1) at the end of the line in
+    <served folder>/<app folder>/.queue/ (0700, ignores itself in git),
+    waits until it is first and holds the turn, a file lock (gofrs/flock)
+    across processes and a lock in memory within one, runs the app's write,
+    then its read-back. Tickets, never commands. Each ticket's lock file
+    stays locked by its process: a free lock means the process died and the
+    ticket is removed. A ticket silent for 30s or unreadable is moved to
+    .queue/bad/, said and skipped. The file queue is one backend: a
+    .queue/backend marker naming another, or unreadable, is refused, never
+    taken for files. Wait and Limit come from the settings rows queue.wait
+    and queue.limit; past its Limit a change's write is told to stop and it
+    fails. Codes: queue_timeout (naming the holder), not_read_back,
+    ticket_lost, queue_unusable, queue_backend_unsupported, change_too_long.
+    List is what <app> queue shows. ConfigCommand is <app> config queue, which
+    each app mounts under its own config: it shows queue.wait and queue.limit
+    (contracts mankit/v1 QueueSettings) and sets one, checked by Settings first.

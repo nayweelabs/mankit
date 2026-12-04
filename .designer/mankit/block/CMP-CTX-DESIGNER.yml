@@ -1,0 +1,16 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-CTX-DESIGNER
+  title: designer (e-designer)
+spec:
+  place:
+    views:
+      - context
+    group: GRP-CTX-APPS
+  ui-design:
+    look: soft
+  caption:
+    - "ask, home"
+  description: |
+    Imports ask and home. Product ID designer, repository e-designer.

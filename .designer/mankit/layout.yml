@@ -1,4 +1,4 @@
-version: 2
+version: 3
 views:
   structure:
     boxes:
@@ -17,6 +17,12 @@ views:
       CMP-DESKTOP:
         x: 3620
         y: 608
+      CMP-EVENTS:
+        x: 248
+        y: 1076
+      CMP-FEATURES:
+        x: 1372
+        y: 1093
       CMP-HEADER:
         x: 2788
         y: 608
@@ -41,6 +47,9 @@ views:
       CMP-PREFS:
         x: 832
         y: 608
+      CMP-QUEUE:
+        x: 540
+        y: 1076
       CMP-SEARCH:
         x: 2496
         y: 1102
@@ -180,3 +189,32 @@ views:
       GRP-DEP-MACHINE:
         x: 0
         y: 833
+  runtime:
+    boxes:
+      CMP-APP:
+        x: 0
+        y: 0
+      CMP-ASK:
+        x: 261
+        y: 0
+      CMP-CONFIGFILE:
+        x: 522
+        y: 0
+      CMP-HELPOUT:
+        x: 783
+        y: 0
+      CMP-HOME:
+        x: 1044
+        y: 0
+      CMP-PREFS:
+        x: 1305
+        y: 0
+      CMP-SETTINGS:
+        x: 0
+        y: 220
+      CMP-SETTINGSCLI:
+        x: 261
+        y: 220
+      CMP-THEME:
+        x: 522
+        y: 220
