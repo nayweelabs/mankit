@@ -154,6 +154,8 @@ func mcpRoot() *cobra.Command {
 	}
 	slow := &cobra.Command{Use: "slow", Short: "Answer after a while", Args: cobra.NoArgs}
 	slowOut := app.Printer(slow)
+	// An unmarked flag of the CLI: a tool that takes it is never read-only.
+	slow.Flags().String("note", "", "a note only the CLI takes")
 	slow.RunE = func(cmd *cobra.Command, _ []string) error {
 		time.Sleep(2 * time.Second)
 		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })

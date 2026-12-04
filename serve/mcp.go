@@ -381,6 +381,7 @@ func RemoteFlag(f *pflag.Flag) {
 }
 
 // WritesFlag marks f as a flag that makes its command write beyond its answer, such as export's --file: a tool that takes it is marked as changing data, whatever the route's method is.
+// An unmarked flag does the same unless RemoteFlag marks it, so a flag never makes a writing tool look read-only; WritesFlag is for one the route takes too.
 func WritesFlag(f *pflag.Flag) {
 	if f == nil {
 		panic("serve: WritesFlag of a flag that is not there")
@@ -395,16 +396,21 @@ func annotate(f *pflag.Flag, key string) {
 	f.Annotations[key] = []string{"true"}
 }
 
-// changesOf reports whether a tool of sc changes data: its route does, or it takes a flag that writes.
+// changesOf reports whether a tool of sc changes data, which it does unless it is safe to say it does not: its route is a read, and every flag of the command itself that the tool takes is marked RemoteFlag, the route's own.
+// An unmarked flag, such as one that writes a file, makes the tool a changing one, so the assistant asks; WritesFlag says so outright for a flag the route takes too.
+// The app's own flags it inherits, such as where its data is, are not the command's.
 func changesOf(sc servedCommand, c *cobra.Command, given []string, remote bool) bool {
 	if sc.changes {
 		return true
 	}
-	writes := false
-	c.Flags().VisitAll(func(f *pflag.Flag) {
-		writes = writes || f.Annotations[writesAnnotation] != nil && takes(f, given, remote)
+	changes := false
+	c.NonInheritedFlags().VisitAll(func(f *pflag.Flag) {
+		if !takes(f, given, remote) {
+			return
+		}
+		changes = changes || f.Annotations[remoteAnnotation] == nil || f.Annotations[writesAnnotation] != nil
 	})
-	return writes
+	return changes
 }
 
 // maxRemoteCalls is how many tool calls run at once over /mcp; one past it is a tool error saying busy, as each call runs this binary again.

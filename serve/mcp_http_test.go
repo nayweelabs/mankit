@@ -411,3 +411,30 @@ func TestMCPOverHTTPLimitsConcurrentCalls(t *testing.T) {
 		t.Fatalf("%d answered, %d busy", ok, busy)
 	}
 }
+
+// A tool is read-only only if its route is a read and every flag it takes is the route's own: an unmarked flag on standard input and output makes it changing, and over /mcp, which takes none, it stays a read.
+func TestMCPReadOnlyNeedsEveryFlagMarked(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	annotations := func(s *mcp.ClientSession, name string) *mcp.ToolAnnotations {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		list, err := s.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range list.Tools {
+			if tool.Name == name {
+				return tool.Annotations
+			}
+		}
+		t.Fatalf("no tool %s", name)
+		return nil
+	}
+	if a := annotations(mcpSession(t), "greeting_slow"); a.ReadOnlyHint {
+		t.Errorf("stdio: a GET tool with an unmarked flag is read-only: %+v", a)
+	}
+	if a := annotations(mcpRemote(t, addr, token), "greeting_slow"); !a.ReadOnlyHint {
+		t.Errorf("/mcp: a GET tool that takes no flag is not read-only: %+v", a)
+	}
+}
