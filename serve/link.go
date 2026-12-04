@@ -183,7 +183,7 @@ func (a App) mcpLink(list *features.List, start, token string) (*linkItem, error
 	case errors.As(err, &p) && p.Reason == features.ReasonLocked:
 		door.Locked = features.ReasonLocked
 		why := "needs the enterprise feature mcp (license or trial)"
-		if lock, _ := list.LockedBy(features.MCP.ID); lock != features.License {
+		if lock, lerr := list.LockedBy(features.MCP.ID); lerr == nil && lock != "" && lock != features.License {
 			why = "locked by " + lock + ": no switch opens the feature mcp"
 		}
 		door.rows = [][2]string{{"Locked:", why}}

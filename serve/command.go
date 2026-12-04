@@ -597,7 +597,8 @@ func (a App) renewCommand(confirm func(*cobra.Command, ask.Action) error) *cobra
 		Short: "Replace the token with a new one, without restarting the servers",
 		Long: `Replace this machine's token with a new one and print the link that opens the
 page of the server on ` + a.Addr + ` with it; ` + "`server link <addr>`" + ` prints the link
-for another. --base starts the link as server link's does, and the same rule holds:
+for another address of this machine, and one reached from another machine needs
+--base https://<address>. --base starts the link as server link's does, and the same rule holds:
 a link that would send the token unencrypted is refused.
 
 Every running server takes the new token on its next request and refuses the

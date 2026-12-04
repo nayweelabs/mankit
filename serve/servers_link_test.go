@@ -256,7 +256,7 @@ func TestServersLinkRefusesAnUnencryptedLink(t *testing.T) {
 	mcpMachine(t)
 	addr := addrOf(detached(t))
 	const msg = "--base must be https, or http on this machine only (127.0.0.1, localhost, ::1): the token would travel unencrypted"
-	for _, args := range [][]string{{addr, "--base", "http://board.example.com"}, {addr, "--base", "http://192.168.1.5:8080"}, {"192.168.1.5:7480"}} {
+	for _, args := range [][]string{{addr, "--base", "http://127.0.0.2:8080"}, {addr, "--base", "http://board.example.com"}, {addr, "--base", "http://192.168.1.5:8080"}, {"192.168.1.5:7480"}} {
 		out, err := linkRun(t, app, args...)
 		var p *problem.Problem
 		if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Detail != msg || out != "" {

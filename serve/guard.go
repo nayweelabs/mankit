@@ -45,14 +45,18 @@ func baseOf(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// secureBase reports whether base, as baseOf gave it, may carry a token in a header: https, or http to a loopback address or localhost alone.
+// secureBase reports whether base, as baseOf gave it, may carry a token in a header: https, or http to 127.0.0.1, localhost or ::1 alone.
 func secureBase(base string) bool {
 	u, err := url.Parse(base)
 	if err != nil {
 		return false
 	}
-	ip := net.ParseIP(u.Hostname())
-	return u.Scheme == "https" || u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+	// The three the contracts' link schema names: 127.0.0.1, localhost and ::1; another loopback address, such as 127.0.0.2, is not this machine's own by name.
+	switch u.Hostname() {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return u.Scheme == "https"
 }
 
 // validPort reports whether u's host has no port, or one from 1 to 65535; a host ending in a bare colon has none to give.
