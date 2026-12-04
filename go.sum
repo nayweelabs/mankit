@@ -94,6 +94,8 @@ github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zI
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
 go.naywee.com/contracts/v2 v2.7.1-0.20261203190152-1bfe9cb94896 h1:ji1hHTKvFpN/ZLwBwPhd1N4pIYPFsFGuSpk3F2BiMGU=
 go.naywee.com/contracts/v2 v2.7.1-0.20261203190152-1bfe9cb94896/go.mod h1:6a1fXt/hbjHRy3aKODDWgjp3oMcMlWfiERdtOX3gH7g=
+go.naywee.com/contracts/v2 v2.7.1-0.20261204154753-b37876561f94 h1:Qp8XdbSNqeRV/ES6qsvZsu1JibqSR+rihozyf8oAXns=
+go.naywee.com/contracts/v2 v2.7.1-0.20261204154753-b37876561f94/go.mod h1:6a1fXt/hbjHRy3aKODDWgjp3oMcMlWfiERdtOX3gH7g=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 h1:/CdgE52i1OEPHhsGUqrggYNRaZy4v4YgVenGd52dRBI=

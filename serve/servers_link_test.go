@@ -1,11 +1,16 @@
 package serve_test
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
+	"go.naywee.com/contracts/v2"
+	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -137,8 +142,26 @@ func TestServersLinkMCPPrintsTheConnectorValues(t *testing.T) {
 	if err != nil || table != want {
 		t.Fatalf("base %q, %v", table, err)
 	}
+	// The released contract answers the values as they are; envelope v3 answers mankit/v4's connector.
 	e := answer(t, "", "server", "link", addr, "--mcp", "--base", "https://tunnel.example.com")
 	data := e.Data.(map[string]any)
+	v3 := app
+	v3.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	cmds, err := v3.Commands(func(*cobra.Command) (serve.Site, error) { return site(nil), nil }, func(*cobra.Command, ask.Action) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &cobra.Command{Use: "e-designer", SilenceUsage: true, SilenceErrors: true}
+	r.AddCommand(cmds...)
+	var out bytes.Buffer
+	r.SetOut(&out)
+	r.SetArgs([]string{"server", "link", addr, "--mcp", "--base", "https://tunnel.example.com", "--contract", "v2", "-o", "json"})
+	if err := r.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate("mankit/v4/connector.schema.json", out.Bytes()); err != nil {
+		t.Fatalf("not a v4 connector: %v\n%s", err, out.String())
+	}
 	if e.Kind != serve.ConnectorKind || data["url"] != "https://tunnel.example.com/mcp" || data["header"] != "Authorization: Bearer "+token || data["authentication"] != "No sign in" {
 		t.Fatalf("json %v %v", e.Kind, data)
 	}
