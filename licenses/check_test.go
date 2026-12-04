@@ -173,6 +173,30 @@ func TestALicenseOpensWhatItNamesUntilItsLastDay(t *testing.T) {
 	}
 }
 
+// mcp is mankit's own enterprise feature in every app, named by no app (ADR-S24): closed with no license, open while the trial runs, and after it open only by a license that names it.
+func TestMCPOpensByTheTrialOrALicenseNamingIt(t *testing.T) {
+	org(t)
+	k, release, _ := signer(t)
+	open := func(today string) bool {
+		return slices.Contains(on(t, list(checker(t, release, today))), features.MCP.ID)
+	}
+	if open("2026-11-19") {
+		t.Fatal("mcp open with no license and no trial")
+	}
+	put(t, appPath(t, "designer", "trial"), noteOn("designer", "2026-11-15"))
+	if !open("2026-11-19") {
+		t.Fatal("mcp closed while the trial runs")
+	}
+	put(t, appFile(t, "designer", "no-mcp"), sign(t, k, named("no-mcp", "2026-11-01", "events")))
+	if open("2026-12-01") {
+		t.Fatal("mcp open after the trial by a license that does not name it")
+	}
+	put(t, appFile(t, "designer", "with-mcp"), sign(t, k, named("with-mcp", "2026-11-02", "events", "mcp")))
+	if !open("2026-12-01") {
+		t.Fatal("mcp closed by a license that names it")
+	}
+}
+
 // A license that names lines opens only in a build of one of them (ADR-L10), and stays the active one in another.
 func TestALicenseThatNamesLinesOpensThoseLinesOnly(t *testing.T) {
 	org(t)
@@ -275,7 +299,7 @@ func TestTheChosenLicenseNeverSwitchesByItself(t *testing.T) {
 			if f.Chosen != "chosen" || active(f) != c.want {
 				t.Fatalf("found = %+v", f)
 			}
-			if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "events", "sync"}) {
+			if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "events", "sync", "mcp"}) {
 				t.Fatalf("on = %v, want the trial's", got)
 			}
 			for _, ft := range all[1:] {

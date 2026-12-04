@@ -737,7 +737,7 @@ func (f Found) Has(ft features.Feature) bool {
 	return !ft.Enterprise() || from != FromNone
 }
 
-// Closer closes every feature of all, the features the app's list holds, that neither the active license nor the trial opens; the list keeps it from a free one (ADR-L2, L3, L9).
+// Closer closes every feature of all, the app's features with mankit's own (features.WithBuiltIn), that neither the active license nor the trial opens; the list keeps it from a free one (ADR-L2, L3, L9).
 func (c *Checker) Closer(all []features.Feature) features.Closer {
 	return features.Closer{By: features.License, Closed: func() ([]string, error) {
 		f, err := c.Read()
@@ -745,7 +745,7 @@ func (c *Checker) Closer(all []features.Feature) features.Closer {
 			return nil, err
 		}
 		var ids []string
-		for _, ft := range all {
+		for _, ft := range features.WithBuiltIn(all) {
 			if !f.Has(ft) {
 				ids = append(ids, ft.ID)
 			}

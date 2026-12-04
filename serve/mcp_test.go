@@ -34,6 +34,9 @@ func greetingFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "g
 // hearOff is the file whose being there switches the feature hear off, so a test switches it while mcp runs.
 func hearOff() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "hear-off") }
 
+// mcpLocked is the file whose being there makes the license close mcp, so a test ends the license while mcp runs.
+func mcpLocked() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-locked") }
+
 // mcpSite names a command on every route: a read, a change, a delete, a read this machine makes CLI only in the tests, a read that fails, and a feature's read.
 func mcpSite() serve.Site {
 	h := func(w http.ResponseWriter, r *http.Request) {}
@@ -45,7 +48,12 @@ func mcpSite() serve.Site {
 			return nil, nil
 		},
 		Keep: func(string, bool) error { return nil },
-	})
+	}, features.Closer{By: features.License, Closed: func() ([]string, error) {
+		if _, err := os.Stat(mcpLocked()); err == nil {
+			return []string{features.MCP.ID}, nil
+		}
+		return nil, nil
+	}})
 	if err := list.Attach("hear", &commanded{}); err != nil {
 		panic(err)
 	}
@@ -351,6 +359,66 @@ func TestMCPRefusesAToolWhoseFeatureWentOff(t *testing.T) {
 	res, env := callTool(t, s, "heard_show", nil)
 	if !res.IsError || !strings.Contains(fmt.Sprint(env["errors"]), "the feature hear is off") || !strings.Contains(fmt.Sprint(env["errors"]), "not_found") {
 		t.Fatalf("heard %v %v", res.IsError, env)
+	}
+}
+
+// mcp is the enterprise feature mcp (ADR-S24): while a lock, this machine's variable or the owner's switch closes it, mcp is refused as it starts, before it serves, with the refusal `feature enable mcp` gives.
+func TestMCPIsRefusedWhileItsFeatureIsClosed(t *testing.T) {
+	store := func(off ...string) features.Store {
+		return features.Store{Off: func() ([]string, error) { return off, nil }, Keep: func(string, bool) error { return nil }}
+	}
+	closing := func(by string, lock bool) features.Closer {
+		return features.Closer{By: by, Lock: lock, Closed: func() ([]string, error) { return []string{features.MCP.ID}, nil }}
+	}
+	for name, c := range map[string]struct {
+		list   func(t *testing.T) *features.List
+		typ    string
+		reason string
+		says   string
+	}{
+		"license": {func(*testing.T) *features.List { return features.New(nil, store(), closing(features.License, false)) }, problem.TypeRefused, features.ReasonLocked, "closed by the license"},
+		"mode":    {func(*testing.T) *features.List { return features.New(nil, store(), closing("mode", true)) }, problem.TypeRefused, features.ReasonLocked, "locked by mode"},
+		"env": {func(t *testing.T) *features.List {
+			t.Setenv("NW_E_DESIGNER_FEATURE_MCP_OFF", "true")
+			return features.New(nil, store(), features.EnvOff(nil, app.FeatureOffVariable))
+		}, problem.TypeRefused, features.ReasonEnvOff, "NW_E_DESIGNER_FEATURE_MCP_OFF=true"},
+		"switch": {func(*testing.T) *features.List { return features.New(nil, store(features.MCP.ID)) }, problem.TypeRefused, "", "feature enable mcp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			machine(t)
+			list := c.list(t)
+			r := root(func(*cobra.Command) (serve.Site, error) { return serve.Site{Name: "shop", Features: list}, nil })
+			r.SetIn(strings.NewReader(""))
+			r.SetOut(io.Discard)
+			r.SetArgs([]string{"mcp"})
+			var p *problem.Problem
+			if err := r.Execute(); !errors.As(err, &p) || p.Type != c.typ || p.Reason != c.reason || !strings.Contains(p.Detail, c.says) || !strings.Contains(p.Detail, "mcp cannot run") {
+				t.Fatalf("err = %v, want %s %q saying %q", err, c.typ, c.reason, c.says)
+			}
+		})
+	}
+	machine(t)
+	r := root(func(*cobra.Command) (serve.Site, error) { return serve.Site{Name: "shop"}, nil })
+	r.SetIn(strings.NewReader(""))
+	r.SetArgs([]string{"mcp"})
+	if err := r.Execute(); err == nil || !strings.Contains(err.Error(), "no feature list") {
+		t.Fatalf("no list: %v", err)
+	}
+}
+
+// A license or trial that ends while mcp runs closes it: every call is then refused as feature_locked, and nothing runs.
+func TestMCPRefusesEveryCallOnceTheLicenseCloses(t *testing.T) {
+	mcpMachine(t)
+	s := mcpSession(t)
+	if err := os.WriteFile(mcpLocked(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, env := callTool(t, s, "greeting_set", map[string]any{"args": []string{"hi"}})
+	if !res.IsError || !strings.Contains(fmt.Sprint(env["errors"]), features.ReasonLocked) {
+		t.Fatalf("set %v %v", res.IsError, env)
+	}
+	if _, err := os.Stat(greetingFile()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a call ran while mcp was closed: %v", err)
 	}
 }
 
