@@ -386,7 +386,7 @@ if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", N
 contract or server commands. The app gives its routes; serve adds the rest.
 `<app> mcp` is the third door, the Model Context Protocol on standard input and
 output, built from the same commands; `<app> mcp --help` says how to use it.
-`serve` gives the same door at `/mcp`, behind its token, for a remote assistant;
+`serve` gives the same door at `/mcp`, behind its token and without the machine's own commands, for a remote assistant;
 `<app> serve --help` says how.
 
 ```go

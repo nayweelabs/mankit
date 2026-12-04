@@ -89,6 +89,8 @@ type Route struct {
 	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.UserStyles gives, never Site.Styles,
 	// so an app whose Styles say Never because its own routes ask themselves cannot let a Gated change through unasked by forgetting a field.
 	Gated bool
+	// Machine marks a route of a command for the machine itself rather than the app's data, such as license, feature and config, or the list of projects the machine knows: the CLI and `mcp` serve it, /mcp does not (ADR-S24). It needs a Command.
+	Machine bool
 }
 
 // Change is the thing a change route changes: its kind, and its id in the data the change answers with.
@@ -398,6 +400,7 @@ type servedCommand struct {
 	changes     bool   // a route of it changes something (POST, PUT, PATCH, DELETE)
 	destructive bool   // a change of it is to the system itself, or deletes, archives or closes
 	feature     string // the feature whose module adds it, "" for the Site's own
+	machine     bool   // for the machine itself, not the app's data (Route.Machine): no tool over /mcp
 }
 
 // served is every command the routes in all name, sorted by name.
@@ -424,6 +427,7 @@ func (a App) served(all []mounted) []servedCommand {
 		if m.feature != "" {
 			c.feature = m.feature
 		}
+		c.machine = c.machine || m.Machine
 	}
 	out := make([]servedCommand, 0, len(byName))
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
@@ -786,7 +790,7 @@ func (rt Route) method() string {
 // commandWords is the form of Route.Command: thing-first words in small letters, one space apart, as a CLI-only variable is built from them.
 var commandWords = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`)
 
-// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, or a command not in thing-first words.
+// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, a Machine route without its command, or a command not in thing-first words.
 func (rt Route) check() error {
 	method, path, ok := strings.Cut(rt.Pattern, " ")
 	switch {
@@ -810,6 +814,8 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: read %q changes nothing", rt.Pattern)
 	case rt.Changes.Thing != "" && rt.Changes.ID == nil:
 		return fmt.Errorf("serve: change %q says the thing it changes but not how to find its id", rt.Pattern)
+	case rt.Machine && rt.Command == "":
+		return fmt.Errorf("serve: route %q is Machine but names no command", rt.Pattern)
 	case rt.Command != "" && !commandWords.MatchString(rt.Command):
 		return fmt.Errorf("serve: route %q names the command %q, which is not thing-first words in small letters, such as config apply", rt.Pattern, rt.Command)
 	}

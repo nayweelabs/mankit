@@ -231,3 +231,49 @@ func TestMCPOverHTTPIsRefusedWhileItsFeatureIsClosed(t *testing.T) {
 		t.Fatal("a call changed the greeting while mcp was closed")
 	}
 }
+
+// Over /mcp the commands for the machine itself are no tools, and a call to one is refused with nothing run; on standard input and output they are tools (ADR-S24).
+func TestMCPOverHTTPLeavesTheMachineCommandsOut(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	s := mcpRemote(t, addr, token)
+	for _, name := range toolNamesOf(t, s) {
+		if strings.HasPrefix(name, "machine_") {
+			t.Errorf("%s is a tool over /mcp", name)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "machine_set"}); err == nil && !res.IsError {
+		t.Fatalf("a machine command ran over /mcp: %+v", res)
+	}
+	if _, err := os.Stat(machineFile()); err == nil {
+		t.Fatal("a call over /mcp changed the machine")
+	}
+	over := mcpSession(t)
+	if got := strings.Join(toolNamesOf(t, over), ","); !strings.Contains(got, "machine_set,machine_show") {
+		t.Fatalf("standard input and output gives %s", got)
+	}
+}
+
+// Over /mcp a tool that changes data is marked as changing data, and a read as changing nothing.
+func TestMCPOverHTTPMarksTheChangingTools(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	s := mcpRemote(t, addr, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := s.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		changing := tool.Name == "greeting_set" || tool.Name == "greeting_remove"
+		if tool.Annotations.ReadOnlyHint == changing {
+			t.Errorf("%s: ReadOnlyHint %v", tool.Name, tool.Annotations.ReadOnlyHint)
+		}
+		if changing && (tool.Annotations.DestructiveHint == nil || !strings.Contains(tool.Description, "Changes data:")) {
+			t.Errorf("%s not marked as changing data: %+v", tool.Name, tool.Annotations)
+		}
+	}
+}

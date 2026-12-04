@@ -69,7 +69,7 @@ change them. The assistant app starts mcp in a folder you do not choose, so an
 app that finds its data by the folder it runs in needs the flag that names where
 its data is, such as a project folder, given here.
 
-serve gives the same tools at /mcp on its own server, behind its token, for a
+serve gives the same tools, but for this machine's own commands (license, feature, config), at /mcp on its own server, behind its token, for a
 remote assistant, such as a custom connector in Claude: ` + "`serve --help`" + ` says how.
 
 To add it to Claude Desktop, open Settings, Developer, Edit Config, and add
@@ -108,7 +108,7 @@ find it on its PATH; its config has no field for the folder to start in):
 		if err != nil {
 			return err
 		}
-		server, err := a.mcpServer(cmd.Root(), all, r, asksTheAssistant)
+		server, err := a.mcpServer(cmd.Root(), all, r, asksTheAssistant, true)
 		if err != nil {
 			return err
 		}
@@ -139,10 +139,11 @@ func (a App) mcpRunner(site Site, chosen string, given, names []string) (runner,
 
 // mcpServer is the MCP server of the commands the routes in all name, each a tool of the command root has, saying changes of a tool that changes data.
 // A command this machine makes CLI only gives no tool, nor does one whose feature is off, or cannot run, now; one that goes off later refuses its calls.
-func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes string) (*mcp.Server, error) {
+// A command for the machine itself (Route.Machine) is a tool only when machine is true, as on standard input and output, never over /mcp (ADR-S24).
+func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes string, machine bool) (*mcp.Server, error) {
 	server := mcp.NewServer(&mcp.Implementation{Name: a.command(), Version: a.Version}, nil)
 	for _, sc := range a.served(all) {
-		if sc.cliOnly {
+		if sc.cliOnly || sc.machine && !machine {
 			continue
 		}
 		found, _, err := root.Find(strings.Fields(sc.name))
@@ -205,7 +206,7 @@ func (a App) mcpHTTP(root *cobra.Command, all []mounted, r runner) http.Handler 
 			WriteError(w, req, StatusOf(err), err)
 			return
 		}
-		server, err := a.mcpServer(root, all, r, takesTheToken)
+		server, err := a.mcpServer(root, all, r, takesTheToken, false)
 		if err != nil {
 			WriteError(w, req, http.StatusInternalServerError, err)
 			return

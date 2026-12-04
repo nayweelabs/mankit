@@ -149,10 +149,12 @@ lists the detached servers and ` + "`server stop`" + ` stops one.
 
 It also serves the Model Context Protocol at /mcp, for a remote assistant, such
 as a custom connector in Claude: the tools ` + "`mcp`" + ` gives, in the newest contract,
-behind the same token. It is the enterprise feature mcp, refused while closed. A
-call to a tool that changes data counts as --yes, so only the token's holder can
-make one. The app's flags given to serve, such as where its data is, are given to
-every command a tool runs, and no tool can change them.
+behind the same token. It is the enterprise feature mcp, refused with
+feature_locked while closed. The commands for this machine itself, such as
+license, feature and config, are no tools here; they stay on the CLI and ` + "`mcp`" + `.
+A call to a tool that changes data counts as --yes, so only the token's holder
+can make one. The app's flags given to serve, such as where its data is, are
+given to every command a tool runs, and no tool can change them.
 
 Claude reaches a connector from the internet, on port 443. Opening the server to
 it is your own choice and setup, such as a tunnel:

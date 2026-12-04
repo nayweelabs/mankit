@@ -37,7 +37,10 @@ func hearOff() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "hear-o
 // mcpLocked is the file whose being there makes the license close mcp, so a test ends the license while mcp runs.
 func mcpLocked() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-locked") }
 
-// mcpSite names a command on every route: a read, a change, a delete, a read this machine makes CLI only in the tests, a read that fails, and a feature's read.
+// machineFile is where machine set writes, so the test sees whether a tool ran it.
+func machineFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "machine") }
+
+// mcpSite names a command on every route: a read, a change, a delete, a read this machine makes CLI only in the tests, a read that fails, a feature's read, and a read and a change for the machine itself.
 func mcpSite() serve.Site {
 	h := func(w http.ResponseWriter, r *http.Request) {}
 	list := features.New([]features.Feature{{ID: "hear", Title: "Hear", Covers: "changes"}}, features.Store{
@@ -63,6 +66,8 @@ func mcpSite() serve.Site {
 		{Pattern: "DELETE /api/greeting", Command: "greeting remove", Action: ask.Action{Type: ask.Delete}, Handler: h},
 		{Pattern: "GET /api/greeting/hidden", Command: "greeting hide", Handler: h},
 		{Pattern: "GET /api/greeting/broken", Command: "greeting fail", Handler: h},
+		{Pattern: "GET /api/machine", Command: "machine show", Machine: true, Handler: h},
+		{Pattern: "POST /api/machine", Command: "machine set", Machine: true, Action: ask.Action{Type: ask.Settings}, Handler: h},
 	}}
 }
 
@@ -129,7 +134,11 @@ func mcpRoot() *cobra.Command {
 	heard := &cobra.Command{Use: "heard", Short: "What was heard"}
 	heard.AddCommand(&cobra.Command{Use: "show", Short: "Show what was heard", RunE: func(*cobra.Command, []string) error { return nil }})
 	thing.AddCommand(show, set, remove, hide, fail)
-	r.AddCommand(thing, heard)
+	machine := &cobra.Command{Use: "machine", Short: "The machine itself"}
+	machineSet := &cobra.Command{Use: "set", Short: "Change the machine", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
+	ask.Flag(machineSet)
+	machine.AddCommand(&cobra.Command{Use: "show", Short: "Show the machine", RunE: func(*cobra.Command, []string) error { return nil }}, machineSet)
+	r.AddCommand(thing, heard, machine)
 	return r
 }
 
@@ -213,7 +222,7 @@ func TestMCPListsTheServedCommandsAsTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show" {
+	if got := strings.Join(names, ","); got != "greeting_fail,greeting_remove,greeting_set,greeting_show,machine_set,machine_show" {
 		t.Fatalf("tools %s", got)
 	}
 	show, set, remove := tools["greeting_show"], tools["greeting_set"], tools["greeting_remove"]
