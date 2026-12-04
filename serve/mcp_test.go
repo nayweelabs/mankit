@@ -458,3 +458,23 @@ func TestMCPHelpNamesTheAppsDataFlag(t *testing.T) {
 		}
 	}
 }
+
+// The steps for an assistant elsewhere live in mcp's help alone; serve's and server link's help point there.
+func TestMCPHelpHasTheStepsAndTheOthersPointToIt(t *testing.T) {
+	r := mcpRoot()
+	help := func(args ...string) string {
+		c, _, err := r.Find(args)
+		if err != nil || c == r {
+			t.Fatalf("no command %v: %v", args, err)
+		}
+		return c.Long
+	}
+	if got := help("mcp"); !strings.Contains(got, "e-designer server link --mcp --base https://<address>") || !strings.Contains(got, "/mcp") {
+		t.Errorf("mcp's help has no steps:\n%s", got)
+	}
+	for _, args := range [][]string{{"serve"}, {"server", "link"}} {
+		if got := help(args...); !strings.Contains(got, "`mcp --help`") || strings.Contains(got, "ngrok") {
+			t.Errorf("%v's help should point to mcp --help and hold no steps:\n%s", args, got)
+		}
+	}
+}

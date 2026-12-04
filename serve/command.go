@@ -148,26 +148,10 @@ every machine that reaches it can then try the token.
 waits until the server serves, so an address in use fails the command. ` + "`server list`" + `
 lists the detached servers and ` + "`server stop`" + ` stops one.
 
-It also serves the Model Context Protocol at /mcp, for a remote assistant, such
-as a custom connector in Claude: the tools ` + "`mcp`" + ` gives, in the newest contract,
-behind the same token. It is the enterprise feature mcp, refused with
-feature_locked while closed. The commands for this machine itself, such as
-license, feature and config, are no tools here; they stay on the CLI and ` + "`mcp`" + `.
-A call to a tool that changes data counts as --yes, so only the token's holder
-can make one. The app's flags given to serve, such as where its data is, are
-given to every command a tool runs, and no tool can change them.
-
-Claude reaches a connector from the internet, on port 443. Opening the server to
-it is your own choice and setup, such as a tunnel:
-
-  1. serve --host <tunnel host>, and run a tunnel to its address, such as
-     cloudflared tunnel --url http://` + a.Addr + ` or ngrok http ` + a.Addr + `
-  2. ` + "`server link`" + ` prints the link: the token is the value after token=
-  3. in Claude's settings, add a custom connector: the URL is
-     https://<tunnel host>/mcp, the request header is Authorization with
-     Bearer <token>, and it needs no sign-in
-
-The token goes in the header only, never in the URL.`,
+It also serves the Model Context Protocol at /mcp, behind the same token, as the
+enterprise feature mcp: ` + "`mcp --help`" + ` says how to use it from an assistant elsewhere.
+The app's flags given to serve, such as where its data is, are given to every
+command a tool runs, and no tool can change them.`,
 		Args: cobra.NoArgs,
 	}
 	out := a.printing(c)
@@ -609,16 +593,11 @@ people reach through a proxy or a host's own name, such as
 https://board.example.com; the server answers to that name only when serve
 was given it with --host.
 
---mcp prints instead the three values to paste into Claude's custom connector
-dialog: the URL ending in /mcp, the request header Authorization: Bearer <token>,
-and the authentication "No sign in". For a connector Claude reaches from the
-internet, --base is the public https address; without it the URL is local.
+--mcp prints instead the URL, request header and authentication to paste into
+an assistant's custom connector; --base is the public https address, as the
+tunnel or host gives it. ` + "`mcp --help`" + ` has the steps.
 
-  serve --detach
-  ngrok http <port>          any tunnel; it is your own tool, mankit needs none
-  server link --mcp --base https://<tunnel host>
-
-Anyone who has the URL and the token can change data: keep both private.`,
+Anyone who has the URL and the token can change data.`,
 		Args: cobra.MaximumNArgs(1),
 	}
 	out := a.printing(c)

@@ -69,8 +69,27 @@ change them. The assistant app starts mcp in a folder you do not choose, so an
 app that finds its data by the folder it runs in needs the flag that names where
 its data is, such as a project folder, given here.
 
-serve gives the same tools, but for this machine's own commands (license, feature, config), at /mcp on its own server, behind its token, for a
-remote assistant, such as a custom connector in Claude: ` + "`serve --help`" + ` says how.
+From an assistant elsewhere (such as Claude voice mode), which reaches remote
+servers only: serve gives the same tools at /mcp, behind its token, without this
+machine's own commands (license, feature, config, the project list), which stay
+on the CLI and here.
+
+  Once:
+    1. a license or the trial names the feature mcp
+    2. a tunnel with a fixed https address (ngrok, Cloudflare Tunnel, Tailscale
+       Funnel, any), or a hosted server
+    3. ` + a.command() + ` server link --mcp --base https://<address> prints the URL,
+       the request header and the authentication
+    4. in the assistant, add a custom connector with those three values
+  Each time:
+    1. cd <project> && ` + a.command() + ` serve --detach
+    2. start the tunnel to the port ` + a.command() + ` server list shows
+    3. use the assistant; changes land in the local files, which you review
+       and commit as usual
+    4. stop the tunnel, and ` + a.command() + ` server stop
+
+Anyone with the URL and the token can change data. ` + a.command() + ` server token renew
+makes the old header useless: paste the new one into the connector.
 
 To add it to Claude Desktop, open Settings, Developer, Edit Config, and add
 under "mcpServers" (the full path of ` + a.command() + ` when Claude Desktop does not
