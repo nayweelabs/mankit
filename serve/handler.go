@@ -446,6 +446,31 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 	})
 }
 
+// Closed is the refusal, type refused, of opening the feature id while a lock or this machine's variable keeps it closed, or nil when none does; result says what refusing means, such as "switching it on would change nothing".
+// A lock is feature_locked, naming the license's `license show` when the license is the lock (ADR-L2, G-STACK-19); the variable is feature_env_off, naming it (ADR-E9).
+// It is the one text of both: `feature enable` refuses with it, and so does `mcp` as it starts.
+func (a App) Closed(list *features.List, id, result string) error {
+	lock, err := list.LockedBy(id)
+	if err != nil {
+		return err
+	}
+	if lock == features.License {
+		return problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so %s; `license show` says where it is unlocked from", id, result))
+	}
+	if lock != "" {
+		return problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is locked by %s: no switch opens it, so %s", id, lock, result))
+	}
+	off, err := list.OffByEnv(id)
+	if err != nil {
+		return err
+	}
+	if off {
+		name := a.FeatureOffVariable(id)
+		return problem.Fail(problem.TypeRefused, features.ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, as %s=%s says, so %s; unset %s and start again", id, name, features.OffValue, result, name))
+	}
+	return nil
+}
+
 // CLIOnlyValue is the one value of a CLI-only variable that makes its command CLI only; unset or any other value leaves the route served.
 const CLIOnlyValue = "true"
 
