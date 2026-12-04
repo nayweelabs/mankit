@@ -431,3 +431,21 @@ func TestMCPRefusesAnUnknownContract(t *testing.T) {
 		t.Fatalf("err %v: %s", err, out)
 	}
 }
+
+// mcp's help gives the Claude Desktop entry with the app's DataFlag, so an app adds no help of its own (H-2), and an app that needs none gives no flag.
+func TestMCPHelpNamesTheAppsDataFlag(t *testing.T) {
+	open := func(*cobra.Command) (serve.Site, error) { return serve.Site{}, nil }
+	confirm := func(*cobra.Command, ask.Action) error { return nil }
+	for flag, want := range map[string]string{"project": `"args": ["mcp", "--project", "<path>"]`, "": `"args": ["mcp"]}`} {
+		a := app
+		a.DataFlag = flag
+		cmds, err := a.Commands(open, confirm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(cmds, func(c *cobra.Command) bool { return c.Name() == "mcp" })
+		if i < 0 || !strings.Contains(cmds[i].Long, want) || strings.Contains(cmds[i].Long, "data-location") {
+			t.Errorf("DataFlag %q: mcp's help is\n%s\nwant %s", flag, cmds[i].Long, want)
+		}
+	}
+}

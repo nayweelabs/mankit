@@ -1,0 +1,39 @@
+package settings
+
+import (
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+
+	"go.naywee.com/mankit/v5/internal/configdoc"
+)
+
+// CheckText refuses text, a whole config.yaml about to be written at path, in either form, where one of keys holds a value Set would refuse, or more than one value, naming the line; a key the text leaves out or empties takes its default.
+// An app's config door check (Door.Check) calls it on mankit's keys it uses, such as the queue's, beside ask.LoadText for confirm: and the features store's Check, before it checks its own keys.
+func CheckText(path string, text []byte, keys []Key) error {
+	doc, err := configdoc.Parse(path, text)
+	if err != nil {
+		return err
+	}
+	if err := configdoc.CheckSpec(doc.Content[0]); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	m := configdoc.Keys(doc.Content[0])
+	if m == nil {
+		return nil
+	}
+	for _, k := range keys {
+		v := configdoc.Lookup(m, k.Name)
+		// A ReadOnly key is skipped, not compared with the file on disk: the door sends the whole file, so the key comes back as it was read, and its own command (such as `command edit` for commands) is what checks and changes it.
+		switch {
+		case v == nil || k.ReadOnly || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == ""):
+		case v.Kind != yaml.ScalarNode:
+			return fmt.Errorf("%s: line %d: %s is not a single value", path, v.Line, k.Name)
+		default:
+			if err := check(k, v.Value); err != nil {
+				return fmt.Errorf("%s: line %d: %w", path, v.Line, err)
+			}
+		}
+	}
+	return nil
+}

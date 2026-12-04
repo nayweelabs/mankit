@@ -86,3 +86,21 @@ func TestSetAllWritesEveryPickOrNone(t *testing.T) {
 		t.Fatalf("a refused SetAll wrote: %v", got)
 	}
 }
+
+// LoadText reads confirm: from a text in either form, as Load reads the file, and a refusal names the line.
+func TestLoadTextReadsTheStylesAndNamesTheLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme", "config.yaml")
+	got, err := ask.LoadText(path, []byte("apiVersion: naywee/acme/config/v1\nkind: Config\nmetadata:\n  id: acme\nspec:\n  confirm:\n    delete: never\n"))
+	if err != nil || got[ask.Delete] != ask.Never {
+		t.Fatalf("LoadText = %v, %v", got, err)
+	}
+	for text, want := range map[string]string{
+		"confirm:\n  delete: maybe\n":  "line 2: confirm.delete",
+		"confirm:\n  nothing: never\n": "line 2: confirm.nothing is not a type of change",
+		"confirm: [never]\n":           "line 1: confirm is not a map",
+	} {
+		if _, err := ask.LoadText(path, []byte(text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
+		}
+	}
+}

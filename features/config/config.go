@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -178,4 +179,53 @@ func drop(keys *yaml.Node, name string) {
 		i := configdoc.KeyAt(keys, Key)
 		keys.Content = slices.Delete(keys.Content, i, i+2)
 	}
+}
+
+// Check refuses text, a whole config.yaml about to be written at path, in either form, where its features key is not one Store would keep for the features of all, the app's with mankit's own (features.WithBuiltIn): a list of the wrong shape, a feature all does not hold,
+// or a feature in the list it does not belong in (one that waits for the owner's on belongs in features.on, any other in features.off), naming the line. An enterprise feature in features.on changes nothing and is taken, not refused:
+// an enterprise feature starts on once unlocked (ADR-E9), and a config written before kept a switched-on one there.
+func Check(path string, text []byte, all []features.Feature) error {
+	doc, err := configdoc.Parse(path, text)
+	if err != nil {
+		return err
+	}
+	if err := configdoc.CheckSpec(doc.Content[0]); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	keys := configdoc.Keys(doc.Content[0])
+	// Widened only when all lacks mankit's own, so a list already widened (a List's) does not name mcp twice in a refusal.
+	if !slices.ContainsFunc(all, func(f features.Feature) bool { return f.ID == features.MCP.ID }) {
+		all = features.WithBuiltIn(all)
+	}
+	for _, l := range []struct {
+		name string
+		on   bool
+	}{{Off, false}, {On, true}} {
+		seq, err := listIn(path, keys, l.name, false)
+		if err != nil || seq == nil {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		for _, n := range seq.Content {
+			at := slices.IndexFunc(all, func(f features.Feature) bool { return f.ID == n.Value })
+			if at < 0 {
+				ids := make([]string, len(all))
+				for i, f := range all {
+					ids[i] = f.ID
+				}
+				return fmt.Errorf("%s: line %d: %s.%s: unknown feature %q; the features are %s", path, n.Line, Key, l.name, n.Value, strings.Join(ids, ", "))
+			}
+			f := all[at]
+			if l.on && f.Enterprise() {
+				continue
+			}
+			if f.WaitsForOn() != l.on {
+				belongs := map[bool]string{true: On, false: Off}[f.WaitsForOn()]
+				return fmt.Errorf("%s: line %d: %s.%s lists %s, which belongs in %s.%s", path, n.Line, Key, l.name, n.Value, Key, belongs)
+			}
+		}
+	}
+	return nil
 }

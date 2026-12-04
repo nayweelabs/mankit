@@ -36,6 +36,14 @@ var toolNames = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 // waitDelay is how long a call waits for its command's output once the command ends or the call is cancelled.
 const waitDelay = 5 * time.Second
 
+// mcpArgs is the args of the Claude Desktop entry mcp's help gives: mcp, and the app's DataFlag with a path when it has one.
+func (a App) mcpArgs() string {
+	if a.DataFlag == "" {
+		return `["mcp"]`
+	}
+	return `["mcp", "--` + a.DataFlag + `", "<path>"]`
+}
+
 func (a App) mcpCommand(open func(*cobra.Command) (Site, error)) *cobra.Command {
 	var contract string
 	c := &cobra.Command{
@@ -64,7 +72,7 @@ To add it to Claude Desktop, open Settings, Developer, Edit Config, and add
 under "mcpServers" (the full path of ` + a.command() + ` when Claude Desktop does not
 find it on its PATH; its config has no field for the folder to start in):
 
-  "` + a.command() + `": {"command": "` + a.command() + `", "args": ["mcp", "--<data-location flag>", "<path>"]}`,
+  "` + a.command() + `": {"command": "` + a.command() + `", "args": ` + a.mcpArgs() + `}`,
 		Args: cobra.NoArgs,
 	}
 	c.Flags().StringVar(&contract, contractFlag, "", "the contract version every tool answers in, such as v1 (default: the newest)")

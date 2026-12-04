@@ -24,6 +24,20 @@ func Load(path string) (map[Type]Style, error) {
 	if err != nil {
 		return nil, err
 	}
+	return stylesIn(path, doc)
+}
+
+// LoadText is Load of text, a whole config.yaml about to be written at path, in either form, such as an app's check of what its config door was sent; a refusal names the line.
+func LoadText(path string, text []byte) (map[Type]Style, error) {
+	doc, err := configdoc.Parse(path, text)
+	if err != nil {
+		return nil, err
+	}
+	return stylesIn(path, doc)
+}
+
+// stylesIn reads the confirm: styles of doc, the config at path.
+func stylesIn(path string, doc *yaml.Node) (map[Type]Style, error) {
 	set := map[Type]Style{}
 	var confirm *yaml.Node
 	if keys := configdoc.Keys(doc.Content[0]); keys != nil {
@@ -33,16 +47,16 @@ func Load(path string) (map[Type]Style, error) {
 		return set, nil
 	}
 	if confirm.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s: %s is not a map of type: style", path, Section)
+		return nil, fmt.Errorf("%s: line %d: %s is not a map of type: style", path, confirm.Line, Section)
 	}
 	for i := 0; i+1 < len(confirm.Content); i += 2 {
 		k, v := confirm.Content[i].Value, confirm.Content[i+1].Value
 		if !ValidType(k) {
-			return nil, fmt.Errorf("%s: %s.%s is not a type of change", path, Section, k)
+			return nil, fmt.Errorf("%s: line %d: %s.%s is not a type of change", path, confirm.Content[i].Line, Section, k)
 		}
 		s, err := ParseStyle(v)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %s.%s: %w", path, Section, k, err)
+			return nil, fmt.Errorf("%s: line %d: %s.%s: %w", path, confirm.Content[i].Line, Section, k, err)
 		}
 		set[Type(k)] = s
 	}
