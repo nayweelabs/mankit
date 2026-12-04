@@ -2,6 +2,7 @@ package serve_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 )
 
-// The server link command: the link that opens a server's page.
+// The server link command: every way into a server, its page and its MCP door, each with its own sign-in.
 
 const linkSchema = "mankit/v1/link.schema.json"
 
@@ -37,8 +38,9 @@ func TestServersLinkOpensThePage(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || len(resp.Cookies()) != 1 {
 		t.Fatalf("status %d, cookies %v", resp.StatusCode, resp.Cookies())
 	}
+	// An app with no feature list has no MCP door to show.
 	out, err := run(t, "server", "link", addr)
-	if err != nil || strings.TrimSpace(out) != link {
+	if want := "Page\n  URL:             " + link + "\n  Sign in:         the token is in the link\n"; err != nil || out != want {
 		t.Fatalf("table %q, %v", out, err)
 	}
 }
@@ -48,7 +50,7 @@ func TestServersLinkStartsAtTheBaseGiven(t *testing.T) {
 	addr := addrOf(detached(t))
 	own := answer(t, linkSchema, "server", "link", addr).Data.(map[string]any)["url"].(string)
 	_, query, _ := strings.Cut(own, "/?")
-	for _, base := range []string{"https://board.example.com", "https://board.example.com/", "http://board.example.com:8080"} {
+	for _, base := range []string{"https://board.example.com", "https://board.example.com/", "https://board.example.com:8080", "http://localhost:8080", "http://[::1]:8080"} {
 		e := answer(t, linkSchema, "server", "link", addr, "--base", base)
 		want := strings.TrimSuffix(base, "/") + "/?" + query
 		if link := e.Data.(map[string]any)["url"].(string); link != want {
@@ -92,7 +94,7 @@ func TestServersLinkRefusesABaseThatIsNotASchemeAndHost(t *testing.T) {
 	if _, err := run(t, "server", "link", "--base", "https://board.example.com/?token=secret"); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("a pasted link: %v", err)
 	}
-	if out, err := run(t, "server", "link", "--base", "https://board.example.com:65535"); err != nil || !strings.HasPrefix(out, "https://board.example.com:65535/?token=") {
+	if out, err := run(t, "server", "link", "--base", "https://board.example.com:65535"); err != nil || !strings.Contains(out, "  URL:             https://board.example.com:65535/?token=") {
 		t.Errorf("port 65535: %q, %v", out, err)
 	}
 }
@@ -126,28 +128,10 @@ func TestServersLinkHelpNamesItsDefaultAddress(t *testing.T) {
 	}
 }
 
-// --mcp prints what Claude's custom connector dialog asks for: the URL ending in /mcp, the Authorization header, and "No sign in".
-func TestServersLinkMCPPrintsTheConnectorValues(t *testing.T) {
-	machine(t)
-	addr := addrOf(detached(t))
-	own := answer(t, linkSchema, "server", "link", addr).Data.(map[string]any)["url"].(string)
-	_, token, _ := strings.Cut(own, "?token=")
-	table, err := run(t, "server", "link", addr, "--mcp")
-	want := "URL: http://" + addr + "/mcp\nRequest header: Authorization: Bearer " + token + "\nAuthentication: No sign in\n"
-	if err != nil || table != want {
-		t.Fatalf("local %q, %v", table, err)
-	}
-	table, err = run(t, "server", "link", addr, "--mcp", "--base", "https://tunnel.example.com/")
-	want = "URL: https://tunnel.example.com/mcp\nRequest header: Authorization: Bearer " + token + "\nAuthentication: No sign in\n"
-	if err != nil || table != want {
-		t.Fatalf("base %q, %v", table, err)
-	}
-	// The released contract answers the values as they are; envelope v3 answers mankit/v4's connector.
-	e := answer(t, "", "server", "link", addr, "--mcp", "--base", "https://tunnel.example.com")
-	data := e.Data.(map[string]any)
-	v3 := app
-	v3.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
-	cmds, err := v3.Commands(func(*cobra.Command) (serve.Site, error) { return site(nil), nil }, func(*cobra.Command, ask.Action) error { return nil })
+// linkRun runs server link as an app whose Site has the MCP tests' feature list, in the contract's form, and gives its output.
+func linkRun(t *testing.T, a serve.App, args ...string) (string, error) {
+	t.Helper()
+	cmds, err := a.Commands(func(*cobra.Command) (serve.Site, error) { return mcpSite(), nil }, func(*cobra.Command, ask.Action) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,43 +139,139 @@ func TestServersLinkMCPPrintsTheConnectorValues(t *testing.T) {
 	r.AddCommand(cmds...)
 	var out bytes.Buffer
 	r.SetOut(&out)
-	r.SetArgs([]string{"server", "link", addr, "--mcp", "--base", "https://tunnel.example.com", "--contract", "v2", "-o", "json"})
-	if err := r.Execute(); err != nil {
+	r.SetErr(&out)
+	r.SetArgs(append([]string{"server", "link"}, args...))
+	err = r.Execute()
+	return out.String(), err
+}
+
+// v3App answers contract v2 on envelope v3, whose Link is mankit/v4's.
+func v3App() serve.App {
+	v3 := app
+	v3.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	return v3
+}
+
+const linkV4 = "mankit/v4/link.schema.json"
+
+func tokenIn(link string) string {
+	_, token, _ := strings.Cut(link, "?token=")
+	return token
+}
+
+// With mcp open, the page and the MCP door are both given, each with its own sign-in, and --base starts both.
+func TestServersLinkGivesThePageAndTheMCPDoor(t *testing.T) {
+	mcpMachine(t)
+	addr := addrOf(detached(t))
+	own, err := linkRun(t, app, addr)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contracts.Validate("mankit/v4/connector.schema.json", out.Bytes()); err != nil {
-		t.Fatalf("not a v4 connector: %v\n%s", err, out.String())
+	token := tokenIn(strings.Split(own, "\n")[1][len("  URL:             "):])
+	want := "Page\n  URL:             https://board.example.com/?token=" + token + "\n  Sign in:         the token is in the link\n" +
+		"MCP\n  URL:             https://board.example.com/mcp\n  Request header:  Authorization: Bearer " + token + "\n  Sign in:         none (choose \"No sign in\" in the connector)\n"
+	if out, err := linkRun(t, app, addr, "--base", "https://board.example.com/"); err != nil || out != want {
+		t.Fatalf("table %q, %v", out, err)
 	}
-	if e.Kind != serve.ConnectorKind || data["url"] != "https://tunnel.example.com/mcp" || data["header"] != "Authorization: Bearer "+token || data["authentication"] != "No sign in" {
-		t.Fatalf("json %v %v", e.Kind, data)
+	if !strings.Contains(own, "URL:             http://"+addr+"/mcp\n") {
+		t.Errorf("without --base the MCP URL is the server's own: %q", own)
 	}
-	if e := answer(t, "", "server", "link", addr, "--mcp", "--base", "http://localhost:8080"); e.Data.(map[string]any)["url"] != "http://localhost:8080/mcp" {
-		t.Fatalf("localhost %v", e.Data)
+	out, err := linkRun(t, v3App(), addr, "--base", "https://board.example.com", "-o", "json", "--contract", "v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate(linkV4, []byte(out)); err != nil {
+		t.Fatalf("not a v4 link: %v\n%s", err, out)
+	}
+	var e struct {
+		Kind string
+		Data struct{ Links []map[string]any }
+	}
+	if err := json.Unmarshal([]byte(out), &e); err != nil {
+		t.Fatal(err)
+	}
+	page, door := e.Data.Links[0], e.Data.Links[1]
+	if e.Kind != serve.LinkKind || len(e.Data.Links) != 2 || page["name"] != "page" || page["url"] != "https://board.example.com/?token="+token || page["signIn"].(map[string]any)["how"] != "link" ||
+		door["name"] != "mcp" || door["url"] != "https://board.example.com/mcp" || door["signIn"].(map[string]any)["how"] != "header" || door["signIn"].(map[string]any)["header"] != "Authorization: Bearer "+token {
+		t.Fatalf("links %v", e.Data.Links)
+	}
+	// The released contract still answers the page's link alone.
+	if e := answer(t, linkSchema, "server", "link", addr); e.Data.(map[string]any)["url"] == nil {
+		t.Fatalf("v1 %v", e.Data)
 	}
 }
 
-// --mcp refuses a base that would send the token in the clear, and never repeats it.
-func TestServersLinkMCPRefusesAPlainHTTPBase(t *testing.T) {
-	machine(t)
+// While a license or the trial does not name mcp, or a switch holds it off, the MCP door says so and gives neither address nor token.
+func TestServersLinkSaysWhyTheMCPDoorIsClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		marker        func() string
+		block, closed string
+	}{
+		"locked":   {mcpLocked, "MCP\n  Locked:          needs the enterprise feature mcp (license or trial)\n", "locked"},
+		"env":      {mcpEnvOff, "MCP\n  Closed:          switched off on this machine (" + app.FeatureOffVariable("mcp") + "=true)\n", "closed"},
+		"switched": {mcpSwitchedOff, "MCP\n  Closed:          switched off: `e-designer feature enable mcp` switches it on\n", "closed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mcpMachine(t)
+			addr := addrOf(detached(t))
+			if err := writeFile(tc.marker()); err != nil {
+				t.Fatal(err)
+			}
+			out, err := linkRun(t, app, addr)
+			if err != nil || !strings.HasSuffix(out, tc.block) || strings.Count(out, "token=") != 1 || strings.Contains(out, "Bearer") || strings.Contains(out, "/mcp") {
+				t.Fatalf("table %q, %v", out, err)
+			}
+			out, err = linkRun(t, v3App(), addr, "-o", "json", "--contract", "v2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := contracts.Validate(linkV4, []byte(out)); err != nil {
+				t.Fatalf("not a v4 link: %v\n%s", err, out)
+			}
+			var e struct {
+				Data struct{ Links []map[string]any }
+			}
+			_ = json.Unmarshal([]byte(out), &e)
+			door := e.Data.Links[1]
+			want := map[string]any{"name": "mcp", "locked": "feature_locked"}
+			if tc.closed == "closed" {
+				want = map[string]any{"name": "mcp", "closed": "feature_off"}
+			}
+			if len(door) != len(want) || door["name"] != "mcp" || door["locked"] != want["locked"] || door["closed"] != want["closed"] {
+				t.Fatalf("door %v", door)
+			}
+		})
+	}
+}
+
+// A link that would send the token unencrypted is refused whatever the state of mcp: no link, no token, and with -o json empty data and one refused error.
+func TestServersLinkRefusesAnUnencryptedLink(t *testing.T) {
+	mcpMachine(t)
 	addr := addrOf(detached(t))
-	for _, base := range []string{"http://tunnel.example.com", "http://192.168.1.5:8080"} {
-		out, err := run(t, "server", "link", addr, "--mcp", "--base", base)
-		if err == nil || !strings.Contains(err.Error(), "https://") || strings.Contains(out, "Bearer") {
-			t.Errorf("--base %s: %q, %v", base, out, err)
+	const msg = "--base must be https, or http on this machine only (127.0.0.1, localhost, ::1): the token would travel unencrypted"
+	for _, args := range [][]string{{addr, "--base", "http://board.example.com"}, {addr, "--base", "http://192.168.1.5:8080"}, {"192.168.1.5:7480"}} {
+		out, err := linkRun(t, app, args...)
+		var p *problem.Problem
+		if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Detail != msg || out != "" {
+			t.Errorf("%v: %q, %v", args, out, err)
+		}
+		out, err = linkRun(t, v3App(), append(args, "-o", "json", "--contract", "v2")...)
+		if err == nil || strings.Contains(out, token) || strings.Contains(out, "token=") {
+			t.Errorf("%v json: %q, %v", args, out, err)
+		}
+		if err := contracts.Validate(linkV4, []byte(out)); err != nil {
+			t.Errorf("%v: not a v4 link: %v\n%s", args, err, out)
+		}
+		var e struct {
+			Data   struct{ Links []any }
+			Errors []map[string]any
+		}
+		if err := json.Unmarshal([]byte(out), &e); err != nil || len(e.Data.Links) != 0 || len(e.Errors) != 1 || e.Errors[0]["type"] != "refused" {
+			t.Errorf("%v json: %q, %v", args, out, err)
 		}
 	}
-}
-
-// With no --base the URL is the server's own address, and the same loopback rule holds: a LAN address would send the token in the clear, and ::1 is this machine.
-func TestServersLinkMCPChecksTheOwnAddressToo(t *testing.T) {
-	machine(t)
-	detached(t)
-	out, err := run(t, "server", "link", "192.168.1.5:7480", "--mcp")
-	if err == nil || !strings.Contains(err.Error(), "https://") || strings.Contains(out, "Bearer") {
-		t.Errorf("LAN address: %q, %v", out, err)
-	}
-	for _, args := range [][]string{{"[::1]:7480"}, {"7480", "--base", "http://[::1]:8080"}, {"127.0.0.1:7480", "--base", "http://127.0.0.1:8080"}} {
-		if out, err := run(t, append([]string{"server", "link", "--mcp"}, args...)...); err != nil || !strings.Contains(out, "/mcp") {
+	for _, args := range [][]string{{"[::1]:7480"}, {addr, "--base", "http://[::1]:8080"}, {addr, "--base", "http://localhost:8080"}} {
+		if out, err := linkRun(t, app, args...); err != nil || !strings.Contains(out, "/mcp") {
 			t.Errorf("%v: %q, %v", args, out, err)
 		}
 	}

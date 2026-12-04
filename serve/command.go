@@ -36,7 +36,6 @@ const (
 	ServerListKind = "ServerList"
 	StoppedKind    = "StoppedList"
 	LinkKind       = "Link"
-	ConnectorKind  = "Connector"
 )
 
 // Commands are serve, the thing server and mcp for the app's root: open builds what serve and mcp serve, confirm (such as prefs.Asker.Ask) asks before a change.
@@ -47,7 +46,7 @@ func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cob
 	if open == nil || confirm == nil {
 		return nil, errors.New("serve: Commands needs open, which builds what serve serves, and confirm, which asks before server stop and server token renew")
 	}
-	return []*cobra.Command{a.serveCommand(open), a.serverCommand(confirm), a.mcpCommand(open)}, nil
+	return []*cobra.Command{a.serveCommand(open), a.serverCommand(open, confirm), a.mcpCommand(open)}, nil
 }
 
 // The flags of a command that prints an answer: its format and the contract it answers in; mcp gives both to every command it runs.
@@ -390,10 +389,10 @@ func childArgs(cmd *cobra.Command) []string {
 }
 
 // serverCommand is the thing server: list, stop, link and token renew.
-func (a App) serverCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
+func (a App) serverCommand(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	server := &cobra.Command{Use: "server", Short: "The servers of this app on this machine"}
 	token := a.tokenCommand(confirm)
-	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(), token)
+	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(open), token)
 	return server
 }
 
@@ -579,78 +578,6 @@ so. It asks first, as a change of type run.`,
 	return c
 }
 
-func (a App) linkCommand() *cobra.Command {
-	c := &cobra.Command{
-		Use:   "link [addr]",
-		Short: "Print the link that opens a server's page",
-		Long: `Print the link that opens the page of the server on addr (` + a.Addr + ` by default).
-
-The link carries this machine's token once: the server swaps it for a cookie and
-takes it out of the address, so the page never holds it.
-
---base starts the link with another address than addr's, for a server that
-people reach through a proxy or a host's own name, such as
-https://board.example.com; the server answers to that name only when serve
-was given it with --host.
-
---mcp prints instead the URL, request header and authentication to paste into
-an assistant's custom connector; --base is the public https address, as the
-tunnel or host gives it. ` + "`mcp --help`" + ` has the steps.
-
-Anyone who has the URL and the token can change data.`,
-		Args: cobra.MaximumNArgs(1),
-	}
-	out := a.printing(c)
-	var base string
-	var connector bool
-	c.Flags().StringVar(&base, "base", "", "the scheme and host the link starts with, such as https://board.example.com (default: http:// and addr)")
-	c.Flags().BoolVar(&connector, "mcp", false, "print the URL, header and authentication of Claude's custom connector dialog instead of the page link")
-	c.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := out.check(); err != nil {
-			return err
-		}
-		start := ""
-		if base != "" {
-			b, err := baseOf(base)
-			if err != nil {
-				return err
-			}
-			start = b
-		}
-		const clear = "--mcp takes an https:// address, or http:// for a loopback address or localhost only: the token goes in a header, which http would send in the clear"
-		dir, err := a.serversDir()
-		if err != nil {
-			return err
-		}
-		token, err := a.readToken(dir)
-		if err != nil {
-			return err
-		}
-		addr := a.Addr
-		if len(args) == 1 {
-			addr = args[0]
-		}
-		if connector {
-			if start == "" {
-				start = "http://" + atLoopback(addr)[0]
-			}
-			if !secureBase(start) {
-				return errors.New(clear)
-			}
-			data := map[string]string{"url": start + mcpPath, "header": "Authorization: Bearer " + token, "authentication": "No sign in"}
-			return out.print(cmd.OutOrStdout(), "", ConnectorKind, data, func(w io.Writer) {
-				fmt.Fprintf(w, "URL: %s\nRequest header: %s\nAuthentication: %s\n", data["url"], data["header"], data["authentication"])
-			})
-		}
-		link := pageLink(addr, token)
-		if start != "" {
-			link = linkAt(start, token)
-		}
-		return out.print(cmd.OutOrStdout(), "", LinkKind, map[string]string{"url": link}, func(w io.Writer) { fmt.Fprintln(w, link) })
-	}
-	return c
-}
-
 func (a App) tokenCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "token",
@@ -700,7 +627,7 @@ question.`,
 			return err
 		}
 		link := pageLink(a.Addr, token)
-		return out.print(cmd.OutOrStdout(), "", LinkKind, map[string]string{"url": link}, func(w io.Writer) { fmt.Fprintln(w, link) })
+		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: []linkItem{pageItem(link)}}, func(w io.Writer) { fmt.Fprintln(w, link) })
 	}
 	ask.Flag(c)
 	return c

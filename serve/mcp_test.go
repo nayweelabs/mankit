@@ -43,19 +43,35 @@ func slowRelease() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "sl
 // machineFile is where machine set writes, so the test sees whether a tool ran it.
 func machineFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "machine") }
 
+// mcpEnvOff is the file whose being there makes this machine's variable switch mcp off, and mcpSwitchedOff the one that makes the owner's switch hold it off.
+func mcpEnvOff() string      { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-env-off") }
+func mcpSwitchedOff() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-switched-off") }
+
+// writeFile leaves an empty marker file at path.
+func writeFile(path string) error { return os.WriteFile(path, nil, 0o600) }
+
 // mcpSite names a command on every route: a read, a change, a delete, a read this machine makes CLI only in the tests, a read that fails, a feature's read, and a read and a change for the machine itself.
 func mcpSite() serve.Site {
 	h := func(w http.ResponseWriter, r *http.Request) {}
 	list := features.New([]features.Feature{{ID: "hear", Title: "Hear", Covers: "changes"}}, features.Store{
 		Off: func() ([]string, error) {
+			var off []string
 			if _, err := os.Stat(hearOff()); err == nil {
-				return []string{"hear"}, nil
+				off = append(off, "hear")
 			}
-			return nil, nil
+			if _, err := os.Stat(mcpSwitchedOff()); err == nil {
+				off = append(off, features.MCP.ID)
+			}
+			return off, nil
 		},
 		Keep: func(string, bool) error { return nil },
 	}, features.Closer{By: features.License, Closed: func() ([]string, error) {
 		if _, err := os.Stat(mcpLocked()); err == nil {
+			return []string{features.MCP.ID}, nil
+		}
+		return nil, nil
+	}}, features.Closer{By: features.Env, Closed: func() ([]string, error) {
+		if _, err := os.Stat(mcpEnvOff()); err == nil {
 			return []string{features.MCP.ID}, nil
 		}
 		return nil, nil
@@ -507,7 +523,7 @@ func TestMCPHelpHasTheStepsAndTheOthersPointToIt(t *testing.T) {
 		}
 		return c.Long
 	}
-	if got := help("mcp"); !strings.Contains(got, "e-designer server link --mcp --base https://<address>") || !strings.Contains(got, "serve --detach --host <address>") || !strings.Contains(got, "/mcp") {
+	if got := help("mcp"); !strings.Contains(got, "e-designer server link --base https://<address>") || !strings.Contains(got, "serve --detach --host <address>") || !strings.Contains(got, "/mcp") {
 		t.Errorf("mcp's help has no steps:\n%s", got)
 	}
 	for _, args := range [][]string{{"serve"}, {"server", "link"}} {
