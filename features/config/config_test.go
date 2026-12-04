@@ -217,4 +217,9 @@ func TestCheckRefusesAFeatureStoreWouldNotKeepThere(t *testing.T) {
 			t.Errorf("%q: %v, want %q", text, err, want)
 		}
 	}
+	// A list already widened, as a List's is, names mcp once in the refusal.
+	err := config.Check(path, []byte("features:\n  off:\n    - nope\n"), features.WithBuiltIn(all))
+	if err == nil || strings.Count(err.Error(), "mcp") != 1 {
+		t.Errorf("widened list: %v, want mcp named once", err)
+	}
 }

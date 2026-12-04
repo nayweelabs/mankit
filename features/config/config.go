@@ -193,7 +193,10 @@ func Check(path string, text []byte, all []features.Feature) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	keys := configdoc.Keys(doc.Content[0])
-	all = features.WithBuiltIn(all)
+	// Widened only when all lacks mankit's own, so a list already widened (a List's) does not name mcp twice in a refusal.
+	if !slices.ContainsFunc(all, func(f features.Feature) bool { return f.ID == features.MCP.ID }) {
+		all = features.WithBuiltIn(all)
+	}
 	for _, l := range []struct {
 		name string
 		on   bool
