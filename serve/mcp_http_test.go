@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // mcpServe runs `e-designer serve` with flags on the app of the MCP tests, in this process, and gives its address and token; mcpMachine comes first.
@@ -374,13 +375,14 @@ func TestMCPOverHTTPTakesNoCookie(t *testing.T) {
 	}
 }
 
-// Past four calls running at once a call is a tool error saying busy, and the rest answer.
+// Past four calls running at once a call is a tool error saying busy, at once; the four held calls answer once released.
 func TestMCPOverHTTPLimitsConcurrentCalls(t *testing.T) {
 	mcpMachine(t)
 	addr, token := mcpServe(t)
 	s := mcpRemote(t, addr, token)
-	results := make(chan *mcp.CallToolResult, 8)
-	for i := 0; i < 8; i++ {
+	const calls = 6
+	results := make(chan *mcp.CallToolResult, calls)
+	for i := 0; i < calls; i++ {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
@@ -391,24 +393,53 @@ func TestMCPOverHTTPLimitsConcurrentCalls(t *testing.T) {
 			results <- res
 		}()
 	}
-	busy, ok := 0, 0
-	for i := 0; i < 8; i++ {
-		res := <-results
-		text := ""
+	text := func(res *mcp.CallToolResult) string {
+		out := ""
 		for _, c := range res.Content {
-			if tc, isText := c.(*mcp.TextContent); isText {
-				text += tc.Text
+			if tc, ok := c.(*mcp.TextContent); ok {
+				out += tc.Text
 			}
 		}
-		switch {
-		case !res.IsError:
-			ok++
-		case strings.Contains(text, "too many tool calls"):
-			busy++
+		return out
+	}
+	// While four are held, only the two past the limit can answer, and each says busy.
+	for i := 0; i < calls-4; i++ {
+		select {
+		case res := <-results:
+			if !res.IsError || !strings.Contains(text(res), serve.ReasonBusy) {
+				t.Fatalf("a call past the limit answered %v %s", res.IsError, text(res))
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("no call past the limit answered busy")
 		}
 	}
-	if busy == 0 || ok == 0 || ok > 4 {
-		t.Fatalf("%d answered, %d busy", ok, busy)
+	if err := os.WriteFile(slowRelease(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		select {
+		case res := <-results:
+			if res.IsError {
+				t.Fatalf("a held call failed: %s", text(res))
+			}
+		case <-time.After(60 * time.Second):
+			t.Fatal("a held call did not answer once released")
+		}
+	}
+}
+
+// Over /mcp a word that opens with a dash is refused and nothing runs; on standard input and output it is a word as before.
+func TestMCPOverHTTPRefusesADashWord(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	s := mcpRemote(t, addr, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "greeting_set", Arguments: map[string]any{"args": []string{"--place=x"}}}); err == nil && !res.IsError {
+		t.Fatalf("a dash word ran over /mcp: %+v", res)
+	}
+	if _, err := os.Stat(greetingFile()); err == nil {
+		t.Fatal("a refused call changed the greeting")
 	}
 }
 
@@ -433,6 +464,16 @@ func TestMCPReadOnlyNeedsEveryFlagMarked(t *testing.T) {
 	}
 	if a := annotations(mcpSession(t), "greeting_slow"); a.ReadOnlyHint {
 		t.Errorf("stdio: a GET tool with an unmarked flag is read-only: %+v", a)
+	}
+	if a := annotations(mcpSession(t), "greeting_slow"); a.DestructiveHint == nil || *a.DestructiveHint {
+		t.Errorf("stdio: an unmarked flag makes a tool destructive: %+v", a)
+	}
+	if a := annotations(mcpSession(t), "greeting_export"); a.DestructiveHint == nil || !*a.DestructiveHint {
+		t.Errorf("stdio: a flag marked as writing is not destructive: %+v", a)
+	}
+	// An inherited flag marked WritesFlag counts: heard show is a read of the route, and changing for it.
+	if a := annotations(mcpSession(t), "heard_show"); a.ReadOnlyHint {
+		t.Errorf("stdio: an inherited writing flag leaves a tool read-only: %+v", a)
 	}
 	if a := annotations(mcpRemote(t, addr, token), "greeting_slow"); !a.ReadOnlyHint {
 		t.Errorf("/mcp: a GET tool that takes no flag is not read-only: %+v", a)

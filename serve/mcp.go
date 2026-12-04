@@ -293,8 +293,8 @@ func toolOf(a App, sc servedCommand, c *cobra.Command, given []string, remote bo
 	closed := false
 	ann := &mcp.ToolAnnotations{Title: a.command() + " " + sc.name, ReadOnlyHint: !changing, IdempotentHint: !changing, OpenWorldHint: &closed}
 	if changing {
-		// A flag that writes, on a route that only reads, overwrites what it names.
-		destructive := sc.destructive || !sc.changes
+		// A flag that writes, on a route that only reads, overwrites what it names; an unmarked flag makes a tool changing, not destructive.
+		destructive := sc.destructive || writesTaken(c, given, remote)
 		ann.DestructiveHint = &destructive
 	}
 	return &mcp.Tool{Name: toolName(sc.name), Title: ann.Title, Description: desc, InputSchema: inputOf(c, given, remote), Annotations: ann}
@@ -396,19 +396,27 @@ func annotate(f *pflag.Flag, key string) {
 	f.Annotations[key] = []string{"true"}
 }
 
-// changesOf reports whether a tool of sc changes data, which it does unless it is safe to say it does not: its route is a read, and every flag of the command itself that the tool takes is marked RemoteFlag, the route's own.
-// An unmarked flag, such as one that writes a file, makes the tool a changing one, so the assistant asks; WritesFlag says so outright for a flag the route takes too.
-// The app's own flags it inherits, such as where its data is, are not the command's.
+// writesTaken reports whether c has a flag marked WritesFlag that a tool takes, inherited or its own.
+func writesTaken(c *cobra.Command, given []string, remote bool) bool {
+	writes := false
+	check := func(f *pflag.Flag) {
+		writes = writes || f.Annotations[writesAnnotation] != nil && takes(f, given, remote)
+	}
+	c.NonInheritedFlags().VisitAll(check)
+	c.InheritedFlags().VisitAll(check)
+	return writes
+}
+
+// changesOf reports whether a tool of sc changes data, which it does unless it is safe to say it does not: its route is a read, no flag marked WritesFlag is taken, and every flag of the command itself that the tool takes is marked RemoteFlag, the route's own.
+// An unmarked flag makes the tool a changing one, so the assistant asks; WritesFlag says outright that a flag writes.
+// The app's own flags it inherits, such as where its data is, are not the command's, unless marked WritesFlag.
 func changesOf(sc servedCommand, c *cobra.Command, given []string, remote bool) bool {
-	if sc.changes {
+	if sc.changes || writesTaken(c, given, remote) {
 		return true
 	}
 	changes := false
 	c.NonInheritedFlags().VisitAll(func(f *pflag.Flag) {
-		if !takes(f, given, remote) {
-			return
-		}
-		changes = changes || f.Annotations[remoteAnnotation] == nil || f.Annotations[writesAnnotation] != nil
+		changes = changes || takes(f, given, remote) && f.Annotations[remoteAnnotation] == nil
 	})
 	return changes
 }
@@ -444,7 +452,7 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 			case r.slots <- struct{}{}:
 				defer func() { <-r.slots }()
 			default:
-				return r.failed(problem.Fail(problem.TypeFailed, "busy", "too many tool calls are running; try again in a moment")), nil
+				return r.failed(problem.Fail(problem.TypeFailed, ReasonBusy, "too many tool calls are running; try again in a moment")), nil
 			}
 		}
 		flags, args, err := wordsOf(c, req.Params.Arguments, r.givenNames, r.remote)
@@ -536,6 +544,10 @@ func wordsOf(c *cobra.Command, raw json.RawMessage, given []string, remote bool)
 		if name == argsProperty {
 			if err := json.Unmarshal(value, &args); err != nil {
 				return nil, nil, problem.Fail(problem.TypeRefused, "", "args is a list of words: "+err.Error())
+			}
+			// Over /mcp a word that opens with a dash is refused, so none passes for a flag the tool does not take.
+			if i := slices.IndexFunc(args, func(w string) bool { return strings.HasPrefix(w, "-") }); remote && i >= 0 {
+				return nil, nil, problem.Fail(problem.TypeRefused, "", c.CommandPath()+" takes no word that opens with a dash here")
 			}
 			continue
 		}

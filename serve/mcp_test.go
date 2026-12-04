@@ -37,6 +37,9 @@ func hearOff() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "hear-o
 // mcpLocked is the file whose being there makes the license close mcp, so a test ends the license while mcp runs.
 func mcpLocked() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "mcp-locked") }
 
+// slowRelease is the file whose being there lets greeting slow answer, so a test holds calls running without a clock.
+func slowRelease() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "slow-release") }
+
 // machineFile is where machine set writes, so the test sees whether a tool ran it.
 func machineFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "machine") }
 
@@ -136,6 +139,9 @@ func mcpRoot() *cobra.Command {
 	}
 
 	heard := &cobra.Command{Use: "heard", Short: "What was heard"}
+	// A flag heard show inherits, and that writes: it counts as one of the tool's own.
+	heard.PersistentFlags().String("log", "", "write what was heard to this file")
+	serve.WritesFlag(heard.PersistentFlags().Lookup("log"))
 	heard.AddCommand(&cobra.Command{Use: "show", Short: "Show what was heard", RunE: func(*cobra.Command, []string) error { return nil }})
 	// export reads the greeting, and writes it to --file when given: a flag of the CLI the HTTP route does not take. --filename only names a file to read, and is no more the route's.
 	var file2, filename string
@@ -152,12 +158,17 @@ func mcpRoot() *cobra.Command {
 		}
 		return exportOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "exported"}, func(w io.Writer) { fmt.Fprintln(w, "exported") })
 	}
-	slow := &cobra.Command{Use: "slow", Short: "Answer after a while", Args: cobra.NoArgs}
+	slow := &cobra.Command{Use: "slow", Short: "Answer once released", Args: cobra.NoArgs}
 	slowOut := app.Printer(slow)
 	// An unmarked flag of the CLI: a tool that takes it is never read-only.
 	slow.Flags().String("note", "", "a note only the CLI takes")
 	slow.RunE = func(cmd *cobra.Command, _ []string) error {
-		time.Sleep(2 * time.Second)
+		// Wait for the test to release it: the file's being there.
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(slowRelease()); err == nil {
+				break
+			}
+		}
 		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })
 	}
 	thing.AddCommand(show, set, remove, hide, fail, export, slow)
