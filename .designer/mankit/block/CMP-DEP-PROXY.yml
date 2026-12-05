@@ -1,0 +1,14 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-DEP-PROXY
+  title: Go module proxy
+spec:
+  place:
+    views:
+      - deployment
+  caption:
+    - "`proxy.golang.org`"
+  description: |
+    Shared infrastructure outside every place: the Go toolchain fetches the
+    tagged module through it by default.

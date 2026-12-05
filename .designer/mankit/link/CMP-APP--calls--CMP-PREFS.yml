@@ -1,0 +1,10 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-APP--calls--CMP-PREFS
+spec:
+  from: CMP-APP
+  to: CMP-PREFS
+  label: calls
+  description: |
+    prefs.AddTo and prefs.Asker.Ask in its own verbs (README, prefs).
