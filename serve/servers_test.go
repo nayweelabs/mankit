@@ -43,15 +43,15 @@ func TestServersListsADetachedServer(t *testing.T) {
 }
 
 // A server on every address records it as such, 0.0.0.0 or [::]; it is asked at loopback, which the guard takes, so it is listed as answering.
+// The server listens on loopback only, under an every-address record: a test never listens where the network reaches it.
 func TestServersFindsAServerOnEveryAddressAnswering(t *testing.T) {
 	for _, every := range []string{"0.0.0.0", "::"} {
 		t.Run(every, func(t *testing.T) {
-			machine(t)
-			e := answer(t, "", "serve", "--detach", "--addr", net.JoinHostPort(every, "0"), "--allow-remote")
-			t.Cleanup(func() { _, _ = run(t, "server", "stop", "--all", "--yes") })
+			dir := machine(t)
+			addr := everyAddress(t, dir, detached(t), every)
 			list, _ := answer(t, listSchema, "server", "list").Data.([]any)
-			if len(list) != 1 || list[0].(map[string]any)["answering"] != true {
-				t.Fatalf("started %v, listed %v", e.Data, list)
+			if len(list) != 1 || list[0].(map[string]any)["answering"] != true || addrOf(list[0].(map[string]any)["record"].(map[string]any)) != addr {
+				t.Fatalf("recorded %s, listed %v", addr, list)
 			}
 		})
 	}
