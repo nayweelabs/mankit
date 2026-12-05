@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -289,7 +290,18 @@ func detached(t *testing.T) map[string]any {
 		t.Fatalf("not a contracts server record: %v\n%s", err, raw)
 	}
 	rec := e.Data.(map[string]any)
-	t.Cleanup(func() { _, _ = run(t, "server", "stop", "--all", "--yes") })
+	pid := int(rec["metadata"].(map[string]any)["pid"].(float64))
+	t.Cleanup(func() {
+		// A test may have stopped the server already, so a failed stop counts only while the server still runs.
+		// stop returns once the address refuses and the server may still be shutting down, so wait for its pid to be gone.
+		out, err := run(t, "server", "stop", "--all", "--yes")
+		for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Errorf("pid %d still runs after server stop (error: %v)\n%s", pid, err, out)
+				return
+			}
+		}
+	})
 	return rec
 }
 
@@ -325,6 +337,18 @@ func everyAddress(t *testing.T, dir string, rec map[string]any, host string) str
 	t.Helper()
 	_, port, _ := net.SplitHostPort(addrOf(rec))
 	addr := net.JoinHostPort(host, port)
+	// The server reads its record back after writing it and serves only then; an answer means it is done with the file.
+	client := http.Client{Timeout: 500 * time.Millisecond}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		resp, err := client.Get("http://" + addrOf(rec) + "/api/version")
+		if err == nil {
+			resp.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server at %s does not answer: %v", addrOf(rec), err)
+		}
+	}
 	old := recordPath(dir, addrOf(rec))
 	raw, err := os.ReadFile(old)
 	if err != nil {
@@ -404,7 +428,7 @@ func TestMain(m *testing.M) {
 // It asks pgrep, which Linux and macOS have; without it there is nothing to check with.
 func serversLeft() string {
 	var left []byte
-	for range 20 {
+	for range 70 {
 		left, _ = exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
 		if len(left) == 0 {
 			return ""
