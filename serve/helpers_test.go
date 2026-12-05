@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -376,7 +377,26 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if left := serversLeft(); left != "" && code == 0 {
+		os.Stderr.WriteString("a server a test started is still running after the tests, pid " + left + "\n")
+		code = 1
+	}
+	os.Exit(code)
+}
+
+// serversLeft is the pids of this test binary's children still running once a server it stopped had time to exit, or "" when none is.
+// It asks pgrep, which Linux and macOS have; without it there is nothing to check with.
+func serversLeft() string {
+	var left []byte
+	for range 20 {
+		left, _ = exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
+		if len(left) == 0 {
+			return ""
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return strings.Join(strings.Fields(string(left)), ", ")
 }
 
 // servingAt is the address a server's "serving on" record names in out, its log lines, or "" before it says so.
