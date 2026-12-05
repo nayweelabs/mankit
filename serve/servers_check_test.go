@@ -115,11 +115,10 @@ func TestServersCheckAnAddressPassesWhenItAnswers(t *testing.T) {
 }
 
 // A server on every address is checked at loopback, and an address no record names still passes while it answers.
+// The server listens on loopback only, under an every-address record: a test never listens where the network reaches it.
 func TestServersCheckAnAddressAtLoopback(t *testing.T) {
-	machine(t)
-	e := answer(t, "", "serve", "--detach", "--addr", "0.0.0.0:0", "--allow-remote")
-	t.Cleanup(func() { _, _ = run(t, "server", "stop", "--all", "--yes") })
-	_, port, _ := net.SplitHostPort(addrOf(e.Data.(map[string]any)))
+	dir := machine(t)
+	_, port, _ := net.SplitHostPort(everyAddress(t, dir, detached(t), "0.0.0.0"))
 	if out, err := run(t, "server", "list", "--check", net.JoinHostPort("127.0.0.1", port)); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

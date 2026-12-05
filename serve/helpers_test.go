@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -191,7 +195,7 @@ func help(t *testing.T, args ...string) string {
 	return out
 }
 
-// machine gives the test its own data folder and lets serve --detach start this test binary as the app.
+// machine gives the test its own data folder and lets serve --detach start this test binary as the app, one that ends when this test binary does.
 func machine(t *testing.T) string {
 	t.Helper()
 	data := t.TempDir()
@@ -199,7 +203,7 @@ func machine(t *testing.T) string {
 	// The logs folder too, under ~/Library/Logs on macOS (G-STACK-8).
 	t.Setenv("XDG_STATE_HOME", filepath.Join(data, "state"))
 	t.Setenv("HOME", filepath.Join(data, "home"))
-	t.Setenv("SERVE_TEST_CHILD", "1")
+	t.Setenv("SERVE_TEST_CHILD", strconv.Itoa(os.Getpid()))
 	return filepath.Join(data, home.Org, home.Folder("designer"), "servers")
 }
 
@@ -286,7 +290,18 @@ func detached(t *testing.T) map[string]any {
 		t.Fatalf("not a contracts server record: %v\n%s", err, raw)
 	}
 	rec := e.Data.(map[string]any)
-	t.Cleanup(func() { _, _ = run(t, "server", "stop", "--all", "--yes") })
+	pid := int(rec["metadata"].(map[string]any)["pid"].(float64))
+	t.Cleanup(func() {
+		// A test may have stopped the server already, so a failed stop counts only while the server still runs.
+		// stop returns once the address refuses and the server may still be shutting down, so wait for its pid to be gone.
+		out, err := run(t, "server", "stop", "--all", "--yes")
+		for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Errorf("pid %d still runs after server stop (error: %v)\n%s", pid, err, out)
+				return
+			}
+		}
+	})
 	return rec
 }
 
@@ -304,11 +319,54 @@ func writeRecord(t *testing.T, dir, addr string, pid int) string {
 		"spec":     map[string]any{"version": "5.0.0", "startedAt": "2026-11-11T13:00:00Z", "detached": true},
 	}
 	raw, _ := json.Marshal(rec)
-	path := filepath.Join(dir, strings.NewReplacer(":", "-").Replace(addr)+".json")
+	path := recordPath(dir, addr)
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// recordPath is the file a server's record for addr is in, named as the server names it.
+func recordPath(dir, addr string) string {
+	return filepath.Join(dir, serve.FileName(addr))
+}
+
+// everyAddress turns the record of a server on loopback into one on host's every address (0.0.0.0 or ::), as such a server records itself,
+// so a test about a server on every address needs none listening beyond loopback; it returns the address recorded.
+func everyAddress(t *testing.T, dir string, rec map[string]any, host string) string {
+	t.Helper()
+	_, port, _ := net.SplitHostPort(addrOf(rec))
+	addr := net.JoinHostPort(host, port)
+	// The server reads its record back after writing it and serves only then; an answer means it is done with the file.
+	client := http.Client{Timeout: 500 * time.Millisecond}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		resp, err := client.Get("http://" + addrOf(rec) + "/api/version")
+		if err == nil {
+			resp.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server at %s does not answer: %v", addrOf(rec), err)
+		}
+	}
+	old := recordPath(dir, addrOf(rec))
+	raw, err := os.ReadFile(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r map[string]any
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	r["metadata"].(map[string]any)["addr"] = addr
+	raw, _ = json.Marshal(r)
+	if err := os.WriteFile(recordPath(dir, addr), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	return addr
 }
 
 // goneAddr is an address nothing listens on.
@@ -343,14 +401,41 @@ var _ io.Writer = (*syncBuffer)(nil)
 func TestMain(m *testing.M) {
 	runMCPChild()
 	// The child of serve --detach is this test binary started again: it runs the app's root, as a real app's binary would.
-	if os.Getenv("SERVE_TEST_CHILD") == "1" && len(os.Args) > 1 && os.Args[1] == "serve" {
+	if parent, err := strconv.Atoi(os.Getenv("SERVE_TEST_CHILD")); err == nil && len(os.Args) > 1 && os.Args[1] == "serve" {
+		// SERVE_TEST_CHILD is the pid of the test binary that started it. Once that one is gone, killed too, no cleanup will stop this server,
+		// so it stops itself: on Linux and macOS a child whose parent died is handed to another parent.
+		go func() {
+			for os.Getppid() == parent {
+				time.Sleep(100 * time.Millisecond)
+			}
+			os.Exit(1)
+		}()
 		if err := root(nil).Execute(); err != nil {
 			os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if left := serversLeft(); left != "" && code == 0 {
+		os.Stderr.WriteString("a server a test started is still running after the tests, pid " + left + "\n")
+		code = 1
+	}
+	os.Exit(code)
+}
+
+// serversLeft is the pids of this test binary's children still running once a server it stopped had time to exit, or "" when none is.
+// It asks pgrep, which Linux and macOS have; without it there is nothing to check with.
+func serversLeft() string {
+	var left []byte
+	for range 70 {
+		left, _ = exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
+		if len(left) == 0 {
+			return ""
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return strings.Join(strings.Fields(string(left)), ", ")
 }
 
 // servingAt is the address a server's "serving on" record names in out, its log lines, or "" before it says so.
