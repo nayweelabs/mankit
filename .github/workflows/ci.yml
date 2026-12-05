@@ -47,6 +47,15 @@ jobs:
       - name: test
         if: steps.scope.outputs.code == 'true'
         run: go test ./...
+      # A test server left running listens on after its tests; one still alive once they end fails, even when they passed.
+      - name: no test server left
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          sleep 2
+          if pgrep -fl 'serve\.test'; then
+            echo "a serve.test process outlived the tests"
+            exit 1
+          fi
       # Two users on two machines share one served folder: the store refuses one the other's unfinished change (ADR-S22).
       - name: store, two users
         if: steps.scope.outputs.code == 'true'

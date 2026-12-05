@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -177,7 +179,7 @@ func help(t *testing.T, args ...string) string {
 	return out
 }
 
-// machine gives the test its own data folder and lets serve --detach start this test binary as the app.
+// machine gives the test its own data folder and lets serve --detach start this test binary as the app, one that ends when this test binary does.
 func machine(t *testing.T) string {
 	t.Helper()
 	data := t.TempDir()
@@ -185,7 +187,7 @@ func machine(t *testing.T) string {
 	// The logs folder too, under ~/Library/Logs on macOS (G-STACK-8).
 	t.Setenv("XDG_STATE_HOME", filepath.Join(data, "state"))
 	t.Setenv("HOME", filepath.Join(data, "home"))
-	t.Setenv("SERVE_TEST_CHILD", "1")
+	t.Setenv("SERVE_TEST_CHILD", strconv.Itoa(os.Getpid()))
 	return filepath.Join(data, home.Org, home.Folder("designer"), "servers")
 }
 
@@ -290,11 +292,42 @@ func writeRecord(t *testing.T, dir, addr string, pid int) string {
 		"spec":     map[string]any{"version": "5.0.0", "startedAt": "2026-11-11T13:00:00Z", "detached": true},
 	}
 	raw, _ := json.Marshal(rec)
-	path := filepath.Join(dir, strings.NewReplacer(":", "-").Replace(addr)+".json")
+	path := recordPath(dir, addr)
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// recordPath is the file a server's record for addr is in, named as the server names it.
+func recordPath(dir, addr string) string {
+	return filepath.Join(dir, strings.NewReplacer(":", "-", "[", "-", "]", "-").Replace(addr)+".json")
+}
+
+// everyAddress turns the record of a server on loopback into one on host's every address (0.0.0.0 or ::), as such a server records itself,
+// so a test about a server on every address needs none listening beyond loopback; it returns the address recorded.
+func everyAddress(t *testing.T, dir string, rec map[string]any, host string) string {
+	t.Helper()
+	_, port, _ := net.SplitHostPort(addrOf(rec))
+	addr := net.JoinHostPort(host, port)
+	old := recordPath(dir, addrOf(rec))
+	raw, err := os.ReadFile(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r map[string]any
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	r["metadata"].(map[string]any)["addr"] = addr
+	raw, _ = json.Marshal(r)
+	if err := os.WriteFile(recordPath(dir, addr), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	return addr
 }
 
 // goneAddr is an address nothing listens on.
@@ -328,7 +361,15 @@ var _ io.Writer = (*syncBuffer)(nil)
 
 func TestMain(m *testing.M) {
 	// The child of serve --detach is this test binary started again: it runs the app's root, as a real app's binary would.
-	if os.Getenv("SERVE_TEST_CHILD") == "1" && len(os.Args) > 1 && os.Args[1] == "serve" {
+	if parent, err := strconv.Atoi(os.Getenv("SERVE_TEST_CHILD")); err == nil && len(os.Args) > 1 && os.Args[1] == "serve" {
+		// SERVE_TEST_CHILD is the pid of the test binary that started it. Once that one is gone, killed too, no cleanup will stop this server,
+		// so it stops itself: on Linux and macOS a child whose parent died is handed to another parent.
+		go func() {
+			for os.Getppid() == parent {
+				time.Sleep(100 * time.Millisecond)
+			}
+			os.Exit(1)
+		}()
 		if err := root(nil).Execute(); err != nil {
 			os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
