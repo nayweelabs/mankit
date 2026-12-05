@@ -1,0 +1,16 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-CTX-CONTROLROOM
+  title: control-room
+spec:
+  place:
+    views:
+      - context
+    group: GRP-CTX-APPS
+  ui-design:
+    look: soft
+  caption:
+    - "ask, helpout, home, settings"
+  description: |
+    Imports ask, helpout, home and settings. Product ID control-room.

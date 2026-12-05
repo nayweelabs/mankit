@@ -1,0 +1,48 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Flow
+metadata:
+  id: set-config
+  title: Somebody changes one setting from the command line
+spec:
+  entry:
+    method: EXEC
+    path: /<app> set config <key> <value>
+  steps:
+    - id: caller
+      at: CMP-APP
+      phase: caller
+      label: "<app> set config theme nord"
+      note: The app added settings/cli's get and set config, then prefs.AddTo, which wraps set config.
+    - id: wrap
+      at: CMP-PREFS
+      phase: pre
+      label: "set config asks first: Asker.Ask, type settings"
+      note: A confirm.<type> key is checked against the app's types and the three styles here. --dry-run asks nothing and writes nothing.
+    - id: ask
+      at: CMP-ASK
+      phase: pre
+      label: "ask.Change: Proceed? [y/N/a] in the settings style"
+      note: With --yes it goes ahead; with no terminal on stdin and stderr it is refused (ErrRefused, exit 3 through helpout); a no writes nothing.
+    - id: yes
+      at: CMP-PREFS
+      phase: pre
+      label: After the yes, the app's Migrate, then the original set config
+      note: "Migrate (the app passes home.Migrate) copies the old files once, before anything is written; a remembered answer is saved as never."
+    - id: verb
+      at: CMP-SETTINGSCLI
+      phase: execute
+      label: settings/cli's set config runs
+    - id: set
+      at: CMP-SETTINGS
+      phase: execute
+      label: "settings.Set: value allowed? change only that key's line"
+      note: A value the key does not allow is refused, naming the allowed ones; an empty value puts the key back to its default; a block, list, anchor or repeated key is refused, to be changed by hand.
+    - id: write
+      at: CMP-CONFIGFILE
+      phase: execute
+      label: "WriteFile: synced temp file, then rename"
+      note: The real file behind a symlink is replaced and keeps its mode, so a crash leaves the old file or the new one, never half of it.
+    - id: answer
+      at: CMP-APP
+      phase: return
+      label: The key's new row is printed (table, json or yaml)

@@ -1,0 +1,10 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-APP--calls--CMP-THEME
+spec:
+  from: CMP-APP
+  to: CMP-THEME
+  label: calls
+  description: |
+    theme.Resolve(app, flag, set) at start (README, theme).

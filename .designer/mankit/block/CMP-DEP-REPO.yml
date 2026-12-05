@@ -1,0 +1,24 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-DEP-REPO
+  title: "Repository ElderlyGate/mankit"
+spec:
+  place:
+    views:
+      - deployment
+    group: GRP-DEP-GITHUB
+  caption:
+    - "a release tags `vX.Y.Z`, builds nothing"
+    - "module path `github.com/tugbayatilla/mankit/v3`"
+  description: |
+    The source. release.yml runs the org's release workflow on every push to
+    main with `build: none`: a version tag and no binary, as a library has
+    none. The module path is github.com/tugbayatilla/mankit/v3 until a later
+    migration moves it with the org rename (README).
+    ci.yml runs gorelease on every pull request: a break in the public API
+    fails it unless the module path moves to the next major.
+  source:
+    where:
+      - .github/workflows/release.yml
+      - README.md#develop-alongside-the-apps

@@ -1,0 +1,10 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Link
+metadata:
+  id: CMP-APP--calls--CMP-QUEUE
+spec:
+  from: CMP-APP
+  to: CMP-QUEUE
+  label: calls
+  description: |
+    queue.Change(ctx, change, write, readBack) for every change to the served thing, from its CLI and its server alike; List for <app> queue (README, Change queue).

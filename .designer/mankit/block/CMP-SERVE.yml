@@ -1,0 +1,41 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Block
+metadata:
+  id: CMP-SERVE
+  title: "serve"
+spec:
+  place:
+    group: GRP-CLI
+  code:
+    implements: serve/handler.go
+  caption:
+    - "the server every app shares: guard,"
+    - "contract, envelope, 428, servers"
+  description: |
+    App.Handler serves an app's routes behind the guard: this machine's
+    address or a --host name, the page from its link (?token=) and a Strict
+    cookie <app>-token-<port>, the token as Authorization: Bearer, the
+    page's own origin, JSON bodies. The token is the machine's file in the
+    app's data folder, checked on every request (a stat, a read only when it
+    changed), so servers token renew reaches running servers at once.
+    App.Folder names the app's folders where they differ from its ID. GET /api/version is the one version answer
+    (contracts version/v1, on envelope/v1 for good), never refused a contract, listing them in data.supportedContracts;
+    Accept-Contract picks one, or 406
+    unsupported_contract, and 428 refused (unconfirmed) for a change without confirm=yes unless the
+    user picked never for its action type (confirm=remember saves that
+    through Site.Remember); Route.ActionFor, when set, gives one request's
+    change and whether it asks at all, and a change to the system itself
+    always asks; the question is for the person, the token is the guard. Every answer is the contracts
+    envelope with source and each error a Problem (Write, WriteError, Fail; Answer, Failure and Encode for the
+    CLI); each of App.Contracts is a Contract {Version, Envelope}, Envelope v1 (the default) or v2, never going back,
+    and a contract on envelope/v1 keeps mankit v2's bytes, with ran and error/v1 codes. A guard refusal is in the contract asked for when served. App.Commands adds serve [--detach], servers, servers stop,
+    servers link and servers token renew; every server, detached or not, leaves a record (contracts
+    mankit/v1) in the app's data folder, and a server is known by asking
+    its address without the token. Stopping tells a long answer, such as
+    a stream, that the server is stopping. A switchable module is reached
+    only through Site.Features: the serve.Part attached to a feature adds
+    routes, served only while it is on, and hears of each change whose
+    answer was good (Route.Changes names the thing), or that it missed one
+    while off or broken; a broken feature answers 503 failed (feature_needs_values)
+    and is logged at start. Site.Needs are the values the core cannot run
+    without: missing, serve refuses to start (failed, core_needs_values). StopOnShutdown does the same for an app's own http.Server.

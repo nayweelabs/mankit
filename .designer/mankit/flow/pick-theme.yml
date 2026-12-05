@@ -1,0 +1,36 @@
+apiVersion: elderlygate/designer/design/v2
+kind: Flow
+metadata:
+  id: pick-theme
+  title: An app picks its colours at start
+spec:
+  entry:
+    method: EXEC
+    path: /<app> --theme <name>
+  steps:
+    - id: caller
+      at: CMP-APP
+      phase: caller
+      label: The app starts, with or without --theme
+    - id: resolve
+      at: CMP-THEME
+      phase: pre
+      label: theme.Resolve(app, flag, set)
+    - id: path
+      at: CMP-CONFIGFILE
+      phase: pre
+      label: "configfile.Path: the app's config.yaml"
+    - id: folder
+      at: CMP-HOME
+      phase: pre
+      label: "home.File: <config folder>/<product id>/config.yaml"
+      note: A path and nothing more; no file is made or copied, so starting the app changes nothing.
+    - id: pick
+      at: CMP-THEME
+      phase: execute
+      label: "--theme wins, then NO_COLOR (mono), then theme: and background:"
+      note: "background: auto asks the terminal whether it is dark; each of the five palettes has a dark and a light variant."
+    - id: answer
+      at: CMP-APP
+      phase: return
+      label: "a Choice: the app builds its colours on theme.Base"
