@@ -316,7 +316,7 @@ func writeRecord(t *testing.T, dir, addr string, pid int) string {
 
 // recordPath is the file a server's record for addr is in, named as the server names it.
 func recordPath(dir, addr string) string {
-	return filepath.Join(dir, strings.NewReplacer(":", "-", "[", "-", "]", "-").Replace(addr)+".json")
+	return filepath.Join(dir, serve.FileName(addr))
 }
 
 // everyAddress turns the record of a server on loopback into one on host's every address (0.0.0.0 or ::), as such a server records itself,
