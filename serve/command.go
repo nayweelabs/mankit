@@ -391,7 +391,7 @@ func childArgs(cmd *cobra.Command) []string {
 // serverCommand is the thing server: list, stop, link and token renew.
 func (a App) serverCommand(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	server := &cobra.Command{Use: "server", Short: "The servers of this app on this machine"}
-	token := a.tokenCommand(confirm)
+	token := a.tokenCommand(open, confirm)
 	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(open), token)
 	return server
 }
@@ -578,7 +578,7 @@ so. It asks first, as a change of type run.`,
 	return c
 }
 
-func (a App) tokenCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
+func (a App) tokenCommand(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "token",
 		Short: "The token every server of this app on this machine asks for",
@@ -587,18 +587,21 @@ app's data folder and is never printed alone: every page and client gets in
 through the link ` + "`server link`" + ` prints.`,
 		Args: cobra.NoArgs,
 	}
-	c.AddCommand(a.renewCommand(confirm))
+	c.AddCommand(a.renewCommand(open, confirm))
 	return c
 }
 
-func (a App) renewCommand(confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
+func (a App) renewCommand(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "renew",
 		Short: "Replace the token with a new one, without restarting the servers",
-		Long: `Replace this machine's token with a new one and print the link that opens the
-page of the server on ` + a.Addr + ` with it; ` + "`server link <addr>`" + ` prints the link
-for another address of this machine, and one reached from another machine needs
---base https://<address>. --base starts the link as server link's does, and the same rule holds:
+		Long: `Replace this machine's token with a new one and print the links into every
+running server with it, as ` + "`server link`" + ` prints them: its page and its MCP door,
+the server on ` + a.Addr + ` first. A server on an address other machines reach gets
+no link, only why, since the token would travel unencrypted:
+` + "`server link --base https://<address>`" + ` prints its links. With no server
+running, or none a link can reach, the links are for ` + a.Addr + `, and a line says why.
+--base starts the links as server link's does, and the same rule holds:
 a link that would send the token unencrypted is refused.
 
 Every running server takes the new token on its next request and refuses the
@@ -614,12 +617,12 @@ question.`,
 		if err := out.check(); err != nil {
 			return err
 		}
-		// Before anything changes: a link that would show the token unencrypted is refused, and the token stays as it is.
-		start, err := startOf(a.Addr, base)
+		dir, err := a.serversDir()
 		if err != nil {
 			return err
 		}
-		dir, err := a.serversDir()
+		// Before anything changes: a link that would show the token unencrypted is refused, and the token stays as it is.
+		starts, notes, err := a.liveStarts(dir, base)
 		if err != nil {
 			return err
 		}
@@ -635,8 +638,13 @@ question.`,
 		if err != nil {
 			return err
 		}
-		link := linkAt(start, token)
-		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: []linkItem{pageItem(link)}}, func(w io.Writer) { fmt.Fprintln(w, link) })
+		links := a.links(cmd, open, starts, token)
+		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: links}, func(w io.Writer) {
+			printLinks(w, links)
+			for _, n := range notes {
+				fmt.Fprintln(w, n)
+			}
+		})
 	}
 	ask.Flag(c)
 	return c
