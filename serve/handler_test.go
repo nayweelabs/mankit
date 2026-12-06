@@ -937,6 +937,12 @@ func TestServeRefusedPageDropsTheTokenAndNamesTheRenewAndPort(t *testing.T) {
 	if strings.Contains(w.Body.String(), "<port>") {
 		t.Errorf("the page holds a literal <port>: %s", w.Body)
 	}
+	if n := strings.Count(w.Body.String(), "renew it with"); n != 1 {
+		t.Errorf("the page says the renew sentence %d times, want once: %s", n, w.Body)
+	}
+	if _, todo, _ := strings.Cut(w.Body.String(), "What to do"); !strings.Contains(todo, "renew it with") {
+		t.Errorf("the renew sentence is not under What to do: %s", w.Body)
+	}
 	req = httptest.NewRequest("GET", "http://tunnel.example:7480/api/greeting", nil)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)

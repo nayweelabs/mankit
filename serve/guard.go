@@ -123,7 +123,7 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 				return
 			}
 			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonPlainHTTP, fmt.Sprintf(
-				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine. If you sent the token this way, it may have been seen: renew it with `%s server token renew`", a.command(), a.command())))
+				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine. %s", a.command(), renewAdvice(a.command()))))
 			return
 		}
 		// Read on every request, so a renewed token counts at once; a file that cannot be trusted lets nobody in.

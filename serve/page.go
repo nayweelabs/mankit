@@ -56,6 +56,11 @@ func quality(accept, kind, sub string) float64 {
 	return best
 }
 
+// renewAdvice is what to do after sending the token in the clear: one text for the refusal's detail and its page's what to do.
+func renewAdvice(command string) string {
+	return "If you sent the token this way, it may have been seen: renew it with `" + command + " server token renew`"
+}
+
 // refusal is what a page says for one reason: a short title, why it happens and what to do, with %s for the command to run: the app's command, or the whole refused command for cli_only.
 type refusal struct{ title, why, todo string }
 
@@ -66,7 +71,7 @@ var refusals = map[string]refusal{
 		"Open it at this machine's own address, such as http://localhost:<port>, or start the server with `%s serve --host <name>` for the name you used."},
 	ReasonPlainHTTP: {"Open this page over https",
 		"The server does not take its token over plain http from another machine, as anyone on the way could read it.",
-		"Reach it over https, through a tunnel or a hosted address, or open it at http://localhost:<port> on its own machine. If you sent the token this way, it may have been seen: renew it with `%s server token renew`."},
+		"Reach it over https, through a tunnel or a hosted address, or open it at http://localhost:<port> on its own machine. " + renewAdvice("%s") + "."},
 	ReasonToken: {"Open this page from its link",
 		"The server asks every request for its token, which only the link it prints carries, so nobody else on this machine or network can use it.",
 		"Run `%s server link` and open the link it prints."},
@@ -138,11 +143,16 @@ func writePage(w http.ResponseWriter, status int, command, run, port string, p p
 		todo = strings.ReplaceAll(todo, ":<port>", "")
 	}
 	todo = strings.ReplaceAll(todo, "<port>", port)
+	// A program reads the advice in the detail; a page says it once, under what to do.
+	detail := p.Detail
+	if advice := renewAdvice(run); strings.Contains(todo, advice) {
+		detail = strings.TrimSpace(strings.Replace(detail, advice, "", 1))
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
-	_ = page.Execute(w, map[string]any{"Title": r.title, "Detail": p.Detail, "Why": r.why, "Todo": todo,
+	_ = page.Execute(w, map[string]any{"Title": r.title, "Detail": detail, "Why": r.why, "Todo": todo,
 		"App": command, "Word": word, "Status": status})
 }
 
