@@ -236,13 +236,56 @@ func TestServeLetsNobodyInWhileTheTokenFolderIsOpenToOthers(t *testing.T) {
 	}
 }
 
-func TestServeAnswersANameItWasGiven(t *testing.T) {
-	req := httptest.NewRequest("GET", "http://tunnel.example/api/version", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	w := httptest.NewRecorder()
-	handler(t, nil).ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body)
+// A token is taken at this machine's own name, or over https at a name serve --host gives; over plain http at that name it is refused before any compare, at every door.
+func TestServeTakesATokenFromAnotherMachineOverHTTPSOnly(t *testing.T) {
+	sends := map[string]func(*http.Request){
+		"page link":   func(r *http.Request) { r.URL.RawQuery = "token=" + token },
+		"page cookie": func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "designer-token-7480", Value: token}) },
+		"api bearer":  func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
+		"api cookie":  func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "designer-token-7480", Value: token}) },
+		"mcp bearer":  func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
+	}
+	paths := map[string]string{"page link": "/", "page cookie": "/", "api bearer": "/api/greeting", "api cookie": "/api/greeting", "mcp bearer": "/mcp"}
+	ways := []struct {
+		name  string
+		host  string
+		https func(*http.Request)
+		taken bool
+	}{
+		{"own host over http", "127.0.0.1:7480", func(*http.Request) {}, true},
+		{"loopback 127.0.0.2 over http", "127.0.0.2:7480", func(*http.Request) {}, true},
+		{"localhost with a dot over http", "localhost.:7480", func(*http.Request) {}, true},
+		{"LOCALHOST over http", "LOCALHOST:7480", func(*http.Request) {}, true},
+		{"bracketed ::1 with port over http", "[::1]:7480", func(*http.Request) {}, true},
+		{"--host name over plain http", "tunnel.example:7480", func(*http.Request) {}, false},
+		{"--host name behind https", "tunnel.example:7480", func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "https") }, true},
+		{"--host name over tls", "tunnel.example:7480", func(r *http.Request) { r.TLS = &tls.ConnectionState{} }, true},
+	}
+	h := handler(t, nil)
+	for door, send := range sends {
+		for _, way := range ways {
+			t.Run(door+"/"+way.name, func(t *testing.T) {
+				req := httptest.NewRequest("GET", "http://"+way.host+paths[door], nil)
+				send(req)
+				way.https(req)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				refused := w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "plain http")
+				if door == "page link" && !way.taken {
+					// The link's token is taken off the address bar; the page it leads to is the refusal.
+					refused = w.Code == http.StatusOK && strings.Contains(w.Body.String(), `location.replace("/")`)
+				}
+				if refused == way.taken || w.Code == http.StatusUnauthorized {
+					t.Fatalf("status %d, taken %v: %s", w.Code, way.taken, w.Body)
+				}
+				if !way.taken && strings.Contains(w.Body.String(), token) {
+					t.Fatalf("the refusal holds the token: %s", w.Body)
+				}
+				if !way.taken && door != "page link" && door != "page cookie" && !strings.Contains(w.Body.String(), `"`+serve.ReasonPlainHTTP+`"`) {
+					t.Fatalf("the refusal does not give its reason: %s", w.Body)
+				}
+			})
+		}
 	}
 }
 
@@ -867,6 +910,38 @@ func TestServeOnwardPageDropsTheTokenFromTheHistory(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `location.replace("/board")`) {
 		t.Fatalf("the page does not replace its history entry: %s", w.Body)
+	}
+}
+
+// A refused link leaves no token on the address bar, and the refusal it leads to names the renew command and the server's own port.
+func TestServeRefusedPageDropsTheTokenAndNamesTheRenewAndPort(t *testing.T) {
+	h := handler(t, nil)
+	req := httptest.NewRequest("GET", "http://tunnel.example:7480/board?token="+token, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `location.replace("/board")`) || strings.Contains(w.Body.String(), token) || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("status %d, cookies %v: %s", w.Code, w.Result().Cookies(), w.Body)
+	}
+	req = httptest.NewRequest("GET", "http://tunnel.example:7480/board", nil)
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "location.replace") || strings.Contains(w.Body.String(), "http-equiv") {
+		t.Fatalf("the tokenless address does not stop at the refusal: status %d: %s", w.Code, w.Body)
+	}
+	for _, want := range []string{"renew it with `e-designer server token renew`", "http://localhost:7480"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the refusal page lacks %q: %s", want, w.Body)
+		}
+	}
+	if strings.Contains(w.Body.String(), "<port>") {
+		t.Errorf("the page holds a literal <port>: %s", w.Body)
+	}
+	req = httptest.NewRequest("GET", "http://tunnel.example:7480/api/greeting", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), "`e-designer server token renew`") {
+		t.Errorf("the JSON detail lacks the renew command: %s", w.Body)
 	}
 }
 

@@ -51,12 +51,20 @@ func secureBase(base string) bool {
 	if err != nil {
 		return false
 	}
-	// The three the contracts' link schema names: 127.0.0.1, localhost and ::1; another loopback address, such as 127.0.0.2, is not this machine's own by name.
-	switch u.Hostname() {
+	return ownName(u.Hostname()) || u.Scheme == "https"
+}
+
+// ownName reports whether host, with or without a port, is one of this machine's own names: 127.0.0.1, localhost or ::1.
+func ownName(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	// Links are narrower than thisMachine: the contract's link url rule allows http only for 127.0.0.1, localhost or [::1].
+	switch strings.Trim(host, "[]") {
 	case "127.0.0.1", "localhost", "::1":
 		return true
 	}
-	return u.Scheme == "https"
+	return false
 }
 
 // validPort reports whether u's host has no port, or one from 1 to 65535; a host ending in a bare colon has none to give.
@@ -107,6 +115,17 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 		}
 		// The MCP door is read by programs, as the API is: its token comes as Authorization: Bearer, which a custom connector sends as a request header.
 		page := !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != mcpPath
+		// A token sent in the clear to another machine is never taken, so no such setup ever works; a forged header gains nothing without the token.
+		if !thisMachine(r.Host) && !overTLS(r) {
+			// Nothing is read of a link's token, but it stays off the address bar as on an accepted page; the page it leads to is the refusal.
+			if page && r.URL.Query().Has(tokenParam) {
+				writeOnward(w, withoutToken(r.URL))
+				return
+			}
+			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonPlainHTTP, fmt.Sprintf(
+				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine. If you sent the token this way, it may have been seen: renew it with `%s server token renew`", a.command(), a.command())))
+			return
+		}
 		// Read on every request, so a renewed token counts at once; a file that cannot be trusted lets nobody in.
 		token, err := a.readToken(dir)
 		if err != nil {
@@ -184,7 +203,7 @@ func writeOnward(w http.ResponseWriter, path string) {
 
 // writeLinkPage tells a browser without a valid cookie, after a renew too, where its link is, and holds no secret.
 func (a App) writeLinkPage(w http.ResponseWriter) {
-	writePage(w, http.StatusUnauthorized, a.command(), a.command(), *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
+	writePage(w, http.StatusUnauthorized, a.command(), a.command(), "", *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
 }
 
 // withoutToken is u on this server, as a path, with the token taken out of its query.
@@ -201,19 +220,31 @@ func withoutToken(u *url.URL) string {
 	return path + "?" + q.Encode()
 }
 
-// allowedHost reports whether a request's Host is this machine, or a name the server was told to answer to (DNS rebinding).
-func allowedHost(hostport string, hosts []string) bool {
+// cleanHost is a request's Host without its port, its brackets and its trailing dot.
+func cleanHost(hostport string) string {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = hostport
 	}
-	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+}
+
+// thisMachine reports whether a request's Host, with or without a port, is this machine: localhost in any case, with or without a trailing dot, or any loopback address.
+func thisMachine(hostport string) bool {
+	host := cleanHost(hostport)
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// allowedHost reports whether a request's Host is this machine, or a name the server was told to answer to (DNS rebinding).
+func allowedHost(hostport string, hosts []string) bool {
+	if thisMachine(hostport) {
 		return true
 	}
+	host := cleanHost(hostport)
 	for _, h := range hosts {
 		if strings.EqualFold(host, h) {
 			return true

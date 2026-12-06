@@ -97,6 +97,7 @@ func (a App) versions() []string {
 const (
 	ReasonToken            = "token"
 	ReasonHost             = "host"
+	ReasonPlainHTTP        = "plain_http"
 	ReasonOrigin           = "origin"
 	ReasonNotJSON          = "not_json"
 	ReasonUnconfirmed      = "unconfirmed"

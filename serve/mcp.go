@@ -76,7 +76,8 @@ machine's own commands, which stay on the CLI and here.
   Once:
     1. a license or the trial names the feature mcp
     2. a tunnel with a fixed https address (ngrok, Cloudflare Tunnel, Tailscale
-       Funnel, any), or a hosted server
+       Funnel, any), or a hosted server; the tunnel must pass on that the
+       request came over https (X-Forwarded-Proto: https), as most do
     3. ` + a.command() + ` server link --base https://<address> prints the links; the MCP
        block has the URL, the request header and the sign-in
     4. in the assistant, add a custom connector with those values
