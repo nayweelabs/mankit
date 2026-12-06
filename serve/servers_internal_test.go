@@ -118,7 +118,7 @@ func TestRenewGivesNoLinkToAServerOnANetworkAddress(t *testing.T) {
 	// It does not answer this machine's probe yet does not refuse, so its record is kept as a running server's.
 	dialing(t, map[string]error{"192.168.1.5:7480": syscall.ETIMEDOUT})
 	renew := func(args ...string) string {
-		c := a.renewCommand(func(*cobra.Command, ask.Action) error { return nil })
+		c := a.renewCommand(func(*cobra.Command) (Site, error) { return Site{}, nil }, func(*cobra.Command, ask.Action) error { return nil })
 		var out bytes.Buffer
 		c.SetOut(&out)
 		c.SetErr(&out)
@@ -129,7 +129,7 @@ func TestRenewGivesNoLinkToAServerOnANetworkAddress(t *testing.T) {
 		return out.String()
 	}
 	lines := strings.Split(strings.TrimSuffix(renew(), "\n"), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "http://127.0.0.1:7480/?token=") || lines[1] != a.noLink("192.168.1.5:7480") || !strings.HasPrefix(lines[2], "no running server is reachable by a link") {
+	if len(lines) != 5 || lines[0] != "Page" || !strings.HasPrefix(lines[1], "  URL:             http://127.0.0.1:7480/?token=") || lines[3] != a.noLink("192.168.1.5:7480") || !strings.HasPrefix(lines[4], "no running server is reachable by a link") {
 		t.Fatalf("text %q", lines)
 	}
 	var e struct{ Data map[string]any }

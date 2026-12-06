@@ -92,7 +92,8 @@ func TestServersTokenRenewIsSafeAtOnce(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			link, _, _ := strings.Cut(out, "\n")
+			_, link, _ := strings.Cut(out, "URL:")
+			link, _, _ = strings.Cut(strings.TrimSpace(link), "\n")
 			u, _ := url.Parse(link)
 			mu.Lock()
 			printed[u.Query().Get("token")] = true
@@ -129,95 +130,110 @@ func TestServersTokenLivesInTheAppsFolder(t *testing.T) {
 	}
 }
 
-// One running server gets one link, at its own address, not the app's.
+// One running server gets the links server link gives, its page and its MCP door, at its own address, not the app's.
 func TestServersTokenRenewLinksTheRunningServer(t *testing.T) {
-	machine(t)
+	mcpMachine(t)
 	addr := addrOf(detached(t))
-	links, out := renewed(t)
-	if len(links) != 1 || !strings.HasPrefix(links[0], "http://"+addr+"/?token=") {
-		t.Fatalf("links %v, want one at %s", links, addr)
+	links := renewLinks(t, v3App(), mcpSite())
+	if len(links) != 2 || links[0].Name != "page" || !strings.HasPrefix(links[0].URL, "http://"+addr+"/?token=") || links[1].Name != "mcp" || links[1].URL != "http://"+addr+"/mcp" {
+		t.Fatalf("links %+v, want the page and the MCP door at %s", links, addr)
 	}
-	if lines := withoutTokens(out); !slices.Equal(lines, withoutTokens(links[0])) {
-		t.Fatalf("text %q, want the link alone", out)
+	if got := links; !slices.Equal(got, linkLinks(t, addr)) {
+		t.Fatalf("renew %+v, server link %+v", got, linkLinks(t, addr))
+	}
+	if out := renewText(t, v3App(), mcpSite()); strings.Count(out, "URL:") != 2 || strings.Contains(out, "no server") {
+		t.Fatalf("text %q, want the two links alone", out)
 	}
 }
 
-// Several running servers get one link each, told apart by their address; the released contract still answers one link.
+// Several running servers get links each, told apart by their address: the server on the app's own address first, then by address; the released contract still answers one link.
 func TestServersTokenRenewLinksEveryRunningServer(t *testing.T) {
 	machine(t)
 	addrs := []string{addrOf(detached(t)), addrOf(detached(t))}
 	slices.Sort(addrs)
-	links, out := renewed(t)
-	if len(links) != 2 || !strings.HasPrefix(links[0], "http://"+addrs[0]+"/?token=") || !strings.HasPrefix(links[1], "http://"+addrs[1]+"/?token=") {
-		t.Fatalf("links %v, want one at each of %v", links, addrs)
+	pages := func(a serve.App) []string {
+		var at []string
+		for _, l := range renewLinks(t, a, site(nil)) {
+			at = append(at, strings.TrimPrefix(strings.SplitN(l.URL, "/?", 2)[0], "http://"))
+		}
+		return at
 	}
-	if lines := withoutTokens(out); !slices.Equal(lines, withoutTokens(links[0]+"\n"+links[1])) {
-		t.Fatalf("text %q, want the two links alone", out)
+	if got := pages(v3App()); !slices.Equal(got, addrs) {
+		t.Fatalf("pages at %v, want %v: the app's address runs no server, so by address", got, addrs)
+	}
+	own := v3App()
+	own.Addr = addrs[1]
+	if got, want := pages(own), []string{addrs[1], addrs[0]}; !slices.Equal(got, want) {
+		t.Fatalf("pages at %v, want %v: the app's own address first", got, want)
 	}
 	if url := answer(t, linkSchema, "server", "token", "renew", "--yes").Data.(map[string]any)["url"].(string); !strings.HasPrefix(url, "http://"+addrs[0]+"/") && !strings.HasPrefix(url, "http://"+addrs[1]+"/") {
 		t.Fatalf("v1 url %q, want one of %v", url, addrs)
 	}
 }
 
-// With no server running, the link is for the app's address, as before, and a line says no server is running.
+// With no server running, renew answers what server link answers for the app's address, and a line says no server is running.
 func TestServersTokenRenewSaysNoServerIsRunning(t *testing.T) {
-	machine(t)
-	links, out := renewed(t)
-	if len(links) != 1 || !strings.HasPrefix(links[0], "http://"+app.Addr+"/?token=") {
-		t.Fatalf("links %v, want one at %s", links, app.Addr)
+	mcpMachine(t)
+	links := renewLinks(t, v3App(), mcpSite())
+	if len(links) != 2 || !strings.HasPrefix(links[0].URL, "http://"+app.Addr+"/?token=") || !slices.Equal(links, linkLinks(t, app.Addr)) {
+		t.Fatalf("renew %+v, want server link's %+v", links, linkLinks(t, app.Addr))
 	}
-	if !strings.Contains(out, "\nno server is running") {
+	if out := renewText(t, v3App(), mcpSite()); !strings.Contains(out, "\nno server is running") {
 		t.Fatalf("text %q has no line saying no server is running", out)
 	}
 }
 
-// withoutTokens is text's lines, each link without its token, since every renew prints another.
-func withoutTokens(text string) []string {
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	for i, l := range lines {
-		lines[i], _, _ = strings.Cut(l, "?token=")
-	}
-	return lines
+// link is one item of a Link answer, as far as these tests compare it.
+type link struct{ Name, URL string }
+
+// renewLinks runs server token renew --yes for a in the next contract and returns the links of its JSON answer, checked against the contract.
+func renewLinks(t *testing.T, a serve.App, s serve.Site) []link {
+	t.Helper()
+	return linksOf(t, runApp(t, a, s, "server", "token", "renew", "--yes", "-o", "json", "--contract", "v2"))
 }
 
-// renewed runs server token renew --yes in the next contract and returns its links from the JSON answer, checked against the contract, and its text answer.
-func renewed(t *testing.T) ([]string, string) {
+// renewText runs server token renew --yes for a and returns its text answer.
+func renewText(t *testing.T, a serve.App, s serve.Site) string {
 	t.Helper()
-	renew := func(args ...string) string {
-		cmds, err := v3App().Commands(func(*cobra.Command) (serve.Site, error) { return site(nil), nil }, func(*cobra.Command, ask.Action) error { return nil })
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := &cobra.Command{Use: "e-designer", SilenceUsage: true, SilenceErrors: true}
-		r.AddCommand(cmds...)
-		var out bytes.Buffer
-		r.SetOut(&out)
-		r.SetErr(&out)
-		r.SetArgs(append([]string{"server", "token", "renew", "--yes"}, args...))
-		if err := r.Execute(); err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out.String())
-		}
-		return out.String()
-	}
-	raw := renew("-o", "json", "--contract", "v2")
+	return runApp(t, a, s, "server", "token", "renew", "--yes")
+}
+
+// linkLinks is what server link answers for addr in the next contract, with the MCP door open.
+func linkLinks(t *testing.T, addr string) []link {
+	t.Helper()
+	return linksOf(t, runApp(t, v3App(), mcpSite(), "server", "link", addr, "-o", "json", "--contract", "v2"))
+}
+
+// linksOf is the links of a Link answer, checked against the contract.
+func linksOf(t *testing.T, raw string) []link {
+	t.Helper()
 	if err := contracts.Validate(linkV4, []byte(raw)); err != nil {
 		t.Fatalf("not a v4 link: %v\n%s", err, raw)
 	}
-	var e struct {
-		Data struct{ Links []struct{ Name, URL string } }
-	}
+	var e struct{ Data struct{ Links []link } }
 	if err := json.Unmarshal([]byte(raw), &e); err != nil {
 		t.Fatal(err)
 	}
-	var links []string
-	for _, l := range e.Data.Links {
-		if l.Name != "page" {
-			t.Fatalf("link %+v, want a page", l)
-		}
-		links = append(links, l.URL)
+	return e.Data.Links
+}
+
+// runApp runs one command of a, whose site is s, and fails the test on an error.
+func runApp(t *testing.T, a serve.App, s serve.Site, args ...string) string {
+	t.Helper()
+	cmds, err := a.Commands(func(*cobra.Command) (serve.Site, error) { return s, nil }, func(*cobra.Command, ask.Action) error { return nil })
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The text answer renews again, so its links carry the newer token.
-	return links, renew()
+	r := &cobra.Command{Use: "e-designer", SilenceUsage: true, SilenceErrors: true}
+	r.AddCommand(cmds...)
+	var out bytes.Buffer
+	r.SetOut(&out)
+	r.SetErr(&out)
+	r.SetArgs(args)
+	if err := r.Execute(); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out.String())
+	}
+	return out.String()
 }
 
 // Contract

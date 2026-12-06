@@ -94,16 +94,26 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 		if err != nil {
 			return err
 		}
-		links := []linkItem{pageItem(start, token)}
-		// The page's link needs nothing but the token: an app whose site cannot be opened still gives it, and the MCP door says it cannot tell.
-		var list *features.List
-		site, err := open(cmd)
-		if err == nil {
-			list = site.Features
-		}
-		door, derr := a.mcpLink(list, start, token)
-		if err == nil {
-			err = derr
+		links := a.links(cmd, open, []string{start}, token)
+		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: links}, func(w io.Writer) { printLinks(w, links) })
+	}
+	return c
+}
+
+// links is the answer of server link and server token renew: the page and the MCP door of the server at each start, in the order given, so the first of each name is the command's own server.
+func (a App) links(cmd *cobra.Command, open func(*cobra.Command) (Site, error), starts []string, token string) []linkItem {
+	// The page's link needs nothing but the token: an app whose site cannot be opened still gives it, and the MCP door says it cannot tell.
+	var list *features.List
+	site, openErr := open(cmd)
+	if openErr == nil {
+		list = site.Features
+	}
+	var links []linkItem
+	for _, start := range starts {
+		links = append(links, pageItem(start, token))
+		door, err := a.mcpLink(list, start, token)
+		if openErr != nil {
+			err = openErr
 		}
 		if err != nil {
 			door = unknownItem(err)
@@ -111,16 +121,18 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 		if door != nil {
 			links = append(links, *door)
 		}
-		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: links}, func(w io.Writer) {
-			for _, l := range links {
-				fmt.Fprintln(w, l.title)
-				for _, row := range l.rows {
-					fmt.Fprintf(w, "  %-17s%s\n", row[0], row[1])
-				}
-			}
-		})
 	}
-	return c
+	return links
+}
+
+// printLinks draws links as a table: each link's heading, then its rows.
+func printLinks(w io.Writer, links []linkItem) {
+	for _, l := range links {
+		fmt.Fprintln(w, l.title)
+		for _, row := range l.rows {
+			fmt.Fprintf(w, "  %-17s%s\n", row[0], row[1])
+		}
+	}
 }
 
 // unknownItem is the MCP door when the feature list could not be read: it gives no address and no token, only that it cannot tell, and why in a line.
@@ -167,7 +179,7 @@ func (a App) linkCommandFor(addr string) string {
 	return "`" + a.command() + " server link " + addr + "`"
 }
 
-// pageItem is the page's link at start, which carries the token once; server link and token renew both build it here.
+// pageItem is the page's link at start, which carries the token once.
 func pageItem(start, token string) linkItem {
 	url := linkAt(start, token)
 	return linkItem{Name: "page", URL: url, SignIn: &linkSignIn{How: "link"}, title: "Page", rows: [][2]string{{"URL:", url}, {"Sign in:", "the token is in the link"}}}
