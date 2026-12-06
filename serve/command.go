@@ -243,7 +243,7 @@ command a tool runs, and no tool can change them.`,
 	}
 	c.Flags().StringVar(&addr, "addr", a.Addr, "address to bind (this machine's own address by default)")
 	c.Flags().StringSliceVar(&hosts, "host", nil, "a name besides localhost this server answers to, such as a tunnel's host name")
-	c.Flags().BoolVar(&allowRemote, "allow-remote", false, "let --addr be an address other machines reach; they still need the token")
+	c.Flags().BoolVar(&allowRemote, "allow-remote", false, "let --addr be an address other machines reach; they still need the token, sent over https, as plain http from another machine is refused")
 	c.Flags().BoolVarP(&detach, "detach", "d", false, "run in the background and return to the prompt; see server list")
 	return c
 }
