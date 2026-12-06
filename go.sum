@@ -92,8 +92,8 @@ github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e h1:JVG44RsyaB9T2KIHavM
 github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e/go.mod h1:RbqR21r5mrJuqunuUZ/Dhy/avygyECGrLceyNeo4LiM=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
-go.naywee.com/contracts/v2 v2.7.1-0.20261205130619-d79318048c93 h1:x1fYVLoa4kfC4ZAZ4I/eccCW9l48z4T4odsF/gqSdA4=
-go.naywee.com/contracts/v2 v2.7.1-0.20261205130619-d79318048c93/go.mod h1:6a1fXt/hbjHRy3aKODDWgjp3oMcMlWfiERdtOX3gH7g=
+go.naywee.com/contracts/v2 v2.7.1-0.20261206030501-6319f82acfbc h1:OI92px86GoSXcL6DIZPXMW6S87RdmgqgA4KDZbe4+bw=
+go.naywee.com/contracts/v2 v2.7.1-0.20261206030501-6319f82acfbc/go.mod h1:6a1fXt/hbjHRy3aKODDWgjp3oMcMlWfiERdtOX3gH7g=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 h1:/CdgE52i1OEPHhsGUqrggYNRaZy4v4YgVenGd52dRBI=
