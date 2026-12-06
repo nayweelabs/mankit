@@ -271,6 +271,10 @@ func TestServeTakesATokenFromAnotherMachineOverHTTPSOnly(t *testing.T) {
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, req)
 				refused := w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "plain http")
+				if door == "page link" && !way.taken {
+					// The link's token is taken off the address bar; the page it leads to is the refusal.
+					refused = w.Code == http.StatusOK && strings.Contains(w.Body.String(), `location.replace("/")`)
+				}
 				if refused == way.taken || w.Code == http.StatusUnauthorized {
 					t.Fatalf("status %d, taken %v: %s", w.Code, way.taken, w.Body)
 				}
@@ -906,6 +910,35 @@ func TestServeOnwardPageDropsTheTokenFromTheHistory(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `location.replace("/board")`) {
 		t.Fatalf("the page does not replace its history entry: %s", w.Body)
+	}
+}
+
+// A refused link leaves no token on the address bar, and the refusal it leads to names the renew command and the server's own port.
+func TestServeRefusedPageDropsTheTokenAndNamesTheRenewAndPort(t *testing.T) {
+	h := handler(t, nil)
+	req := httptest.NewRequest("GET", "http://tunnel.example:7480/board?token="+token, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `location.replace("/board")`) || strings.Contains(w.Body.String(), token) || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("status %d, cookies %v: %s", w.Code, w.Result().Cookies(), w.Body)
+	}
+	req = httptest.NewRequest("GET", "http://tunnel.example:7480/board", nil)
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	for _, want := range []string{"renew it with `e-designer server token renew`", "http://localhost:7480"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the refusal page lacks %q: %s", want, w.Body)
+		}
+	}
+	if strings.Contains(w.Body.String(), "<port>") {
+		t.Errorf("the page holds a literal <port>: %s", w.Body)
+	}
+	req = httptest.NewRequest("GET", "http://tunnel.example:7480/api/greeting", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), "`e-designer server token renew`") {
+		t.Errorf("the JSON detail lacks the renew command: %s", w.Body)
 	}
 }
 

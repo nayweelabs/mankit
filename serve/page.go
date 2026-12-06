@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"mime"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -65,7 +66,7 @@ var refusals = map[string]refusal{
 		"Open it at this machine's own address, such as http://localhost:<port>, or start the server with `%s serve --host <name>` for the name you used."},
 	ReasonPlainHTTP: {"Open this page over https",
 		"The server does not take its token over plain http from another machine, as anyone on the way could read it.",
-		"Reach it over https, through a tunnel or a hosted address, or open it at http://localhost:<port> on its own machine."},
+		"Reach it over https, through a tunnel or a hosted address, or open it at http://localhost:<port> on its own machine. If you sent the token this way, it may have been seen: renew it with `%s server token renew`."},
 	ReasonToken: {"Open this page from its link",
 		"The server asks every request for its token, which only the link it prints carries, so nobody else on this machine or network can use it.",
 		"Run `%s server link` and open the link it prints."},
@@ -119,8 +120,8 @@ footer{color:var(--muted);font-size:.85rem;margin-top:12px}
 </section><footer>{{.App}} · {{.Word}} · {{.Status}}</footer></main></body></html>
 `))
 
-// writePage answers a browser with the page for p, in place of the envelope a program gets, with the same status; run is the command its what to do names, the app's command but for a refused command.
-func writePage(w http.ResponseWriter, status int, command, run string, p problem.Problem) {
+// writePage answers a browser with the page for p, in place of the envelope a program gets, with the same status; run is the command its what to do names, the app's command but for a refused command; port is the server's own, for the address it names, "" when unknown.
+func writePage(w http.ResponseWriter, status int, command, run, port string, p problem.Problem) {
 	word := p.Reason
 	if word == "" {
 		word = p.Type
@@ -133,6 +134,10 @@ func writePage(w http.ResponseWriter, status int, command, run string, p problem
 		}
 	}
 	todo := strings.ReplaceAll(r.todo, "%s", run)
+	if port == "" {
+		todo = strings.ReplaceAll(todo, ":<port>", "")
+	}
+	todo = strings.ReplaceAll(todo, "<port>", port)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -144,8 +149,21 @@ func writePage(w http.ResponseWriter, status int, command, run string, p problem
 // writeRefusal answers err with status: a page for a browser, the envelope in contract for a program.
 func (a App) writeRefusal(w http.ResponseWriter, r *http.Request, status int, name, contract string, err error) {
 	if wantsPage(r) {
-		writePage(w, status, a.command(), a.command(), problemOf(err))
+		writePage(w, status, a.command(), a.command(), ownPort(r), problemOf(err))
 		return
 	}
 	writeEnvelope(w, status, a.Failure(name, contract, err))
+}
+
+// ownPort is the port this server listens on, as the connection reached it, so a page can name the address that works on its own machine; the Host's port when the connection says none, "" when neither does.
+func ownPort(r *http.Request) string {
+	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if _, port, err := net.SplitHostPort(addr.String()); err == nil && port != "" {
+			return port
+		}
+	}
+	if _, port, err := net.SplitHostPort(r.Host); err == nil {
+		return port
+	}
+	return ""
 }

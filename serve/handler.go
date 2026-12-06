@@ -534,7 +534,7 @@ func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A browser's page names the whole command to run, not the app's command alone.
 		if wantsPage(r) {
-			writePage(w, http.StatusForbidden, a.command(), run, problemOf(refusal))
+			writePage(w, http.StatusForbidden, a.command(), run, "", problemOf(refusal))
 			return
 		}
 		WriteError(w, r, http.StatusForbidden, refusal)

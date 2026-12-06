@@ -113,14 +113,19 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonHost, fmt.Sprintf("%s answers on this machine's own address only; serve --host <name> names another", a.command())))
 			return
 		}
-		// A token sent in the clear to another machine is never taken, so no such setup ever works; a forged header gains nothing without the token.
-		if !thisMachine(r.Host) && !overTLS(r) {
-			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonPlainHTTP, fmt.Sprintf(
-				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine", a.command())))
-			return
-		}
 		// The MCP door is read by programs, as the API is: its token comes as Authorization: Bearer, which a custom connector sends as a request header.
 		page := !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != mcpPath
+		// A token sent in the clear to another machine is never taken, so no such setup ever works; a forged header gains nothing without the token.
+		if !thisMachine(r.Host) && !overTLS(r) {
+			// Nothing is read of a link's token, but it stays off the address bar as on an accepted page; the page it leads to is the refusal.
+			if page && r.URL.Query().Has(tokenParam) {
+				writeOnward(w, withoutToken(r.URL))
+				return
+			}
+			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonPlainHTTP, fmt.Sprintf(
+				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine. If you sent the token this way, it may have been seen: renew it with `%s server token renew`", a.command(), a.command())))
+			return
+		}
 		// Read on every request, so a renewed token counts at once; a file that cannot be trusted lets nobody in.
 		token, err := a.readToken(dir)
 		if err != nil {
@@ -198,7 +203,7 @@ func writeOnward(w http.ResponseWriter, path string) {
 
 // writeLinkPage tells a browser without a valid cookie, after a renew too, where its link is, and holds no secret.
 func (a App) writeLinkPage(w http.ResponseWriter) {
-	writePage(w, http.StatusUnauthorized, a.command(), a.command(), *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
+	writePage(w, http.StatusUnauthorized, a.command(), a.command(), "", *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
 }
 
 // withoutToken is u on this server, as a path, with the token taken out of its query.
