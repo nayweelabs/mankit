@@ -75,6 +75,12 @@ func mcpRemote(t *testing.T, addr, token string) *mcp.ClientSession {
 // initialize posts an MCP initialize to target, /mcp of a server, with Host host and token, when given, and gives the status and body.
 func initialize(t *testing.T, target, host, token string) (int, string) {
 	t.Helper()
+	return initializeOver(t, target, host, token, "")
+}
+
+// initializeOver is initialize with X-Forwarded-Proto proto, when given, as a tunnel in front of the server sends it.
+func initializeOver(t *testing.T, target, host, token, proto string) (int, string) {
+	t.Helper()
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
 	req, err := http.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	if err != nil {
@@ -87,6 +93,9 @@ func initialize(t *testing.T, target, host, token string) (int, string) {
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if proto != "" {
+		req.Header.Set("X-Forwarded-Proto", proto)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -200,14 +209,14 @@ func TestMCPOverHTTPNeedsTheToken(t *testing.T) {
 	}
 }
 
-// The guard's Host check holds on /mcp: another name is refused, and a name serve --host gives, such as a tunnel's, is served.
+// The guard's Host check holds on /mcp: another name is refused, and a name serve --host gives, such as a tunnel's, is served when the tunnel passes on https.
 func TestMCPOverHTTPChecksTheHost(t *testing.T) {
 	mcpMachine(t)
 	addr, token := mcpServe(t, "--host", "tunnel.example")
 	if status, body := initialize(t, "http://"+addr+"/mcp", "evil.example", token); status != http.StatusForbidden || !strings.Contains(body, "--host") {
 		t.Errorf("another host: %d %s", status, body)
 	}
-	if status, body := initialize(t, "http://"+addr+"/mcp", "tunnel.example", token); status != http.StatusOK || !strings.Contains(body, `"serverInfo"`) {
+	if status, body := initializeOver(t, "http://"+addr+"/mcp", "tunnel.example", token, "https"); status != http.StatusOK || !strings.Contains(body, `"serverInfo"`) {
 		t.Errorf("the tunnel's host: %d %s", status, body)
 	}
 }

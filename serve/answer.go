@@ -97,6 +97,7 @@ func (a App) versions() []string {
 const (
 	ReasonToken            = "token"
 	ReasonHost             = "host"
+	ReasonPlainHTTP        = "plain_http" // a request to another machine's name came over plain http, so its token is not taken
 	ReasonOrigin           = "origin"
 	ReasonNotJSON          = "not_json"
 	ReasonUnconfirmed      = "unconfirmed"

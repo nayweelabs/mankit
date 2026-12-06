@@ -51,12 +51,20 @@ func secureBase(base string) bool {
 	if err != nil {
 		return false
 	}
-	// The three the contracts' link schema names: 127.0.0.1, localhost and ::1; another loopback address, such as 127.0.0.2, is not this machine's own by name.
-	switch u.Hostname() {
+	return ownName(u.Hostname()) || u.Scheme == "https"
+}
+
+// ownName reports whether host, with or without a port, is one of this machine's own names: 127.0.0.1, localhost or ::1.
+func ownName(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	// The three the contracts' link schema names; another loopback address, such as 127.0.0.2, is not this machine's own by name.
+	switch strings.Trim(host, "[]") {
 	case "127.0.0.1", "localhost", "::1":
 		return true
 	}
-	return u.Scheme == "https"
+	return false
 }
 
 // validPort reports whether u's host has no port, or one from 1 to 65535; a host ending in a bare colon has none to give.
@@ -103,6 +111,12 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		if !allowedHost(r.Host, hosts) {
 			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonHost, fmt.Sprintf("%s answers on this machine's own address only; serve --host <name> names another", a.command())))
+			return
+		}
+		// A token sent in the clear to another machine is never taken, so no such setup ever works; a forged header gains nothing without the token.
+		if !ownName(r.Host) && !overTLS(r) {
+			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonPlainHTTP, fmt.Sprintf(
+				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine", a.command())))
 			return
 		}
 		// The MCP door is read by programs, as the API is: its token comes as Authorization: Bearer, which a custom connector sends as a request header.
