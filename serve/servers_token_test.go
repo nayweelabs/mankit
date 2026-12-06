@@ -200,6 +200,23 @@ func TestServersTokenRenewSaysNoServerIsRunning(t *testing.T) {
 	}
 }
 
+// Bare server link and server token renew cover the same servers, item by item: none running, one off the default port, and two.
+func TestServersLinkAndRenewCoverTheSameServers(t *testing.T) {
+	for name, servers := range map[string]int{"none": 0, "one": 1, "two": 2} {
+		t.Run(name, func(t *testing.T) {
+			mcpMachine(t)
+			for range servers {
+				detached(t)
+			}
+			renew := renewLinks(t, v3App(), mcpSite())
+			link := linksOf(t, runApp(t, v3App(), mcpSite(), "server", "link", "-o", "json", "--contract", "v2"))
+			if len(renew) != 2*max(servers, 1) || !slices.Equal(renew, link) {
+				t.Fatalf("renew %+v, server link %+v", renew, link)
+			}
+		})
+	}
+}
+
 // link is one item of a Link answer, as far as these tests compare it.
 type link struct{ Name, URL string }
 

@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -650,54 +648,6 @@ question.`,
 	}
 	ask.Flag(c)
 	return c
-}
-
-// byHostAndPort orders the starts of links by host, then by port as a number, so :5380 comes before :10000.
-func byHostAndPort(x, y string) int {
-	hx, px, _ := net.SplitHostPort(strings.TrimPrefix(x, "http://"))
-	hy, py, _ := net.SplitHostPort(strings.TrimPrefix(y, "http://"))
-	nx, _ := strconv.Atoi(px)
-	ny, _ := strconv.Atoi(py)
-	return cmp.Or(cmp.Compare(hx, hy), cmp.Compare(nx, ny))
-}
-
-// liveStarts is where the links of each running server start, by server link's rule (startOf): base alone when given, else each server's own address, once per place, the app's own first, then by host and port.
-// A server the rule refuses gets a note in place of a link; with none left, the link starts at the app's address, as a link answer holds one at least, and a note says why.
-func (a App) liveStarts(dir, base string) (starts, notes []string, err error) {
-	fallback, err := startOf(a.Addr, base)
-	if err != nil || base != "" {
-		return []string{fallback}, nil, err
-	}
-	live, err := a.live(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, s := range live {
-		addr := s.Record.Metadata.Addr
-		start, err := startOf(addr, "")
-		if err != nil {
-			notes = append(notes, a.noLink(addr))
-			continue
-		}
-		if !slices.Contains(starts, start) {
-			starts = append(starts, start)
-		}
-	}
-	slices.SortFunc(starts, byHostAndPort)
-	if i := slices.Index(starts, fallback); i > 0 {
-		starts = slices.Insert(slices.Delete(starts, i, i+1), 0, fallback)
-	}
-	ownLinks := "the links are for " + a.Addr
-	switch {
-	case len(live) == 0:
-		notes = append(notes, "no server is running: "+ownLinks+", where `"+a.command()+" serve` starts one")
-	case len(starts) == 0:
-		notes = append(notes, "no running server is reachable by a link, as the token would travel unencrypted to each: "+ownLinks)
-	}
-	if len(starts) == 0 {
-		starts = []string{fallback}
-	}
-	return starts, notes, nil
 }
 
 // loopback reports whether addr binds this machine's own address only.

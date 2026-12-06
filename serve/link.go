@@ -1,9 +1,13 @@
 package serve
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -55,10 +59,15 @@ const unencrypted = "--base must be https, or http on this machine only (127.0.0
 func (a App) linkCommand(open func(*cobra.Command) (Site, error)) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "link [addr]",
-		Short: "Print the links into a server: its page and its MCP door",
-		Long: `Print every way into the server on addr (` + a.Addr + ` by default), each with its own sign-in:
-its page, and its MCP door at /mcp for an assistant elsewhere, such as a custom
-connector in Claude. ` + "`mcp --help`" + ` has the steps for the connector.
+		Short: "Print the links into the running servers: each one's page and MCP door",
+		Long: `Print every way into the server on addr, each with its own sign-in: its page,
+and its MCP door at /mcp for an assistant elsewhere, such as a custom connector
+in Claude. ` + "`mcp --help`" + ` has the steps for the connector.
+
+Without addr, it prints them for every running server, the one on ` + a.Addr + `
+first. A server on an address other machines reach gets no link, only why, since
+the token would travel unencrypted. With no server running, or none a link can
+reach, the links are for ` + a.Addr + `, and a line says why.
 
 The page's link carries this machine's token once: the server swaps it for a
 cookie and takes it out of the address, so the page never holds it. The MCP
@@ -80,24 +89,31 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 		if err := out.check(); err != nil {
 			return err
 		}
-		addr := a.Addr
-		if len(args) == 1 {
-			addr = args[0]
-		}
-		start, err := startOf(addr, base)
+		dir, err := a.serversDir()
 		if err != nil {
 			return err
 		}
-		dir, err := a.serversDir()
-		if err != nil {
+		var starts, notes []string
+		if len(args) == 1 {
+			start, err := startOf(args[0], base)
+			if err != nil {
+				return err
+			}
+			starts = []string{start}
+		} else if starts, notes, err = a.liveStarts(dir, base); err != nil {
 			return err
 		}
 		token, err := a.readToken(dir)
 		if err != nil {
 			return err
 		}
-		links := a.links(cmd, open, []string{start}, token)
-		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: links}, func(w io.Writer) { printLinks(w, links) })
+		links := a.links(cmd, open, starts, token)
+		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: links}, func(w io.Writer) {
+			printLinks(w, links)
+			for _, n := range notes {
+				fmt.Fprintln(w, n)
+			}
+		})
 	}
 	return c
 }
@@ -125,6 +141,54 @@ func (a App) links(cmd *cobra.Command, open func(*cobra.Command) (Site, error), 
 		}
 	}
 	return links
+}
+
+// byHostAndPort orders the starts of links by host, then by port as a number, so :5380 comes before :10000.
+func byHostAndPort(x, y string) int {
+	hx, px, _ := net.SplitHostPort(strings.TrimPrefix(x, "http://"))
+	hy, py, _ := net.SplitHostPort(strings.TrimPrefix(y, "http://"))
+	nx, _ := strconv.Atoi(px)
+	ny, _ := strconv.Atoi(py)
+	return cmp.Or(cmp.Compare(hx, hy), cmp.Compare(nx, ny))
+}
+
+// liveStarts decides which servers bare server link and server token renew cover, and where each one's links start, by the link rule (startOf): base alone when given, else each running server's own address, once per place, the app's own first, then by host and port.
+// A server the rule refuses gets a note in place of a link; with none left, the link starts at the app's address, as a link answer holds one at least, and a note says why.
+func (a App) liveStarts(dir, base string) (starts, notes []string, err error) {
+	fallback, err := startOf(a.Addr, base)
+	if err != nil || base != "" {
+		return []string{fallback}, nil, err
+	}
+	live, err := a.live(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range live {
+		addr := s.Record.Metadata.Addr
+		start, err := startOf(addr, "")
+		if err != nil {
+			notes = append(notes, a.noLink(addr))
+			continue
+		}
+		if !slices.Contains(starts, start) {
+			starts = append(starts, start)
+		}
+	}
+	slices.SortFunc(starts, byHostAndPort)
+	if i := slices.Index(starts, fallback); i > 0 {
+		starts = slices.Insert(slices.Delete(starts, i, i+1), 0, fallback)
+	}
+	ownLinks := "the links are for " + a.Addr
+	switch {
+	case len(live) == 0:
+		notes = append(notes, "no server is running: "+ownLinks+", where `"+a.command()+" serve` starts one")
+	case len(starts) == 0:
+		notes = append(notes, "no running server is reachable by a link, as the token would travel unencrypted to each: "+ownLinks)
+	}
+	if len(starts) == 0 {
+		starts = []string{fallback}
+	}
+	return starts, notes, nil
 }
 
 // printLinks draws links as a table: each link's heading, then its rows.
