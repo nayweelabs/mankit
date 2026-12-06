@@ -59,7 +59,7 @@ func ownName(host string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	// The three the contracts' link schema names; another loopback address, such as 127.0.0.2, is not this machine's own by name.
+	// Links are narrower than thisMachine: the contract's link url rule allows http only for 127.0.0.1, localhost or [::1].
 	switch strings.Trim(host, "[]") {
 	case "127.0.0.1", "localhost", "::1":
 		return true
@@ -114,7 +114,7 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			return
 		}
 		// A token sent in the clear to another machine is never taken, so no such setup ever works; a forged header gains nothing without the token.
-		if !ownName(r.Host) && !overTLS(r) {
+		if !thisMachine(r.Host) && !overTLS(r) {
 			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonPlainHTTP, fmt.Sprintf(
 				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine", a.command())))
 			return
@@ -215,8 +215,8 @@ func withoutToken(u *url.URL) string {
 	return path + "?" + q.Encode()
 }
 
-// allowedHost reports whether a request's Host is this machine, or a name the server was told to answer to (DNS rebinding).
-func allowedHost(hostport string, hosts []string) bool {
+// thisMachine reports whether a request's Host, with or without a port, is this machine: localhost in any case, with or without a trailing dot, or any loopback address.
+func thisMachine(hostport string) bool {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = hostport
@@ -225,9 +225,20 @@ func allowedHost(hostport string, hosts []string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// allowedHost reports whether a request's Host is this machine, or a name the server was told to answer to (DNS rebinding).
+func allowedHost(hostport string, hosts []string) bool {
+	if thisMachine(hostport) {
 		return true
 	}
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
 	for _, h := range hosts {
 		if strings.EqualFold(host, h) {
 			return true

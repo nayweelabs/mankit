@@ -253,6 +253,10 @@ func TestServeTakesATokenFromAnotherMachineOverHTTPSOnly(t *testing.T) {
 		taken bool
 	}{
 		{"own host over http", "127.0.0.1:7480", func(*http.Request) {}, true},
+		{"loopback 127.0.0.2 over http", "127.0.0.2:7480", func(*http.Request) {}, true},
+		{"localhost with a dot over http", "localhost.:7480", func(*http.Request) {}, true},
+		{"LOCALHOST over http", "LOCALHOST:7480", func(*http.Request) {}, true},
+		{"bracketed ::1 with port over http", "[::1]:7480", func(*http.Request) {}, true},
 		{"--host name over plain http", "tunnel.example:7480", func(*http.Request) {}, false},
 		{"--host name behind https", "tunnel.example:7480", func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "https") }, true},
 		{"--host name over tls", "tunnel.example:7480", func(r *http.Request) { r.TLS = &tls.ConnectionState{} }, true},
