@@ -94,7 +94,7 @@ a token never travels unencrypted. Anyone who has a link can change data.`,
 		if err != nil {
 			return err
 		}
-		links := []linkItem{pageItem(linkAt(start, token))}
+		links := []linkItem{pageItem(start, token)}
 		// The page's link needs nothing but the token: an app whose site cannot be opened still gives it, and the MCP door says it cannot tell.
 		var list *features.List
 		site, err := open(cmd)
@@ -151,6 +151,11 @@ func (a App) openHint(addr, token string) string {
 	if start, err := startOf(addr, ""); err == nil {
 		return linkAt(start, token)
 	}
+	return a.noLink(addr)
+}
+
+// noLink says why the server at addr gets no link, as its address would send the token unencrypted, and which command gives one.
+func (a App) noLink(addr string) string {
 	return "no link is shown: the token would travel unencrypted to " + addr + "; `" + a.command() + " server link --base https://<address>` prints one"
 }
 
@@ -162,8 +167,9 @@ func (a App) linkCommandFor(addr string) string {
 	return "`" + a.command() + " server link " + addr + "`"
 }
 
-// pageItem is the page's link at url, which carries the token once.
-func pageItem(url string) linkItem {
+// pageItem is the page's link at start, which carries the token once; server link and token renew both build it here.
+func pageItem(start, token string) linkItem {
+	url := linkAt(start, token)
 	return linkItem{Name: "page", URL: url, SignIn: &linkSignIn{How: "link"}, title: "Page", rows: [][2]string{{"URL:", url}, {"Sign in:", "the token is in the link"}}}
 }
 

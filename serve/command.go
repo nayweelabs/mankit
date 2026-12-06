@@ -596,9 +596,11 @@ func (a App) renewCommand(confirm func(*cobra.Command, ask.Action) error) *cobra
 		Use:   "renew",
 		Short: "Replace the token with a new one, without restarting the servers",
 		Long: `Replace this machine's token with a new one and print the link that opens the
-page of the server on ` + a.Addr + ` with it; ` + "`server link <addr>`" + ` prints the link
-for another address of this machine, and one reached from another machine needs
---base https://<address>. --base starts the link as server link's does, and the same rule holds:
+page of every running server with it. A server on an address other machines
+reach gets no link, only why, since the token would travel unencrypted:
+` + "`server link --base https://<address>`" + ` prints its link. With no server
+running, or none a link can reach, the link is for ` + a.Addr + `, and a line says why.
+--base starts the one link as server link's does, and the same rule holds:
 a link that would send the token unencrypted is refused.
 
 Every running server takes the new token on its next request and refuses the
@@ -614,12 +616,12 @@ question.`,
 		if err := out.check(); err != nil {
 			return err
 		}
-		// Before anything changes: a link that would show the token unencrypted is refused, and the token stays as it is.
-		start, err := startOf(a.Addr, base)
+		dir, err := a.serversDir()
 		if err != nil {
 			return err
 		}
-		dir, err := a.serversDir()
+		// Before anything changes: a link that would show the token unencrypted is refused, and the token stays as it is.
+		starts, notes, err := a.liveStarts(dir, base)
 		if err != nil {
 			return err
 		}
@@ -635,11 +637,55 @@ question.`,
 		if err != nil {
 			return err
 		}
-		link := linkAt(start, token)
-		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: []linkItem{pageItem(link)}}, func(w io.Writer) { fmt.Fprintln(w, link) })
+		links := make([]linkItem, len(starts))
+		for i, start := range starts {
+			links[i] = pageItem(start, token)
+		}
+		return out.print(cmd.OutOrStdout(), "", LinkKind, linkData{Links: links}, func(w io.Writer) {
+			for _, l := range links {
+				fmt.Fprintln(w, l.URL)
+			}
+			for _, n := range notes {
+				fmt.Fprintln(w, n)
+			}
+		})
 	}
 	ask.Flag(c)
 	return c
+}
+
+// liveStarts is where the page link of each running server starts, by server link's rule (startOf): base alone when given, else each server's own address, one link per place.
+// A server the rule refuses gets a note in place of a link; with none left, the link starts at the app's address, as a link answer holds one at least, and a note says why.
+func (a App) liveStarts(dir, base string) (starts, notes []string, err error) {
+	fallback, err := startOf(a.Addr, base)
+	if err != nil || base != "" {
+		return []string{fallback}, nil, err
+	}
+	live, err := a.live(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range live {
+		addr := s.Record.Metadata.Addr
+		start, err := startOf(addr, "")
+		if err != nil {
+			notes = append(notes, a.noLink(addr))
+			continue
+		}
+		if !slices.Contains(starts, start) {
+			starts = append(starts, start)
+		}
+	}
+	switch {
+	case len(live) == 0:
+		notes = append(notes, "no server is running: the link is for "+a.Addr+", where `"+a.command()+" serve` starts one")
+	case len(starts) == 0:
+		notes = append(notes, "no running server is reachable by a link: the link is for "+a.Addr+", where `"+a.command()+" serve` starts one")
+	}
+	if len(starts) == 0 {
+		starts = []string{fallback}
+	}
+	return starts, notes, nil
 }
 
 // loopback reports whether addr binds this machine's own address only.

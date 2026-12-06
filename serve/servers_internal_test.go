@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +12,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
+
+	"go.naywee.com/mankit/v5/ask"
 )
 
 // A server on every address is reached at loopback, IPv4 first; any other address as it is written.
@@ -95,5 +101,42 @@ func TestOpenHintsHoldTheSameRuleAsServerLink(t *testing.T) {
 		if cmd != "`e-designer server link --base https://<address>`" {
 			t.Errorf("%s: %q", addr, cmd)
 		}
+	}
+}
+
+// A running server on an address other machines reach gets no link from server token renew, only a line saying why; the answer is the app's address, as with no server.
+func TestRenewGivesNoLinkToAServerOnANetworkAddress(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	a := App{ID: "designer", Command: "e-designer", Version: "5.0.0", Contracts: []Contract{{Version: "v1", Org: "elderlygate"}}, Addr: "127.0.0.1:7480"}
+	dir, err := a.serversDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.save(dir, record{APIVersion: recordAPIVersion(), Kind: recordKind, Metadata: recordMetadata{App: "designer", Addr: "192.168.1.5:7480", PID: os.Getpid()}}); err != nil {
+		t.Fatal(err)
+	}
+	// It does not answer this machine's probe yet does not refuse, so its record is kept as a running server's.
+	dialing(t, map[string]error{"192.168.1.5:7480": syscall.ETIMEDOUT})
+	renew := func(args ...string) string {
+		c := a.renewCommand(func(*cobra.Command, ask.Action) error { return nil })
+		var out bytes.Buffer
+		c.SetOut(&out)
+		c.SetErr(&out)
+		c.SetArgs(append([]string{"--yes"}, args...))
+		if err := c.Execute(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out.String())
+		}
+		return out.String()
+	}
+	lines := strings.Split(strings.TrimSuffix(renew(), "\n"), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "http://127.0.0.1:7480/?token=") || lines[1] != a.noLink("192.168.1.5:7480") || !strings.HasPrefix(lines[2], "no running server is reachable by a link") {
+		t.Fatalf("text %q", lines)
+	}
+	var e struct{ Data map[string]any }
+	if err := json.Unmarshal([]byte(renew("-o", "json")), &e); err != nil {
+		t.Fatal(err)
+	}
+	if url, _ := e.Data["url"].(string); len(e.Data) != 1 || !strings.HasPrefix(url, "http://127.0.0.1:7480/?token=") {
+		t.Fatalf("data %v, want the app's address alone", e.Data)
 	}
 }

@@ -2,16 +2,19 @@ package serve_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
@@ -89,7 +92,8 @@ func TestServersTokenRenewIsSafeAtOnce(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			u, _ := url.Parse(strings.TrimSpace(out))
+			link, _, _ := strings.Cut(out, "\n")
+			u, _ := url.Parse(link)
 			mu.Lock()
 			printed[u.Query().Get("token")] = true
 			mu.Unlock()
@@ -123,6 +127,97 @@ func TestServersTokenLivesInTheAppsFolder(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(data, home.Org, home.Folder(app.ID), "servers", "token")); err != nil {
 		t.Fatalf("no token under %s: %v", app.ID, err)
 	}
+}
+
+// One running server gets one link, at its own address, not the app's.
+func TestServersTokenRenewLinksTheRunningServer(t *testing.T) {
+	machine(t)
+	addr := addrOf(detached(t))
+	links, out := renewed(t)
+	if len(links) != 1 || !strings.HasPrefix(links[0], "http://"+addr+"/?token=") {
+		t.Fatalf("links %v, want one at %s", links, addr)
+	}
+	if lines := withoutTokens(out); !slices.Equal(lines, withoutTokens(links[0])) {
+		t.Fatalf("text %q, want the link alone", out)
+	}
+}
+
+// Several running servers get one link each, told apart by their address; the released contract still answers one link.
+func TestServersTokenRenewLinksEveryRunningServer(t *testing.T) {
+	machine(t)
+	addrs := []string{addrOf(detached(t)), addrOf(detached(t))}
+	slices.Sort(addrs)
+	links, out := renewed(t)
+	if len(links) != 2 || !strings.HasPrefix(links[0], "http://"+addrs[0]+"/?token=") || !strings.HasPrefix(links[1], "http://"+addrs[1]+"/?token=") {
+		t.Fatalf("links %v, want one at each of %v", links, addrs)
+	}
+	if lines := withoutTokens(out); !slices.Equal(lines, withoutTokens(links[0]+"\n"+links[1])) {
+		t.Fatalf("text %q, want the two links alone", out)
+	}
+	if url := answer(t, linkSchema, "server", "token", "renew", "--yes").Data.(map[string]any)["url"].(string); !strings.HasPrefix(url, "http://"+addrs[0]+"/") && !strings.HasPrefix(url, "http://"+addrs[1]+"/") {
+		t.Fatalf("v1 url %q, want one of %v", url, addrs)
+	}
+}
+
+// With no server running, the link is for the app's address, as before, and a line says no server is running.
+func TestServersTokenRenewSaysNoServerIsRunning(t *testing.T) {
+	machine(t)
+	links, out := renewed(t)
+	if len(links) != 1 || !strings.HasPrefix(links[0], "http://"+app.Addr+"/?token=") {
+		t.Fatalf("links %v, want one at %s", links, app.Addr)
+	}
+	if !strings.Contains(out, "\nno server is running") {
+		t.Fatalf("text %q has no line saying no server is running", out)
+	}
+}
+
+// withoutTokens is text's lines, each link without its token, since every renew prints another.
+func withoutTokens(text string) []string {
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	for i, l := range lines {
+		lines[i], _, _ = strings.Cut(l, "?token=")
+	}
+	return lines
+}
+
+// renewed runs server token renew --yes in the next contract and returns its links from the JSON answer, checked against the contract, and its text answer.
+func renewed(t *testing.T) ([]string, string) {
+	t.Helper()
+	renew := func(args ...string) string {
+		cmds, err := v3App().Commands(func(*cobra.Command) (serve.Site, error) { return site(nil), nil }, func(*cobra.Command, ask.Action) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &cobra.Command{Use: "e-designer", SilenceUsage: true, SilenceErrors: true}
+		r.AddCommand(cmds...)
+		var out bytes.Buffer
+		r.SetOut(&out)
+		r.SetErr(&out)
+		r.SetArgs(append([]string{"server", "token", "renew", "--yes"}, args...))
+		if err := r.Execute(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out.String())
+		}
+		return out.String()
+	}
+	raw := renew("-o", "json", "--contract", "v2")
+	if err := contracts.Validate(linkV4, []byte(raw)); err != nil {
+		t.Fatalf("not a v4 link: %v\n%s", err, raw)
+	}
+	var e struct {
+		Data struct{ Links []struct{ Name, URL string } }
+	}
+	if err := json.Unmarshal([]byte(raw), &e); err != nil {
+		t.Fatal(err)
+	}
+	var links []string
+	for _, l := range e.Data.Links {
+		if l.Name != "page" {
+			t.Fatalf("link %+v, want a page", l)
+		}
+		links = append(links, l.URL)
+	}
+	// The text answer renews again, so its links carry the newer token.
+	return links, renew()
 }
 
 // Contract
