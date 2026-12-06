@@ -926,6 +926,9 @@ func TestServeRefusedPageDropsTheTokenAndNamesTheRenewAndPort(t *testing.T) {
 	req.Header.Set("Sec-Fetch-Mode", "navigate")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "location.replace") || strings.Contains(w.Body.String(), "http-equiv") {
+		t.Fatalf("the tokenless address does not stop at the refusal: status %d: %s", w.Code, w.Body)
+	}
 	for _, want := range []string{"renew it with `e-designer server token renew`", "http://localhost:7480"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("the refusal page lacks %q: %s", want, w.Body)
