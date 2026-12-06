@@ -220,13 +220,18 @@ func withoutToken(u *url.URL) string {
 	return path + "?" + q.Encode()
 }
 
-// thisMachine reports whether a request's Host, with or without a port, is this machine: localhost in any case, with or without a trailing dot, or any loopback address.
-func thisMachine(hostport string) bool {
+// cleanHost is a request's Host without its port, its brackets and its trailing dot.
+func cleanHost(hostport string) string {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = hostport
 	}
-	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+}
+
+// thisMachine reports whether a request's Host, with or without a port, is this machine: localhost in any case, with or without a trailing dot, or any loopback address.
+func thisMachine(hostport string) bool {
+	host := cleanHost(hostport)
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
@@ -239,11 +244,7 @@ func allowedHost(hostport string, hosts []string) bool {
 	if thisMachine(hostport) {
 		return true
 	}
-	host, _, err := net.SplitHostPort(hostport)
-	if err != nil {
-		host = hostport
-	}
-	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	host := cleanHost(hostport)
 	for _, h := range hosts {
 		if strings.EqualFold(host, h) {
 			return true
