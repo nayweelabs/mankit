@@ -40,9 +40,11 @@ func (d linkData) Released() any {
 	out := struct {
 		URL string `json:"url"`
 	}{}
+	// The first page is the command's own server's.
 	for _, l := range d.Links {
 		if l.Name == "page" {
 			out.URL = l.URL
+			break
 		}
 	}
 	return out

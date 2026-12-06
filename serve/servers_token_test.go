@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -150,7 +152,13 @@ func TestServersTokenRenewLinksTheRunningServer(t *testing.T) {
 func TestServersTokenRenewLinksEveryRunningServer(t *testing.T) {
 	machine(t)
 	addrs := []string{addrOf(detached(t)), addrOf(detached(t))}
-	slices.Sort(addrs)
+	slices.SortFunc(addrs, func(x, y string) int {
+		_, px, _ := net.SplitHostPort(x)
+		_, py, _ := net.SplitHostPort(y)
+		nx, _ := strconv.Atoi(px)
+		ny, _ := strconv.Atoi(py)
+		return nx - ny
+	})
 	pages := func(a serve.App) []string {
 		var at []string
 		for _, l := range renewLinks(t, a, site(nil)) {
@@ -166,8 +174,17 @@ func TestServersTokenRenewLinksEveryRunningServer(t *testing.T) {
 	if got, want := pages(own), []string{addrs[1], addrs[0]}; !slices.Equal(got, want) {
 		t.Fatalf("pages at %v, want %v: the app's own address first", got, want)
 	}
-	if url := answer(t, linkSchema, "server", "token", "renew", "--yes").Data.(map[string]any)["url"].(string); !strings.HasPrefix(url, "http://"+addrs[0]+"/") && !strings.HasPrefix(url, "http://"+addrs[1]+"/") {
-		t.Fatalf("v1 url %q, want one of %v", url, addrs)
+	// The released contract gives the first page, the default server's, in either order.
+	for _, want := range addrs {
+		a := app
+		a.Addr = want
+		raw := runApp(t, a, site(nil), "server", "token", "renew", "--yes", "-o", "json")
+		if err := contracts.Validate(linkSchema, []byte(raw)); err != nil {
+			t.Fatalf("not a v1 link: %v\n%s", err, raw)
+		}
+		if url := envelope(t, []byte(raw)).Data.(map[string]any)["url"].(string); !strings.HasPrefix(url, "http://"+want+"/?token=") {
+			t.Fatalf("v1 url %q, want the server at the app's address %s", url, want)
+		}
 	}
 }
 
