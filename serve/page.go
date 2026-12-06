@@ -155,15 +155,15 @@ func (a App) writeRefusal(w http.ResponseWriter, r *http.Request, status int, na
 	writeEnvelope(w, status, a.Failure(name, contract, err))
 }
 
-// ownPort is the port this server listens on, as the connection reached it, so a page can name the address that works on its own machine; the Host's port when the connection says none, "" when neither does.
+// ownPort is the port a person reaches this server on: the Host's port, since a container's connection names the inside port, not the published one; the connection's port when the Host names none, "" when neither does.
 func ownPort(r *http.Request) string {
+	if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" {
+		return port
+	}
 	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
 		if _, port, err := net.SplitHostPort(addr.String()); err == nil && port != "" {
 			return port
 		}
-	}
-	if _, port, err := net.SplitHostPort(r.Host); err == nil {
-		return port
 	}
 	return ""
 }
