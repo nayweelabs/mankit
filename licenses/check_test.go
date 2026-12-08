@@ -842,3 +842,36 @@ func TestAChoiceThatIsAnUnreadableLinkNamesNothing(t *testing.T) {
 		})
 	}
 }
+
+// The move of the old folders copies the old single license file of mankit v4 back with the licenses, its choice and trial note, byte for byte, so a rollback to an app on mankit v4 still finds its license.
+func TestTheMoveCopiesTheOldLicenseFileBack(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(xdg, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(xdg, "data"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(xdg, "state"))
+	moves, err := home.Moves("rollback-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]string{"license": "first form\n", filepath.Join("licenses", "acme.license"): "{}\n", "license-active": "acme\n", "trial": "note\n"}
+	for name, body := range kept {
+		path := filepath.Join(moves[0].From, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.MoveOld(&bytes.Buffer{}, "rollback-app"); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range kept {
+		for _, dir := range []string{moves[0].From, moves[0].To} {
+			if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != body {
+				t.Fatalf("%s in %s: %q, %v; want %q", name, dir, got, err, body)
+			}
+		}
+	}
+}

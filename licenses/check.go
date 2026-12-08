@@ -29,8 +29,8 @@ const (
 	note   = "trial"          // in the app's folder: the trial note (contracts mankit/v4 trial-started)
 )
 
-// init makes store's move of an app's old folders copy its licenses, its choice and its trial note back to the old folder, so a rollback to an older build keeps them (store.KeepBack).
-func init() { store.KeepBack(folder, choice, note) }
+// init makes store's move of an app's old folders copy its licenses, its old single license file, its choice and its trial note back to the old folder, so a rollback to an older build keeps them (store.KeepBack).
+func init() { store.KeepBack(folder, old, choice, note) }
 
 // most is the largest license file read; a license is a few hundred bytes.
 const most = 64 << 10
