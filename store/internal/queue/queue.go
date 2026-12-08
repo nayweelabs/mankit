@@ -21,10 +21,10 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/internal/encode"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/store/internal/disk"
+	"go.naywee.com/mankit/v5/internal/encode"
+	"go.naywee.com/mankit/v5/internal/forms"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store/internal/disk"
 )
 
 // The reasons of the queue's Problems, each with the type failed: the request was fine and the app could not do it; a program decides by type and reason, never by the detail (G-STACK-15).
@@ -86,8 +86,8 @@ const (
 
 var idPattern = regexp.MustCompile(`^[0-9]{20}$`)
 
-// APIVersion is the apiVersion of the queue's files, a ticket or the backend marker, told apart by kind; two app versions share them, so it never changes (ADR-S15).
-func APIVersion() string { return home.Org + "/mankit/queue/v1" }
+// APIVersion is the form of the queue's files, a ticket or the backend marker, told apart by kind: shared by app versions, so the released form (internal/forms).
+func APIVersion() string { return forms.Queue }
 
 // Queue is the queue of one served thing, as one app sees it.
 type Queue struct {
@@ -201,7 +201,7 @@ func (q Queue) backend() (backend, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, refuse(fmt.Sprintf("is not JSON: %v", err))
 	}
-	if m.APIVersion != APIVersion() || m.Kind != BackendKind {
+	if !forms.Reads(APIVersion(), m.APIVersion) || m.Kind != BackendKind {
 		return nil, refuse(fmt.Sprintf("is not a %s %s", APIVersion(), BackendKind))
 	}
 	if m.Spec.Type != BackendFiles {
@@ -817,10 +817,12 @@ func read(path string, e os.DirEntry) (Ticket, string) {
 		return t, fmt.Sprintf("is not JSON: %v", err)
 	}
 	m, s := t.Metadata, t.Spec
-	if t.APIVersion != APIVersion() || t.Kind != Kind || !idPattern.MatchString(m.ID) || m.ID+".json" != e.Name() ||
+	if !forms.Reads(APIVersion(), t.APIVersion) || t.Kind != Kind || !idPattern.MatchString(m.ID) || m.ID+".json" != e.Name() ||
 		m.App == "" || m.PID < 1 || m.Host == "" || s.Change == "" || s.JoinedAt.IsZero() {
 		return t, fmt.Sprintf("is not a %s %s whose 20-digit id is its file name, with an app, a pid, a host, a change and when it joined", APIVersion(), Kind)
 	}
+	// A ticket an unreleased build wrote in the naywee form is shown in the shared form, as every answer gives tickets.
+	t.APIVersion = APIVersion()
 	return t, ""
 }
 

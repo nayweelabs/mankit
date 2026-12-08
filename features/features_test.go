@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tugbayatilla/mankit/v4/features"
+	"go.naywee.com/mankit/v5/features"
 )
 
 var all = []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files"}}
@@ -38,7 +38,7 @@ func states(t *testing.T, l *features.List) []features.State {
 }
 
 func TestEveryFeatureIsOnUntilSomethingClosesIt(t *testing.T) {
-	want := []features.State{{Feature: all[0], On: true}, {Feature: all[1], On: true}}
+	want := []features.State{{Feature: all[0], On: true}, {Feature: all[1], On: true}, {Feature: features.MCP, On: true}}
 	if got := states(t, features.New(all, memory())); !reflect.DeepEqual(got, want) {
 		t.Fatalf("states = %+v", got)
 	}
@@ -69,7 +69,7 @@ func TestTheSwitchIsNamedFirstWhenSeveralClose(t *testing.T) {
 func TestAnUnknownIdIsRefusedWithTheListAndNothingIsKept(t *testing.T) {
 	kept := false
 	l := features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { kept = true; return nil }})
-	if err := l.Set("nope", false); err == nil || err.Error() != `unknown feature "nope"; the features are edit, export` || kept {
+	if err := l.Set("nope", false); err == nil || err.Error() != `unknown feature "nope"; the features are edit, export, mcp` || kept {
 		t.Fatalf("err = %v, kept = %v", err, kept)
 	}
 }
@@ -402,8 +402,8 @@ func TestATierIsAnsweredAndFreeIsLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(raw); strings.Count(got, `"tier"`) != 1 || !strings.Contains(got, `"tier":"enterprise"`) {
-		t.Fatalf("answer = %s, want only sync's tier, enterprise", got)
+	if got := string(raw); strings.Count(got, `"tier"`) != 2 || strings.Count(got, `"tier":"enterprise"`) != 2 {
+		t.Fatalf("answer = %s, want only sync's and mcp's tier, enterprise", got)
 	}
 }
 
@@ -453,5 +453,146 @@ func TestLockedIsWhatNoSwitchOpensInAnyOrderOfClosers(t *testing.T) {
 		if _, err := list.Locked("nope"); err == nil {
 			t.Fatalf("%s: an unknown id was taken", name)
 		}
+	}
+}
+
+// offVariable names a feature's off variable as serve's App.FeatureOffVariable does for nw-designer.
+func offVariable(id string) string { return "NW_DESIGNER_FEATURE_" + strings.ToUpper(id) + "_OFF" }
+
+// The machine's variable switches a feature off whatever a license opens or the owner switched on (ADR-E9), and only true counts.
+func TestEnvOffBeatsALicenseYesAndAConfigOn(t *testing.T) {
+	feats := []features.Feature{
+		{ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise},
+		{ID: "tracing", Title: "Tracing", Covers: "traces", StartsOff: true},
+		{ID: "edit", Title: "Edit", Covers: "changes"},
+	}
+	t.Setenv("NW_DESIGNER_FEATURE_SYNC_OFF", "true")
+	t.Setenv("NW_DESIGNER_FEATURE_TRACING_OFF", "true")
+	t.Setenv("NW_DESIGNER_FEATURE_EDIT_OFF", "yes")
+	unlocked := features.Closer{By: features.License, Closed: func() ([]string, error) { return nil, nil }}
+	store := memory()
+	store.On = func() ([]string, error) { return []string{"tracing"}, nil }
+	list := features.New(feats, store, unlocked, features.EnvOff(feats, offVariable))
+	got := states(t, list)
+	if got[0].On || got[0].By != features.Env || got[1].On || got[1].By != features.Env || !got[2].On {
+		t.Fatalf("states = %+v, want sync and tracing off by env, edit on", got)
+	}
+	if got[0].Variable != "NW_DESIGNER_FEATURE_SYNC_OFF" || got[1].Variable != "NW_DESIGNER_FEATURE_TRACING_OFF" || got[2].Variable != "" {
+		t.Fatalf("variables %q %q %q, want each feature off by env to name its own, and no other", got[0].Variable, got[1].Variable, got[2].Variable)
+	}
+	if released := features.StateList(got).Released().(features.StateList); released[0].Variable != "" || got[0].Variable == "" {
+		t.Fatalf("Released keeps the variable, or changed the states it was given: %+v", released)
+	}
+	if off, err := list.OffByEnv("tracing"); err != nil || !off {
+		t.Fatalf("tracing off by env %v, %v", off, err)
+	}
+	if off, err := list.OffByEnv("edit"); err != nil || off {
+		t.Fatalf("edit off by env %v, %v", off, err)
+	}
+}
+
+// The variable only closes: a feature a license keeps locked stays locked, and is named by license, the stronger lock (G-STACK-19).
+func TestEnvOffNeverOpensALockedFeature(t *testing.T) {
+	feats := []features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	locked := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"sync"}, nil }}
+	for _, value := range []string{"true", "false", ""} {
+		t.Setenv("NW_DESIGNER_FEATURE_SYNC_OFF", value)
+		for name, closers := range map[string][]features.Closer{"license first": {locked, features.EnvOff(feats, offVariable)}, "env first": {features.EnvOff(feats, offVariable), locked}} {
+			got := states(t, features.New(feats, memory(), closers...))
+			if got[0].On || got[0].By != features.License || got[0].Variable != "" {
+				t.Fatalf("%q, %s: sync = %+v, want off by license", value, name, got[0])
+			}
+		}
+	}
+}
+
+// What closes a feature is named in G-STACK-19's order, whatever the order the closers are handed in: license, env, switch, default, then any other.
+func TestTheStrongestCloserIsNamed(t *testing.T) {
+	feats := []features.Feature{
+		{ID: "a", Tier: features.Enterprise}, // license, env, switch and public
+		{ID: "b"},                            // env, switch and public
+		{ID: "c", StartsOff: true},           // switch, default and public
+		{ID: "d", StartsOff: true},           // default and public
+		{ID: "e"},                            // public
+	}
+	for _, id := range []string{"a", "b"} {
+		t.Setenv(offVariable(id), "true")
+	}
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"a"}, nil }}
+	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"a", "b", "c", "d", "e"}, nil }}
+	env := features.EnvOff(feats, offVariable)
+	want := []string{features.License, features.Env, features.Switch, features.Default, "public"}
+	for name, closers := range map[string][]features.Closer{"strongest first": {license, env, public}, "weakest first": {public, env, license}} {
+		store := memory("a", "b", "c")
+		store.On = func() ([]string, error) { return nil, nil }
+		for i, s := range states(t, features.New(feats, store, closers...))[:len(feats)] {
+			if s.On || s.By != want[i] {
+				t.Errorf("%s: %s = %+v, want off by %s", name, s.ID, s, want[i])
+			}
+		}
+	}
+}
+
+// The variables are read once, as EnvOff is made at start: setting or unsetting one later changes nothing until the next start.
+func TestEnvOffIsReadOnceAtStart(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EDIT_OFF", "true")
+	list := features.New(all, memory(), features.EnvOff(all, offVariable))
+	t.Setenv("NW_DESIGNER_FEATURE_EDIT_OFF", "")
+	t.Setenv("NW_DESIGNER_FEATURE_EXPORT_OFF", "true")
+	if got := states(t, list); got[0].On || got[0].By != features.Env || !got[1].On {
+		t.Fatalf("states = %+v, want edit off by env and export on", got)
+	}
+	if got := states(t, features.New(all, memory(), features.EnvOff(all, offVariable))); !got[0].On || got[1].By != features.Env {
+		t.Fatalf("states after a restart = %+v, want edit on and export off by env", got)
+	}
+}
+
+// A closer that says Lock ranks with the license and no switch opens it, as a build mode would (ADR-L5): it closes a free feature too, and Locked names it.
+func TestALockCloserRanksWithTheLicense(t *testing.T) {
+	feats := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes", StartsOff: true}, {ID: "export", Title: "Export", Covers: "files"}}
+	t.Setenv(offVariable("edit"), "true")
+	build := features.Closer{By: "build", Lock: true, Closed: func() ([]string, error) { return []string{"edit"}, nil }}
+	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"export"}, nil }}
+	for name, closers := range map[string][]features.Closer{"lock first": {build, features.EnvOff(feats, offVariable), public}, "lock last": {features.EnvOff(feats, offVariable), public, build}} {
+		store := memory("edit")
+		store.On = func() ([]string, error) { return nil, nil }
+		list := features.New(feats, store, closers...)
+		if got := states(t, list); got[0].On || got[0].By != "build" || got[1].By != "public" {
+			t.Fatalf("%s: states = %+v, want edit off by build and export by public", name, got)
+		}
+		if by, err := list.LockedBy("edit"); err != nil || by != "build" {
+			t.Fatalf("%s: edit locked by %q, %v", name, by, err)
+		}
+		if locked, err := list.Locked("export"); err != nil || locked {
+			t.Fatalf("%s: export locked %v, %v; public is no lock", name, locked, err)
+		}
+	}
+}
+
+// With the license and another lock both closing a feature, LockedBy and States name the license, whatever the order the closers are handed in.
+func TestLockedByNamesTheLicenseFirst(t *testing.T) {
+	feats := []features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	build := features.Closer{By: "build", Lock: true, Closed: func() ([]string, error) { return []string{"sync"}, nil }}
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"sync"}, nil }}
+	for name, closers := range map[string][]features.Closer{"build first": {build, license}, "license first": {license, build}} {
+		list := features.New(feats, memory(), closers...)
+		if by, err := list.LockedBy("sync"); err != nil || by != features.License {
+			t.Fatalf("%s: locked by %q, %v; want license", name, by, err)
+		}
+		if got := states(t, list); got[0].By != features.License {
+			t.Fatalf("%s: sync = %+v, want off by license, as LockedBy says", name, got[0])
+		}
+	}
+}
+
+// mcp is mankit's own feature in every list, which no app names: an app naming it too is refused, and its variable closes it though the app handed EnvOff only its own features (ADR-S24).
+func TestEveryListHoldsMCP(t *testing.T) {
+	if _, err := features.New([]features.Feature{{ID: "mcp", Title: "Mine", Covers: "free"}}, memory()).States(); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatalf("an app naming mcp: %v", err)
+	}
+	t.Setenv(offVariable("mcp"), "true")
+	got := states(t, features.New(all, memory(), features.EnvOff(all, offVariable)))
+	if last := got[len(got)-1]; last.ID != "mcp" || last.On || last.By != features.Env || last.Tier != features.Enterprise {
+		t.Fatalf("mcp = %+v, want enterprise, off by env", last)
 	}
 }

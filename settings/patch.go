@@ -12,7 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/theme"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/theme"
 )
 
 // errByHand is the end of every refusal to patch a value in place.
@@ -21,7 +22,7 @@ const errByHand = "change it in the file by hand"
 // bom is the UTF-8 byte order mark, kept but left out of the column math.
 var bom = []byte("\xef\xbb\xbf")
 
-// patch is b with top-level key set to value ("" removes its line); every other byte stays.
+// patch is b with key set to value ("" removes its line), among the keys of either form of the file (spec's in the Resource form); every other byte stays.
 func patch(b []byte, key, value string) ([]byte, error) {
 	if bytes.HasPrefix(b, bom) {
 		out, err := patch(b[len(bom):], key, value)
@@ -30,9 +31,16 @@ func patch(b []byte, key, value string) ([]byte, error) {
 		}
 		return join(bom, out), nil
 	}
-	root, err := topMapping(b)
+	top, err := topMapping(b)
 	if err != nil {
 		return nil, err
+	}
+	root := configdoc.Keys(top)
+	if configdoc.IsResource(top) && (root == nil || len(root.Content) == 0) {
+		if value == "" {
+			return b, nil
+		}
+		return fillSpec(b, top, key, value)
 	}
 	var k, v *yaml.Node
 	for i := 0; root != nil && i+1 < len(root.Content); i += 2 {
@@ -50,6 +58,12 @@ func patch(b []byte, key, value string) ([]byte, error) {
 			return b, nil
 		case flow:
 			return nil, fmt.Errorf("the keys are written in {braces}; %s", errByHand)
+		}
+		if configdoc.IsResource(top) {
+			if last := top.Content[len(top.Content)-2]; last.Value != "spec" {
+				return nil, fmt.Errorf("spec is not the last part of the file, so %s cannot be added at its end; %s", key, errByHand)
+			}
+			return appendKey(b, strings.Repeat(" ", root.Content[0].Column-1)+key, value), nil
 		}
 		return appendKey(b, key, value), nil
 	}
@@ -81,6 +95,22 @@ func patch(b []byte, key, value string) ([]byte, error) {
 		text = append([]byte(" "), text...) // after the colon of an empty value
 	}
 	return join(b[:start+from], text, b[start+to:]), nil
+}
+
+// fillSpec is b, a Resource whose spec is empty (spec: {} or spec:), with spec holding key: value alone, two spaces in.
+func fillSpec(b []byte, top *yaml.Node, key, value string) ([]byte, error) {
+	var spec *yaml.Node
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		if top.Content[i].Value == "spec" {
+			spec = top.Content[i]
+		}
+	}
+	start, end, _ := lineBounds(b, spec.Line)
+	nl := "\n"
+	if end < len(b) && b[end] == '\r' {
+		nl = "\r\n"
+	}
+	return join(b[:start], []byte("spec:"+nl+"  "+key+": "+quote(value, 0)), b[end:]), nil
 }
 
 // othersOnLine reports whether a key or value other than k's pair starts on k's line.
@@ -259,6 +289,7 @@ func verify(old, out []byte, key, value string) error {
 	if err := yaml.Unmarshal(out, &m); err != nil {
 		return fmt.Errorf("the change would break the file (%v); %s", err, errByHand)
 	}
+	before, m = configdoc.Map(before), configdoc.Map(m)
 	delete(before, key)
 	after := maps.Clone(m)
 	delete(after, key)
@@ -266,7 +297,7 @@ func verify(old, out []byte, key, value string) error {
 		return fmt.Errorf("the change would alter other keys; %s", errByHand)
 	}
 	var c theme.Config
-	if err := yaml.Unmarshal(out, &c); err != nil {
+	if err := configdoc.Decode(out, &c); err != nil {
 		return fmt.Errorf("the change would break the colours (%v); %s", err, errByHand)
 	}
 	got, ok := m[key]

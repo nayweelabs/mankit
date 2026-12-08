@@ -15,13 +15,14 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/licenses"
-	"github.com/tugbayatilla/mankit/v4/licenses/cli"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/licenses"
+	"go.naywee.com/mankit/v5/licenses/cli"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store"
 )
 
 const token = "s3cret"
@@ -99,7 +100,7 @@ func refusal(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.P
 	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Errors) != 1 {
 		t.Fatalf("%v\n%s", err, rec.Body)
 	}
-	if e.Errors[0].APIVersion != problem.APIVersion || e.Errors[0].Kind != problem.Kind {
+	if e.Errors[0].APIVersion != problem.ReleasedAPIVersion || e.Errors[0].Kind != problem.Kind {
 		t.Fatalf("not a problem/v1: %+v", e.Errors[0])
 	}
 	return e.Errors[0]
@@ -174,14 +175,13 @@ func TestHTTPListAndShowIDAreTheCLIAnswers(t *testing.T) {
 	}
 }
 
-// The CLI's refusal of show <id> and the HTTP refusal of the same id carry the same problem, for a file in the folder and for a broken old single file.
+// The CLI's refusal of show <id> and the HTTP refusal of the same id carry the same problem, for a file in the app's folder and in the org's.
 func TestHTTPAndCLIRefuseAnIDAlike(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
 	w.write(filepath.Join(w.appDir(), "licenses", "junk.license"), []byte("garbage"))
-	w.putOldOrg([]byte("not a license"))
-	w.putOldApp([]byte(`{"metadata":{}}`))
+	w.write(filepath.Join(w.org, "licenses", "broken.license"), []byte(`{"metadata":{}}`))
 	h := w.server()
-	for _, id := range []string{"junk", "old-org", "old-app"} {
+	for _, id := range []string{"junk", "broken"} {
 		_, err := w.run("show", id, "-o", "json")
 		var cp *problem.Problem
 		if !errors.As(err, &cp) || cp.Type != problem.TypeRefused {
@@ -249,7 +249,7 @@ func TestHTTPAddRefusesWhatItCannotTake(t *testing.T) {
 	}{
 		"an empty body":              {nil, licenses.ReasonUnreadable},
 		"JSON that is not a license": {[]byte(`{"hello": "world"}`), licenses.ReasonUnreadable},
-		"an old trial":               {w.old(oldPersonTrial), licenses.ReasonRetiredKind},
+		"an old trial":               {w.old(oldPersonTrial), licenses.ReasonUnreadable},
 		"an old org license":         {w.old(oldOrg), licenses.ReasonUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -413,4 +413,33 @@ func TestHTTPUnaskedAddIsRefusedWhenTheFileIsAcceptedMeanwhile(t *testing.T) {
 		}
 	}
 	question(t, call(t, h, http.MethodPost, cli.ListPath, raw))
+}
+
+// On envelope/v3 license show names the variable of a feature off by env (mankit/v4 license-show); the released contract answers mankit/v3's, without it.
+func TestHTTPShowOnEnvelopeV3NamesTheVariable(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EDIT_OFF", "true")
+	w := newWorld(t, "2026-12-07")
+	w.app.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	h := w.server()
+	for _, c := range []struct{ contract, schema, variable string }{
+		{"v2", "mankit/v4/license-show.schema.json", "NW_DESIGNER_FEATURE_EDIT_OFF"},
+		{"v1", "mankit/v3/license-show.schema.json", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(serve.ContractHeader, c.contract)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if err := contracts.Validate(c.schema, rec.Body.Bytes()); err != nil {
+			t.Fatalf("contract %s: %v\n%s", c.contract, err, rec.Body)
+		}
+		var e struct{ Data licenses.Show }
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		f := e.Data.Features[0]
+		if f.ID != "edit" || f.By != features.Env || f.Variable != c.variable || e.Data.Features[1].Variable != "" {
+			t.Fatalf("contract %s: %+v", c.contract, e.Data.Features)
+		}
+	}
 }

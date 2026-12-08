@@ -7,17 +7,17 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tugbayatilla/mankit/v4/events"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/store/queue"
+	"go.naywee.com/mankit/v5/events"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store/queue"
 )
 
 // A contract still on envelope/v1 keeps the bytes mankit v2.0.0 wrote (CT-RULE-1): testdata/v1-golden holds what v2.0.0 wrote for each refusal.
 func TestAContractOnEnvelopeV1KeepsItsBytes(t *testing.T) {
-	app := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1"}}}
-	two := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1"}, {Version: "v2"}}}
+	app := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
+	two := serve.App{ID: "designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate"}}}
 	_, unsupported := two.Contract("v9")
 	for golden, e := range map[string]serve.Envelope{
 		"host_refused":              app.Failure("shop", "v1", problem.Fail(problem.TypeRefused, serve.ReasonHost, "designer answers on this machine's own address only; serve --host <name> names another")),

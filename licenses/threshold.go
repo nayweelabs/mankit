@@ -10,13 +10,5 @@ type Threshold struct {
 // LicenseExpiring is ADR-L3's built-in license-expiring threshold. Read only: never assign it.
 var LicenseExpiring = Threshold{ID: "license-expiring", Paid: 14, Trial: 3}
 
-// Warns is whether a running license of kind k with days left warns; license checking gives only the days left.
-func (t Threshold) Warns(k Kind, daysLeft int) bool {
-	switch k {
-	case KindLicense, Org, Product:
-		return daysLeft <= t.Paid
-	case Trial:
-		return daysLeft <= t.Trial
-	}
-	return false
-}
+// Warns is whether a running license with days left warns; license checking gives only the days left.
+func (t Threshold) Warns(daysLeft int) bool { return daysLeft <= t.Paid }

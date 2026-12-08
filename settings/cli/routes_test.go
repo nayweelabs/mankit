@@ -12,13 +12,14 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/settings"
-	"github.com/tugbayatilla/mankit/v4/settings/cli"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/settings/cli"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // The contracts mankit/v3 schemas of the config door: what it answers, and what a PUT sends.
@@ -62,7 +63,7 @@ func newSite(t *testing.T) *site {
 // server is the app's server with the config door, behind serve's guard; styles are both the app's Styles and its UserStyles.
 func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handler {
 	s.t.Helper()
-	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}
+	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}
 	data := s.t.TempDir()
 	s.t.Setenv("XDG_DATA_HOME", data)
 	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
@@ -215,7 +216,7 @@ func TestPutAsksThenWrites(t *testing.T) {
 		t.Fatal("written without a yes")
 	}
 	got := file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID, body))
-	want := strings.Replace(original, "nord", "dracula", 1)
+	want := inForm(t, strings.Replace(original, "nord", "dracula", 1))
 	if s.file() != want || got.Version != store.SumOf([]byte(strings.Replace(want, "abc", settings.Hidden, 1))) || strings.Contains(got.Text, "abc") {
 		t.Fatalf("file %q, answer %#v", s.file(), got)
 	}
@@ -235,11 +236,8 @@ func TestPutAlwaysAsksAndIsNeverRemembered(t *testing.T) {
 	// The next PUT asks again.
 	f = file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 	question(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, f.Text+"# more\n", f.Version)))
-	// The old form confirm=remember is a yes in v4, as on every route, and still remembers nothing.
-	file(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
-	if len(s.remembered) != 0 {
-		t.Fatalf("remembered %v", s.remembered)
-	}
+	// confirm=remember, v4's old form, is no yes: it asks.
+	question(t, call(t, h, http.MethodPut, cli.ConfigPath+"?confirm=remember", put(t, f.Text+"# more\n", f.Version)))
 }
 
 // Text the door refuses is answered 400 at its line, without a question, and nothing is written.
@@ -316,7 +314,7 @@ func TestPutAndConfigApplyWriteAlike(t *testing.T) {
 	if err := viaCLI.door.Write(context.Background(), []byte(text), settings.AnyVersion); err != nil {
 		t.Fatal(err)
 	}
-	if viaHTTP.file() != viaCLI.file() || viaCLI.file() != "theme: dracula\ntoken: abc\n" {
+	if viaHTTP.file() != viaCLI.file() || viaCLI.file() != inForm(t, "theme: dracula\ntoken: abc\n") {
 		t.Fatalf("HTTP %q, CLI %q", viaHTTP.file(), viaCLI.file())
 	}
 }
@@ -332,7 +330,7 @@ func TestPutFromThePageWritesWithTheQuestionsID(t *testing.T) {
 		t.Fatal("written without a yes")
 	}
 	file(t, fromPage(t, h, http.MethodPut, cli.ConfigPath+"?confirm="+q.ID+"&remember=yes", body))
-	if s.file() != strings.Replace(original, "nord", "dracula", 1) || len(s.remembered) != 0 {
+	if s.file() != inForm(t, strings.Replace(original, "nord", "dracula", 1)) || len(s.remembered) != 0 {
 		t.Fatalf("file %q, remembered %v", s.file(), s.remembered)
 	}
 }
@@ -402,14 +400,14 @@ func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
 
 // Made CLI only on this machine, the PUT refuses 403 with reason cli_only before it asks, and writes nothing; the door's Write, which the app's `config apply` calls, still writes.
 func TestPutMadeCLIOnlyRefusesAndTheDoorsWriteStillWrites(t *testing.T) {
-	t.Setenv("NW_DESIGNER_CONFIG_APPLY_CLI_ONLY", "true")
+	t.Setenv("NW_DESIGNER_COMMAND_CONFIG_APPLY_CLI_ONLY", "true")
 	s := newSite(t)
 	h := s.server(nil)
 	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 	body := put(t, strings.Replace(f.Text, "nord", "dracula", 1), f.Version)
 	for _, target := range []string{cli.ConfigPath, cli.ConfigPath + "?confirm=yes"} {
 		p := onV2(t, call(t, h, http.MethodPut, target, body), http.StatusForbidden)
-		if p.Type != problem.TypeRefused || p.Reason != serve.ReasonCLIOnly || !strings.Contains(p.Detail, "NW_DESIGNER_CONFIG_APPLY_CLI_ONLY") {
+		if p.Type != problem.TypeRefused || p.Reason != serve.ReasonCLIOnly || !strings.Contains(p.Detail, "NW_DESIGNER_COMMAND_CONFIG_APPLY_CLI_ONLY") {
 			t.Fatalf("problem %#v", p)
 		}
 	}
@@ -419,7 +417,17 @@ func TestPutMadeCLIOnlyRefusesAndTheDoorsWriteStillWrites(t *testing.T) {
 	if err := s.door.Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion); err != nil {
 		t.Fatal(err)
 	}
-	if s.file() != "theme: dracula\n" {
+	if s.file() != inForm(t, "theme: dracula\n") {
 		t.Fatalf("config apply wrote %q", s.file())
 	}
+}
+
+// inForm is bare, a config's keys, as the file the door or a first write makes of it for the app "app": in the Resource form, its keys under spec.
+func inForm(t *testing.T, bare string) string {
+	t.Helper()
+	b, err := configdoc.Wrap([]byte(bare), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

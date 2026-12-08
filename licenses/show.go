@@ -3,12 +3,13 @@ package licenses
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // ShowKind is the kind of the `<app> license show` answer; contracts mankit/v3 license-show says what each field of Show means.
@@ -25,14 +26,6 @@ const (
 	StateFree     = "free"
 	StateTrial    = "trial"
 	StateLicensed = "licensed"
-	// Deprecated: no license or trial runs is StateFree.
-	StateNone = "none"
-	// Deprecated: an ended trial is StateFree with Show.Warn.
-	StateTrialEnded = "trial-ended"
-	// Deprecated: a license ending is StateLicensed with Show.Warn.
-	StateEnding = "ending"
-	// Deprecated: an ended license is StateFree with Show.EndedOn and Show.Warn.
-	StateEnded = "ended"
 )
 
 // Show is the `<app> license show` answer, the same for the CLI, its JSON and the License group of the app's Settings page (ADR-L8).
@@ -46,10 +39,6 @@ type Show struct {
 	Trial    *ShownTrial  `json:"trial,omitempty" yaml:"trial,omitempty"`
 	Counts   Counts       `json:"counts" yaml:"counts"`
 	Features []FeatureRow `json:"features" yaml:"features"`
-	// Deprecated: every license is List's (Checker.List); still filled with List's rows, never written.
-	Licenses []ShownFile `json:"-" yaml:"-"`
-	// Deprecated: every refused file is List's (Checker.List); still filled with List's rows, never written.
-	Refused []RefusedRow `json:"-" yaml:"-"`
 }
 
 // List is the `<app> license list` answer: every license the app took, the active one marked, and every file it refused, the one home of a license's fields (ADR-L8).
@@ -65,23 +54,17 @@ type Build struct {
 
 // ShownFile is one license taken.
 type ShownFile struct {
-	ID     string            `json:"id" yaml:"id"`
-	Place  Place             `json:"place" yaml:"place"`
-	For    string            `json:"for" yaml:"for"`
-	Lines  *map[string][]int `json:"lines,omitempty" yaml:"lines,omitempty"` // a pointer, so a row stays comparable
-	Issued string            `json:"issued" yaml:"issued"`
-	Until  string            `json:"until,omitempty" yaml:"until,omitempty"`
-	// Deprecated: a license has one kind, KindLicense; never written.
-	Kind     Kind    `json:"-" yaml:"-"`
-	DaysLeft int     `json:"daysLeft" yaml:"daysLeft"` // written only when Until has a day
-	Ended    bool    `json:"ended" yaml:"ended"`
-	KeyID    string  `json:"keyId" yaml:"keyId"`
-	Window   *Window `json:"window,omitempty" yaml:"window,omitempty"`
-	Active   bool    `json:"active" yaml:"active"`
-	// Deprecated: the trial is Show.Trial, not a license; always empty and never written.
-	TrialEnds string `json:"-" yaml:"-"`
-	// Deprecated: a trial's offer never ends, so it is always empty and never written.
-	OfferEnds string `json:"-" yaml:"-"`
+	ID       string            `json:"id" yaml:"id"`
+	Place    Place             `json:"place" yaml:"place"`
+	For      string            `json:"for" yaml:"for"`
+	Lines    *map[string][]int `json:"lines,omitempty" yaml:"lines,omitempty"` // a pointer, so a row stays comparable
+	Issued   string            `json:"issued" yaml:"issued"`
+	Until    string            `json:"until,omitempty" yaml:"until,omitempty"`
+	DaysLeft int               `json:"daysLeft" yaml:"daysLeft"` // written only when Until has a day
+	Ended    bool              `json:"ended" yaml:"ended"`
+	KeyID    string            `json:"keyId" yaml:"keyId"`
+	Window   *Window           `json:"window,omitempty" yaml:"window,omitempty"`
+	Active   bool              `json:"active" yaml:"active"`
 }
 
 // Ends is the last day DaysLeft counts to, the license's until; empty when there is none.
@@ -126,7 +109,7 @@ type Window struct {
 
 // RefusedRow is one license file refused.
 type RefusedRow struct {
-	ID     string `json:"id,omitempty" yaml:"id,omitempty"` // the id show <id> and license remove take for it: old-org or old-app for an old single file too broken to give one
+	ID     string `json:"id,omitempty" yaml:"id,omitempty"` // the id show <id> and license remove take for it, from its file's name
 	File   string `json:"file" yaml:"file"`
 	Type   string `json:"type" yaml:"type"`
 	Reason string `json:"reason" yaml:"reason"`
@@ -147,6 +130,15 @@ type FeatureRow struct {
 	Until          string `json:"until,omitempty" yaml:"until,omitempty"`
 }
 
+// Released is s without each feature's Variable, as mankit/v3 license-show holds it (serve's inReleased).
+func (s Show) Released() any {
+	s.Features = slices.Clone(s.Features)
+	for i := range s.Features {
+		s.Features[i].Variable = ""
+	}
+	return s
+}
+
 // Show is the answer for the features list holds, which the Checker's Closer closes: its active license as List's row, its trial as read now, the state and warn as verdict works them out once, and each feature's state and where it is unlocked from.
 func (c *Checker) Show(list *features.List) (Show, error) {
 	states, err := list.States()
@@ -158,7 +150,7 @@ func (c *Checker) Show(list *features.List) (Show, error) {
 		return Show{}, err
 	}
 	v, rows := f.verdict(), f.list()
-	out := Show{State: v.state, Warn: v.warn, Build: Build{Release: c.Release()}, Licenses: rows.Licenses, Refused: rows.Refused, Features: []FeatureRow{}}
+	out := Show{State: v.state, Warn: v.warn, Build: Build{Release: c.Release()}, Features: []FeatureRow{}}
 	if !v.endedOn.IsZero() {
 		out.EndedOn = v.endedOn.Format(day)
 	}

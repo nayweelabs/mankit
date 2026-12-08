@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // A license that names lines, none of them this app's, says so, never an empty list of lines.
@@ -45,15 +45,6 @@ func TestUnchooseReturnsAnErrorItCannotExplain(t *testing.T) {
 	for path, want := range map[string]error{readable: boom, filepath.Join(dir, "gone"): boom, pipe: nil, locked: nil} {
 		if err := unchoose(failing{err: boom}, path, nil); !errors.Is(err, want) && (want != nil || err != nil) {
 			t.Fatalf("%s: err = %v, want %v", filepath.Base(path), err, want)
-		}
-	}
-}
-
-func TestAnIDKeptForOldFilesIsNotTaken(t *testing.T) {
-	for _, id := range []string{oldID(PlaceOrg), oldID(PlaceApp)} {
-		l := License{ID: id, For: "ada@acme.example", KeyID: "test-2026"}
-		if err := l.checkCommon(); !errors.Is(err, ErrNotTaken) {
-			t.Errorf("checkCommon(%q) = %v, want ErrNotTaken", id, err)
 		}
 	}
 }

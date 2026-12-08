@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // The server stop command: stop a server by its address or its name, or every one.
@@ -87,7 +87,7 @@ func TestServersStopSignalsNothingItCannotName(t *testing.T) {
 		"another program": http.NotFoundHandler(),
 		"another app": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
-			_ = serve.Encode(w, serve.App{ID: "kanban", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1"}}}.Failure("", "v1", problem.Fail(problem.TypeRefused, serve.ReasonToken, "no token")))
+			_ = serve.Encode(w, serve.App{ID: "kanban", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}.Failure("", "v1", problem.Fail(problem.TypeRefused, serve.ReasonToken, "no token")))
 		}),
 		"this app's id with another code": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)

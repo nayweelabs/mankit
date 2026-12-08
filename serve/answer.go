@@ -9,11 +9,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
-	"github.com/ElderlyGate/contracts"
+	"go.naywee.com/contracts/v2"
+	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/internal/forms"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // App is what an app tells serve about itself.
@@ -21,26 +23,58 @@ type App struct {
 	ID        string     // the product ID: source.app, apiVersion, the cookie name
 	Command   string     // the CLI's name, such as e-designer; empty is ID
 	Title     string     // the app's name people read, such as Designer; empty is ID
-	Folder    string     // its folder under the org's config and data folders, where an app's folders are named apart from its ID until the rename; empty is ID
 	Version   string     // the app's version
 	Contracts []Contract // the contract versions it answers, each with its envelope, oldest first; the last is the default
 	Addr      string     // the address serve binds by default, such as 127.0.0.1:7480
+	DataFlag  string     // the flag, without its dashes, that names where the app's data is, such as project, for mcp's help; empty for an app that needs none
 }
 
-// Contract is one contract version an app answers, and the envelope its answers come in.
-// Envelope is "v1" (ran, error/v1 items) or "v2" (source, Problems); empty is "v1", so a plain {Version: "v1"} stays on today's envelope.
+// Contract is one contract version an app answers, the org word its answers' apiVersion starts with, and the envelope they come in.
+// Org is the word contracts names this version with, the one home of its name: naywee for every new contract version; a released one keeps its word, such as elderlygate, until its next version (CT-RULE-1).
+// Envelope is "v1" (ran, error/v1 items), "v2" (source, problem/v1) or "v3" (source, problem/v2, with version/v2 and question/v2); empty is "v1", so a plain {Version: "v1", Org: "elderlygate"} stays on today's envelope.
 // A contract an app has released keeps its shape (CT-RULE-1), so an app moves to a newer envelope with its next contract version.
-// When envelope/v3 comes, it is a new Envelope value, never a new field.
+// A new envelope is a new Envelope value, never a new field.
+// Handler, Commands and a Printer refuse an App whose contracts break this: an envelope serve does not write, a version given twice, no Org, an envelope going back, or, for an app contracts knows, an answer form contracts apiversion/v2 does not list; Encode refuses an answer whose apiVersion is not <org>/<app>/<family>/v<n>.
 type Contract struct {
 	Version  string
+	Org      string
 	Envelope string
 }
 
 // contractVersion is the form of a contract version (contracts envelope ran.contract).
 var contractVersion = regexp.MustCompile(`^v[0-9]+$`)
 
+// orgWord is the form of the first part of an apiVersion (contracts envelope apiVersion).
+var orgWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// apiVersionForm is the form of every apiVersion (contracts envelope apiVersion).
+var apiVersionForm = regexp.MustCompile(`^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/v[0-9]+$`)
+
+// appForms are the answer forms contracts apiversion/v2 lists, <org>/<app>/app/<v>, by app: the one home of each contract version's name.
+var appForms = sync.OnceValues(func() (map[string][]string, error) {
+	raw, err := contracts.FS.ReadFile("apiversion/v2/forms.yaml")
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Forms []struct {
+			New string `yaml:"new"`
+		} `yaml:"forms"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("contracts apiversion/v2 forms.yaml: %w", err)
+	}
+	out := map[string][]string{}
+	for _, f := range doc.Forms {
+		if parts := strings.Split(f.New, "/"); len(parts) == 4 && parts[2] == "app" {
+			out[parts[1]] = append(out[parts[1]], f.New)
+		}
+	}
+	return out, nil
+})
+
 // envelopes are the envelopes serve writes, oldest first; each has its branch in Envelope.MarshalJSON, and a test fails when one has none.
-var envelopes = []string{"v1", "v2"}
+var envelopes = []string{"v1", "v2", "v3"}
 
 // envelope is c's envelope, "v1" when it names none.
 func (c Contract) envelope() string {
@@ -59,10 +93,11 @@ func (a App) versions() []string {
 	return out
 }
 
-// The reasons serve gives with a type; problem/v1 says what each means.
+// The reasons serve gives with a type; problem/v2 says what each means.
 const (
 	ReasonToken            = "token"
 	ReasonHost             = "host"
+	ReasonPlainHTTP        = "plain_http"
 	ReasonOrigin           = "origin"
 	ReasonNotJSON          = "not_json"
 	ReasonUnconfirmed      = "unconfirmed"
@@ -70,12 +105,13 @@ const (
 	ReasonCoreNeedsValues  = "core_needs_values"
 	ReasonTooLarge         = "too_large"
 	ReasonCLIOnly          = "cli_only" // the route's command is CLI only on this machine (Route.Command, CLIOnlyVariable)
+	ReasonBusy             = "busy"     // /mcp runs as many tool calls as it takes at once, and this one is past them
 	// servers --check: no server is listed, or one listed does not answer.
 	ReasonNoneListed   = "none_listed"
 	ReasonNotAnswering = "not_answering"
 )
 
-// Source says where an answer comes from; contracts envelope/v2 describes each field and why it exists, and envelope/v1 names it ran.
+// Source says where an answer comes from; contracts envelope/v3 describes each field and why it exists, and envelope/v1 names it ran.
 type Source struct {
 	Name     string `json:"name"`
 	App      string `json:"app"`
@@ -83,7 +119,7 @@ type Source struct {
 	Contract string `json:"contract"`
 }
 
-// Envelope is every answer, from the CLI and from HTTP alike, in the envelope its contract names: envelope/v2, or envelope/v1.
+// Envelope is every answer, from the CLI and from HTTP alike, in the envelope its contract names: envelope/v3, v2 or v1.
 type Envelope struct {
 	APIVersion string            `json:"apiVersion"`
 	Kind       string            `json:"kind"`
@@ -95,8 +131,15 @@ type Envelope struct {
 	supported []string // the contracts an error/v1 unsupported_contract lists
 }
 
-// APIVersion is the apiVersion of the app's answers in contract: <org>/<id>/app/<contract>.
-func (a App) APIVersion(contract string) string { return home.Org + "/" + a.ID + "/app/" + contract }
+// APIVersion is the apiVersion of the app's answers in contract: <org>/<id>/app/<contract>, with the Org its Contract names.
+// Only a contract Contract has taken reaches it; any other, as for an answer made outside Handler, starts with naywee, the word of every new form.
+func (a App) APIVersion(contract string) string {
+	org := "naywee"
+	if i := slices.IndexFunc(a.Contracts, func(c Contract) bool { return c.Version == contract }); i >= 0 {
+		org = a.Contracts[i].Org
+	}
+	return org + "/" + a.ID + "/app/" + contract
+}
 
 // Contract is the contract to answer when a reader asks for asked (--contract or Accept-Contract): the default when asked is empty, else asked if the app answers it.
 func (a App) Contract(asked string) (string, error) {
@@ -119,10 +162,30 @@ func (a App) form(contract string) string {
 	return a.Contracts[i].envelope()
 }
 
+// inForms is data holding mankit's own files, such as a server list's records, that gives a copy with each file's apiVersion mapped by f; an answer shows them in the forms its envelope's mankit schemas name: mankit/v4's on envelope/v3, the released ones before it.
+type inForms interface {
+	WithForms(f func(apiVersion string) string) any
+}
+
+// inReleased is data with a field only its envelope/v3 form has, such as a CLI-only command's variable, that gives its copy without it for the released forms before it.
+type inReleased interface {
+	Released() any
+}
+
 // Answer is a good answer of kind about the thing name (empty is the app's ID), in contract.
 func (a App) Answer(name, contract, kind string, data any) Envelope {
 	if name == "" {
 		name = a.ID
+	}
+	if d, ok := data.(inReleased); ok && a.form(contract) != "v3" {
+		data = d.Released()
+	}
+	if files, ok := data.(inForms); ok {
+		mapped := forms.Released
+		if a.form(contract) == "v3" {
+			mapped = forms.Next
+		}
+		data = files.WithForms(mapped)
 	}
 	return Envelope{
 		APIVersion: a.APIVersion(contract),
@@ -143,7 +206,7 @@ func (a App) Failure(name, contract string, err error) Envelope {
 	return env
 }
 
-// problemOf is err as the Problem an answer carries: its own when it is a *Problem, else one of type failed, filled in as problem/v1 asks.
+// problemOf is err as the Problem an answer carries: its own when it is a *Problem, else one of type failed, filled in as problem/v2 asks.
 func problemOf(err error) problem.Problem {
 	p := problem.Fail(problem.TypeFailed, "", err.Error())
 	if errors.As(err, &p) {
@@ -154,7 +217,7 @@ func problemOf(err error) problem.Problem {
 	if p.Detail == "" {
 		p.Detail = strings.TrimSuffix(p.Type+": "+p.Reason, ": ")
 	}
-	// A place must say at least one thing (problem/v1), so an empty one is dropped.
+	// A place must say at least one thing (problem/v2), so an empty one is dropped.
 	p.At = slices.DeleteFunc(slices.Clone(p.At), func(at problem.Place) bool { return at == (problem.Place{}) })
 	if len(p.At) == 0 {
 		p.At = nil
@@ -193,15 +256,27 @@ type atV1 struct {
 }
 
 // MarshalJSON writes the envelope its contract names, so an app's released contract keeps its bytes; one branch for each of envelopes.
+// envelope/v2 and v3 are one shape, each Problem in the form its envelope names.
 func (e Envelope) MarshalJSON() ([]byte, error) {
+	type plain Envelope
 	switch e.form {
-	case "", "v2":
-		type v2 Envelope
-		return json.Marshal(v2(e))
+	case "", "v3":
+		return json.Marshal(plain(e.problemsIn(problem.APIVersion)))
+	case "v2":
+		return json.Marshal(plain(e.problemsIn(problem.ReleasedAPIVersion)))
 	case "v1":
 		return e.v1JSON()
 	}
 	return nil, fmt.Errorf("serve: no writer for envelope %q", e.form)
+}
+
+// problemsIn is e with each Problem in errors given apiVersion, as a decoded answer may hold another envelope's.
+func (e Envelope) problemsIn(apiVersion string) Envelope {
+	e.Errors = slices.Clone(e.Errors)
+	for i := range e.Errors {
+		e.Errors[i].APIVersion = apiVersion
+	}
+	return e
 }
 
 // v1JSON is e as envelope/v1: ran, and error/v1 items with the code each refusal had before Problems.
@@ -226,8 +301,8 @@ func (e Envelope) v1JSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// UnmarshalJSON reads envelope/v2, and envelope/v1 through contracts' upgrade step, so a reader such as servers reads an app that has not moved yet.
-// What it reads is an envelope/v2 value either way: encoded again, a decoded envelope/v1 answer comes out as envelope/v2.
+// UnmarshalJSON reads envelope/v3 and v2, and envelope/v1 through contracts' upgrade step, so a reader such as servers reads an app that has not moved yet.
+// What it reads is one value either way: encoded again, a decoded answer comes out as envelope/v3.
 func (e *Envelope) UnmarshalJSON(b []byte) error {
 	var probe struct {
 		Ran json.RawMessage `json:"ran"`
@@ -242,8 +317,8 @@ func (e *Envelope) UnmarshalJSON(b []byte) error {
 		}
 		b = up
 	}
-	type v2 Envelope
-	var out v2
+	type plain Envelope
+	var out plain
 	if err := json.Unmarshal(b, &out); err != nil {
 		return err
 	}
@@ -252,18 +327,18 @@ func (e *Envelope) UnmarshalJSON(b []byte) error {
 }
 
 // Encode writes e as indented JSON, the same bytes from the CLI and from HTTP.
+// It refuses an answer whose apiVersion is not <org>/<app>/<family>/v<n>, such as one from an App whose contract names no Org, so no such answer is written.
 func Encode(w io.Writer, e Envelope) error {
+	if !apiVersionForm.MatchString(e.APIVersion) {
+		return fmt.Errorf("serve: the answer's apiVersion %q is not <org>/<app>/<family>/v<n>; give each of the app's contracts its Org", e.APIVersion)
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(e)
 }
 
-func (a App) folder() string {
-	if a.Folder != "" {
-		return a.Folder
-	}
-	return a.ID
-}
+// folder is the name of the app's folders under the org's: its product ID, as everywhere (an app's folders under the old org name may differ, home.Renamed).
+func (a App) folder() string { return a.ID }
 
 // Name is the app's name people read in its texts: its Title, else its ID.
 func (a App) Name() string {
@@ -291,12 +366,22 @@ func (a App) check() error {
 	if !appCommand.MatchString(a.command()) {
 		return fmt.Errorf("serve: the app's command %q is not one word of small letters, digits and dashes, such as nw-designer", a.command())
 	}
+	forms, err := appForms()
+	if err != nil {
+		return err
+	}
+	listed := forms[a.ID]
 	seen, last := map[string]bool{}, 0
 	for _, c := range a.Contracts {
 		at := slices.Index(envelopes, c.envelope())
 		switch {
 		case !contractVersion.MatchString(c.Version):
 			return fmt.Errorf("serve: contract %q is not vN", c.Version)
+		case !orgWord.MatchString(c.Org):
+			return fmt.Errorf("serve: contract %s names the org word %q; give the word contracts names it with, such as naywee", c.Version, c.Org)
+		// contracts names every answer form of an app it knows; an app it knows nothing of, such as an example, has nothing to meet.
+		case len(listed) > 0 && !slices.Contains(listed, a.APIVersion(c.Version)):
+			return fmt.Errorf("serve: contract %s answers as %s, which contracts apiversion/v2 does not list; it lists %s", c.Version, a.APIVersion(c.Version), strings.Join(listed, ", "))
 		case at < 0:
 			return fmt.Errorf("serve: contract %s names the envelope %q, which serve does not write; it writes %v", c.Version, c.Envelope, envelopes)
 		case seen[c.Version]:

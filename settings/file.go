@@ -18,10 +18,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/internal/encode"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/encode"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // FileKind is the kind of the config door's answer: the app's config.yaml as text (contracts mankit/v3 config-file).
@@ -101,7 +102,7 @@ func broken(path string, err error) error {
 	return &problem.Problem{Type: problem.TypeFailed, Detail: fmt.Sprintf("%s cannot be read as a config (line %d), so it is not shown; write a good one with config apply <file>", path, place.Line), At: []problem.Place{place}}
 }
 
-// Prepare is text as Write would write it, without writing: refused when the file is no longer at version (reason changed),
+// Prepare is text as Write would write it, without writing: in the Resource form (a bare text moved into spec, contracts mankit/v3 app-config); refused when the file is no longer at version (reason changed),
 // each Hidden placeholder given back the value it hides now, and refused, naming its line when it can, where it is not a config mankit takes or the app's Check refuses it.
 // No refusal holds a secret value.
 func (d Door) Prepare(text []byte, version string) ([]byte, error) {
@@ -125,6 +126,9 @@ func (d Door) Prepare(text []byte, version string) ([]byte, error) {
 	}
 	full, err := keep(path, text, raw, d.Keys)
 	if err != nil {
+		return nil, refusedAt(path, err, secrets)
+	}
+	if full, err = configdoc.Form(path, full); err != nil {
 		return nil, refusedAt(path, err, secrets)
 	}
 	if d.Check != nil {
@@ -168,6 +172,9 @@ func (d Door) replace(path string, text []byte, version string) error {
 		secrets := append(secretsIn(body, d.Keys), secretsIn(text, d.Keys)...)
 		full, err := keep(path, text, body, d.Keys)
 		if err != nil {
+			return nil, refusedAt(path, err, secrets)
+		}
+		if full, err = configdoc.Form(path, full); err != nil {
 			return nil, refusedAt(path, err, secrets)
 		}
 		// The secrets put back now may differ from those Prepare checked, so the app checks the text it writes.
@@ -277,7 +284,10 @@ func secretsIn(b []byte, keys []Key) []string {
 			continue
 		}
 		// Every value set for the key counts, the key written twice too.
-		m := doc.Content[0]
+		m := configdoc.Keys(doc.Content[0])
+		if m == nil {
+			continue
+		}
 		if t, ok := strings.CutPrefix(k.Name, ask.Section+"."); ok {
 			if _, m = pair(&doc, ask.Section); m == nil || m.Kind != yaml.MappingNode {
 				continue
@@ -315,7 +325,7 @@ func refusedLine(path string, n int, detail string) error {
 	return &problem.Problem{Type: problem.TypeRefused, Detail: fmt.Sprintf("%s: line %d: %s", path, n, detail), At: []problem.Place{{File: fileOf(path), Line: n}}}
 }
 
-// fileOf is the config at path as a refusal's place names it: by its name in the app's config folder, never the machine path problem/v1 forbids; the detail names the path for a person.
+// fileOf is the config at path as a refusal's place names it: by its name in the app's config folder, never the machine path problem/v2 forbids; the detail names the path for a person.
 func fileOf(path string) string { return filepath.Base(path) }
 
 // mapping is b's one document, nil when b has no keys; anything but keys at the top, a second document, a key written twice in one section, or an anchor, alias or merge key is refused, naming its line.

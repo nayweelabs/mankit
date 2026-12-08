@@ -20,24 +20,26 @@ three, instead of being made three times.
 | `list` | The left-hand list: the highlighted row wraps to show its whole text, with scrolling and mouse clicks that account for it |
 | `split` | The border between the list and the pane: `[` widens the pane, `]` the list, `=` resets, or drag the border; the list keeps its width when the window grows, saved in `<app folder>/split` |
 | `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own. `settings/cli` adds `<app> config list` and `<app> config set <key> <value>` |
-| `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a shell line with the selection filled in. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. One schema for all apps: [`usercmd/commands.schema.json`](usercmd/commands.schema.json) |
-| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository; and the old forms of renamed commands, for one release |
+| `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a shell line with the selection filled in. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. The file's form, mankit's keys and a command's fields are contracts mankit/v3 app-config |
+| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository |
 | `build` | Whether the running binary is a release or a dev build: `build.Released()`, set only by the release tag stamped at build, and the product line it is sold as: `build.Line()` (see [Release or dev build](#release-or-dev-build)) |
 | `home` | Where the org's apps keep their files: the org's config and data folders and a folder per product, `<product id>-dev` in a dev build; it names paths and writes nothing |
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
-| `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server token renew` (see [Serve](#serve)) |
-| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free or enterprise; the owner's switch first, then each closer handed in (public mode, a license); it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
+| `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server token renew`, `mcp` (see [Serve](#serve)) |
+| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
-| `problem` | A Problem (contracts problem/v1) and its types, below everything that makes one: the store and serve say what went wrong the same way |
+| `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
 
 ## Settings
 
-`config.yaml` is the one file of each app a person edits. `settings` lists its
+`config.yaml` is the one file of each app a person edits: a Resource,
+contracts mankit/v3 app-config; a bare one is moved into `spec` once
+(`configdoc.Wrap`). `settings` lists its
 keys, with the value in the file or the default, and changes one key at a
 time: a value the key does not allow is refused, naming the allowed ones, and
 an empty value puts the key back to its default. Only that key's line changes;
@@ -62,11 +64,11 @@ out, and the link is never replaced. Change the file it leads to instead.
 
 ```go
 keys := settings.Keys("hubman", settings.Key{Name: "github", Default: "https", Values: []string{"https", "ssh"}, Help: "how to reach GitHub"})
-cli.AddTo(root, keys, func() string { return settings.Path("hubman", "") })
+cli.AddTo(root, app, keys, func() string { return settings.Path("hubman", "") }) // app: the serve.App its answers go through
 ```
 
 ```sh
-hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml
+hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml: ConfigList (contracts mankit/v3 config-list)
 hubman config set theme nord
 hubman config set theme ""   # back to the default
 ```
@@ -108,7 +110,7 @@ itself. The file is replaced in one step, in the config folder's turn
 (ADR-S14), only if it is still at `version` then, and each hidden secret takes
 the value the file holds in that turn. No refusal shows a secret value, and a
 refusal's place names the file as `config.yaml`, never its machine path, which
-problem/v1 takes nowhere; its detail names the path.
+problem/v2 takes nowhere; its detail names the path.
 
 ```go
 door := settings.Door{Path: func() string { return settings.Path("hubman", "") }, Keys: keys, Check: check, Apply: apply}
@@ -122,12 +124,12 @@ but for its logs (G-STACK-8):
 
 | What | Where | `home` |
 |---|---|---|
-| the org's config folder | `$XDG_CONFIG_HOME/elderlygate`, else `~/.config/elderlygate` | `home.Dir()` |
-| the org's own files (the org's licenses and its queue) | the org's config folder; in a dev build `elderlygate-dev` beside it | `home.OrgDir()` |
+| the org's config folder | `$XDG_CONFIG_HOME/naywee`, else `~/.config/naywee` | `home.Dir()` |
+| the org's own files (the org's licenses and its queue) | the org's config folder; in a dev build `naywee-dev` beside it | `home.OrgDir()` |
 | one app's config (the app folder) | `<config folder>/<product id>/`, `<product id>-dev/` in a dev build | `home.Product(id)` |
-| the org's data folder | `$XDG_DATA_HOME/elderlygate`, else `~/.local/share/elderlygate` | `home.Data()` |
+| the org's data folder | `$XDG_DATA_HOME/naywee`, else `~/.local/share/naywee` | `home.Data()` |
 | one app's data | `<data folder>/<product id>/`, `<product id>-dev/` in a dev build | `home.ProductData(id)` |
-| the org's logs folder | Linux: `$XDG_STATE_HOME/elderlygate`, else `~/.local/state/elderlygate`; macOS: `~/Library/Logs/elderlygate` | `home.Logs()` |
+| the org's logs folder | Linux: `$XDG_STATE_HOME/naywee`, else `~/.local/state/naywee`; macOS: `~/Library/Logs/naywee` | `home.Logs()` |
 | one app's logs | `<logs folder>/<product id>/` | `home.ProductLogs(id)` |
 
 The folder name is the one constant `home.Org`, so the org's rename changes one
@@ -136,8 +138,13 @@ line. A relative `XDG_*` value is ignored, as the XDG rules say.
 ID in a release, `<product id>-dev` in a dev build (ADR-L5), so a dev build
 never reads or writes a release's config and data. The org's own files, the
 org's licenses among them, are in `home.OrgDir()`: the org's config folder in a
-release, `elderlygate-dev` beside it in a dev build. The logs folders are the
-same in both.
+release, `naywee-dev` beside it in a dev build. The logs folders are the
+same in both. mankit's own files are in naywee forms (contracts mankit/v4,
+`internal/forms` says what is read and what is rewritten).
+
+Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`); the
+first ask for an app's folders moves them once (`store.MoveOld`,
+`home.Renamed`).
 
 `home.File(id, name)` is `<app folder>/<name>`, a path and nothing more: it
 never copies or makes a file, so a read-only verb changes nothing.
@@ -170,15 +177,16 @@ not copied it and the old one exists. It never touches a file, so a read-only
 verb shows the value in use before the first change.
 
 `store.CopyOnce(from, to)` does the same for anything else: when `to` is missing
-and `from` exists, it copies the file or the whole folder, and leaves `from`
-as it was. A folder appears whole or not at all, and a `to` another process
+and `from` exists, it copies the file or the whole folder, leaves `from` as it
+was, and reports whether it copied; the store's own `.queue` and `.store`
+folders inside `from` are not copied. A folder appears whole or not at all, and a `to` another process
 made while the copy ran is kept: the copy is placed only where nothing is.
 
 ```go
 dir, _ := home.ProductData("control-room")
 h, _ := os.UserHomeDir()
 old := filepath.Join(h, ".local", "share", "control-room", "github.json")
-if err := store.CopyOnce(old, filepath.Join(dir, "github.json")); err != nil {
+if _, err := store.CopyOnce(old, filepath.Join(dir, "github.json")); err != nil {
 	return err
 }
 ```
@@ -192,12 +200,13 @@ their one-line help come from cobra, hidden and deprecated ones left out. A
 command with commands of its own (G-STACK-5), answers `<app> <thing> help`,
 `<app> <thing> --help` and `<app> help <thing>` in the same layout: its own
 short line first, then its verbs and its own things, its flags and `More:`.
-`Execute` gives every thing its `help` verb. `<app> help <verb>` and
+`Apply` gives every thing its `help` verb. `<app> help <verb>` and
 `<app> <verb> --help` keep cobra's full help.
 
 `<app> help -o json` (or `-o yaml`) prints the same commands and flags as
-data, with the hidden old forms marked old: contracts mankit/v1 `Help`.
-`<app> help <thing> -o json` holds only that thing. It is the app's answer, in
+data: contracts mankit/v1 `Help`, whose `old` is always an empty list.
+`<app> help <thing> -o json` and `<app> <thing> help -o json` hold only that
+thing, the same answer. It is the app's answer, in
 the app's envelope, so the app hands helpout its printer:
 
 ```go
@@ -253,27 +262,6 @@ if err != nil {
 }
 os.Exit(code)
 ```
-
-### Old forms of renamed commands
-
-A renamed command keeps its old form for one release (G-STACK-5). The app
-marks the full command with its old words, after the app's name:
-
-```go
-helpout.Old(listCmd, "servers")       // server list
-helpout.Old(stopCmd, "servers stop")  // server stop
-```
-
-An old form that stood for a verb with an argument names it:
-`helpout.OldArgs(setCmd, "config queue wait", "wait")` runs `queue set wait`.
-`Execute` makes each old form a hidden command: it is never listed in help, it
-runs its full form with the rest of the line, and it says `<app>: servers stop
-is now server stop` on stderr, so stdout is the same as the full form's. An old
-form that is a command of its own is the app's mistake, and `Execute` refuses
-to run. `helpout.OldForms(root)` lists them. `helptest.Check(t, newRoot)`
-checks an app's old forms: each names a command, none is listed in help, and
-each gives the same stdout as its full form (run with `--help`, so nothing is
-done). Old forms, `helpout.Old` and `helptest` go at mankit's next major.
 
 ## Ask before a change
 
@@ -373,24 +361,19 @@ app's config, asks with `ask.Change`, and saves `never` when the user asks to
 stop asking. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data and the app's `Extra` places) and makes
-`config set` ask first and take `confirm.<type>`.
+`config set` ask first and take `confirm.<type>` (`default` puts the type
+back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
+`-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
+mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
 
-Nothing is copied or written before the yes. Until the first change the styles
-are read from `Read`, the old file in place (`home.Current`), so `confirm list`
-shows the style in use; a no, or no terminal without `--yes`, writes nothing.
-`Migrate` runs only after the yes, before the change is made.
-`Options.System` names the types some verb of which changes the system
-itself (`System: true`, such as `delete` for an uninstall): `confirm list` then
-says how that change asks where the type's style does not hold for it, e.g.
-`never — a change to the system itself still asks for the name`.
-
-A command run with `--dry-run` asks nothing and writes nothing: no copy, no
-mark, no remembered answer, and `config set` only says what it would change.
+`prefs.Routes(o)` is the same over HTTP (its doc comment).
 
 ```go
 read := func() string { p, _ := home.Current("gitman", "config.yaml"); return p }
 asker := prefs.Asker{Config: configFile, Read: read, Migrate: migrate}
-err := prefs.AddTo(root, prefs.Options{App: "gitman", Config: configFile, Types: confirmTypes, Asker: asker})
+o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: asker}
+err := prefs.AddTo(root, o)
+site.Routes = append(site.Routes, prefs.Routes(o)...)
 // in a verb:
 if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}); err != nil {
 	return err
@@ -401,9 +384,13 @@ if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", N
 
 `serve` is the HTTP door every app shares, so no app writes its own guard,
 contract or server commands. The app gives its routes; serve adds the rest.
+`<app> mcp` is the third door, the Model Context Protocol on standard input and
+output, built from the same commands; `<app> mcp --help` says how to use it.
+`serve` gives the same door at `/mcp`, behind its token, for a remote assistant:
+`<app> mcp --help` has the steps.
 
 ```go
-app := serve.App{ID: "designer", Command: "e-designer", Version: version, Contracts: []serve.Contract{{Version: "v1"}}, Addr: "127.0.0.1:7480"}
+app := serve.App{ID: "designer", Command: "e-designer", Version: version, Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}, Addr: "127.0.0.1:7480"}
 open := func(cmd *cobra.Command) (serve.Site, error) {
 	return serve.Site{
 		Name: "shop",
@@ -426,11 +413,11 @@ root.AddCommand(cmds...)
 A handler answers with `serve.Write(w, r, status, kind, data)` or
 `serve.WriteError(w, r, status, err)`. Every answer is the contracts envelope:
 `apiVersion` (`<org>/<app>/app/<contract>`), `kind`, `source` (where the answer
-comes from; contracts envelope/v2 describes its fields), `data` and `errors`.
+comes from; contracts envelope/v3 describes its fields), `data` and `errors`.
 The CLI builds the same answer with `app.Answer` or `app.Failure` and writes it
 with `serve.Encode`, so both doors give the same bytes.
 
-Each error is a Problem (contracts `problem/v1`), from the package `problem`,
+Each error is a Problem (contracts problem/v2), from the package `problem`,
 which sits below everything that makes one: `problem.Fail(type, reason,
 detail)` makes one, with a few general types (`problem.TypeRefused`,
 `TypeFailed`, `TypeNotFound`, `TypeUnsupportedContract` …) and a reason when a
@@ -451,18 +438,14 @@ Problem and the app's command alone, never from the request, so the token a
 link carries never reaches it; it is not kept (`no-store`) and sends no
 referrer. `serve.WriteError` gives it too.
 
-Each of `App.Contracts` is a `serve.Contract{Version, Envelope}`, oldest
-first, the last the default. Envelope is `v1` or `v2`; empty is `v1`. A
-contract an app has released keeps its shape (contracts CT-RULE-1), so an app
-moves to envelope/v2 with its next contract, such as
-`[]serve.Contract{{Version: "v1"}, {Version: "v2", Envelope: "v2"}}`. A
+Each of `App.Contracts` is a `serve.Contract`, oldest first, the last the
+default; its doc comment says how its Org names its answers and which
+envelope it is answered in. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader
-decoding `serve.Envelope` reads either. `Handler` and `Commands` refuse an
-envelope serve does not write, a version given twice, no contract, and an
-envelope going back, since a reader moving forward never meets an older one.
-When envelope/v3 comes, it is a new Envelope value, never a new field.
+decoding `serve.Envelope` reads any of them. `Handler`, `Commands` and a
+`Printer` refuse an App whose contracts are not as `serve.Contract` says.
 
 One server may serve many things, such as one per project: it names each
 answer's thing with `serve.WriteNamed` / `serve.WriteErrorNamed`; an empty name,
@@ -480,12 +463,11 @@ What serve does for every app:
   `not_json`) is in the contract the reader asked for when the app answers it;
 - answers the contract asked for in `Accept-Contract`, else 406
   `unsupported_contract`; `GET /api/version` is never refused a contract: it is
-  the one version answer (contracts `version/v1`, on envelope/v1 for good),
+  the one version answer (`VersionAPIVersion`),
   listing the contracts the app answers in `data.supportedContracts`, in the
   contract asked for when served, else the newest;
 - answers a change (POST, PUT, PATCH, DELETE) that asks with 428 and a
-  Question answer (contracts `question/v1`, its wrapper in the asked
-  contract), unless the user picked `never` for its type. The Question holds a
+  Question answer (`QuestionAPIVersion`), unless the user picked `never` for its type. The Question holds a
   one-time id bound to the request (method, path, query, body and type), the
   change's type, whether it changes the system itself, how it asks
   (`type_name` or `yes_no`) and what will change. A person's yes on the page
@@ -493,9 +475,10 @@ What serve does for every app:
   minutes, and any other id asks again (`ask.Questions` keeps them, one per
   server). `confirm=<id>&remember=yes` also stops asking for the type
   (`Site.Remember`). A program's yes in one call is `confirm=yes` with its token
-  in `Authorization: Bearer`, as a script or `curl` sends it, HTTP's `--yes`.
-  From the page's cookie, `confirm=yes` and `confirm=remember` are old forms,
-  still taken in v4 and gone at the next major once every page sends the id.
+  in `Authorization: Bearer`, as a script or `curl` sends it, HTTP's `--yes`;
+  from the page's cookie it is no yes, and the change is asked. An app that
+  reads `confirm` on a route of its own asks `serve.YesInOneCall(r)`, never the
+  query alone.
   The guard already refuses a request from another page (`Origin`,
   `Sec-Fetch-Site`); the id is defence in depth, and makes a person's yes count
   for exactly the change they were shown. Every change route names its action type; `Handler`
@@ -533,9 +516,8 @@ running server's output may be its log), `serve --detach`, `server link` and
 A server logs records (see [Logs](#logs)): to stdout in the foreground, and
 detached to `<logs folder>/<folder>/<address>.log`, which its record names.
 
-`<folder>` is `App.Folder`, else `App.ID`: an app whose folders are named apart
-from its ID until the rename (e-designer answers as `designer`) sets it, and the
-ID still names its answers, cookie and command.
+`<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
+(an old folder of another name moves there by itself, `home.Renamed`).
 
 The token is the machine's, one per app, in `<data folder>/<folder>/servers/token`
 (only the user's, 0600), and it stays there: `Handler` reads it itself, an app
@@ -554,10 +536,7 @@ Any command can be made CLI only on a machine (ADR-S04): its HTTP route
 refuses, and the CLI still runs it. Each `serve.Route` names the thing-first
 command it runs in `Route.Command`; a route naming none is never CLI only.
 `App.CLIOnlyVariable(command)` builds the variable from it, so no app keeps a
-list: `NW_{PRODUCT}_{COMMAND}_CLI_ONLY=true`. PRODUCT is `App.Command` with a
-leading `nw-` taken off, else the whole command, else `App.ID`, in capitals
-with dashes as `_`: an `nw-` app gets `NW_DESIGNER_CONFIG_APPLY_CLI_ONLY`, and
-an app on another name its own, such as `NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY`.
+list; its doc comment says how the name is made.
 `Handler` refuses at start two commands that give the same variable.
 
 `Handler` reads each variable once, when the server starts, so a change needs
@@ -578,7 +557,7 @@ JSON object a line, through `log/slog` (`logs.New(w, id, version)`):
 `timestamp`, `severityText` and `severityNumber` (DEBUG 5, INFO 9, WARN 13,
 ERROR 17), `body`, `attributes` (flat, a group's keys joined by dots) and
 `resource` (`service.name`, `service.version`). A Problem in a record is an
-attribute in its own shape (contracts problem/v1), so a reader of the log
+attribute in its own shape (contracts problem/v2), so a reader of the log
 decides by its type and reason as a reader of an answer does.
 
 - A foreground `serve` logs to stdout, every other command to stderr (the
@@ -630,9 +609,9 @@ starts on unless it says `StartsOff`; an enterprise feature starts on whatever
 license opens it at once (ADR-E9). A feature that starts off is on only
 while the owner's on is kept, so a list holding one needs `Store.On`, and its
 `Keep(id, false)` keeps the id there as well as taking it out of `Off`;
-`Keep(id, true)` takes it out of `On`. Off by the owner's switch is named
-`features.Switch` in `State.By`, off by its start `features.Default`, else the
-first closer that closes it. A closer only closes: switching a feature back on
+`Keep(id, true)` takes it out of `On`. `State.By` names the strongest of what
+closes a feature, in the order `List.States` says; `features.EnvOff` is the
+closer of a machine's off variables. A closer only closes: switching a feature back on
 never opens what another closer closed. A list with a feature that needs values
 needs `WithLookup`, and one with a feature that starts off needs `Store.On`;
 `Attach` refuses a list without them, so a wrong wiring shows at start.
@@ -671,7 +650,8 @@ GET `/api/features` (the CLI's `-o json`, byte for byte) and POST
 `/api/features/<id>/enable` and `/disable`, one pair per feature on the
 list, asking the CLI's question through serve's gate. An unknown id is
 not_found; switching on a feature a license keeps closed (`List.Locked`) is
-refused, reason `feature_locked`, before anything is asked.
+refused, reason `feature_locked`, before anything is asked, as is one a
+machine's variable keeps off (`List.OffByEnv`).
 
 The switches and the license routes are `serve.Route.Gated`: serve's
 question is their only one, so serve asks them by `Site.UserStyles`, the
@@ -690,8 +670,8 @@ at build, beside its own version stamp:
 
 ```yaml
 ldflags:
-  - -X github.com/tugbayatilla/mankit/v4/build.version=v{{.Version}}
-  - -X github.com/tugbayatilla/mankit/v4/build.line=1
+  - -X go.naywee.com/mankit/v5/build.version=v{{.Version}}
+  - -X go.naywee.com/mankit/v5/build.line=1
 ```
 
 A product with lines (V-10) stamps its line too, the one constitution
@@ -700,7 +680,7 @@ build stamped with none. Only a stamp of the form `vX.Y.Z` makes a release. A bu
 `go build`, `go install` or `go test`, is dev, so an app that moves to this
 mankit adds the line in the same change, or its releases keep their files in
 the `-dev` folders. A dev build keeps its config and data in
-`<product id>-dev/` (`home.Folder`), the org's licenses in `elderlygate-dev/`
+`<product id>-dev/` (`home.Folder`), the org's licenses in `naywee-dev/`
 (`home.OrgDir`), and takes licenses signed by a dev key only.
 
 ## Licenses
@@ -710,7 +690,7 @@ trial opens it. `licenses` checks them for every app; nw-license signs them.
 What a license is, that an app holds many with one active, and that the trial
 is a rule and not a license are the constitution's ADR-L1 to L10 (L8 and L9
 above all); what each field means is contracts mankit/v3 `license-payload`,
-`license-file`, `license-show` and `trial-started`.
+`license-show` and `trial-started`, and mankit/v4 `license-file`.
 
 ```go
 trust, err := licenses.Trusted() // the org's keys for this build
@@ -718,33 +698,36 @@ c, err := licenses.New(licenses.Config{ID: "designer", Trust: trust})
 list := features.New(all, store, c.Closer(all))
 root.AddCommand(cli.Command(app, c, list, asker.Ask))
 site.Routes = append(site.Routes, cli.Routes(c, list)...) // the same thing over HTTP
-c.StartTrial(ctx, nil, exe) // at start, with os.Executable()'s path
+c.StartTrial(ctx, exe) // at start, with os.Executable()'s path
 ```
 
 An app builds its Checker with `licenses/cli.Checker(app, trust)`, so its title
 comes from its `serve.App` and its line from the build stamp (`build.Line()`).
 
-The files, in a release (a dev build uses `elderlygate-dev/` and
+The files, in a release (a dev build uses `naywee-dev/` and
 `<product id>-dev/`, ADR-L5):
 
 ```text
-~/.config/elderlygate/            home.OrgDir()
+~/.config/naywee/                 home.OrgDir()
   licenses/<id>.license           org licenses, shared by every app they name
-~/.config/elderlygate/<product id>/  home.Product(id)
+~/.config/naywee/<product id>/    home.Product(id)
   licenses/<id>.license           the app's own licenses
   license-active                  the id license use or add chose in this app
   trial                           the trial note
 ```
 
-For one release the old single files, `home.OrgDir()/license` and the app's
-`license`, are read as licenses too, and old v1 org and product files as
-licenses; an old trial file is refused (`retired_kind`).
+mankit v4's old single files, `home.OrgDir()/license` and the app's `license`,
+are moved into their place's `licenses/<id>.license` once by `Checker.Read`,
+through the store, named by their `metadata.id`; the move is said on
+`Config.Said` (stderr by default). One that cannot move stays, refused, its
+detail naming `license add`. A file of the old form `…/license/v1` is refused,
+saying to ask for a new license file.
 
 - `licenses.License` is the one Go type of a license; `licenses.Sign(l,
   signer)` writes a file, `licenses.Verify(raw, trust)` reads one, and
   `License.Check` refuses what `Sign` refuses, without a signer.
 - A file it cannot read or verify is refused with its file and a Problem
-  reason (`licenses.Reason…`, meanings in contracts problem/v1), never taken
+  reason (`licenses.Reason…`, meanings in contracts problem/v2), never taken
   for no license. A link is followed, as fleet puts the files in.
 - `Checker.Read` reads the licenses, the choice and the trial anew on every
   call; `Found.Active` is the active license, `Found.Has` and `Found.From`
@@ -763,9 +746,9 @@ licenses; an old trial file is refused (`retired_kind`).
   list`, GET `{id}` is `license show <id>`, POST (`?org=true`) is `license
   add`, POST `{id}/use` and DELETE `{id}` are use and remove, asking the CLI's
   questions; each GET is the CLI's `-o json` byte for byte.
-- `Checker.StartTrial(ctx, nil, binary)` is the one call an app makes at
+- `Checker.StartTrial(ctx, binary)` is the one call an app makes at
   start, with its executable's path (`os.Executable()` as it is: StartTrial
-  resolves links itself); its key argument is deprecated and ignored. What it
+  resolves links itself). What it
   does is ADR-L9's and its Go doc's; it returns a `TrialStart` for the start
   log and never stops the app.
 
@@ -1002,7 +985,7 @@ s, err := store.Served(app, filepath.Join(repo, ".designer"), func(thing store.K
 	}
 	return filepath.Join(repo, ".designer", ".queue", "design", string(thing))
 })
-cfg, err := store.Config(app) // ~/.config/elderlygate/<app>, made private; store.Data likewise
+cfg, err := store.Config(app) // ~/.config/naywee/<app>, made private; store.Data likewise
 defer s.Close()
 
 item, there, err := s.Get(key)              // never waits; Item{Body, Sum "sha256:…"}
@@ -1127,14 +1110,13 @@ go work init ./mankit ./gitman ./dcman ./checkman
 ```
 
 A merge to `main` releases mankit: the pipeline tags the next version. Then in
-each app `go get github.com/tugbayatilla/mankit/v4@vX.Y.Z && go mod tidy`. The
-module path is `github.com/tugbayatilla/mankit/v4` until a later migration moves
-it with the org rename; the repository itself lives at
-`github.com/nayweelabs/mankit`.
+each app `go get go.naywee.com/mankit/v5@vX.Y.Z && go mod tidy`. The module
+path is `go.naywee.com/mankit/v5` (V-11); go.naywee.com sends `go get` to the
+repository, `github.com/nayweelabs/mankit`.
 
 CI runs [gorelease](https://pkg.go.dev/golang.org/x/exp/cmd/gorelease) on every
 pull request: a change that breaks the public API fails it, unless the module
-path itself moves to the next major (`/v4`), which is how a major is declared.
+path itself moves to the next major (`/v5`), which is how a major is declared.
 
 ## License
 

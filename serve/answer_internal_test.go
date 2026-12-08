@@ -4,15 +4,15 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/ElderlyGate/contracts"
+	contracts "go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // Every envelope serve says it writes has its branch in MarshalJSON and meets its contracts schema, so envelopes and the writer cannot drift apart.
 func TestEveryEnvelopeHasItsWriter(t *testing.T) {
 	for _, form := range envelopes {
-		a := App{ID: "designer", Version: "5.0.0", Contracts: []Contract{{Version: "v1", Envelope: form}}}
+		a := App{ID: "designer", Version: "5.0.0", Contracts: []Contract{{Version: "v1", Org: "elderlygate", Envelope: form}}}
 		for _, e := range []Envelope{a.Answer("shop", "v1", "Greeting", map[string]string{"text": "hello"}), a.Failure("shop", "v1", problem.Fail(problem.TypeNotFound, "", "nothing here"))} {
 			body, err := json.Marshal(e)
 			if err != nil {

@@ -17,12 +17,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ElderlyGate/contracts"
+	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // The HTTP door of every app: App.Handler and what it answers.
@@ -51,7 +51,7 @@ func TestServeAnswersItsVersion(t *testing.T) {
 	}
 	two := app
 	// Moved to envelope/v2 at v2, the version answer still stays on envelope/v1 (version/v1).
-	two.Contracts = []serve.Contract{{Version: "v1"}, {Version: "v2", Envelope: "v2"}}
+	two.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "naywee", Envelope: "v2"}}
 	h, err := serveHandler(t, two, site(nil), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -236,13 +236,56 @@ func TestServeLetsNobodyInWhileTheTokenFolderIsOpenToOthers(t *testing.T) {
 	}
 }
 
-func TestServeAnswersANameItWasGiven(t *testing.T) {
-	req := httptest.NewRequest("GET", "http://tunnel.example/api/version", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	w := httptest.NewRecorder()
-	handler(t, nil).ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body)
+// A token is taken at this machine's own name, or over https at a name serve --host gives; over plain http at that name it is refused before any compare, at every door.
+func TestServeTakesATokenFromAnotherMachineOverHTTPSOnly(t *testing.T) {
+	sends := map[string]func(*http.Request){
+		"page link":   func(r *http.Request) { r.URL.RawQuery = "token=" + token },
+		"page cookie": func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "designer-token-7480", Value: token}) },
+		"api bearer":  func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
+		"api cookie":  func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "designer-token-7480", Value: token}) },
+		"mcp bearer":  func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
+	}
+	paths := map[string]string{"page link": "/", "page cookie": "/", "api bearer": "/api/greeting", "api cookie": "/api/greeting", "mcp bearer": "/mcp"}
+	ways := []struct {
+		name  string
+		host  string
+		https func(*http.Request)
+		taken bool
+	}{
+		{"own host over http", "127.0.0.1:7480", func(*http.Request) {}, true},
+		{"loopback 127.0.0.2 over http", "127.0.0.2:7480", func(*http.Request) {}, true},
+		{"localhost with a dot over http", "localhost.:7480", func(*http.Request) {}, true},
+		{"LOCALHOST over http", "LOCALHOST:7480", func(*http.Request) {}, true},
+		{"bracketed ::1 with port over http", "[::1]:7480", func(*http.Request) {}, true},
+		{"--host name over plain http", "tunnel.example:7480", func(*http.Request) {}, false},
+		{"--host name behind https", "tunnel.example:7480", func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "https") }, true},
+		{"--host name over tls", "tunnel.example:7480", func(r *http.Request) { r.TLS = &tls.ConnectionState{} }, true},
+	}
+	h := handler(t, nil)
+	for door, send := range sends {
+		for _, way := range ways {
+			t.Run(door+"/"+way.name, func(t *testing.T) {
+				req := httptest.NewRequest("GET", "http://"+way.host+paths[door], nil)
+				send(req)
+				way.https(req)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				refused := w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "plain http")
+				if door == "page link" && !way.taken {
+					// The link's token is taken off the address bar; the page it leads to is the refusal.
+					refused = w.Code == http.StatusOK && strings.Contains(w.Body.String(), `location.replace("/")`)
+				}
+				if refused == way.taken || w.Code == http.StatusUnauthorized {
+					t.Fatalf("status %d, taken %v: %s", w.Code, way.taken, w.Body)
+				}
+				if !way.taken && strings.Contains(w.Body.String(), token) {
+					t.Fatalf("the refusal holds the token: %s", w.Body)
+				}
+				if !way.taken && door != "page link" && door != "page cookie" && !strings.Contains(w.Body.String(), `"`+serve.ReasonPlainHTTP+`"`) {
+					t.Fatalf("the refusal does not give its reason: %s", w.Body)
+				}
+			})
+		}
 	}
 }
 
@@ -353,7 +396,7 @@ func TestServeRefusesAContractItDoesNotAnswer(t *testing.T) {
 
 func TestAppChoosesItsNewestContractByDefault(t *testing.T) {
 	two := app
-	two.Contracts = []serve.Contract{{Version: "v1"}, {Version: "v2"}}
+	two.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate"}}
 	if c, err := two.Contract(""); err != nil || c != "v2" {
 		t.Fatalf("got %q, %v", c, err)
 	}
@@ -563,11 +606,11 @@ func TestServeRefusesAChangeWithoutTheUsersYes(t *testing.T) {
 }
 
 func TestServeTakesAChangeWithTheUsersYes(t *testing.T) {
-	for _, answer := range []string{serve.ConfirmYes, serve.ConfirmRemember} {
-		w := call(t, handler(t, nil), "POST", "/api/greeting?confirm="+answer, `{"text":"hi"}`, nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("confirm=%s: %d %s", answer, w.Code, w.Body)
-		}
+	if w := call(t, handler(t, nil), "POST", "/api/greeting?confirm="+serve.ConfirmYes, `{"text":"hi"}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("confirm=yes: %d %s", w.Code, w.Body)
+	}
+	if w := remembered(t, handler(t, nil), "POST", "/api/greeting", `{"text":"hi"}`); w.Code != http.StatusOK {
+		t.Fatalf("confirm=<id>&remember=yes: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -765,11 +808,11 @@ func TestActionForRefusesABodyLargerThanServeTakes(t *testing.T) {
 func TestRememberKeepsTheTypeActionForGave(t *testing.T) {
 	var saved []ask.Type
 	h, changed := actionForWith(t, nil, false, func(t ask.Type) error { saved = append(saved, t); return nil })
-	if w := call(t, h, "POST", "/api/x?as=create&confirm=remember", "", nil); w.Code != http.StatusOK || !*changed {
+	if w := remembered(t, h, "POST", "/api/x?as=create", ""); w.Code != http.StatusOK || !*changed {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 	// A request that does not ask goes through as it is, so remember on it remembers nothing.
-	call(t, h, "POST", "/api/x?follows=1&as=connect&confirm=remember", "", nil)
+	call(t, h, "POST", "/api/x?follows=1&as=connect&remember=yes", "", nil)
 	if len(saved) != 1 || saved[0] != ask.Create {
 		t.Fatalf("remembered %v, want create only", saved)
 	}
@@ -870,6 +913,44 @@ func TestServeOnwardPageDropsTheTokenFromTheHistory(t *testing.T) {
 	}
 }
 
+// A refused link leaves no token on the address bar, and the refusal it leads to names the renew command and the server's own port.
+func TestServeRefusedPageDropsTheTokenAndNamesTheRenewAndPort(t *testing.T) {
+	h := handler(t, nil)
+	req := httptest.NewRequest("GET", "http://tunnel.example:7480/board?token="+token, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `location.replace("/board")`) || strings.Contains(w.Body.String(), token) || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("status %d, cookies %v: %s", w.Code, w.Result().Cookies(), w.Body)
+	}
+	req = httptest.NewRequest("GET", "http://tunnel.example:7480/board", nil)
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "location.replace") || strings.Contains(w.Body.String(), "http-equiv") {
+		t.Fatalf("the tokenless address does not stop at the refusal: status %d: %s", w.Code, w.Body)
+	}
+	for _, want := range []string{"renew it with `e-designer server token renew`", "http://localhost:7480"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the refusal page lacks %q: %s", want, w.Body)
+		}
+	}
+	if strings.Contains(w.Body.String(), "<port>") {
+		t.Errorf("the page holds a literal <port>: %s", w.Body)
+	}
+	if n := strings.Count(w.Body.String(), "renew it with"); n != 1 {
+		t.Errorf("the page says the renew sentence %d times, want once: %s", n, w.Body)
+	}
+	if _, todo, _ := strings.Cut(w.Body.String(), "What to do"); !strings.Contains(todo, "renew it with") {
+		t.Errorf("the renew sentence is not under What to do: %s", w.Body)
+	}
+	req = httptest.NewRequest("GET", "http://tunnel.example:7480/api/greeting", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), "`e-designer server token renew`") {
+		t.Errorf("the JSON detail lacks the renew command: %s", w.Body)
+	}
+}
+
 func TestServeOnwardPageStaysOnThisServer(t *testing.T) {
 	for _, path := range []string{"//evil.example/x", "/\\evil"} {
 		t.Run(path, func(t *testing.T) {
@@ -894,11 +975,11 @@ func TestServeRemembersTheAnswerInTheAppsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := call(t, h, "POST", "/api/greeting?confirm=remember", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
+	if w := remembered(t, h, "POST", "/api/greeting", `{"text":"hi"}`); w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 	// A change to the system itself is never remembered.
-	call(t, h, "DELETE", "/api/greeting?confirm=remember", "", nil)
+	remembered(t, h, "DELETE", "/api/greeting", "")
 	if len(saved) != 1 || saved[0] != ask.Edit {
 		t.Fatalf("remembered %v, want edit only", saved)
 	}
@@ -913,7 +994,7 @@ func TestServeKeepsTheChangeWhenTheAnswerCannotBeSaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := call(t, h, "POST", "/api/x?confirm=remember", "", nil)
+	w := remembered(t, h, "POST", "/api/x", "")
 	if w.Code != http.StatusOK || !changed || !strings.Contains(log.String(), "config.yaml: read-only") {
 		t.Fatalf("status %d, changed %t, log %q: %s", w.Code, changed, log.String(), w.Body)
 	}
@@ -934,15 +1015,11 @@ func TestServeRemembersOnlyAfterTheChangeWorked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			q := asked(t, call(t, h, "POST", "/api/x", "", nil))
-			if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != tc.status {
+			if w := remembered(t, h, "POST", "/api/x", ""); w.Code != tc.status {
 				t.Fatalf("status %d: %s", w.Code, w.Body)
 			}
-			if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != tc.status {
-				t.Fatalf("old form status %d: %s", w.Code, w.Body)
-			}
-			if len(saved) != 2*tc.want {
-				t.Fatalf("saved %v, want %d", saved, 2*tc.want)
+			if len(saved) != tc.want {
+				t.Fatalf("saved %v, want %d", saved, tc.want)
 			}
 		})
 	}
@@ -957,7 +1034,7 @@ func TestServeRemembersAfterAHandlerThatWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
+	if w := remembered(t, h, "POST", "/api/x", ""); w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 	if len(saved) != 1 || saved[0] != ask.Edit {
@@ -977,12 +1054,8 @@ func TestServeNeverRemembersASystemChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := asked(t, call(t, h, "POST", "/api/x", "", nil))
-	if w := call(t, h, "POST", "/api/x?confirm="+q.ID+"&remember=yes", "", nil); w.Code != http.StatusOK || !changed {
+	if w := remembered(t, h, "POST", "/api/x", ""); w.Code != http.StatusOK || !changed {
 		t.Fatalf("status %d, changed %t: %s", w.Code, changed, w.Body)
-	}
-	if w := call(t, h, "POST", "/api/x?confirm=remember", "", nil); w.Code != http.StatusOK {
-		t.Fatalf("old form status %d: %s", w.Code, w.Body)
 	}
 	if len(saved) != 0 {
 		t.Fatalf("remembered %v, want nothing", saved)
@@ -1216,7 +1289,7 @@ func TestAQuestionsIDRunsTheChangeOnce(t *testing.T) {
 	asked(t, call(t, h, "POST", "/api/greeting?confirm=AAAAAAAAAAAAAAAAAAAAAA", `{"text":"hi"}`, nil))
 }
 
-// confirm=<id>&remember=yes runs the change and stops asking for its type; confirm=remember, the old form, still does for one release.
+// confirm=<id>&remember=yes runs the change and stops asking for its type; confirm=remember, v4's old form, is no yes and asks.
 func TestRememberWithAQuestionsIDSavesTheType(t *testing.T) {
 	var saved []ask.Type
 	s := site(nil)
@@ -1229,11 +1302,9 @@ func TestRememberWithAQuestionsIDSavesTheType(t *testing.T) {
 	if w := call(t, h, "POST", "/api/greeting?confirm="+q.ID+"&remember=yes", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
 		t.Fatalf("remember with the id: %d %s", w.Code, w.Body)
 	}
-	if w := call(t, h, "POST", "/api/greeting?confirm=remember", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
-		t.Fatalf("the old form: %d %s", w.Code, w.Body)
-	}
-	if len(saved) != 2 || saved[0] != ask.Edit || saved[1] != ask.Edit {
-		t.Fatalf("saved %v, want edit twice", saved)
+	asked(t, call(t, h, "POST", "/api/greeting?confirm=remember", `{"text":"hi"}`, nil))
+	if len(saved) != 1 || saved[0] != ask.Edit {
+		t.Fatalf("saved %v, want edit once", saved)
 	}
 }
 
@@ -1258,8 +1329,8 @@ func TestAnOversizeBodyOnARouteThatAsksIsTooLarge(t *testing.T) {
 	}
 }
 
-// confirm=yes with the token in Authorization: Bearer is a program's yes in one call, for good; from the page's cookie it still runs in v4, an old form the next major removes.
-func TestConfirmYesWithBearerStaysAndFromTheCookieIsAnOldForm(t *testing.T) {
+// confirm=yes with the token in Authorization: Bearer is a program's yes in one call; from the page's cookie it is no yes, and the change is asked (ADR-S04).
+func TestConfirmYesIsAYesWithBearerOnlyAndFromTheCookieAsks(t *testing.T) {
 	h := handler(t, nil)
 	if w := call(t, h, "POST", "/api/greeting?confirm=yes", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
 		t.Fatalf("with Bearer: %d %s", w.Code, w.Body)
@@ -1272,12 +1343,36 @@ func TestConfirmYesWithBearerStaysAndFromTheCookieIsAnOldForm(t *testing.T) {
 	if len(cookies) != 1 {
 		t.Fatalf("the link left %d cookies", len(cookies))
 	}
-	req := httptest.NewRequest("POST", "http://127.0.0.1:7480/api/greeting?confirm=yes", strings.NewReader(`{"text":"hi"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(cookies[0])
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("from the cookie, the old form: %d %s", w.Code, w.Body)
+	// From the cookie, confirm=yes and v4's confirm=remember are no yes: each is asked.
+	for _, confirm := range []string{"yes", "remember"} {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:7480/api/greeting?confirm="+confirm, strings.NewReader(`{"text":"hi"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookies[0])
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		asked(t, w)
+	}
+}
+
+// YesInOneCall is confirm=yes with Bearer only, for an app reading confirm on a route of its own.
+func TestYesInOneCallIsConfirmYesWithBearer(t *testing.T) {
+	for _, c := range []struct {
+		target, auth string
+		want         bool
+	}{
+		{"/api/x?confirm=yes", "Bearer abc", true},
+		{"/api/x?confirm=yes", "bearer abc", true},
+		{"/api/x?confirm=yes", "", false},
+		{"/api/x?confirm=remember", "Bearer abc", false},
+		{"/api/x?confirm=AAAAAAAAAAAAAAAAAAAAAA", "Bearer abc", false},
+		{"/api/x", "Bearer abc", false},
+	} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:7480"+c.target, nil)
+		if c.auth != "" {
+			r.Header.Set("Authorization", c.auth)
+		}
+		if got := serve.YesInOneCall(r); got != c.want {
+			t.Errorf("%s with %q: %v, want %v", c.target, c.auth, got, c.want)
+		}
 	}
 }

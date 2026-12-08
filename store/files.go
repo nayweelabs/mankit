@@ -18,10 +18,10 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/store/internal/disk"
-	"github.com/tugbayatilla/mankit/v4/store/internal/queue"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store/internal/disk"
+	"go.naywee.com/mankit/v5/store/internal/queue"
 )
 
 // files keeps a scope's things as files in its folder, opened once, through the safety core; a change of more than one write is logged ahead in this user's journal and marked in every queue it holds a turn of (contracts mankit/v1 store-journal, store-unfinished).
@@ -775,7 +775,7 @@ func same(a, b []byte) bool { return (a == nil) == (b == nil) && bytes.Equal(a, 
 
 // journals is this user's folder of journals on this machine, private: one per machine, since a lock may not hold across a bind mount, so a host and its container keep theirs apart.
 func (f *files) journals() (string, error) {
-	data, err := home.ProductData(f.s.app.ID)
+	data, err := home.ProductDataAsIs(f.s.app.ID) // never the move: a copy the move makes keeps its journal here
 	if err != nil {
 		return "", problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s's data folder cannot be found: %v", f.s.app.ID, err))
 	}

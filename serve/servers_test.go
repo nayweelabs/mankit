@@ -9,13 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ElderlyGate/contracts"
 	"github.com/spf13/cobra"
+	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/helpout"
-	"github.com/tugbayatilla/mankit/v4/helpout/helptest"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/helpout"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // The servers command: every server of the app on this machine.
@@ -160,16 +159,6 @@ func TestServersHelpNamesItsCommands(t *testing.T) {
 	}
 }
 
-// The old forms under servers still run, for one release, as the full forms under server do (G-STACK-5).
-func TestTheOldServersFormsRunTheirFullForms(t *testing.T) {
-	machine(t)
-	helptest.Check(t, func() *cobra.Command {
-		r := root(nil)
-		helpout.Apply(r, helpout.Info{What: "a test app"})
-		return r
-	})
-}
-
 // help -o json, printed through the app's Printer, is contracts mankit/v1's Help in the app's envelope.
 func TestHelpAsJSONIsTheHelpAnswer(t *testing.T) {
 	r := root(nil)
@@ -185,7 +174,7 @@ func TestHelpAsJSONIsTheHelpAnswer(t *testing.T) {
 	if err := contracts.Validate("mankit/v1/help.schema.json", out.Bytes()); err != nil {
 		t.Fatalf("not a Help answer: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), `"words": "servers stop"`) || !strings.Contains(out.String(), `"now": "server stop"`) {
-		t.Errorf("the old forms are not marked:\n%s", out.String())
+	if !strings.Contains(out.String(), `"old": []`) {
+		t.Errorf("old is not the empty list mankit/v1 requires:\n%s", out.String())
 	}
 }

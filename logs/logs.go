@@ -1,6 +1,6 @@
 // Package logs is what every app logs (G-STACK-8, ADR-E5): records in OpenTelemetry's log shape, one JSON object a line, through log/slog.
 // A foreground server logs to stdout, every other command to stderr, and a detached server to its file in the app's logs folder, rotated; sending them over OTLP is the telemetry feature, off by default (ADR-E9).
-// A Problem in a record is an attribute in its own shape (contracts problem/v1), so a reader of the log decides by its type and reason as a reader of an answer does.
+// A Problem in a record is an attribute in its own shape (contracts problem/v2), so a reader of the log decides by its type and reason as a reader of an answer does.
 package logs
 
 import (
@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // Record is one log record in OpenTelemetry's log data model, the fields a local reader and an OTLP collector both know.

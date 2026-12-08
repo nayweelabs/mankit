@@ -7,7 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/tugbayatilla/mankit/v4/home"
+	"go.naywee.com/mankit/v5/home"
 )
 
 func TestLeftKeepsBothSidesUsable(t *testing.T) {
@@ -91,7 +91,7 @@ func TestFileIsInTheOrgConfigFolder(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("HOME", t.TempDir())
-	if got := File("gitman"); got != filepath.Join(xdg, "elderlygate", home.Folder("gitman"), "split") {
+	if got := File("gitman"); got != filepath.Join(xdg, "naywee", home.Folder("gitman"), "split") {
 		t.Fatal(got)
 	}
 }

@@ -36,7 +36,7 @@ func answering() *cobra.Command {
 	return root
 }
 
-func TestHelpAsJSONIsTheLayoutsCommandsAndTheOldForms(t *testing.T) {
+func TestHelpAsJSONIsTheLayoutsCommandsAndNoOldForm(t *testing.T) {
 	out, errOut, code, err := execute(answering(), "help", "-o", "json")
 	if code != 0 || err != nil || errOut != "" {
 		t.Fatalf("code %d, err %v, stderr %q", code, err, errOut)
@@ -57,7 +57,7 @@ func TestHelpAsJSONIsTheLayoutsCommandsAndTheOldForms(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	if strings.Join(names, " ") != "config help server status up" {
-		t.Errorf("commands %v: the layout's, with no old form or hidden one", names)
+		t.Errorf("commands %v: the layout's, with no hidden one", names)
 	}
 	server := d.Commands[2]
 	if len(server.Commands) != 4 || server.Commands[1].Name != "list" || server.Commands[1].Usage != "server list" || server.Commands[2].Usage != "server stop [addr]" {
@@ -69,8 +69,8 @@ func TestHelpAsJSONIsTheLayoutsCommandsAndTheOldForms(t *testing.T) {
 	if len(d.Flags) != 2 || d.Flags[0].Name != "theme" || d.Flags[0].Shorthand != "t" || d.Flags[1].Name != "debug" {
 		t.Errorf("root flags: %+v", d.Flags)
 	}
-	if len(d.Old) != 4 || !reflect.DeepEqual(d.Old[1], OldForm{Words: "queue wait", Now: "config get", Args: []string{"queue.wait"}}) {
-		t.Errorf("old: %+v", d.Old)
+	if !strings.Contains(out, `"old":[]`) || len(d.Old) != 0 {
+		t.Errorf("old: %+v, want an empty list, as mankit/v1 requires the field\n%s", d.Old, out)
 	}
 }
 
@@ -80,8 +80,8 @@ func TestHelpAsJSONOfAThingIsThatThing(t *testing.T) {
 	if code != 0 || err != nil || json.Unmarshal([]byte(out), &got) != nil || len(got.Data.Commands) != 1 || got.Data.Commands[0].Name != "server" {
 		t.Errorf("code %d, err %v:\n%s", code, err, out)
 	}
-	if len(got.Data.Old) != 2 || got.Data.Old[0].Words != "servers" || got.Data.Old[1].Words != "servers stop" {
-		t.Errorf("old under server: %+v, want servers and servers stop only", got.Data.Old)
+	if !strings.Contains(out, `"old":[]`) {
+		t.Errorf("old under server: %+v, want an empty list", got.Data.Old)
 	}
 }
 
@@ -93,5 +93,40 @@ func TestHelpAsJSONWithNoAnswerIsRefusedAndHelpStaysTheLayout(t *testing.T) {
 	out, _, code, err := execute(things(), "help", "-o", "table")
 	if code != 0 || err != nil || !strings.HasPrefix(out, "demo: a demo dashboard\n") {
 		t.Errorf("code %d, err %v:\n%s", code, err, out)
+	}
+}
+
+// `<app> <thing> help -o json` is the same answer as `<app> help <thing> -o json` (H-1 gives both forms).
+func TestAThingsHelpVerbAsJSONIsThatThing(t *testing.T) {
+	want, _, _, _ := execute(answering(), "help", "server", "-o", "json")
+	out, errOut, code, err := execute(answering(), "server", "help", "-o", "json")
+	if code != 0 || err != nil || errOut != "" {
+		t.Fatalf("code %d, err %v, stderr %q", code, err, errOut)
+	}
+	var got struct{ Data HelpData }
+	if json.Unmarshal([]byte(out), &got) != nil || len(got.Data.Commands) != 1 || got.Data.Commands[0].Name != "server" {
+		t.Errorf("not server's help:\n%s", out)
+	}
+	if out != want {
+		t.Errorf("server help -o json:\n%s\nwant help server -o json:\n%s", out, want)
+	}
+	if out, _, code, err := execute(answering(), "server", "help"); code != 0 || err != nil || !strings.HasPrefix(out, "demo server") {
+		t.Errorf("the table stays the layout: code %d, err %v:\n%s", code, err, out)
+	}
+	if _, _, code, err := execute(things(), "server", "help", "-o", "json"); code != 1 || err != errNoAnswer {
+		t.Errorf("with no Answer: code %d, err %v", code, err)
+	}
+}
+
+// A thing added after Apply gets a help verb with the Info Apply kept, so `<app> <thing> help -o json` answers there too.
+func TestAThingAddedAfterApplyAnswersHelpAsJSON(t *testing.T) {
+	root := answering()
+	late := &cobra.Command{Use: "late", Short: "a thing added after Apply"}
+	late.AddCommand(&cobra.Command{Use: "show", Short: "show it", Run: func(*cobra.Command, []string) {}})
+	root.AddCommand(late)
+	out, errOut, code, err := execute(root, "late", "help", "-o", "json")
+	var got struct{ Data HelpData }
+	if code != 0 || err != nil || errOut != "" || json.Unmarshal([]byte(out), &got) != nil || len(got.Data.Commands) != 1 || got.Data.Commands[0].Name != "late" || got.Data.What != "a demo dashboard" {
+		t.Errorf("code %d, err %v, stderr %q:\n%s", code, err, errOut, out)
 	}
 }

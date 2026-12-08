@@ -8,21 +8,23 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/features/cli"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/internal/routetest"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/features/cli"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/routetest"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // schema is the contracts mankit/v3 schema every feature answer meets.
@@ -54,10 +56,10 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	return &world{t: t, on: []string{"events"}, locked: []string{"sync"},
-		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}}
+		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}}
 }
 
-// list is the app's feature list over the world's switches, closed by the world's license.
+// list is the app's feature list over the world's switches, closed by the world's license and by this machine's off variables, read as the list is made.
 func (w *world) list() *features.List {
 	store := features.Store{
 		Off: func() ([]string, error) { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.off), nil },
@@ -76,7 +78,8 @@ func (w *world) list() *features.List {
 			return nil
 		},
 	}
-	return features.New(all, store, features.Closer{By: features.License, Closed: func() ([]string, error) { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.locked), nil }})
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { w.mu.Lock(); defer w.mu.Unlock(); return slices.Clone(w.locked), nil }}
+	return features.New(all, store, license, features.EnvOff(all, w.app.FeatureOffVariable))
 }
 
 // run runs `feature` words as an app mounts the thing; the question is answered yes only with --yes.
@@ -180,7 +183,7 @@ func refusal(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.P
 	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Errors) != 1 {
 		t.Fatalf("%v\n%s", err, rec.Body)
 	}
-	if e.Errors[0].APIVersion != problem.APIVersion || e.Errors[0].Kind != problem.Kind {
+	if e.Errors[0].APIVersion != problem.ReleasedAPIVersion || e.Errors[0].Kind != problem.Kind {
 		t.Fatalf("not a problem/v1: %+v", e.Errors[0])
 	}
 	return e.Errors[0]
@@ -214,7 +217,7 @@ func TestListAnswersTheContract(t *testing.T) {
 		}
 		if o == "json" {
 			ss := states(t, []byte(out))
-			if len(ss) != len(all) || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.License {
+			if len(ss) != len(all)+1 || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.License {
 				t.Fatalf("states = %+v", ss)
 			}
 		} else if !bytes.Contains([]byte(out), []byte("kind: FeatureList")) {
@@ -224,6 +227,35 @@ func TestListAnswersTheContract(t *testing.T) {
 	out, err := w.run("list")
 	if err != nil || !bytes.Contains([]byte(out), []byte("FEATURE")) || !bytes.Contains([]byte(out), []byte("license")) {
 		t.Fatalf("table %v:\n%s", err, out)
+	}
+}
+
+// mcp, mankit's own enterprise feature, is a row of every app's list though the app names it not (ADR-S24); a license that keeps it closed names it by license, and enable refuses it as feature_locked.
+func TestListHoldsMCPAsAnEnterpriseFeature(t *testing.T) {
+	w := newWorld(t)
+	out, err := w.run("list", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss := states(t, []byte(out))
+	if i := slices.IndexFunc(ss, func(s features.State) bool { return s.ID == "mcp" }); i < 0 || ss[i].Tier != features.Enterprise || !ss[i].On {
+		t.Fatalf("states = %+v, want mcp on, enterprise", ss)
+	}
+	out, err = w.run("list")
+	if err != nil || !regexp.MustCompile(`(?m)^mcp +enterprise +on +`).MatchString(out) {
+		t.Fatalf("table %v:\n%s", err, out)
+	}
+	w.locked = append(w.locked, "mcp")
+	if out, err = w.run("list", "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	ss = states(t, []byte(out))
+	if i := slices.IndexFunc(ss, func(s features.State) bool { return s.ID == "mcp" }); ss[i].On || ss[i].By != features.License {
+		t.Fatalf("mcp = %+v, want off by license", ss[i])
+	}
+	var p *problem.Problem
+	if _, err := w.run("enable", "mcp", "--yes"); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != features.ReasonLocked {
+		t.Fatalf("enable mcp: %v", err)
 	}
 }
 
@@ -411,4 +443,75 @@ func TestRouteCommandsAreTheCLICommands(t *testing.T) {
 	root := &cobra.Command{Use: "nw-designer"}
 	root.AddCommand(cli.Command(w.app, w.list(), nil))
 	routetest.Commands(t, root, cli.Routes(w.app, w.list()))
+}
+
+// A feature this machine switched off is answered by env, and switching it on is refused before anything is asked, naming the variable; switching it off still asks and switches (ADR-E9).
+func TestSwitchOnRefusedWhileTheVariableIsSet(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EXPORT_OFF", "true")
+	w := newWorld(t)
+	out, err := w.run("list", "-o", "json")
+	if err != nil || states(t, []byte(out))[1].By != features.Env {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	_, err = w.run("enable", "export", "--yes")
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != features.ReasonEnvOff || !strings.Contains(p.Detail, "NW_DESIGNER_FEATURE_EXPORT_OFF") || w.asked != "" || w.writes != 0 {
+		t.Fatalf("err %v, asked %q, writes %d", err, w.asked, w.writes)
+	}
+	if _, err := w.run("disable", "export", "--yes"); err != nil || w.writes != 1 {
+		t.Fatalf("disable: %v, writes %d", err, w.writes)
+	}
+}
+
+// Over HTTP the list answers by env, so a page greys the switch, and enable is refused unasked, naming the variable.
+func TestHTTPSwitchOnRefusedWhileTheVariableIsSet(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EXPORT_OFF", "true")
+	w := newWorld(t)
+	h := w.server(nil, nil)
+	if rec := call(t, h, http.MethodGet, cli.Path); rec.Code != http.StatusOK || states(t, rec.Body.Bytes())[1].By != features.Env {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/export/enable"), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || p.Reason != features.ReasonEnvOff || !strings.Contains(p.Detail, "NW_DESIGNER_FEATURE_EXPORT_OFF") || w.writes != 0 {
+		t.Fatalf("problem = %+v, writes %d", p, w.writes)
+	}
+}
+
+// A feature another lock keeps closed is refused as a license-closed one is, unasked, reason feature_locked, naming the lock.
+func TestSwitchOnRefusedWhileALockCloses(t *testing.T) {
+	w := newWorld(t)
+	build := features.Closer{By: "build", Lock: true, Closed: func() ([]string, error) { return []string{"export"}, nil }}
+	h := w.serverOf(features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, On: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { w.writes++; return nil }}, build), nil, nil)
+	p := refusal(t, call(t, h, http.MethodPost, cli.Path+"/export/enable"), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || p.Reason != features.ReasonLocked || !strings.Contains(p.Detail, "locked by build") || w.writes != 0 {
+		t.Fatalf("problem = %+v, writes %d", p, w.writes)
+	}
+}
+
+// On envelope/v3 the list names the variable of a feature off by env (mankit/v4 feature-list); the released contract answers mankit/v3's, without it.
+func TestHTTPListOnEnvelopeV3NamesTheVariable(t *testing.T) {
+	t.Setenv("NW_DESIGNER_FEATURE_EXPORT_OFF", "true")
+	w := newWorld(t)
+	w.app.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	h := w.server(nil, nil)
+	for _, c := range []struct{ contract, schema, variable string }{
+		{"v2", "mankit/v4/feature-list.schema.json", "NW_DESIGNER_FEATURE_EXPORT_OFF"},
+		{"v1", "mankit/v3/feature-list.schema.json", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(serve.ContractHeader, c.contract)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if err := contracts.Validate(c.schema, rec.Body.Bytes()); err != nil {
+			t.Fatalf("contract %s: %v\n%s", c.contract, err, rec.Body)
+		}
+		var e struct{ Data []features.State }
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Data[1].ID != "export" || e.Data[1].Variable != c.variable || e.Data[0].Variable != "" {
+			t.Fatalf("contract %s: %+v", c.contract, e.Data)
+		}
+	}
 }

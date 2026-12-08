@@ -9,10 +9,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // ListKind is the kind of the `<app> feature list` answer, which enable and disable answer too; contracts mankit/v3 feature-list says what it holds.
@@ -23,10 +23,10 @@ func Command(a serve.App, list *features.List, confirm func(*cobra.Command, ask.
 	cmd := &cobra.Command{
 		Use:   "feature",
 		Short: "List the switchable features, and switch one on or off on this machine",
-		Long: "A feature is on unless something closes it: the owner's switch, its start (a feature that starts off is on only once switched on), or a closer such as a license. Nothing opens what another closed.\n" +
+		Long: "A feature is on unless something closes it: a license, this machine's NW_{PRODUCT}_FEATURE_{FEATURE}_OFF=true, the owner's switch, its start (a feature that starts off is on only once switched on), or another closer. Nothing opens what another closed.\n" +
 			"`feature list` lists every feature, on or off, what closed it (BY) and what it covers;\n" +
 			"`feature enable <id>` and `feature disable <id>` switch one on or off in " + a.Name() + "'s config, asking first, and print the list again.\n" +
-			"An unknown feature is refused, with the list; a feature a license keeps closed cannot be switched on.",
+			"An unknown feature is refused, with the list; a feature a license keeps closed, or this machine's variable keeps off, cannot be switched on.",
 	}
 	ls := &cobra.Command{Use: "list", Short: "List the features: each one on or off, what closed it, and what it covers", Args: cobra.NoArgs}
 	lsOut := a.Printer(ls)
@@ -65,18 +65,15 @@ func switchCmd(a serve.App, list *features.List, confirm func(*cobra.Command, as
 }
 
 // switching is the question enable or disable asks before it switches the feature id, from the CLI and over HTTP alike, or the Problem why it cannot:
-// not_found for an id the list does not hold, naming the ones it does, and refused for switching on a feature a license keeps closed.
+// not_found for an id the list does not hold, naming the ones it does, and refused for switching on a feature a lock keeps closed, the license or another (feature_locked),
+// or this machine switched off with its variable, which the refusal names (feature_env_off).
 func switching(a serve.App, list *features.List, id string, on bool) (ask.Action, error) {
 	if err := list.Known(id); err != nil {
 		return ask.Action{}, problem.Fail(problem.TypeNotFound, "", err.Error())
 	}
 	if on {
-		locked, err := list.Locked(id)
-		if err != nil {
+		if err := a.Closed(list, id, "switching it on would change nothing"); err != nil {
 			return ask.Action{}, err
-		}
-		if locked {
-			return ask.Action{}, problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so switching it on would change nothing; `license show` says where it is unlocked from", id))
 		}
 	}
 	return switchAction(a, id, on), nil
@@ -106,7 +103,7 @@ func answer(cc *cobra.Command, out serve.Printer, list *features.List) error {
 	if err != nil {
 		return err
 	}
-	return out.Print(cc.OutOrStdout(), "", ListKind, states, func(w io.Writer) {
+	return out.Print(cc.OutOrStdout(), "", ListKind, features.StateList(states), func(w io.Writer) {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "FEATURE\tTIER\tON\tBY\tCOVERS")
 		for _, s := range states {

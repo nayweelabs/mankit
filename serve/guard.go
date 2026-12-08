@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tugbayatilla/mankit/v4/problem"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // Another site the user visits can send requests to a port on this machine; the guard takes only the page's own.
@@ -27,11 +27,6 @@ func (a App) cookieName(host string) string {
 		return a.ID + "-token-" + port
 	}
 	return a.ID + "-token"
-}
-
-// pageLink is the link that opens the page of the server at addr; the server swaps the token for a cookie.
-func pageLink(addr, token string) string {
-	return linkAt("http://"+atLoopback(addr)[0], token)
 }
 
 // linkAt is the link that opens the page at base, a scheme and host that baseOf took.
@@ -50,6 +45,28 @@ func baseOf(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
+// secureBase reports whether base, as baseOf gave it, may carry a token in a header: https, or http to 127.0.0.1, localhost or ::1 alone.
+func secureBase(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	return ownName(u.Hostname()) || u.Scheme == "https"
+}
+
+// ownName reports whether host, with or without a port, is one of this machine's own names: 127.0.0.1, localhost or ::1.
+func ownName(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	// Links are narrower than thisMachine: the contract's link url rule allows http only for 127.0.0.1, localhost or [::1].
+	switch strings.Trim(host, "[]") {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
+}
+
 // validPort reports whether u's host has no port, or one from 1 to 65535; a host ending in a bare colon has none to give.
 func validPort(u *url.URL) bool {
 	if u.Port() == "" {
@@ -57,6 +74,12 @@ func validPort(u *url.URL) bool {
 	}
 	n, err := strconv.Atoi(u.Port())
 	return err == nil && n >= 1 && n <= 65535
+}
+
+// YesInOneCall reports whether r carries a program's yes in one call: confirm=yes with its token in Authorization: Bearer, HTTP's --yes (ADR-S04).
+// confirm=yes from the page's cookie is no yes. serve's gate takes it so; an app that reads confirm on a route of its own asks this, never the query alone.
+func YesInOneCall(r *http.Request) bool {
+	return r.URL.Query().Get(ConfirmParam) == ConfirmYes && bearer(r) != ""
 }
 
 // bearer is the token of an Authorization: Bearer header, the one way every app's clients send it; empty without one.
@@ -90,7 +113,19 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonHost, fmt.Sprintf("%s answers on this machine's own address only; serve --host <name> names another", a.command())))
 			return
 		}
-		page := !strings.HasPrefix(r.URL.Path, "/api/")
+		// The MCP door is read by programs, as the API is: its token comes as Authorization: Bearer, which a custom connector sends as a request header.
+		page := !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != mcpPath
+		// A token sent in the clear to another machine is never taken, so no such setup ever works; a forged header gains nothing without the token.
+		if !thisMachine(r.Host) && !overTLS(r) {
+			// Nothing is read of a link's token, but it stays off the address bar as on an accepted page; the page it leads to is the refusal.
+			if page && r.URL.Query().Has(tokenParam) {
+				writeOnward(w, withoutToken(r.URL))
+				return
+			}
+			refuse(w, r, http.StatusForbidden, problem.Fail(problem.TypeRefused, ReasonPlainHTTP, fmt.Sprintf(
+				"%s does not take its token over plain http from another machine; reach it over https, through a tunnel or a hosted address, or at localhost on its own machine. %s", a.command(), renewAdvice(a.command()))))
+			return
+		}
 		// Read on every request, so a renewed token counts at once; a file that cannot be trusted lets nobody in.
 		token, err := a.readToken(dir)
 		if err != nil {
@@ -125,7 +160,8 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			return
 		}
 		t := bearer(r)
-		if c, err := r.Cookie(cookie); t == "" && err == nil {
+		// The MCP door takes the header only: a script on the page has the cookie, and /mcp reaches more than the API (ADR-S24).
+		if c, err := r.Cookie(cookie); t == "" && err == nil && r.URL.Path != mcpPath {
 			t = c.Value
 		}
 		if !valid(t) {
@@ -167,7 +203,7 @@ func writeOnward(w http.ResponseWriter, path string) {
 
 // writeLinkPage tells a browser without a valid cookie, after a renew too, where its link is, and holds no secret.
 func (a App) writeLinkPage(w http.ResponseWriter) {
-	writePage(w, http.StatusUnauthorized, a.command(), a.command(), *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
+	writePage(w, http.StatusUnauthorized, a.command(), a.command(), "", *problem.Fail(problem.TypeRefused, ReasonToken, "this page needs the server's token, which only its link carries"))
 }
 
 // withoutToken is u on this server, as a path, with the token taken out of its query.
@@ -184,19 +220,31 @@ func withoutToken(u *url.URL) string {
 	return path + "?" + q.Encode()
 }
 
-// allowedHost reports whether a request's Host is this machine, or a name the server was told to answer to (DNS rebinding).
-func allowedHost(hostport string, hosts []string) bool {
+// cleanHost is a request's Host without its port, its brackets and its trailing dot.
+func cleanHost(hostport string) string {
 	host, _, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host = hostport
 	}
-	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+}
+
+// thisMachine reports whether a request's Host, with or without a port, is this machine: localhost in any case, with or without a trailing dot, or any loopback address.
+func thisMachine(hostport string) bool {
+	host := cleanHost(hostport)
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// allowedHost reports whether a request's Host is this machine, or a name the server was told to answer to (DNS rebinding).
+func allowedHost(hostport string, hosts []string) bool {
+	if thisMachine(hostport) {
 		return true
 	}
+	host := cleanHost(hostport)
 	for _, h := range hosts {
 		if strings.EqualFold(host, h) {
 			return true

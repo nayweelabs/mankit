@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Question is a change waiting for a person's yes (contracts question/v1, ADR-S04, G-STACK-13): its one-time id, the change's type, whether it changes the system itself, how it asks and what will change.
+// Question is a change waiting for a person's yes (contracts question/v2, ADR-S04, G-STACK-13): its one-time id, the change's type, whether it changes the system itself, how it asks and what will change.
 type Question struct {
 	ID     string `json:"id"`
 	Action Type   `json:"action"`
@@ -20,7 +20,7 @@ type Question struct {
 	Detail string `json:"detail"`
 }
 
-// The styles a Question names, in question/v1's words.
+// The styles a Question names, in question/v2's words.
 const (
 	QuestionTypeName = "type_name"
 	QuestionYesNo    = "yes_no"

@@ -2,6 +2,7 @@
 package settings
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,10 +13,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/store"
-	"github.com/tugbayatilla/mankit/v4/theme"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/store"
+	"go.naywee.com/mankit/v5/theme"
 )
 
 // Key is one setting of config.yaml.
@@ -26,6 +28,8 @@ type Key struct {
 	Help     string
 	ReadOnly bool // shown, but changed elsewhere
 	Secret   bool // its value is shown Hidden, in `config list` and the config door alike
+	// Check, when set, refuses a value beyond Values, such as the queue's durations; Set, CheckText and every other writer of the key ask it.
+	Check func(k Key, value string) error
 }
 
 // Row is a key as config.yaml has it now.
@@ -38,6 +42,9 @@ type Row struct {
 	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
 	Help     string   `json:"help" yaml:"help"`
 }
+
+// ErrNoConfigDir is the error for a system with no config folder, where Path is "": nothing is read or written, and no answer names an empty file.
+var ErrNoConfigDir = errors.New("no config folder on this system")
 
 // Path is <dir>/<app>/config.yaml (dir "" is the user config dir), or "" without a config dir.
 func Path(app, dir string) string {
@@ -117,7 +124,7 @@ func Load(path string, keys []Key) ([]Row, error) {
 // It goes through the store (store.EditFile): inside a change that holds the folder's turn, such as remembering an answer in an app's change of its config folder, it joins that change.
 func Set(path string, keys []Key, key, value string) error {
 	if path == "" {
-		return errors.New("no config folder on this system")
+		return ErrNoConfigDir
 	}
 	k, ok := Find(keys, key)
 	if !ok {
@@ -131,6 +138,12 @@ func Set(path string, keys []Key, key, value string) error {
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(b []byte, there bool) ([]byte, error) {
+		if len(bytes.TrimSpace(b)) == 0 && value != "" {
+			var err error
+			if b, err = configdoc.Form(path, b); err != nil { // a new file is a Resource
+				return nil, err
+			}
+		}
 		out, err := patch(b, key, value)
 		if err == nil {
 			err = verify(b, out, key, value)
@@ -170,6 +183,8 @@ func check(k Key, value string) error {
 		return fmt.Errorf("%s: %q is not one of %s", k.Name, value, strings.Join(k.Values, ", "))
 	case strings.IndexFunc(value, func(r rune) bool { return r != ' ' && !unicode.IsGraphic(r) }) >= 0:
 		return fmt.Errorf("%s: the value has a control or invisible character", k.Name)
+	case k.Check != nil:
+		return k.Check(k, value)
 	}
 	return nil
 }
@@ -216,22 +231,23 @@ func value(doc *yaml.Node, key string) *yaml.Node {
 	return v
 }
 
-// pair is the key and value nodes of key in doc, nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
+// pair is the key and value nodes of key in doc, in either form of the file (spec's in the Resource form), nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
 func pair(doc *yaml.Node, key string) (k, v *yaml.Node) {
 	if doc == nil {
 		return nil, nil
 	}
-	m := doc.Content[0]
+	m := configdoc.Keys(doc.Content[0])
+	if m == nil {
+		return nil, nil
+	}
 	if t, ok := strings.CutPrefix(key, ask.Section+"."); ok {
 		if _, m = pair(doc, ask.Section); m == nil || m.Kind != yaml.MappingNode {
 			return nil, nil
 		}
 		key = t
 	}
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i], m.Content[i+1]
-		}
+	if i := configdoc.KeyAt(m, key); i >= 0 {
+		return m.Content[i], m.Content[i+1]
 	}
 	return nil, nil
 }

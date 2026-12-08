@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ElderlyGate/contracts"
+	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // shop is an app of the tests' own, whose CLI is shop.
-var shop = serve.App{ID: "shop", Command: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1"}}, Addr: "127.0.0.1:0"}
+var shop = serve.App{ID: "shop", Command: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}, Addr: "127.0.0.1:0"}
 
 // shopHandler is shop's server, with its log in log.
 func shopHandler(t *testing.T, log *bytes.Buffer) http.Handler {

@@ -19,20 +19,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ElderlyGate/contracts"
 	"github.com/spf13/cobra"
+	"go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // The tests serve as designer, so its version answer is checked against its own contract too.
-var app = serve.App{ID: "designer", Command: "e-designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1"}}, Addr: "127.0.0.1:0"}
+var app = serve.App{ID: "designer", Command: "e-designer", Version: "5.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}, Addr: "127.0.0.1:0"}
 
 // apiVersion is the apiVersion of designer's answers in contract v1.
-var apiVersion = home.Org + "/designer/app/v1"
+var apiVersion = "elderlygate/designer/app/v1"
 
 const token = "s3cret"
 
@@ -137,6 +137,20 @@ func refusal(t *testing.T, w *httptest.ResponseRecorder, status int, typ, reason
 		t.Fatalf("ran %+v", e.Source)
 	}
 	return e.Errors[0]
+}
+
+// remembered sends the request with the user's yes and "Remember my answer": the Question it is asked first, then confirm=<id>&remember=yes; a request that is not asked goes through at once.
+func remembered(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := call(t, h, method, target, body, nil)
+	if w.Code != http.StatusPreconditionRequired {
+		return w
+	}
+	sep := "?"
+	if strings.Contains(target, "?") {
+		sep = "&"
+	}
+	return call(t, h, method, target+sep+"confirm="+asked(t, w).ID+"&remember=yes", body, nil)
 }
 
 // asked checks w is the 428 Question answer (contracts question/v1) and returns its data.
@@ -300,7 +314,7 @@ func writeRecord(t *testing.T, dir, addr string, pid int) string {
 		t.Fatal(err)
 	}
 	rec := map[string]any{
-		"apiVersion": home.Org + "/mankit/server/v1", "kind": "Server",
+		"apiVersion": home.ReleasedForms + "/mankit/server/v1", "kind": "Server",
 		"metadata": map[string]any{"app": "designer", "addr": addr, "pid": pid},
 		"spec":     map[string]any{"version": "5.0.0", "startedAt": "2026-11-11T13:00:00Z", "detached": true},
 	}
@@ -385,6 +399,7 @@ func (b *syncBuffer) String() string {
 var _ io.Writer = (*syncBuffer)(nil)
 
 func TestMain(m *testing.M) {
+	runMCPChild()
 	// The child of serve --detach is this test binary started again: it runs the app's root, as a real app's binary would.
 	if parent, err := strconv.Atoi(os.Getenv("SERVE_TEST_CHILD")); err == nil && len(os.Args) > 1 && os.Args[1] == "serve" {
 		// SERVE_TEST_CHILD is the pid of the test binary that started it. Once that one is gone, killed too, no cleanup will stop this server,

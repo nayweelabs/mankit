@@ -16,7 +16,7 @@
 // Placeholders such as {hash} are filled with shell-quoted values, so a
 // name with spaces or quotes stays one argument; never quote them yourself.
 // {input} is the answer to the ask question. The same schema serves every
-// app; only the views and placeholders differ (see commands.schema.json).
+// app; only the views and placeholders differ (contracts mankit/v3 app-config, $defs.command).
 package usercmd
 
 import (
@@ -35,8 +35,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // Command is one entry of the commands file.
@@ -100,17 +101,21 @@ func Migrate(path string) (string, error) {
 			return tx.Move(oldFile, "config.yaml", store.Holds(b.Sum))
 		}
 		var f file
-		if err := yaml.Unmarshal(cur.Body, &f); err != nil {
+		if err := configdoc.Decode(cur.Body, &f); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		if len(f.Commands) > 0 {
 			return nil // config.yaml already has its own commands
 		}
-		if bytes.Contains(cur.Body, []byte("\ncommands:")) || bytes.HasPrefix(cur.Body, []byte("commands:")) {
+		var keys map[string]any
+		_ = yaml.Unmarshal(cur.Body, &keys)
+		if _, there := configdoc.Map(keys)["commands"]; there {
 			return nil // an empty commands: key; leave both files to the user
 		}
-		merged := append(bytes.TrimRight(cur.Body, "\n"), '\n', '\n')
-		merged = append(merged, b.Body...)
+		merged, ok := configdoc.AppendKeys(cur.Body, b.Body)
+		if !ok {
+			return nil // config.yaml's spec is not its last part; leave both files to the user
+		}
 		if err := tx.Put("config.yaml", merged, store.Holds(cur.Sum)); err != nil {
 			return err
 		}
@@ -157,6 +162,9 @@ func Load(path string, s Spec) ([]Command, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if b, err = configdoc.KeysText(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
@@ -388,7 +396,11 @@ func Init(path string, starter []byte, force bool) (wrote bool, backup string, e
 			backup = path + ".bak"
 		}
 		wrote = true
-		return tx.Put(store.Key(name), withThemeLines(starter), store.Absent())
+		body, err := configdoc.Form(path, withThemeLines(starter))
+		if err != nil {
+			return err
+		}
+		return tx.Put(store.Key(name), body, store.Absent())
 	})
 	if err != nil {
 		return false, "", err

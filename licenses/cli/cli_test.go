@@ -17,14 +17,14 @@ import (
 	"go.naywee.com/contracts/v2"
 	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/home"
-	"github.com/tugbayatilla/mankit/v4/internal/routetest"
-	"github.com/tugbayatilla/mankit/v4/licenses"
-	"github.com/tugbayatilla/mankit/v4/licenses/cli"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/routetest"
+	"go.naywee.com/mankit/v5/licenses"
+	"go.naywee.com/mankit/v5/licenses/cli"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // The schemas of contracts mankit/v3 that license show, license list and license show <id> answer.
@@ -66,9 +66,9 @@ func newWorld(t *testing.T, today string) *world {
 	base := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", base)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	return &world{t: t, dir: filepath.Join(base, "elderlygate"), org: filepath.Join(base, "elderlygate-dev"), keys: keys{"test-2026": priv}, today: today,
+	return &world{t: t, dir: filepath.Join(base, "naywee"), org: filepath.Join(base, "naywee-dev"), keys: keys{"test-2026": priv}, today: today,
 		trust: licenses.Trust{Release: true, Prod: map[string]ed25519.PublicKey{"test-2026": pub}},
-		app:   serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Envelope: "v2"}}}, line: 1}
+		app:   serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}, line: 1}
 }
 
 func day(s string) time.Time { d, _ := time.Parse("2006-01-02", s); return d }
@@ -103,12 +103,12 @@ func (w *world) note(on string) {
 	w.write(filepath.Join(w.dir, home.Folder("designer"), "trial"), []byte(`{"apiVersion":"elderlygate/mankit/trial/v1","kind":"TrialStarted","metadata":{"id":"designer"},"spec":{"day":"`+on+`","binary":"/home/ada/.local/bin/designer","fileTime":"`+on+`T09:14:05Z"}}`))
 }
 
-// old is a license file of the old form holding body.
+// old is a license file of the form v4 read for one release, holding body.
 func (w *world) old(body string) []byte {
 	var p struct{ ID string }
 	_ = json.Unmarshal([]byte(body), &p)
 	sig, _ := w.keys.Sign("test-2026", []byte(body))
-	raw, _ := json.Marshal(map[string]any{"apiVersion": licenses.APIVersion, "kind": licenses.FileKind, "metadata": map[string]any{"id": p.ID}, "spec": map[string]any{"payload": []byte(body), "signature": sig}})
+	raw, _ := json.Marshal(map[string]any{"apiVersion": oldAPIVersion, "kind": licenses.FileKind, "metadata": map[string]any{"id": p.ID}, "spec": map[string]any{"payload": []byte(body), "signature": sig}})
 	return raw
 }
 
@@ -130,10 +130,6 @@ func (w *world) putOrg(raw []byte) {
 	w.write(filepath.Join(w.org, "licenses", id(raw)+".license"), raw)
 }
 
-// putOldApp and putOldOrg put the license in the old single files, read for one release.
-func (w *world) putOldApp(raw []byte) { w.write(filepath.Join(w.appDir(), "license"), raw) }
-func (w *world) putOldOrg(raw []byte) { w.write(filepath.Join(w.org, "license"), raw) }
-
 // choose makes id the app's choice, as license use leaves it.
 func (w *world) choose(id string) {
 	w.write(filepath.Join(w.appDir(), "license-active"), []byte(id+"\n"))
@@ -148,7 +144,7 @@ func (w *world) write(path string, raw []byte) {
 	}
 }
 
-// door is the Checker and the feature list an app mounts the thing license with, on the world's day and line; the events feature is switched on, as an owner would.
+// door is the Checker and the feature list an app mounts the thing license with, on the world's day and line, with the machine's variables (EnvOff); the events feature is switched on, as an owner would.
 func (w *world) door() (*licenses.Checker, *features.List) {
 	w.t.Helper()
 	cli.SetNow(w.t, func() time.Time { return day(w.today) })
@@ -158,7 +154,7 @@ func (w *world) door() (*licenses.Checker, *features.List) {
 		w.t.Fatal(err)
 	}
 	store := features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return []string{"events"}, nil }}
-	return c, features.New(all, store, c.Closer(all))
+	return c, features.New(all, store, c.Closer(all), features.EnvOff(all, w.app.FeatureOffVariable))
 }
 
 // run runs `license` words as an app mounts the thing; the events feature is switched on, as an owner would.
@@ -311,9 +307,6 @@ func TestShowTheStateAndWarnOfEachCase(t *testing.T) {
 			w.putApp(w.licenseOf("ada-2026", "Ada", []string{"events"}, "2026-01-01", "2026-12-01"))
 			running(w)
 		}, licenses.StateLicensed, false, "", licensed},
-		{"an old org license", "2026-12-07", func(w *world) { w.putOldOrg(w.old(oldOrg)) }, licenses.StateLicensed, false, "", licensed},
-		{"an old product license ended", "2027-03-02", func(w *world) { w.putOldApp(w.old(oldProduct)) }, licenses.StateFree, true, "2027-03-01", "The license for Acme Ltd ended on 2027-03-01"},
-		{"an old release-trial is refused", "2026-12-07", func(w *world) { w.putOldApp(w.old(oldReleaseTrial)) }, licenses.StateFree, false, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t, c.today)
@@ -339,7 +332,7 @@ func TestShowWithNoLicense(t *testing.T) {
 	if l := newWorld(t, "2026-11-19").list(); len(l.Licenses) != 0 || len(l.Refused) != 0 {
 		t.Fatalf("list = %+v", l)
 	}
-	if s.State != licenses.StateFree || !s.Build.Release || s.License != nil || s.Trial != nil || s.Counts != (licenses.Counts{Free: 1, Enterprise: 3, On: 1, Locked: 3}) {
+	if s.State != licenses.StateFree || !s.Build.Release || s.License != nil || s.Trial != nil || s.Counts != (licenses.Counts{Free: 1, Enterprise: 4, On: 1, Locked: 4}) {
 		t.Fatalf("show = %+v", s)
 	}
 }
@@ -351,7 +344,7 @@ func TestShowSaysWhereEachFeatureIsUnlockedFrom(t *testing.T) {
 	w.putApp(w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06"))
 	w.note("2026-12-03")
 	s := w.show()
-	if got := from(s); got != "edit=none events=license multi-design=license sync=trial" {
+	if got := from(s); got != "edit=none events=license multi-design=license sync=trial mcp=trial" {
 		t.Fatalf("from = %s", got)
 	}
 	if s.Features[0].Until != "" || s.Features[1].Until != "2027-11-06" || s.Features[3].Until != "2026-12-16" || s.Counts.Locked != 0 {
@@ -452,25 +445,24 @@ func TestShowSaysTheAppsName(t *testing.T) {
 	}
 }
 
-// A refused file is shown with its file and reason, an old trial as retired_kind.
+// A refused file is shown with its file and reason, a file of v4's old form as unreadable.
 func TestShowARefusedFile(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOldOrg([]byte("garbage"))
-	w.putOldApp(w.old(oldPersonTrial))
+	w.write(filepath.Join(w.org, "licenses", "broken.license"), []byte("garbage"))
+	w.putApp(w.old(oldOrg))
 	s, l := w.show(), w.list()
 	if s.State != licenses.StateFree || s.License != nil || len(l.Licenses) != 0 || len(l.Refused) != 2 ||
-		l.Refused[0].Reason != licenses.ReasonRetiredKind || l.Refused[0].File != filepath.Join(w.appDir(), "license") || l.Refused[0].ID != "ada-trial" ||
-		l.Refused[1].Reason != licenses.ReasonUnreadable || l.Refused[1].File != filepath.Join(w.org, "license") || l.Refused[1].ID != "old-org" {
+		l.Refused[0].Reason != licenses.ReasonUnreadable || l.Refused[0].File != filepath.Join(w.appDir(), "licenses", "acme-2026.license") || l.Refused[0].ID != "acme-2026" ||
+		l.Refused[1].Reason != licenses.ReasonUnreadable || l.Refused[1].File != filepath.Join(w.org, "licenses", "broken.license") || l.Refused[1].ID != "broken" {
 		t.Fatalf("show = %+v, list = %+v", s, l)
 	}
 }
 
-// The old form's payloads, as nw-license signed them before (licenses.APIVersion).
+// The form v4 read for one release and its payloads, as nw-license signed them before (ADR-L8).
 const (
-	oldOrg          = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
-	oldProduct      = `{"id":"acme-designer","kind":"product","for":"Acme Ltd","products":{"designer":["sync"]},"issued":"2026-03-01","until":"2027-03-01","keyId":"test-2026"}`
-	oldReleaseTrial = `{"id":"designer-v1.2.0-trial","kind":"release-trial","for":"designer v1.2.0","products":{"designer":[]},"issued":"2026-11-23","until":"2027-11-23","days":14,"keyId":"test-2026"}`
-	oldPersonTrial  = `{"id":"ada-trial","kind":"trial","for":"ada@acme.example","issued":"2026-11-19","until":"2026-12-02","keyId":"test-2026"}`
+	oldAPIVersion  = "elderlygate/mankit/license/v1"
+	oldOrg         = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
+	oldPersonTrial = `{"id":"ada-trial","kind":"trial","for":"ada@acme.example","issued":"2026-11-19","until":"2026-12-02","keyId":"test-2026"}`
 )
 
 func (w *world) file(raw []byte) string {
@@ -519,7 +511,7 @@ func TestAddChecksAsksAndKeeps(t *testing.T) {
 func TestAddRefusesWhatItCannotTakeNamingTheFile(t *testing.T) {
 	w := newWorld(t, "2026-11-19")
 	for name, c := range map[string]struct{ file, want string }{
-		"an old trial":       {w.file(w.old(oldPersonTrial)), licenses.ReasonRetiredKind},
+		"an old trial":       {w.file(w.old(oldPersonTrial)), licenses.ReasonUnreadable},
 		"an old org license": {w.file(w.old(oldOrg)), licenses.ReasonUnreadable},
 		"a missing file":     {filepath.Join(t.TempDir(), "gone"), licenses.ReasonUnreadable},
 	} {
@@ -561,7 +553,7 @@ func TestUseAsksAndChooses(t *testing.T) {
 	if err != nil || contracts.Validate(schema, []byte(out)) != nil {
 		t.Fatalf("err = %v, out =\n%s", err, out)
 	}
-	if s, l := w.show(), w.list(); !l.Licenses[0].Active || l.Licenses[1].Active || from(s) != "edit=none events=none multi-design=none sync=license" {
+	if s, l := w.show(), w.list(); !l.Licenses[0].Active || l.Licenses[1].Active || from(s) != "edit=none events=none multi-design=none sync=license mcp=none" {
 		t.Fatalf("show = %+v", s)
 	}
 	var p *problem.Problem
@@ -679,23 +671,6 @@ func TestListShowAndShowIDGiveOneRow(t *testing.T) {
 	}
 	if table := w.mustRun("list"); !regexp.MustCompile(`(?m)^REFUSED +ID +REASON\n.*junk\.license +junk +`).MatchString(table) {
 		t.Fatalf("list table %q", table)
-	}
-}
-
-// A broken old single file keeps its id old-org or old-app in list and show <id>: refused, not not_found (remove <id> is checked in licenses).
-func TestAnOldFileWithNoIDIsKnownByItsPlaceEverywhere(t *testing.T) {
-	w := newWorld(t, "2026-12-07")
-	w.putOldOrg([]byte("not a license"))
-	w.putOldApp([]byte(`{"metadata":{}}`))
-	l := w.list()
-	if len(l.Refused) != 2 || l.Refused[0].ID != "old-app" || l.Refused[1].ID != "old-org" {
-		t.Fatalf("list = %+v", l)
-	}
-	for _, id := range []string{"old-org", "old-app"} {
-		var p *problem.Problem
-		if _, err := w.run("show", id, "-o", "json"); !errors.As(err, &p) || p.Type != problem.TypeRefused {
-			t.Fatalf("show %s: %v", id, err)
-		}
 	}
 }
 

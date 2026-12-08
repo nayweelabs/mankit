@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/settings"
-	engine "github.com/tugbayatilla/mankit/v4/store/internal/queue"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
+	engine "go.naywee.com/mankit/v5/store/internal/queue"
 )
 
 // The reasons of the queue's Problems, each with the type failed; a program decides by type and reason, never by the detail (G-STACK-15).
@@ -66,9 +66,15 @@ const minSetting = time.Second
 
 // WaitKey and LimitKey are the rows every app adds to its settings, so users set the queue's waits the same way in each.
 var (
-	WaitKey  = settings.Key{Name: "queue.wait", Default: DefaultWait.String(), Help: "how long a change waits for its turn before it gives up"}
-	LimitKey = settings.Key{Name: "queue.limit", Default: DefaultLimit.String(), Help: "how long a change may hold its turn before it is stopped"}
+	WaitKey  = settings.Key{Name: "queue.wait", Default: DefaultWait.String(), Help: "how long a change waits for its turn before it gives up", Check: checkDuration}
+	LimitKey = settings.Key{Name: "queue.limit", Default: DefaultLimit.String(), Help: "how long a change may hold its turn before it is stopped", Check: checkDuration}
 )
+
+// checkDuration is the keys' Check: Duration's refusal of value.
+func checkDuration(k settings.Key, value string) error {
+	_, err := Duration(k, value)
+	return err
+}
 
 // Duration is a value of queue.wait or queue.limit as the queue takes it: a duration of at least a second in whole seconds, the one rule contracts mankit/v1 queue-settings states; its d.String() (45s, 2m0s) is the form written and shown.
 // What it refuses is said with ADR-S21's reasons: wrong_type for no duration, out_of_range for one under a second or not in whole seconds, empty for nothing.

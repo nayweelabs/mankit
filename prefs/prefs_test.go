@@ -12,12 +12,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/helpout"
-	"github.com/tugbayatilla/mankit/v4/helpout/helptest"
-	"github.com/tugbayatilla/mankit/v4/home"
-	settingscli "github.com/tugbayatilla/mankit/v4/settings/cli"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/contracts/v2"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/serve"
+	settingscli "go.naywee.com/mankit/v5/settings/cli"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // sandbox gives the test its own home and returns the app's config file.
@@ -27,7 +28,7 @@ func sandbox(t *testing.T) string {
 	t.Setenv("HOME", h)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(h, ".config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(h, ".local", "share"))
-	return filepath.Join(h, ".config", "elderlygate", home.Folder("app"), "config.yaml")
+	return filepath.Join(h, ".config", "naywee", home.Folder("app"), "config.yaml")
 }
 
 func writeFile(t *testing.T, path, body string) {
@@ -46,6 +47,9 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
+// testApp is the app the commands answer as, on envelope/v2.
+var testApp = serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
+
 func TestTheAppsStyleWinsOverTheDefaultWhichIsYesNoDeleteIncluded(t *testing.T) {
 	config := sandbox(t)
 	writeFile(t, config, "theme: nord\nconfirm:\n  delete: never\n")
@@ -53,7 +57,7 @@ func TestTheAppsStyleWinsOverTheDefaultWhichIsYesNoDeleteIncluded(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Row{{ask.Delete, ask.Never, ask.FromProduct, ""}, {ask.Edit, ask.YesNo, ask.FromDefault, ""}, {ask.Create, ask.YesNo, ask.FromDefault, ""}}
+	want := []Row{{ask.Delete, ask.Never, ask.FromProduct, ask.YesNo, "", ""}, {ask.Edit, ask.YesNo, ask.FromDefault, ask.YesNo, "", ""}, {ask.Create, ask.YesNo, ask.FromDefault, ask.YesNo, "", ""}}
 	for i, w := range want {
 		if rows[i] != w {
 			t.Errorf("row %d = %+v, want %+v", i, rows[i], w)
@@ -76,8 +80,8 @@ func TestATypeWithChangesToTheSystemSaysTheyAskForTheName(t *testing.T) {
 		}
 	}
 	root := &cobra.Command{Use: "app"}
-	settingscli.AddTo(root, nil, func() string { return config })
-	if err := AddTo(root, Options{App: "app", Config: func() string { return config }, Types: []ask.Type{ask.Delete}, System: system,
+	settingscli.AddTo(root, testApp, nil, func() string { return config })
+	if err := AddTo(root, Options{App: testApp, Config: func() string { return config }, Types: []ask.Type{ask.Delete}, System: system,
 		Asker: Asker{Config: func() string { return config }}}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +90,7 @@ func TestATypeWithChangesToTheSystemSaysTheyAskForTheName(t *testing.T) {
 	root.SetOut(&out)
 	root.SetArgs([]string{"confirm", "list"})
 	if err := root.Execute(); err != nil || !strings.Contains(out.String(), "never — a change to the system itself still asks for the name") {
-		t.Fatalf("get confirm (%v):\n%s", err, out.String())
+		t.Fatalf("confirm list (%v):\n%s", err, out.String())
 	}
 }
 
@@ -112,7 +116,7 @@ func TestRememberSavesNeverInTheAppsConfig(t *testing.T) {
 	if asked != ask.YesNo {
 		t.Fatalf("asked in %q, want the default yes-no", asked)
 	}
-	if got := readFile(t, config); got != "confirm:\n  delete: never\n" {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: never\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 }
@@ -185,7 +189,7 @@ func TestTheOldStyleHoldsUntilTheYesThenTheOldFileIsCopied(t *testing.T) {
 	config := sandbox(t)
 	oldConfig(t, "confirm:\n  edit: never\n")
 	if out, err := cliWith(t, config, homeAsker(config), "confirm", "list"); err != nil || !strings.Contains(out, "never") {
-		t.Fatalf("get confirm before the first change shows the old style (%v):\n%s", err, out)
+		t.Fatalf("confirm list before the first change shows the old style (%v):\n%s", err, out)
 	}
 	var asked ask.Style
 	k := homeAsker(config)
@@ -218,7 +222,7 @@ func TestADryRunAsksNothingAndWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, err := cliWith(t, config, homeAsker(config), "config", "set", "confirm.delete", "never", "--yes", "--dry-run"); err != nil || !strings.Contains(out, "dry run") {
-		t.Fatalf("set config --dry-run (%v):\n%s", err, out)
+		t.Fatalf("config set --dry-run (%v):\n%s", err, out)
 	}
 	dir, _ := home.Dir()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -251,8 +255,8 @@ func cliWith(t *testing.T, config string, asker Asker, args ...string) (string, 
 	t.Helper()
 	root := &cobra.Command{Use: "app"}
 	root.PersistentFlags().Bool("dry-run", false, "change nothing")
-	settingscli.AddTo(root, nil, func() string { return config })
-	if err := AddTo(root, Options{App: "app", Config: func() string { return config }, Types: []ask.Type{ask.Delete, ask.Edit},
+	settingscli.AddTo(root, testApp, nil, func() string { return config })
+	if err := AddTo(root, Options{App: testApp, Config: func() string { return config }, Types: []ask.Type{ask.Delete, ask.Edit},
 		Asker: asker}); err != nil {
 		t.Fatal(err)
 	}
@@ -268,20 +272,25 @@ func cliWith(t *testing.T, config string, asker Asker, args ...string) (string, 
 func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	config := sandbox(t)
 	if _, err := cli(t, config, "config", "set", "confirm.delete", "yes-no"); !errors.Is(err, ask.ErrRefused) {
-		t.Fatalf("set config asks first: %v", err)
+		t.Fatalf("config set asks first: %v", err)
 	}
-	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "name (product)") {
+	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "confirm.delete") && strings.Contains(out, "name") {
 		t.Fatalf("set: %v\n%s", err, out)
 	}
-	if got := readFile(t, config); got != "confirm:\n  delete: name\n" {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: name\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 	if _, err := cli(t, config, "config", "set", "confirm.delete", UseDefault, "-y"); err != nil {
 		t.Fatal(err)
 	}
-	var rows []Row
+	var answer struct{ Data Confirm }
 	out, _ := cli(t, config, "confirm", "list", "-o", "json")
-	if err := json.Unmarshal([]byte(out), &rows); err != nil || rows[0] != (Row{ask.Delete, ask.YesNo, ask.FromDefault, ""}) || rows[1].Source != ask.FromDefault {
+	if err := contracts.Validate("mankit/v3/confirm-list.schema.json", []byte(out)); err != nil {
+		t.Fatalf("not a ConfirmList: %v\n%s", err, out)
+	}
+	err := json.Unmarshal([]byte(out), &answer)
+	rows := answer.Data.Rows
+	if err != nil || answer.Data.File != config || len(rows) != 2 || rows[0] != (Row{ask.Delete, ask.YesNo, ask.FromDefault, ask.YesNo, "", ""}) || rows[1].Source != ask.FromDefault {
 		t.Fatalf("default falls back to the default: %v\n%s", err, out)
 	}
 }
@@ -304,7 +313,7 @@ func TestGetLocationsShowsTheAppsConfigAndItsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := filepath.Join(os.Getenv("XDG_DATA_HOME"), "elderlygate", home.Folder("app"))
+	data := filepath.Join(os.Getenv("XDG_DATA_HOME"), "naywee", home.Folder("app"))
 	for _, want := range []string{config, data} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in:\n%s", want, out)
@@ -315,17 +324,12 @@ func TestGetLocationsShowsTheAppsConfigAndItsData(t *testing.T) {
 	}
 }
 
-// The old forms get config, set config, get confirm and get locations still run, for one release, as their full forms do (G-STACK-5).
-func TestTheOldGetAndSetFormsRunTheirFullForms(t *testing.T) {
-	config := filepath.Join(t.TempDir(), "config.yaml")
-	helptest.Check(t, func() *cobra.Command {
-		root := &cobra.Command{Use: "app"}
-		settingscli.AddTo(root, nil, func() string { return config })
-		if err := AddTo(root, Options{App: "app", Config: func() string { return config }, Types: []ask.Type{ask.Delete},
-			Asker: Asker{Config: func() string { return config }}}); err != nil {
-			t.Fatal(err)
-		}
-		helpout.Apply(root, helpout.Info{What: "a test app"})
-		return root
-	})
+// inForm is bare, a config's keys, as the file the door or a first write makes of it for the app "app": in the Resource form, its keys under spec.
+func inForm(t *testing.T, bare string) string {
+	t.Helper()
+	b, err := configdoc.Wrap([]byte(bare), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

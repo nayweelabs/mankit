@@ -14,30 +14,30 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tugbayatilla/mankit/v4/ask"
-	"github.com/tugbayatilla/mankit/v4/features"
-	"github.com/tugbayatilla/mankit/v4/logs"
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/store"
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/logs"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // The words of a request: the header a reader asks a contract with, and the query that carries the user's yes to a change.
 // A person's yes on the page is confirm=<id>, the Question's one-time id, with remember=yes to stop asking for its type: the id makes the yes count for exactly the change they were shown.
-// A program's yes in one call is confirm=yes with its token in Authorization: Bearer, as a script or curl sends it, HTTP's --yes.
-// From the page's cookie, confirm=yes and confirm=remember are old forms, still taken in v4 and gone at the next major once every page sends the id. The guard already refuses a request from another page (Origin, Sec-Fetch-Site); the id is defence in depth.
+// A program's yes in one call is confirm=yes with its token in Authorization: Bearer, as a script or curl sends it, HTTP's --yes; from the page's cookie it is no yes, and the change is asked.
+// The guard already refuses a request from another page (Origin, Sec-Fetch-Site); the id is defence in depth.
 const (
-	ContractHeader  = "Accept-Contract"
-	ConfirmParam    = "confirm"
-	RememberParam   = "remember"
-	RememberYes     = "yes"
-	ConfirmYes      = "yes"      // with Bearer, for good; from the cookie, an old form
-	ConfirmRemember = "remember" // an old form of confirm=<id>&remember=yes
+	ContractHeader = "Accept-Contract"
+	ConfirmParam   = "confirm"
+	RememberParam  = "remember"
+	RememberYes    = "yes"
+	ConfirmYes     = "yes" // with Bearer only
 )
 
-// QuestionKind and QuestionAPIVersion are the kind and the one form of the answer to a change waiting for a yes, the same for every app and every contract version (contracts question/v1).
+// QuestionKind and QuestionAPIVersion are the kind and the form of the answer to a change waiting for a yes, the same for every app (contracts question/v2); a contract on envelope/v1 or v2 answers it in its released form, ReleasedQuestionAPIVersion (question/v1).
 const (
-	QuestionKind       = "Question"
-	QuestionAPIVersion = "elderlygate/contracts/question/v1"
+	QuestionKind               = "Question"
+	QuestionAPIVersion         = "naywee/contracts/question/v2"
+	ReleasedQuestionAPIVersion = "elderlygate/contracts/question/v1"
 )
 
 // VersionKind is the kind of the GET /api/version answer.
@@ -58,8 +58,18 @@ type CommandsData struct {
 
 // CommandData is one command of the GET CommandsPath answer.
 type CommandData struct {
-	Name    string `json:"name"`
-	CLIOnly bool   `json:"cliOnly"`
+	Name     string `json:"name"`
+	CLIOnly  bool   `json:"cliOnly"`
+	Variable string `json:"variable,omitempty"` // CLIOnlyVariable; on envelope/v3 only (mankit/v4 commands)
+}
+
+// Released is d without each command's variable, as mankit/v3 commands answers it (inReleased).
+func (d CommandsData) Released() any {
+	d.Commands = slices.Clone(d.Commands)
+	for i := range d.Commands {
+		d.Commands[i].Variable = ""
+	}
+	return d
 }
 
 // Route is one API route of an app; a change (POST, PUT, PATCH, DELETE) names the action type it asks as, a read names none.
@@ -70,7 +80,7 @@ type Route struct {
 	Changes Change // the thing a change route changes, for a feature's module to hear of without the handler calling it
 	// ActionFor, when set, is the change one request makes, and whether it asks at all: a request that only follows a yes the person already gave, rehearses, or changes nothing they would be asked about does not ask.
 	// Nil is Action, asked every time. Action still names the route's type, the one asked when ActionFor gives none it knows, and a change to the system itself stays one whatever ActionFor says.
-	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so confirm=remember on it remembers nothing; one that asks remembers the type ActionFor gave.
+	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so remember=yes on it remembers nothing; one that asks remembers the type ActionFor gave.
 	// The confirm is a question to the person, never a guard: the token is the guard, so a client sending a request that does not ask only skips a question.
 	ActionFor func(*http.Request) (a ask.Action, asks bool)
 	// Command is the thing-first command the route runs over HTTP, such as config apply, so a machine can make it CLI only (CLIOnlyVariable, ADR-S04); empty is a route no command names, never CLI only.
@@ -79,6 +89,8 @@ type Route struct {
 	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.UserStyles gives, never Site.Styles,
 	// so an app whose Styles say Never because its own routes ask themselves cannot let a Gated change through unasked by forgetting a field.
 	Gated bool
+	// Machine marks a route of a command for the machine itself rather than the app's data, such as license, feature and config, or the list of projects the machine knows: the CLI and `mcp` serve it, /mcp does not (ADR-S24). It needs a Command.
+	Machine bool
 }
 
 // Change is the thing a change route changes: its kind, and its id in the data the change answers with.
@@ -112,7 +124,7 @@ type Site struct {
 	Routes   []Route                                // every API route but GET /api/version and GET CommandsPath, which serve answers
 	UI       http.Handler                           // the page and its files at /; nil serves the API alone
 	Styles   func() (map[ask.Type]ask.Style, error) // the user's asking style per type, read on every change; nil is every default
-	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (confirm=remember), in the app's config, such as ask.Remember
+	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (remember=yes), in the app's config, such as ask.Remember
 	Features *features.List                         // the app's feature list; the Part attached to a feature adds routes and hears of changes while it is on
 	Needs    []features.Value                       // the values the app's core cannot run without; serve refuses to start while one is missing (G-CODE-8)
 	Lookup   features.Lookup                        // finds a value of Needs; nil finds none, so any Needs refuses the start
@@ -124,18 +136,26 @@ type Site struct {
 	UserStyles func() (map[ask.Type]ask.Style, error)
 }
 
-// VersionData is the data of the GET /api/version answer (contracts version/v1): the app, its build and the contract the answer is in are in its ran.
+// VersionData is the data of the GET /api/version answer (contracts version/v2, and version/v1 before envelope/v3): the app, its build and the contract the answer is in are in its source, or ran.
 type VersionData struct {
 	SupportedContracts []string `json:"supportedContracts"`
 }
 
-// VersionAPIVersion is the one form of the version answer, the same for every app and every contract version (contracts version/v1).
-const VersionAPIVersion = "elderlygate/contracts/version/v1"
+// VersionAPIVersion is the form of the version answer to a reader that asks for a contract on envelope/v3, the same for every app (contracts version/v2); a contract on envelope/v1 or v2, and a request that names no contract, get ReleasedVersionAPIVersion (version/v1), on envelope/v1 for good.
+const (
+	VersionAPIVersion         = "naywee/contracts/version/v2"
+	ReleasedVersionAPIVersion = "elderlygate/contracts/version/v1"
+)
 
 var writing = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true}
 
 // Handler serves site behind the guard, with this machine's token read on every request, so server token renew counts at once.
 func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
+	return a.handler(site, hosts, nil)
+}
+
+// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands.
+func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler) (http.Handler, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
@@ -152,12 +172,19 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		s := answering(r, "")
-		// version/v1 stays on envelope/v1 for good, whatever contract the app answers in.
 		e := a.Answer(s.name, s.contract, VersionKind, VersionData{SupportedContracts: a.versions()})
-		e.APIVersion, e.form = VersionAPIVersion, "v1"
+		e.APIVersion = VersionAPIVersion
+		// version/v1 stays on envelope/v1 for good, for every contract before envelope/v3 and for a probe that names no contract, so an outside check never breaks.
+		if e.form != "v3" || strings.TrimSpace(r.Header.Get(ContractHeader)) == "" {
+			e.APIVersion, e.form = ReleasedVersionAPIVersion, "v1"
+		}
 		writeEnvelope(w, http.StatusOK, e)
 	})
 	parts, err := attached(site.Features)
+	if err != nil {
+		return nil, err
+	}
+	all, err := mount(site, parts)
 	if err != nil {
 		return nil, err
 	}
@@ -180,38 +207,30 @@ func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
 		return nil
 	}
 	questions := ask.NewQuestions()
-	// commands is every command a route names, and whether it is CLI only, from the variables read once here as the server starts; one command on two routes has one variable.
-	commands := map[string]bool{}
-	cliOnly := func(rt Route, next http.Handler) http.Handler {
-		h, only := a.cliOnly(rt, next)
-		if rt.Command != "" {
-			commands[rt.Command] = only
+	for _, m := range all {
+		// A module is told of the Site's own changes, never of a module's.
+		told := parts
+		if m.feature != "" {
+			told = nil
 		}
-		return h
-	}
-	for _, rt := range site.Routes {
-		if err := add(rt, cliOnly(rt, a.gate(site, rt, parts, questions))); err != nil {
+		h := a.cliOnly(m.Route, a.gate(site, m.Route, told, questions))
+		if m.feature != "" {
+			h = a.feature(site.Features, m.feature, h)
+		}
+		if err := add(m.Route, h); err != nil {
 			return nil, err
 		}
 	}
-	for _, p := range parts {
-		routes, err := p.part.Mount(site.Routes)
-		if err != nil {
-			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
-		}
-		for _, rt := range routes {
-			if err := add(rt, a.feature(site.Features, p.id, cliOnly(rt, a.gate(site, rt, nil, questions)))); err != nil {
-				return nil, err
-			}
-		}
-	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
-	for _, name := range slices.Sorted(maps.Keys(commands)) {
-		listed.Commands = append(listed.Commands, CommandData{Name: name, CLIOnly: commands[name]})
+	for _, c := range a.served(all) {
+		listed.Commands = append(listed.Commands, CommandData{Name: c.name, CLIOnly: c.cliOnly, Variable: a.CLIOnlyVariable(c.name)})
 	}
 	mux.HandleFunc(http.MethodGet+" "+CommandsPath, func(w http.ResponseWriter, r *http.Request) {
 		Write(w, r, http.StatusOK, CommandsKind, listed)
 	})
+	if mcpDoor != nil {
+		mux.Handle(mcpPath, mcpDoor(all))
+	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, http.StatusNotFound, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s has no %s %s", a.command(), r.Method, r.URL.Path)))
 	})
@@ -350,6 +369,73 @@ func attached(list *features.List) ([]part, error) {
 	return out, nil
 }
 
+// mounted is a route and the feature whose module added it, "" for the Site's own.
+type mounted struct {
+	Route
+	feature string
+}
+
+// mount is every route of site: its own, then each module's, Mounted once.
+func mount(site Site, parts []part) ([]mounted, error) {
+	all := make([]mounted, 0, len(site.Routes))
+	for _, rt := range site.Routes {
+		all = append(all, mounted{Route: rt})
+	}
+	for _, p := range parts {
+		routes, err := p.part.Mount(site.Routes)
+		if err != nil {
+			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
+		}
+		for _, rt := range routes {
+			all = append(all, mounted{Route: rt, feature: p.id})
+		}
+	}
+	return all, nil
+}
+
+// servedCommand is one command the routes name, as every door sees it (GET CommandsPath, mcp): one command on two routes is one command.
+type servedCommand struct {
+	name        string
+	cliOnly     bool   // CLI only on this machine, read as the door starts
+	changes     bool   // a route of it changes something (POST, PUT, PATCH, DELETE)
+	destructive bool   // a change of it is to the system itself, or deletes, archives or closes
+	feature     string // the feature whose module adds it, "" for the Site's own
+	machine     bool   // for the machine itself, not the app's data (Route.Machine): no tool over /mcp
+}
+
+// served is every command the routes in all name, sorted by name.
+func (a App) served(all []mounted) []servedCommand {
+	byName := map[string]*servedCommand{}
+	for _, m := range all {
+		if m.Command == "" {
+			continue
+		}
+		c := byName[m.Command]
+		if c == nil {
+			c = &servedCommand{name: m.Command, cliOnly: a.cliOnlyHere(m.Command)}
+			byName[m.Command] = c
+		}
+		method, _, _ := strings.Cut(m.Pattern, " ")
+		if writing[method] {
+			c.changes = true
+			switch m.Action.Type {
+			case ask.Delete, ask.Archive, ask.Close:
+				c.destructive = true
+			}
+			c.destructive = c.destructive || m.Action.System
+		}
+		if m.feature != "" {
+			c.feature = m.feature
+		}
+		c.machine = c.machine || m.Machine
+	}
+	out := make([]servedCommand, 0, len(byName))
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		out = append(out, *byName[name])
+	}
+	return out
+}
+
 // feature serves next only while the feature id is on; off, the route answers as if it were not there, and broken, it names the values it misses.
 func (a App) feature(list *features.List, id string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -372,16 +458,51 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 	})
 }
 
+// Closed is the refusal, type refused, of opening the feature id while a lock or this machine's variable keeps it closed, or nil when none does; result says what refusing means, such as "switching it on would change nothing".
+// A lock is feature_locked, naming the license's `license show` when the license is the lock (ADR-L2, G-STACK-19); the variable is feature_env_off, naming it (ADR-E9).
+// It is the one text of both: `feature enable` refuses with it, and so does `mcp` as it starts.
+func (a App) Closed(list *features.List, id, result string) error {
+	lock, err := list.LockedBy(id)
+	if err != nil {
+		return err
+	}
+	if lock == features.License {
+		return problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so %s; `license show` says where it is unlocked from", id, result))
+	}
+	if lock != "" {
+		return problem.Fail(problem.TypeRefused, features.ReasonLocked, fmt.Sprintf("the feature %s is locked by %s: no switch opens it, so %s", id, lock, result))
+	}
+	off, err := list.OffByEnv(id)
+	if err != nil {
+		return err
+	}
+	if off {
+		name := a.FeatureOffVariable(id)
+		return problem.Fail(problem.TypeRefused, features.ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, as %s=%s says, so %s; unset %s and start again", id, name, features.OffValue, result, name))
+	}
+	return nil
+}
+
 // CLIOnlyValue is the one value of a CLI-only variable that makes its command CLI only; unset or any other value leaves the route served.
 const CLIOnlyValue = "true"
 
-// CLIOnlyVariable is the environment variable that makes command CLI only on this machine (ADR-S04): NW_{PRODUCT}_{COMMAND}_CLI_ONLY,
-// PRODUCT the app's command without a leading nw-, else the whole command (its ID when it has none), COMMAND the thing-first command, each in capitals with spaces and dashes as _:
-// config apply on nw-designer is NW_DESIGNER_CONFIG_APPLY_CLI_ONLY, and work list on e-control-room NW_E_CONTROL_ROOM_WORK_LIST_CLI_ONLY.
+// CLIOnlyVariable is the environment variable that makes command CLI only on this machine (ADR-S04): NW_{PRODUCT}_COMMAND_{COMMAND}_CLI_ONLY,
+// PRODUCT as envProduct says, COMMAND the thing-first command in capitals with spaces and dashes as _:
+// config apply on nw-designer is NW_DESIGNER_COMMAND_CONFIG_APPLY_CLI_ONLY, and work list on e-control-room NW_E_CONTROL_ROOM_COMMAND_WORK_LIST_CLI_ONLY.
 // The name is built from the route's Command, so no app keeps a list of them; the CLI never reads it.
 func (a App) CLIOnlyVariable(command string) string {
-	return "NW_" + envWord(strings.TrimPrefix(a.command(), "nw-")) + "_" + envWord(command) + "_CLI_ONLY"
+	return a.envProduct() + "_COMMAND_" + envWord(command) + "_CLI_ONLY"
 }
+
+// FeatureOffVariable is the environment variable that switches the feature id off on this machine (ADR-E9): NW_{PRODUCT}_FEATURE_{FEATURE}_OFF,
+// PRODUCT as envProduct says, FEATURE the feature's id in capitals with dashes as _: events on nw-designer is NW_DESIGNER_FEATURE_EVENTS_OFF.
+// An app hands it to features.EnvOff, which reads each once at start.
+func (a App) FeatureOffVariable(id string) string {
+	return a.envProduct() + "_FEATURE_" + envWord(id) + "_OFF"
+}
+
+// envProduct is NW_ and the PRODUCT of a machine's variables: the app's command without a leading nw-, else the whole command (its ID when it has none), in capitals with dashes as _.
+func (a App) envProduct() string { return "NW_" + envWord(strings.TrimPrefix(a.command(), "nw-")) }
 
 var envWords = strings.NewReplacer(" ", "_", "-", "_")
 
@@ -397,25 +518,27 @@ func (a App) checkCommand(rt Route, variables map[string]string) error {
 	return nil
 }
 
-// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed, and says whether it does; the variable is read here, once, as the server starts, so changing it needs a restart.
-func (a App) cliOnly(rt Route, next http.Handler) (http.Handler, bool) {
-	if rt.Command == "" {
-		return next, false
+// cliOnlyHere reports whether this machine makes command CLI only now; a route that names no command never is.
+func (a App) cliOnlyHere(command string) bool {
+	return command != "" && os.Getenv(a.CLIOnlyVariable(command)) == CLIOnlyValue
+}
+
+// cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed; the variable is read here, once, as the server starts, so changing it needs a restart.
+func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
+	if !a.cliOnlyHere(rt.Command) {
+		return next
 	}
 	name := a.CLIOnlyVariable(rt.Command)
-	if os.Getenv(name) != CLIOnlyValue {
-		return next, false
-	}
 	run := a.command() + " " + rt.Command
 	refusal := problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s in a terminal; unset %s and restart the server to run it here", rt.Command, name, CLIOnlyValue, run, name))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A browser's page names the whole command to run, not the app's command alone.
 		if wantsPage(r) {
-			writePage(w, http.StatusForbidden, a.command(), run, problemOf(refusal))
+			writePage(w, http.StatusForbidden, a.command(), run, "", problemOf(refusal))
 			return
 		}
 		WriteError(w, r, http.StatusForbidden, refusal)
-	}), true
+	})
 }
 
 type answeredKey struct{}
@@ -480,7 +603,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 	if log == nil {
 		log = os.Stderr
 	}
-	rt.Handler = told(rt.Handler, rt, site.Features, parts, log)
+	rt.Handler = withLog(told(rt.Handler, rt, site.Features, parts, log), log)
 	// A change to the system itself is never remembered (G-STACK-6); without Site.Remember the app keeps no answer, so remember is a yes.
 	// The answer is kept once the change worked (a 2xx), never before; a save that fails then is logged and the change stays.
 	run := func(w http.ResponseWriter, r *http.Request, action ask.Action, remember bool) {
@@ -509,21 +632,12 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		}
 		// From here the request is asked, or resolved by the user's style; the handler reads it with Asked.
 		r = r.WithContext(context.WithValue(r.Context(), askedKey{}, true))
-		confirm := r.URL.Query().Get(ConfirmParam)
-		switch confirm {
-		case ConfirmYes:
-			if bearer(r) != "" {
-				// A program's yes in one call, its token in the header the guard checked.
-				rt.Handler(w, r)
-				return
-			}
-			// The old form from the page's cookie, taken in v4 only.
+		if YesInOneCall(r) {
+			// A program's yes in one call, its token in the header the guard checked.
 			rt.Handler(w, r)
 			return
-		case ConfirmRemember:
-			run(w, r, action, true)
-			return
 		}
+		confirm := r.URL.Query().Get(ConfirmParam)
 		// The yes to the Question asked: taken once, for the same request; any other id asks again, as the token, not the id, is the guard.
 		if confirm != "" {
 			req, err := requestOf(r)
@@ -562,6 +676,9 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		s := answering(r, "")
 		e := s.app.Answer(s.name, s.contract, QuestionKind, questions.Ask(action, style, req))
 		e.APIVersion = QuestionAPIVersion
+		if e.form != "v3" {
+			e.APIVersion = ReleasedQuestionAPIVersion
+		}
 		writeEnvelope(w, http.StatusPreconditionRequired, e)
 	})
 }
@@ -569,7 +686,25 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 // askedKey marks in a request's context that serve's gate asked it, or resolved it by the user's style.
 type askedKey struct{}
 
-// Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran; a request that came with its yes counts as asked, whether confirm=<id>, confirm=yes with Bearer, or the old cookie form confirm=yes (and confirm=remember); it is false for a request ActionFor said asks nothing, and for a read.
+// logKey is the context key of the app's log in a change serve's gate hands on.
+type logKey struct{}
+
+// withLog hands log on to h in the request's context, for LogOf.
+func withLog(h http.HandlerFunc, log io.Writer) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(context.WithValue(r.Context(), logKey{}, log)))
+	}
+}
+
+// LogOf is the app's log (Site.Log, else standard error) for r, a change serve's gate handed on, so a route says on it what went wrong beside its answer; standard error for any other request.
+func LogOf(r *http.Request) io.Writer {
+	if log, ok := r.Context().Value(logKey{}).(io.Writer); ok {
+		return log
+	}
+	return os.Stderr
+}
+
+// Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran; a request that came with its yes counts as asked, whether confirm=<id> or confirm=yes with Bearer; it is false for a request ActionFor said asks nothing, and for a read.
 // ActionFor and the handler run apart, so what ActionFor saw may have changed by then: a handler whose request was not asked never writes, and answers Unasked.
 func Asked(r *http.Request) bool {
 	asked, _ := r.Context().Value(askedKey{}).(bool)
@@ -655,7 +790,7 @@ func (rt Route) method() string {
 // commandWords is the form of Route.Command: thing-first words in small letters, one space apart, as a CLI-only variable is built from them.
 var commandWords = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`)
 
-// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, or a command not in thing-first words.
+// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, a Machine route without its command, or a command not in thing-first words.
 func (rt Route) check() error {
 	method, path, ok := strings.Cut(rt.Pattern, " ")
 	switch {
@@ -679,6 +814,8 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: read %q changes nothing", rt.Pattern)
 	case rt.Changes.Thing != "" && rt.Changes.ID == nil:
 		return fmt.Errorf("serve: change %q says the thing it changes but not how to find its id", rt.Pattern)
+	case rt.Machine && rt.Command == "":
+		return fmt.Errorf("serve: route %q is Machine but names no command", rt.Pattern)
 	case rt.Command != "" && !commandWords.MatchString(rt.Command):
 		return fmt.Errorf("serve: route %q names the command %q, which is not thing-first words in small letters, such as config apply", rt.Pattern, rt.Command)
 	}

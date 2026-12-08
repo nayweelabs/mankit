@@ -1,11 +1,11 @@
-// Command folders prints whether its build is a release and where home puts the org's folders and those of the product acme, for home's tests.
+// Command folders prints whether its build is a release and where home puts the org's folders and those of the product acme, and where acme's config folder moves from, for home's tests.
 package main
 
 import (
 	"fmt"
 
-	"github.com/tugbayatilla/mankit/v4/build"
-	"github.com/tugbayatilla/mankit/v4/home"
+	"go.naywee.com/mankit/v5/build"
+	"go.naywee.com/mankit/v5/home"
 )
 
 func main() {
@@ -14,6 +14,8 @@ func main() {
 	org, _ := home.Dir()
 	own, _ := home.OrgDir()
 	mark, _ := home.MigratedMark("acme", "config.yaml")
+	moves, _ := home.Moves("acme")
+	oldOwn, _ := home.OldOrgDir()
 	fmt.Println(build.Released())
 	fmt.Println(config)
 	fmt.Println(data)
@@ -21,4 +23,7 @@ func main() {
 	fmt.Println(own)
 	fmt.Println(mark)
 	fmt.Println(home.ID(home.Folder("acme")))
+	fmt.Println(moves[0].From)
+	fmt.Println(moves[0].To)
+	fmt.Println(oldOwn)
 }

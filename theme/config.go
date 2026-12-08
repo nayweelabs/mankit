@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
-	"gopkg.in/yaml.v3"
 
-	"github.com/tugbayatilla/mankit/v4/home"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 )
 
 // Config is the colour part of an app's config.yaml:
@@ -25,7 +25,7 @@ type Config struct {
 // configPath is <config dir>/<app>/config.yaml.
 func configPath(app string) (string, error) { return home.Config(app, "") }
 
-// LoadConfig reads the colour settings from path; a missing file is fine.
+// LoadConfig reads the colour settings from path, in either form of the file; a missing file is fine.
 func LoadConfig(path string) (Config, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -35,7 +35,7 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, err
 	}
 	var c Config
-	if err := yaml.Unmarshal(b, &c); err != nil {
+	if err := configdoc.Decode(b, &c); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil

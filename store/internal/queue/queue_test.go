@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ElderlyGate/contracts"
 	"github.com/gofrs/flock"
+	contracts "go.naywee.com/contracts/v2"
 
-	"github.com/tugbayatilla/mankit/v4/problem"
-	"github.com/tugbayatilla/mankit/v4/serve"
-	"github.com/tugbayatilla/mankit/v4/store/internal/queue"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store/internal/queue"
 )
 
 // The environment that starts this test binary again as another process on the same queue: what it does, where, and with what.
@@ -389,13 +389,22 @@ func TestTicketsOnDiskAndTheListMeetTheContract(t *testing.T) {
 	if len(l.Bad) != 1 {
 		t.Fatalf("bad %v, want the one file that is not a ticket", l.Bad)
 	}
-	app := serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1"}}}
+	app := serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
 	var answer bytes.Buffer
 	if err := serve.Encode(&answer, app.Answer("", "v1", queue.ListKind, l)); err != nil {
 		t.Fatal(err)
 	}
 	if err := contracts.Validate("mankit/v1/queue-list.schema.json", answer.Bytes()); err != nil {
 		t.Errorf("the list: %v\n%s", err, answer.String())
+	}
+	// On envelope/v3 the list is mankit/v4's, its tickets in their shared, released form.
+	answer.Reset()
+	v3 := serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}}}
+	if err := serve.Encode(&answer, v3.Answer("", "v1", queue.ListKind, l)); err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate("mankit/v4/queue-list.schema.json", answer.Bytes()); err != nil {
+		t.Errorf("the list on envelope/v3: %v\n%s", err, answer.String())
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
@@ -407,7 +416,7 @@ func TestTicketsOnDiskAndTheListMeetTheContract(t *testing.T) {
 
 func TestAnEmptyQueueListsEmptyArrays(t *testing.T) {
 	q, _ := newQueue(t)
-	app := serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1"}}}
+	app := serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
 	l, err := q.List(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -850,13 +859,42 @@ func TestAMarkerNamingFilesKeepsTheFileQueueAndStays(t *testing.T) {
 	}
 }
 
+// A marker in the naywee form an unreleased build wrote is read, and left as it is.
+func TestAMarkerAnUnreleasedBuildWroteIsReadAndLeft(t *testing.T) {
+	q, _ := newQueue(t)
+	unreleased := strings.Replace(markerOf(queue.BackendFiles), "elderlygate/mankit/queue/v1", "naywee/mankit/queue/v2", 1)
+	path := marker(t, q, unreleased)
+	if err := q.Change(context.Background(), "add item", nothing, nothing); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != unreleased {
+		t.Fatalf("the marker changed to %s (%v), want it left as %s", raw, err, unreleased)
+	}
+}
+
+// A ticket in the naywee form an unreleased build wrote is a ticket like any other: never set aside as bad.
+func TestATicketAnUnreleasedBuildWroteIsRead(t *testing.T) {
+	q, log := newQueue(t)
+	unreleased := strings.Replace(ticketBody(firstID), "elderlygate/mankit/queue/v1", "naywee/mankit/queue/v2", 1)
+	plant(t, q, firstID+".json", unreleased, time.Now())
+	if err := q.Change(context.Background(), "add item", nothing, nothing); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := q.List(context.Background()); err != nil || len(l.Bad) != 0 {
+		t.Fatalf("bad %v, %v; an unreleased build's ticket is not bad", l.Bad, err)
+	}
+	if !strings.Contains(log.String(), "ended") {
+		t.Errorf("said %q, want it read as a ticket whose process ended", log.String())
+	}
+}
+
 func TestABackendThisBuildDoesNotRunIsRefusedNeverTakenForFiles(t *testing.T) {
 	for name, body := range map[string]string{
 		"lock service":       markerOf(queue.BackendLockService),
 		"unknown type":       markerOf("carrier-pigeon"),
 		"not JSON":           "{",
 		"another kind":       strings.Replace(markerOf(queue.BackendFiles), `"QueueBackend"`, `"QueueTicket"`, 1),
-		"another apiVersion": strings.Replace(markerOf(queue.BackendFiles), "queue/v1", "queue/v2", 1),
+		"another apiVersion": strings.Replace(markerOf(queue.BackendFiles), "queue/v1", "queue/v3", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			q, _ := newQueue(t)

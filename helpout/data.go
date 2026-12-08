@@ -27,7 +27,7 @@ type (
 		Commands []HelpCommand `json:"commands"`
 		Flags    []HelpFlag    `json:"flags"`
 		More     string        `json:"more"`
-		Old      []OldForm     `json:"old"` // always there, empty when there is none: once the old forms go at the next major it stays an empty list, as mankit/v1 requires it
+		Old      []OldForm     `json:"old"` // always an empty list: mankit has no old forms since v5, and contracts mankit/v1 requires the field
 	}
 	HelpCommand struct {
 		Name     string        `json:"name"`
@@ -36,7 +36,7 @@ type (
 		Commands []HelpCommand `json:"commands"`
 		Flags    []HelpFlag    `json:"flags"`
 	}
-	// OldForm is one old form and the full form it runs, each as the words after the app's name; Args come first after the full form's words.
+	// OldForm is the shape mankit/v1 gives an old form; HelpData.Old holds none since v5, and the type leaves with the field at mankit/v2 of contracts.
 	OldForm struct {
 		Words string   `json:"words"`
 		Now   string   `json:"now"`
@@ -54,13 +54,24 @@ type (
 // errNoAnswer is help -o json or yaml in an app that gave helpout no Answer.
 var errNoAnswer = errors.New("this app does not answer help -o json or yaml yet; plain help shows the same commands")
 
-// answerHelp gives root's help command -o, and with -o json or yaml prints the commands as data through info.Answer; a table is the layout, as before.
+// answerHelp gives root's help command -o, and with -o json or yaml prints the commands as data through info.Answer, only the topic's when one is named; a table is the layout, as before.
 func answerHelp(root *cobra.Command, info Info) {
 	root.InitDefaultHelpCmd()
 	help := child(root, "help")
 	if help == nil || help.Flags().Lookup("output") != nil {
 		return
 	}
+	giveOutput(root, help, info, func(args []string) (*cobra.Command, error) {
+		if len(args) == 0 {
+			return nil, nil
+		}
+		topic, _, err := root.Find(args)
+		return topic, err
+	})
+}
+
+// giveOutput gives help, root's help command or a thing's help verb, -o: a table runs it as before, and json or yaml prints root's commands as data through info.Answer, only topic's when topic names one.
+func giveOutput(root, help *cobra.Command, info Info, topic func(args []string) (*cobra.Command, error)) {
 	var out Answerer
 	var output string
 	if info.Answer != nil {
@@ -84,26 +95,21 @@ func answerHelp(root *cobra.Command, info Info) {
 			return err
 		}
 		data := helpData(root, info)
-		if len(args) > 0 {
-			topic, _, err := root.Find(args)
-			if err != nil {
-				return err
-			}
-			data.Commands = []HelpCommand{command(root, topic)}
-			data.Old = oldUnder(data.Old, words(root, topic))
+		t, err := topic(args)
+		if err != nil {
+			return err
+		}
+		if t != nil {
+			data.Commands = []HelpCommand{command(root, t)}
 		}
 		return out.Print(c.OutOrStdout(), "", HelpKind, data, func(io.Writer) {})
 	}
 }
 
-// helpData is root's help as data: what the layout shows, and the old forms.
+// helpData is root's help as data: what the layout shows.
 func helpData(root *cobra.Command, info Info) HelpData {
-	d := HelpData{Name: root.Name(), What: info.What, Start: append([]string{}, info.Start...), More: info.More,
-		Commands: commands(root), Flags: flags(root), Old: OldForms(root)}
-	if d.Old == nil {
-		d.Old = []OldForm{}
-	}
-	return d
+	return HelpData{Name: root.Name(), What: info.What, Start: append([]string{}, info.Start...), More: info.More,
+		Commands: commands(root), Flags: flags(root), Old: []OldForm{}}
 }
 
 // commands are c's commands people see, as the layout lists them.
