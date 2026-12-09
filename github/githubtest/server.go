@@ -133,9 +133,9 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMovedPermanently)
 		return
 	}
-	rp, ok := f.repos[name]
-	if !ok || rp.info.Private && token == "" {
-		s.refuse(w, outcome{kind: fault.NotFound})
+	rp := f.repos[name]
+	if o := f.access(name, rp, token); o.failed() {
+		s.refuse(w, o)
 		return
 	}
 	switch {
@@ -255,6 +255,7 @@ func (s *Server) refuse(w http.ResponseWriter, o outcome) {
 	case fault.RateLimited:
 		status, msg = http.StatusForbidden, "API rate limit exceeded"
 		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(o.until.Unix(), 10))
 	case fault.NotAllowed:
 		status, msg = http.StatusForbidden, "Resource not accessible by personal access token"
 		w.Header().Set("X-Accepted-GitHub-Permissions", strings.Join(o.need, ", "))

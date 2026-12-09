@@ -71,6 +71,9 @@ func Run(t *testing.T, h Harness) {
 		{"GitHub failing is failed/github_failed", broken},
 		{"a renamed repository is read under its new name and told", moved},
 		{"the rate limit left is reported", limits},
+		{"a repository hidden from a token is not found with it, and found with another", hidden},
+		{"a release keeps the date it was published", publishedAt},
+		{"a rate limit on one repository leaves the others", repoLimited},
 		{"a repository not named owner/name is refused before GitHub is asked", badRepo},
 		{"a call whose context is cancelled stops, unwrapping to context.Canceled", cancelled},
 	}
@@ -410,5 +413,47 @@ func badRepo(t *testing.T, h Harness) {
 	}
 	if l := g.Limits(); len(l) != 0 {
 		t.Errorf("a refused repository asked GitHub (limits %+v)", l)
+	}
+}
+
+func hidden(t *testing.T, h Harness) {
+	f := world()
+	f.Hidden(priv, fine)
+	_, err := h.open(t, f, withToken(fine), nil).Repo(ctx, priv)
+	failure(t, err, problem.TypeNotFound, "", "check what it can see; "+fixWords)
+	err = h.open(t, f, withToken(fine), nil).DownloadAsset(ctx, priv, "v0.1.0", "p.zip", &bytes.Buffer{})
+	failure(t, err, problem.TypeNotFound, "", "check what it can see; "+fixWords)
+	if _, err := h.open(t, f, withToken(classic), nil).Repo(ctx, priv); err != nil {
+		t.Fatalf("Repo with a token it is not hidden from = %v", err)
+	}
+}
+
+func publishedAt(t *testing.T, h Harness) {
+	at := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
+	f := world()
+	f.AddRelease(pub, Rel{Tag: "v3.0.0", Published: at})
+	g := h.open(t, f, withToken(classic), nil)
+	rel, err := g.ReleaseByTag(ctx, pub, "v3.0.0")
+	if err != nil || !rel.Published.Equal(at) {
+		t.Fatalf("ReleaseByTag = %+v, %v; want it published %v", rel, err, at)
+	}
+	rels, err := g.Releases(ctx, pub, 1)
+	if err != nil || len(rels) != 1 || rels[0].Tag != "v3.0.0" {
+		t.Fatalf("Releases = %+v, %v; want v3.0.0 newest, as added last", rels, err)
+	}
+}
+
+func repoLimited(t *testing.T, h Harness) {
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	f := world()
+	f.RateLimitedOn(priv, until)
+	g := h.open(t, f, withToken(classic), nil)
+	_, err := g.Repo(ctx, priv)
+	got := failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "asked again after "+until.Local().Format("15:04:05"))
+	if !got.Until.Equal(until) {
+		t.Errorf("Until = %v; want %v", got.Until, until)
+	}
+	if _, err := g.Repo(ctx, pub); err != nil {
+		t.Fatalf("Repo of another repository = %v; want it answered", err)
 	}
 }

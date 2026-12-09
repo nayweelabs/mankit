@@ -20,6 +20,7 @@ type Rel struct {
 	Prerelease bool
 	Draft      bool
 	Assets     map[string][]byte
+	Published  time.Time // zero is an hour after the release before it, from 2026-01-01; releases stay in the order added, whatever their dates
 }
 
 // pageCap is how many entries a list reads: the adapter's ten pages of 100.
@@ -36,6 +37,8 @@ type Fake struct {
 	mu         sync.Mutex
 	repos      map[github.Repo]*repo
 	moved      map[github.Repo]github.Repo
+	hidden     map[github.Repo]map[string]bool // repository → the tokens that cannot see it
+	repoLimits map[github.Repo]time.Time       // repository → when its rate limit lifts
 	accounts   map[string]github.Account
 	refused    bool
 	limitUntil time.Time
@@ -75,7 +78,7 @@ var published = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // NewFake is an empty GitHub with a full rate limit.
 func NewFake() *Fake {
-	return &Fake{repos: map[github.Repo]*repo{}, moved: map[github.Repo]github.Repo{}, accounts: map[string]github.Account{}, remaining: 5000}
+	return &Fake{repos: map[github.Repo]*repo{}, moved: map[github.Repo]github.Repo{}, hidden: map[github.Repo]map[string]bool{}, repoLimits: map[github.Repo]time.Time{}, accounts: map[string]github.Account{}, remaining: 5000}
 }
 
 // TokenOf is a TokenSource giving value, with fix as its Fix.
@@ -108,7 +111,10 @@ func (f *Fake) AddRelease(r github.Repo, rel Rel) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rp := f.repoLocked(r)
-	n := &release{rel: rel, published: published.Add(time.Duration(len(rp.releases)) * time.Hour)}
+	n := &release{rel: rel, published: rel.Published}
+	if n.published.IsZero() {
+		n.published = published.Add(time.Duration(len(rp.releases)) * time.Hour)
+	}
 	names := make([]string, 0, len(rel.Assets))
 	for name := range rel.Assets {
 		names = append(names, name)
@@ -152,6 +158,21 @@ func (f *Fake) TokenRefused() { f.set(func() { f.refused = true }) }
 
 // RateLimited makes the API refuse every call for its rate limit until until; the web site still answers.
 func (f *Fake) RateLimited(until time.Time) { f.set(func() { f.limitUntil = until }) }
+
+// RateLimitedOn makes the API refuse calls on r alone for its rate limit until until, as RateLimited does every call.
+func (f *Fake) RateLimitedOn(r github.Repo, until time.Time) {
+	f.set(func() { f.repoLimits[r] = until })
+}
+
+// Hidden makes r not found for token, a token GitHub takes, as GitHub answers a private repository the token was not given.
+func (f *Fake) Hidden(r github.Repo, token string) {
+	f.set(func() {
+		if f.hidden[r] == nil {
+			f.hidden[r] = map[string]bool{}
+		}
+		f.hidden[r][token] = true
+	})
+}
 
 // Offline makes GitHub unreachable, the API and the web site alike.
 func (f *Fake) Offline() { f.set(func() { f.offline = true }) }
@@ -226,17 +247,28 @@ func (f *Fake) known(token string) bool {
 	return ok
 }
 
-// find is the repository name names, following a rename, and the name it was renamed to; a private one is not found without a token.
+// find is the repository name names, following a rename, and the name it was renamed to, as access lets token reach it.
 func (f *Fake) find(name github.Repo, token string) (*repo, github.Repo, outcome) {
 	var renamed github.Repo
 	if to, ok := f.moved[name]; ok {
 		name, renamed = to, to
 	}
-	r, ok := f.repos[name]
-	if !ok || r.info.Private && token == "" {
-		return nil, "", outcome{kind: fault.NotFound}
+	r := f.repos[name]
+	if o := f.access(name, r, token); o.failed() {
+		return nil, "", o
 	}
 	return r, renamed, outcome{}
+}
+
+// access is how the API answers token on the repository r named name now (nil when there is none): not found when it is missing, private without a token, or hidden from the token; rate limited when it is.
+func (f *Fake) access(name github.Repo, r *repo, token string) outcome {
+	if r == nil || r.info.Private && token == "" || token != "" && f.hidden[name][token] {
+		return outcome{kind: fault.NotFound}
+	}
+	if until, ok := f.repoLimits[name]; ok {
+		return outcome{kind: fault.RateLimited, until: until}
+	}
+	return outcome{}
 }
 
 // latest is the newest release that is neither a draft nor a prerelease.
