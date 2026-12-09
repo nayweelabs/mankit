@@ -31,6 +31,8 @@ const pageCap = 1000
 type Fake struct {
 	// Token is what the Fake's own client sends, as Config.Token; nil is none.
 	Token github.TokenSource
+	// WriteToken is what the Fake's own client sends for writes, as Config.WriteToken; nil writes with Token.
+	WriteToken github.TokenSource
 	// OnMoved is told of a renamed repository, as Config.OnMoved.
 	OnMoved func(old, new github.Repo)
 
@@ -49,6 +51,13 @@ type Fake struct {
 	used       bool
 	nextID     int
 	calls      []string
+
+	readOnly        map[string]bool              // tokens GitHub lets read, never write
+	orgVars         map[string][]github.Variable // organization → its variables, which each of its repositories sees
+	runners         map[string][]github.Runner   // organization → its self-hosted runners
+	searchUntil     time.Time                    // when the search budget, spent, resets
+	searchRemaining int
+	searched        bool
 }
 
 type repo struct {
@@ -56,6 +65,18 @@ type repo struct {
 	id       int
 	releases []*release // oldest first
 	tags     []github.Tag
+
+	pulls    []*pull // oldest first
+	labels   []github.Label
+	branches []github.Branch
+	commits  map[string][]github.Commit // ref → its commits, newest first
+	compares map[string]github.Comparison
+	files    map[string]map[string][]byte // ref → path → body
+	runs     []github.Run                 // oldest first
+	jobs     []github.Job
+	checks   map[string][]github.CheckRun
+	statuses map[string][]github.CommitStatus
+	vars     map[string]string
 }
 
 type release struct {
@@ -78,7 +99,8 @@ var published = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // NewFake is an empty GitHub with a full rate limit.
 func NewFake() *Fake {
-	return &Fake{repos: map[github.Repo]*repo{}, moved: map[github.Repo]github.Repo{}, hidden: map[github.Repo]map[string]bool{}, repoLimits: map[github.Repo]time.Time{}, accounts: map[string]github.Account{}, remaining: 5000}
+	return &Fake{repos: map[github.Repo]*repo{}, moved: map[github.Repo]github.Repo{}, hidden: map[github.Repo]map[string]bool{}, repoLimits: map[github.Repo]time.Time{}, accounts: map[string]github.Account{}, remaining: 5000,
+		readOnly: map[string]bool{}, orgVars: map[string][]github.Variable{}, runners: map[string][]github.Runner{}, searchRemaining: 30}
 }
 
 // TokenOf is a TokenSource giving value, with fix as its Fix.
@@ -100,7 +122,8 @@ func (f *Fake) repoLocked(name github.Repo) *repo {
 	r, ok := f.repos[name]
 	if !ok {
 		f.nextID++
-		r = &repo{info: github.RepoInfo{Name: name, DefaultBranch: "main"}, id: f.nextID}
+		r = &repo{info: github.RepoInfo{Name: name, DefaultBranch: "main"}, id: f.nextID, commits: map[string][]github.Commit{}, compares: map[string]github.Comparison{},
+			files: map[string]map[string][]byte{}, checks: map[string][]github.CheckRun{}, statuses: map[string][]github.CommitStatus{}, vars: map[string]string{}}
 		f.repos[name] = r
 	}
 	return r
@@ -196,25 +219,30 @@ func (f *Fake) Calls() []string {
 	return slices.Clone(f.calls)
 }
 
-// Limits is the core rate limit, once the API was called.
+// Limits is the core rate limit, once the API was called, and the search one, once it searched.
 func (f *Fake) Limits() []github.Limit {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.used {
-		return []github.Limit{}
+	out := []github.Limit{}
+	if f.used {
+		out = append(out, github.Limit{Resource: "core", Remaining: f.remaining, Reset: limitReset})
 	}
-	return []github.Limit{{Resource: "core", Remaining: f.remaining, Reset: limitReset}}
+	if f.searched {
+		out = append(out, github.Limit{Resource: "search", Remaining: f.searchRemaining, Reset: f.searchReset()})
+	}
+	return out
 }
 
 // outcome is how GitHub answers one call; zero is it answers.
 type outcome struct {
-	kind  fault.Kind
-	seen  bool
-	said  string
-	until time.Time
-	one   bool // the rate limit is on one repository alone, so the calls left stay as they are
-	need  []string
-	cause error // the context's error, for Stopped
+	kind    fault.Kind
+	seen    bool
+	said    string
+	until   time.Time
+	one     bool // the rate limit is on one repository alone, so the calls left stay as they are
+	need    []string
+	newName github.Repo // moved: the repository's new name
+	cause   error       // the context's error, for Stopped
 }
 
 func (o outcome) failed() bool { return o.kind != 0 }
@@ -312,23 +340,28 @@ func htmlURL(r github.Repo, tag string) string {
 
 // start is the beginning of every call of the Fake's client: the call noted, a call whose context ended stopped, the token read; fail says how the call went wrong.
 func (f *Fake) start(ctx context.Context, call string, args ...string) (token string, fail func(outcome) error, err error) {
+	return f.startWith(ctx, f.Token, call, args...)
+}
+
+// startWith is start with the token source asked, Token or WriteToken; its Fix is the one a failure ends with.
+func (f *Fake) startWith(ctx context.Context, source github.TokenSource, call string, args ...string) (token string, fail func(outcome) error, err error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, strings.Join(append([]string{call}, args...), " "))
 	f.mu.Unlock()
 	fix := ""
-	if f.Token != nil {
-		fix = f.Token.Fix()
+	if source != nil {
+		fix = source.Fix()
 	}
 	fail = func(o outcome) error {
-		return fault.Fault{Kind: o.kind, Call: call, Args: args, Said: o.said, Until: o.until, Need: o.need, Token: token != "", Seen: o.seen, Cause: o.cause}.Failure(fix)
+		return fault.Fault{Kind: o.kind, Call: call, Args: args, Said: o.said, Until: o.until, NewName: string(o.newName), Need: o.need, Token: token != "", Seen: o.seen, Cause: o.cause}.Failure(fix)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", nil, fail(outcome{kind: fault.Stopped, said: err.Error(), cause: err})
 	}
-	if f.Token == nil {
+	if source == nil {
 		return "", fail, nil
 	}
-	t, err := f.Token.Token(ctx)
+	t, err := source.Token(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", nil, fail(outcome{kind: fault.Stopped, said: ctx.Err().Error(), cause: ctx.Err()})
