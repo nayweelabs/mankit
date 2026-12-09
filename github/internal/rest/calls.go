@@ -60,9 +60,9 @@ func repoPath(repo string) string { return "/repos/" + repo }
 
 // Latest is repo's latest release: without a token from the web site's redirect first, which has no rate limit, then from the API.
 func (c *Client) Latest(ctx context.Context, repo string) (Release, error) {
-	token, err := c.token(ctx)
+	token, err := c.tokenOf(ctx)
 	if err != nil {
-		return Release{}, &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
+		return Release{}, err
 	}
 	if token == "" {
 		if tag, ok := c.latestWeb(ctx, repo); ok {
@@ -71,7 +71,7 @@ func (c *Client) Latest(ctx context.Context, repo string) (Release, error) {
 	}
 	var r Release
 	path := repoPath(repo) + "/releases/latest"
-	a, err := c.get(ctx, path, true)
+	a, err := c.get(ctx, token, path, true)
 	if err != nil {
 		return Release{}, err
 	}
@@ -81,7 +81,7 @@ func (c *Client) Latest(ctx context.Context, repo string) (Release, error) {
 	if r.Tag == "" || strings.Contains(r.Tag, "/") {
 		return Release{}, &Error{Kind: fault.Failed, Said: "an odd tag " + jsonQuote(r.Tag)}
 	}
-	c.told(ctx, repo, a.moved)
+	c.told(ctx, token, repo, a.moved)
 	return r, nil
 }
 
@@ -110,12 +110,16 @@ func (c *Client) latestWeb(ctx context.Context, repo string) (string, bool) {
 
 // Releases is at most max of repo's releases, newest first, drafts left out; max 0 or less is all the page cap reads.
 func (c *Client) Releases(ctx context.Context, repo string, max int) ([]Release, error) {
+	token, err := c.tokenOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if max <= 0 {
 		max = pageCap * 100
 	}
 	var out []Release
 	path := repoPath(repo) + "/releases?per_page=100"
-	moved, err := c.pages(ctx, path, pageCap, true, func(body []byte) (bool, error) {
+	moved, err := c.pages(ctx, token, path, pageCap, true, func(body []byte) (bool, error) {
 		var page []Release
 		if err := decode(body, &page, path); err != nil {
 			return false, err
@@ -130,35 +134,43 @@ func (c *Client) Releases(ctx context.Context, repo string, max int) ([]Release,
 	if err != nil {
 		return nil, err
 	}
-	c.told(ctx, repo, moved)
+	c.told(ctx, token, repo, moved)
 	return out, nil
 }
 
 // ReleaseByTag is repo's release tagged tag.
 func (c *Client) ReleaseByTag(ctx context.Context, repo, tag string) (Release, error) {
+	token, err := c.tokenOf(ctx)
+	if err != nil {
+		return Release{}, err
+	}
+	return c.releaseByTag(ctx, token, repo, tag)
+}
+
+func (c *Client) releaseByTag(ctx context.Context, token, repo, tag string) (Release, error) {
 	var r Release
 	path := repoPath(repo) + "/releases/tags/" + url.PathEscape(tag)
-	a, err := c.get(ctx, path, true)
+	a, err := c.get(ctx, token, path, true)
 	if err != nil {
 		return Release{}, err
 	}
 	if err := decode(a.body, &r, path); err != nil {
 		return Release{}, err
 	}
-	c.told(ctx, repo, a.moved)
+	c.told(ctx, token, repo, a.moved)
 	return r, nil
 }
 
 // Download writes the file name of repo's release tag to w: without a token from the web site, with one through the API, which serves private repositories too.
 func (c *Client) Download(ctx context.Context, repo, tag, name string, w io.Writer) error {
-	token, err := c.token(ctx)
+	token, err := c.tokenOf(ctx)
 	if err != nil {
-		return &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
+		return err
 	}
 	if token == "" {
 		return c.stream(ctx, c.web.String()+"/"+repo+"/releases/download/"+url.PathEscape(tag)+"/"+url.PathEscape(name), http.Header{}, w, false)
 	}
-	rel, err := c.ReleaseByTag(ctx, repo, tag)
+	rel, err := c.releaseByTag(ctx, token, repo, tag)
 	if err != nil {
 		return err
 	}
@@ -197,9 +209,13 @@ func (c *Client) stream(ctx context.Context, rawURL string, h http.Header, w io.
 
 // Repo is what repo is.
 func (c *Client) Repo(ctx context.Context, repo string) (Repo, error) {
+	token, err := c.tokenOf(ctx)
+	if err != nil {
+		return Repo{}, err
+	}
 	var r Repo
 	path := repoPath(repo)
-	a, err := c.get(ctx, path, true)
+	a, err := c.get(ctx, token, path, true)
 	if err != nil {
 		return Repo{}, err
 	}
@@ -214,9 +230,13 @@ func (c *Client) Repo(ctx context.Context, repo string) (Repo, error) {
 
 // Tags is every tag of repo, up to the page cap.
 func (c *Client) Tags(ctx context.Context, repo string) ([]Tag, error) {
+	token, err := c.tokenOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []Tag
 	path := repoPath(repo) + "/tags?per_page=100"
-	moved, err := c.pages(ctx, path, pageCap, true, func(body []byte) (bool, error) {
+	moved, err := c.pages(ctx, token, path, pageCap, true, func(body []byte) (bool, error) {
 		var page []Tag
 		if err := decode(body, &page, path); err != nil {
 			return false, err
@@ -227,17 +247,17 @@ func (c *Client) Tags(ctx context.Context, repo string) ([]Tag, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.told(ctx, repo, moved)
+	c.told(ctx, token, repo, moved)
 	return out, nil
 }
 
 // User is whose the token is: its login, a classic token's scopes, when it expires, and whether it is fine-grained. Never kept: its headers are the answer.
 func (c *Client) User(ctx context.Context) (User, error) {
-	token, err := c.token(ctx)
+	token, err := c.tokenOf(ctx)
 	if err != nil {
-		return User{}, &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
+		return User{}, err
 	}
-	a, err := c.get(ctx, "/user", false)
+	a, err := c.get(ctx, token, "/user", false)
 	if err != nil {
 		return User{}, err
 	}

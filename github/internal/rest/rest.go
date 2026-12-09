@@ -249,8 +249,17 @@ type answer struct {
 	moved  string
 }
 
-// get is the API's answer to path (with its query), from the cache on a 304; keep says whether the answer is kept by its ETag. A failure is an *Error.
-func (c *Client) get(ctx context.Context, path string, keep bool) (answer, error) {
+// tokenOf is the token to send, looked up once per call; "" is none.
+func (c *Client) tokenOf(ctx context.Context) (string, error) {
+	token, err := c.token(ctx)
+	if err != nil {
+		return "", &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
+	}
+	return token, nil
+}
+
+// get is the API's answer to path (with its query) sent with token, from the cache on a 304; keep says whether the answer is kept by its ETag. A failure is an *Error.
+func (c *Client) get(ctx context.Context, token, path string, keep bool) (answer, error) {
 	keep = keep && c.cache != nil
 	var known kept
 	var have bool
@@ -259,10 +268,6 @@ func (c *Client) get(ctx context.Context, path string, keep bool) (answer, error
 		if known, have, err = c.recall(path); err != nil {
 			return answer{}, err
 		}
-	}
-	token, err := c.token(ctx)
-	if err != nil {
-		return answer{}, &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
 	}
 	for attempt := 0; ; attempt++ {
 		h := http.Header{}
@@ -446,9 +451,9 @@ func needs(h string) []string {
 }
 
 // pages calls each with every page of path's list, following Link rel="next" up to max pages; each returns false to stop.
-func (c *Client) pages(ctx context.Context, path string, max int, keep bool, each func(body []byte) (more bool, err error)) (moved string, err error) {
+func (c *Client) pages(ctx context.Context, token, path string, max int, keep bool, each func(body []byte) (more bool, err error)) (moved string, err error) {
 	for page := 0; page < max && path != ""; page++ {
-		a, err := c.get(ctx, path, keep)
+		a, err := c.get(ctx, token, path, keep)
 		if err != nil {
 			return moved, err
 		}
@@ -485,11 +490,11 @@ func (c *Client) next(h http.Header) (string, error) {
 }
 
 // told passes a rename the API redirected repo to on to OnMoved, with the new name GitHub gives for it.
-func (c *Client) told(ctx context.Context, repo, movedTo string) {
+func (c *Client) told(ctx context.Context, token, repo, movedTo string) {
 	if movedTo == "" || c.onMoved == nil {
 		return
 	}
-	a, err := c.get(ctx, movedTo, true)
+	a, err := c.get(ctx, token, movedTo, true)
 	if err != nil {
 		return // the read itself worked; only the hint is lost
 	}

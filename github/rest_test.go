@@ -219,3 +219,30 @@ func TestNoMoreThanMaxInFlightCallsAtOnce(t *testing.T) {
 		t.Fatalf("%d calls were in flight at once; want 2", most.Load())
 	}
 }
+
+// counted is a TokenSource that counts how often it is asked.
+type counted struct{ n atomic.Int32 }
+
+func (c *counted) Token(context.Context) (string, error) { c.n.Add(1); return tok, nil }
+func (c *counted) Fix() string                           { return "" }
+
+func TestTheTokenIsLookedUpOncePerCall(t *testing.T) {
+	srv := githubtest.NewServer(t, fake())
+	src := &counted{}
+	g := open(t, github.Config{API: srv.API(), Web: srv.Web(), Token: src})
+	calls := map[string]func() error{
+		"LatestRelease": func() error { _, err := g.LatestRelease(ctx, pub); return err },
+		"DownloadAsset": func() error { return g.DownloadAsset(ctx, priv, "v0.1.0", "p.zip", &bytes.Buffer{}) },
+		"WhoAmI":        func() error { _, err := g.WhoAmI(ctx); return err },
+		"Tags":          func() error { _, err := g.Tags(ctx, pub); return err },
+	}
+	for name, call := range calls {
+		src.n.Store(0)
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := src.n.Load(); n != 1 {
+			t.Errorf("%s asked the token source %d times; want once", name, n)
+		}
+	}
+}
