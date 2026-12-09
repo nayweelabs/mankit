@@ -19,13 +19,13 @@ const (
 	ReasonFailed      = "github_failed"
 )
 
-// Failure is every error the port gives: a Problem a program decides by, and what a program needs beyond it, never serialized.
+// Failure is github.Failure; what it and its fields mean is written once, on that alias.
 type Failure struct {
 	*problem.Problem
-	Until   time.Time // rate_limited: when the limit lifts
-	NewName string    // moved: the repository's new name, as owner/name
-	Need    []string  // github_not_allowed: the permissions GitHub named, such as contents=read
-	stopped error     // the caller's context error, when it ended the call
+	Until   time.Time
+	NewName string
+	Need    []string
+	stopped error // the caller's context error, when it ended the call
 }
 
 func (f *Failure) Error() string { return f.Problem.Detail }
