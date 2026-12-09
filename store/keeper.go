@@ -41,75 +41,35 @@ type KeeperTx interface {
 	Move(from, to Key) error
 }
 
-// Opener is the module an app attaches to an enterprise feature that keeps scopes in a Keeper (ADR-E9); pick opens it for each scope.
-type Opener interface {
-	// OpenKeeper is the keeper of app's scope whose folder is root, an absolute path that names the scope.
-	OpenKeeper(app App, root string) (Keeper, error)
-}
+// KeeperBackend is k as a Backend, so a module's Opener hands the port a keeper: every Commit is one of k's transactions, in which the store checks each write again with the rules staging uses (meets), makes it, and reads all back before it is kept.
+func KeeperBackend(k Keeper) Backend { return keeperBackend{k} }
 
-// kept is the adapter of a scope in a Keeper: a change is one transaction, so none is ever cut short, none waits to be put back and none holds a key.
-type kept struct{ k Keeper }
+type keeperBackend struct{ k Keeper }
 
-func openKept(o Opener, s *Scope) (adapter, error) {
-	k, err := o.OpenKeeper(s.app, s.root)
-	if err != nil {
-		return nil, err
-	}
-	return &kept{k: k}, nil
-}
+func (b keeperBackend) Close() error { return b.k.Close() }
 
-func (a *kept) close() error { return a.k.Close() }
-
-func (a *kept) get(key Key) (Item, bool, error) {
-	body, there, err := a.k.Body(key)
+func (b keeperBackend) Get(key Key) (Item, bool, error) {
+	body, there, err := b.k.Body(key)
 	if err != nil || !there {
 		return Item{}, false, err
 	}
 	return Item{Body: body, Sum: SumOf(body)}, true, nil
 }
 
-func (a *kept) look(key Key) ([]byte, bool, bool, error) { return lookIn(a.k, key) }
+func (b keeperBackend) Look(key Key) ([]byte, bool, bool, error) { return lookIn(b.k, key) }
 
-func (a *kept) there(thing Key) bool {
-	_, there, _, err := lookIn(a.k, thing)
-	return err == nil && there
-}
+func (b keeperBackend) List(prefix Key) ([]Key, error) { return b.k.Keys(prefix) }
 
-func (a *kept) list(prefix Key) ([]Key, error) {
-	keys, err := a.k.Keys(prefix)
-	if err != nil {
-		return nil, err
-	}
-	if keys == nil {
-		keys = []Key{}
-	}
-	sortKeys(keys)
-	return keys, nil
-}
+func (b keeperBackend) Revision() (string, error) { return b.k.Revision() }
 
-func (a *kept) revision() (string, error) { return a.k.Revision() }
-
-func (a *kept) settle(context.Context, Key) error { return nil }
-
-func (a *kept) blocked(*turns, Key) error { return nil }
-
-func (a *kept) unfinished(Key) ([]Unfinished, error) { return []Unfinished{}, nil }
-
-func (a *kept) clear(context.Context, Key, []string) ([]Unfinished, error) {
-	return []Unfinished{}, nil
-}
-
-// commit makes ops in one transaction, each checked again against what the transaction holds, and reads them back before it is kept.
-func (a *kept) commit(t *turns, ops []op) error {
-	return a.k.Commit(t.ctx, func(tx KeeperTx) error {
+func (b keeperBackend) Commit(ctx context.Context, writes []Write) error {
+	return b.k.Commit(ctx, func(tx KeeperTx) error {
 		// A test may stop the change dead after any write (crash); the transaction is then never kept, as when the process is killed there.
 		step := crash.Counter()
 		look := func(k Key) ([]byte, bool, bool, error) { return lookIn(tx, k) }
 		var w ends
-		for _, o := range ops {
-			if err := t.stop(); err != nil {
-				return err
-			}
+		for _, wr := range writes {
+			o := op{kind: opOf[wr.Kind], key: wr.Key, from: wr.From, body: wr.Body, want: wr.Want, exec: wr.Exec}
 			if err := meets(o, look); err != nil {
 				return err
 			}
@@ -124,6 +84,9 @@ func (a *kept) commit(t *turns, ops []op) error {
 		return w.readBack(look)
 	})
 }
+
+// opOf is each Write's kind as an op names it.
+var opOf = [...]opKind{WritePut: opPut, WriteRemove: opRemove, WriteMove: opMove}
 
 // write makes one op in tx.
 func write(tx KeeperTx, o op) error {

@@ -36,20 +36,19 @@ type opener interface {
 func pick(list *features.List, s *Scope) (adapter, error) {
 	if list != nil {
 		for _, p := range list.Parts() {
-			o, inside := p.Part.(opener)
-			k, outside := p.Part.(Opener)
-			if !inside && !outside {
+			o, ok := p.Part.(opener)
+			if b, isBackend := p.Part.(Opener); isBackend && !ok {
+				o, ok = backendOpener{b}, true
+			}
+			if !ok {
 				continue
 			}
 			on, err := list.On(p.ID)
 			if err != nil {
 				return nil, err
 			}
-			switch {
-			case on && inside:
+			if on {
 				return o.open(s)
-			case on:
-				return openKept(k, s)
 			}
 		}
 	}
