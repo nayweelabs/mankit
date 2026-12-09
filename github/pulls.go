@@ -12,7 +12,7 @@ import (
 
 // Pulls reads pull requests: a repository's, one with its reviews, and those a search finds.
 type Pulls interface {
-	// Pulls is r's pull requests f asks for, newest first, up to the page cap (1000).
+	// Pulls is r's pull requests f asks for, newest first, up to the page cap.
 	Pulls(ctx context.Context, r Repo, f PullFilter) ([]Pull, error)
 	// Pull is r's pull request n, with what GitHub reckons for one pull request alone: its size and mergeability.
 	Pull(ctx context.Context, r Repo, n int) (Pull, error)

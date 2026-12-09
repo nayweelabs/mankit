@@ -11,7 +11,7 @@ import (
 // Labels reads and writes labels: a repository's, and those on its issues and pull requests.
 // Writes send Config.WriteToken; one to a renamed repository is not_found/moved with Failure.NewName, never followed.
 type Labels interface {
-	// RepoLabels is every label of r, up to the page cap (1000).
+	// RepoLabels is every label of r, up to the page cap.
 	RepoLabels(ctx context.Context, r Repo) ([]Label, error)
 	// Label is r's label name; never kept.
 	Label(ctx context.Context, r Repo, name string) (Label, error)

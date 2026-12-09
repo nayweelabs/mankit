@@ -9,13 +9,13 @@ import (
 
 // Orgs reads what an organization holds.
 type Orgs interface {
-	// OrgRepos is every repository of org the token sees, of every type, read across every page up to the page cap (1000).
+	// OrgRepos is every repository of org the token sees, of every type, read across every page up to the page cap.
 	OrgRepos(ctx context.Context, org string) ([]RepoInfo, error)
 }
 
 // Code reads a repository's git: branches, commits, refs, comparisons and files.
 type Code interface {
-	// Branches is every branch of r, up to the page cap (1000).
+	// Branches is every branch of r, up to the page cap.
 	Branches(ctx context.Context, r Repo) ([]Branch, error)
 	// Commits is at most max commits reachable from ref, newest first; ref "" is the default branch, and max 0 or less the page cap.
 	Commits(ctx context.Context, r Repo, ref string, max int) ([]Commit, error)

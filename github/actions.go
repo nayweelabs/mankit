@@ -11,7 +11,7 @@ import (
 
 // Actions reads GitHub Actions: workflow runs and their jobs, a commit's checks and status, variables, and an organization's self-hosted runners.
 type Actions interface {
-	// Runs is r's workflow runs f asks for, newest first, up to the page cap (1000); queued runs are RunFilter{Status: "queued"}; runs asked with Since are never kept.
+	// Runs is r's workflow runs f asks for, newest first, up to the page cap; queued runs are RunFilter{Status: "queued"}; runs asked with Since are never kept.
 	Runs(ctx context.Context, r Repo, f RunFilter) ([]Run, error)
 	// Jobs is every job of r's run, of its latest attempt alone when latest is set; jobs are never kept. A job's minutes are its Completed less its Started.
 	Jobs(ctx context.Context, r Repo, run int64, latest bool) ([]Job, error)
@@ -21,7 +21,7 @@ type Actions interface {
 	Status(ctx context.Context, r Repo, sha string) (CombinedStatus, error)
 	// Variable is the value of r's Actions variable name; never kept.
 	Variable(ctx context.Context, r Repo, name string) (string, error)
-	// OrgVariables is every organization variable r sees, read across every page up to the page cap (300, as GitHub gives 30 a page); never kept.
+	// OrgVariables is every organization variable r sees, read across every page up to the page cap; never kept.
 	OrgVariables(ctx context.Context, r Repo) ([]Variable, error)
 	// Runners is every self-hosted runner of org; never kept. GitHub lists them to the organization's owners alone, so another token is refused/github_not_allowed, naming the permission.
 	Runners(ctx context.Context, org string) ([]Runner, error)

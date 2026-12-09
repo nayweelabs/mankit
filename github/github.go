@@ -5,7 +5,7 @@
 //   - The token goes to the API host only: never to the web site, never to an asset host, and it is dropped on any redirect that leaves the API host.
 //   - Without a token it takes the paths that need none: the latest release from the web site's redirect, which has no rate limit, and public assets from the web site.
 //   - An API call times out after 20 seconds; a download runs as long as the caller's context allows. An API answer is read up to 16 MiB.
-//   - Lists follow GitHub's Link pages, up to a page cap per call.
+//   - Lists follow GitHub's Link pages, up to a page cap of ten pages per call: 1000 entries at 100 a page, 300 where GitHub gives 30 a page.
 //   - At most Config.MaxInFlight API calls (8 by default) are in flight at once, across the whole Client; a download is not counted, so a long one holds up no call.
 //   - A rate limit is said as a Failure with the time it lifts, never waited out; only a secondary limit that asks for 10 seconds or less is tried once more.
 //   - Answers are kept by their ETag in the store scope the app hands in (Config.Cache), and a 304 is answered from there; callers never see one.
@@ -93,7 +93,7 @@ func Fresh(ctx context.Context) context.Context { return rest.Fresh(ctx) }
 type Releases interface {
 	// LatestRelease is the newest release that is neither a draft nor a prerelease; without a token only its Tag is filled when the web site answers.
 	LatestRelease(ctx context.Context, r Repo) (Release, error)
-	// Releases is at most max releases, newest first, drafts left out; max 0 or less is as many as the page cap allows (1000 read).
+	// Releases is at most max releases, newest first, drafts left out; max 0 or less is as many as the page cap reads.
 	Releases(ctx context.Context, r Repo, max int) ([]Release, error)
 	// ReleaseByTag is the release tagged tag, with its Assets.
 	ReleaseByTag(ctx context.Context, r Repo, tag string) (Release, error)
@@ -106,7 +106,7 @@ type Releases interface {
 type Repos interface {
 	// Repo is what r is; it is also how an app asks whether its token can see r.
 	Repo(ctx context.Context, r Repo) (RepoInfo, error)
-	// Tags is every tag of r, up to the page cap (1000).
+	// Tags is every tag of r, up to the page cap.
 	Tags(ctx context.Context, r Repo) ([]Tag, error)
 }
 
