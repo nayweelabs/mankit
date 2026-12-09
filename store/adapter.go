@@ -31,12 +31,15 @@ type opener interface {
 	open(s *Scope) (adapter, error)
 }
 
-// pick is the one place a scope's adapter is chosen (G-CODE-7): the module of the first feature in the app's list that is an opener and is on, else files.
+// pick is the one place a scope's adapter is chosen (G-CODE-7): the module of the first feature in the app's list that is an opener or an Opener and is on, else files.
 // A feature that is on but cannot run refuses the scope; it never falls back to files (ADR-S22).
 func pick(list *features.List, s *Scope) (adapter, error) {
 	if list != nil {
 		for _, p := range list.Parts() {
 			o, ok := p.Part.(opener)
+			if b, isBackend := p.Part.(Opener); isBackend && !ok {
+				o, ok = backendOpener{b}, true
+			}
 			if !ok {
 				continue
 			}
