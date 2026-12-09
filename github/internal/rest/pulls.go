@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"strconv"
@@ -57,6 +58,12 @@ type Review struct {
 	State     string                 `json:"state"`
 	User      struct{ Login string } `json:"user"`
 	Submitted time.Time              `json:"submitted_at"`
+}
+
+// Search is what a search asks.
+type Search struct {
+	Q, Sort, Order string
+	Max            int
 }
 
 // Found is a search's answer.
@@ -127,17 +134,23 @@ func (c *Client) Reviews(ctx context.Context, repo string, n int) ([]Review, err
 	return list[Review](ctx, c, repo, repoPath(repo)+"/pulls/"+strconv.Itoa(n)+"/reviews?per_page=100", true, 0, "")
 }
 
-// Search is at most max pull requests q finds, never kept; refused without asking while the search budget is spent.
-func (c *Client) Search(ctx context.Context, q string, max int) (Found, error) {
+// Search is at most s.Max pull requests s.Q finds, in s's order, never kept; refused without asking while the search budget is spent.
+func (c *Client) Search(ctx context.Context, s Search) (Found, error) {
 	token, err := c.tokenOf(ctx)
 	if err != nil {
 		return Found{}, err
 	}
+	max := s.Max
 	if max <= 0 {
 		max = pageCap * 100
 	}
+	v := url.Values{"q": {s.Q + " is:pr"}, "per_page": {"100"}}
+	if s.Sort != "" {
+		v.Set("sort", s.Sort)
+		v.Set("order", cmp.Or(s.Order, "desc"))
+	}
 	out := Found{Pulls: []Pull{}}
-	path := "/search/issues?" + url.Values{"q": {q + " is:pr"}, "per_page": {"100"}}.Encode()
+	path := "/search/issues?" + v.Encode()
 	for page := 0; page < pageCap && path != ""; page++ {
 		if err := c.searchSpent(); err != nil {
 			return Found{}, err

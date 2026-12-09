@@ -301,22 +301,29 @@ func cmpOr(s, fallback string) string {
 	return s
 }
 
-// search is every pull request of the repositories token sees that q's words find, newest first.
+// search is every pull request of the repositories token sees that s's words find, newest created first, or by s's sort: created or updated, desc or asc.
 // It knows is:pr, is:open, is:closed, is:merged, is:unmerged, is:draft, repo:, org:, user:, label: (a,b for either; quoted), author:, head:, base: and draft:; any other word must be in the title.
-func (f *Fake) search(q, token string) []github.Pull {
+func (f *Fake) search(s github.PullSearch, token string) []github.Pull {
 	var all []github.Pull
 	for name, rp := range f.repos {
 		if f.access(name, rp, token).kind == fault.NotFound {
 			continue
 		}
 		for _, p := range rp.pulls {
-			if matches(rp.now(p), q) {
+			if matches(rp.now(p), s.Q) {
 				all = append(all, searchedPull(rp.now(p)))
 			}
 		}
 	}
+	when := func(p github.Pull) time.Time { return p.Created }
+	if s.Sort == "updated" {
+		when = func(p github.Pull) time.Time { return p.Updated }
+	}
 	slices.SortStableFunc(all, func(a, b github.Pull) int {
-		if c := b.Created.Compare(a.Created); c != 0 {
+		if c := when(b).Compare(when(a)); c != 0 {
+			if s.Sort != "" && s.Order == "asc" {
+				return -c
+			}
 			return c
 		}
 		if c := strings.Compare(string(a.Repo), string(b.Repo)); c != 0 {
@@ -669,12 +676,13 @@ func (f *Fake) Reviews(ctx context.Context, r github.Repo, n int) ([]github.Revi
 	})
 }
 
-// SearchPulls is at most max of the pull requests q finds, as search says.
-func (f *Fake) SearchPulls(ctx context.Context, q string, max int) (github.Found, error) {
-	token, fail, err := f.start(ctx, fault.SearchPulls, q)
+// SearchPulls is the pull requests s finds, as search says.
+func (f *Fake) SearchPulls(ctx context.Context, s github.PullSearch) (github.Found, error) {
+	token, fail, err := f.start(ctx, fault.SearchPulls, s.Q)
 	if err != nil {
 		return github.Found{}, err
 	}
+	max := s.Max
 	if max <= 0 {
 		max = pageCap
 	}
@@ -682,7 +690,7 @@ func (f *Fake) SearchPulls(ctx context.Context, q string, max int) (github.Found
 	o := f.gateSearch(token)
 	var all []github.Pull
 	if !o.failed() {
-		all = f.search(q, token)
+		all = f.search(s, token)
 	}
 	f.mu.Unlock()
 	if o.failed() {

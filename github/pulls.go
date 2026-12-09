@@ -18,9 +18,17 @@ type Pulls interface {
 	Pull(ctx context.Context, r Repo, n int) (Pull, error)
 	// Reviews is every review of r's pull request n, oldest first.
 	Reviews(ctx context.Context, r Repo, n int) ([]Review, error)
-	// SearchPulls is at most max of the pull requests GitHub's search words q find (is:pr is added); max 0 or less is all GitHub gives (1000).
+	// SearchPulls is the pull requests s finds, in its order; never kept.
 	// Searches have their own rate limit: once GitHub says none is left, it is refused/rate_limited until it resets, without asking.
-	SearchPulls(ctx context.Context, q string, max int) (Found, error)
+	SearchPulls(ctx context.Context, s PullSearch) (Found, error)
+}
+
+// PullSearch is what SearchPulls asks GitHub's search.
+type PullSearch struct {
+	Q     string // GitHub's search words; is:pr is added
+	Sort  string // GitHub's sort word, such as created or updated; empty is GitHub's best match
+	Order string // desc when empty, or asc; GitHub reads it only with Sort
+	Max   int    // at most this many; 0 or less is all GitHub gives, up to the page cap
 }
 
 // PullFilter is which pull requests Pulls lists; its zero value is every open one.
@@ -117,11 +125,11 @@ func (c *Client) Reviews(ctx context.Context, r Repo, n int) ([]Review, error) {
 	return out, nil
 }
 
-// SearchPulls is at most max of the pull requests q finds.
-func (c *Client) SearchPulls(ctx context.Context, q string, max int) (Found, error) {
-	got, err := c.rest.Search(ctx, q, max)
+// SearchPulls is the pull requests s finds, in its order.
+func (c *Client) SearchPulls(ctx context.Context, s PullSearch) (Found, error) {
+	got, err := c.rest.Search(ctx, rest.Search(s))
 	if err != nil {
-		return Found{}, c.fail(err, fault.SearchPulls, q)
+		return Found{}, c.fail(err, fault.SearchPulls, s.Q)
 	}
 	out := Found{Pulls: make([]Pull, len(got.Pulls)), Total: got.Total, Incomplete: got.Incomplete}
 	for i, p := range got.Pulls {

@@ -135,7 +135,7 @@ func reviews(t *testing.T, h Harness) {
 
 func search(t *testing.T, h Harness) {
 	f := work()
-	f.AddPull(priv, github.Pull{Title: "secret", Author: "owner", Labels: []string{"epic:port"}, Created: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)})
+	f.AddPull(priv, github.Pull{Title: "secret", Author: "owner", Labels: []string{"epic:port"}, Created: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), Updated: time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC)})
 	g := h.open(t, f, withToken(classic), nil)
 	cases := []struct {
 		q    string
@@ -149,7 +149,7 @@ func search(t *testing.T, h Harness) {
 		{"org:nayweelabs thi", []string{"third"}},
 	}
 	for _, c := range cases {
-		found, err := g.SearchPulls(ctx, c.q, 0)
+		found, err := g.SearchPulls(ctx, github.PullSearch{Q: c.q})
 		var titles []string
 		for _, p := range found.Pulls {
 			titles = append(titles, p.Title)
@@ -158,13 +158,30 @@ func search(t *testing.T, h Harness) {
 			t.Errorf("SearchPulls(%q) = %v of %d, %v; want %v", c.q, titles, found.Total, err, c.want)
 		}
 	}
-	found, err := g.SearchPulls(ctx, "repo:nayweelabs/public is:merged", 0)
+	found, err := g.SearchPulls(ctx, github.PullSearch{Q: "repo:nayweelabs/public is:merged"})
 	if err != nil || len(found.Pulls) != 1 || found.Pulls[0].Repo != pub || found.Pulls[0].Number != 1 || !found.Pulls[0].Merged || found.Pulls[0].MergedAt.IsZero() {
 		t.Fatalf("a found pull = %+v, %v; want its repository, number and merge", found.Pulls, err)
 	}
-	two, err := g.SearchPulls(ctx, "org:nayweelabs", 2)
+	two, err := g.SearchPulls(ctx, github.PullSearch{Q: "org:nayweelabs", Max: 2})
 	if err != nil || len(two.Pulls) != 2 || two.Total != 4 {
 		t.Fatalf("SearchPulls max 2 = %d of %d, %v; want 2 of 4", len(two.Pulls), two.Total, err)
+	}
+	sorted := []struct {
+		s    github.PullSearch
+		want []string
+	}{
+		{github.PullSearch{Q: "org:nayweelabs", Sort: "updated", Max: 2}, []string{"third", "second"}},
+		{github.PullSearch{Q: "org:nayweelabs", Sort: "updated", Order: "asc"}, []string{"secret", "first", "second", "third"}},
+	}
+	for _, c := range sorted {
+		found, err := g.SearchPulls(ctx, c.s)
+		var titles []string
+		for _, p := range found.Pulls {
+			titles = append(titles, p.Title)
+		}
+		if err != nil || !slices.Equal(titles, c.want) || found.Total != 4 {
+			t.Errorf("SearchPulls(%+v) = %v of %d, %v; want %v of 4", c.s, titles, found.Total, err, c.want)
+		}
 	}
 	var search github.Limit
 	for _, l := range g.Limits() {
@@ -172,10 +189,10 @@ func search(t *testing.T, h Harness) {
 			search = l
 		}
 	}
-	if search.Remaining != 30-8 || search.Reset.IsZero() {
-		t.Errorf("Limits = %+v; want search with 22 of 30 left after 8 searches", g.Limits())
+	if search.Remaining != 30-10 || search.Reset.IsZero() {
+		t.Errorf("Limits = %+v; want search with 20 of 30 left after 10 searches", g.Limits())
 	}
-	hidden, err := h.open(t, f, nil, nil).SearchPulls(ctx, "label:epic:port", 0)
+	hidden, err := h.open(t, f, nil, nil).SearchPulls(ctx, github.PullSearch{Q: "label:epic:port"})
 	if err != nil || hidden.Total != 2 {
 		t.Fatalf("SearchPulls without a token found %d, %v; want the 2 public ones", hidden.Total, err)
 	}
@@ -187,7 +204,7 @@ func searchLimited(t *testing.T, h Harness) {
 	f.SearchLimited(until)
 	g := h.open(t, f, withToken(classic), nil)
 	for range 2 {
-		_, err := g.SearchPulls(ctx, "org:nayweelabs", 0)
+		_, err := g.SearchPulls(ctx, github.PullSearch{Q: "org:nayweelabs"})
 		got := failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "asked again after "+until.Local().Format("15:04:05"))
 		if !got.Until.Equal(until) {
 			t.Fatalf("Until = %v; want %v", got.Until, until)

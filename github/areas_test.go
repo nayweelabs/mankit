@@ -69,7 +69,7 @@ func TestASpentSearchBudgetIsRefusedWithoutAsking(t *testing.T) {
 	srv := githubtest.NewServer(t, f)
 	g := open(t, github.Config{API: srv.API(), Web: srv.Web(), Token: githubtest.TokenOf(tok, "")})
 	for range 3 {
-		_, err := g.SearchPulls(ctx, "org:nayweelabs", 0)
+		_, err := g.SearchPulls(ctx, github.PullSearch{Q: "org:nayweelabs"})
 		if got := want(t, err, problem.TypeRefused, github.ReasonRateLimited); !got.Until.Equal(until) {
 			t.Fatalf("Until = %v; want %v", got.Until, until)
 		}
@@ -158,7 +158,7 @@ func TestWhichAnswersAreKept(t *testing.T) {
 	g := open(t, github.Config{API: srv.API(), Web: srv.Web(), Token: githubtest.TokenOf(tok, ""), Cache: s})
 	never := map[string]func() error{
 		"Compare":      func() error { _, err := g.Compare(ctx, priv, "main", "feat/x", 0); return err },
-		"SearchPulls":  func() error { _, err := g.SearchPulls(ctx, "org:nayweelabs", 0); return err },
+		"SearchPulls":  func() error { _, err := g.SearchPulls(ctx, github.PullSearch{Q: "org:nayweelabs"}); return err },
 		"Jobs":         func() error { _, err := g.Jobs(ctx, priv, 7, true); return err },
 		"Label":        func() error { _, err := g.Label(ctx, priv, "epic:a"); return err },
 		"PullLabels":   func() error { _, err := g.PullLabels(ctx, priv, 1); return err },

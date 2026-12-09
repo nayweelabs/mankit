@@ -22,7 +22,8 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, token string) {
 	remaining, reset := f.searchRemaining, f.searchReset()
 	var found []github.Pull
 	if !o.failed() {
-		found = f.search(strings.TrimSuffix(r.URL.Query().Get("q"), " is:pr"), token)
+		q := r.URL.Query()
+		found = f.search(github.PullSearch{Q: strings.TrimSuffix(q.Get("q"), " is:pr"), Sort: q.Get("sort"), Order: q.Get("order")}, token)
 	}
 	f.mu.Unlock()
 	if o.kind == fault.Offline {
