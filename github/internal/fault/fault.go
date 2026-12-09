@@ -17,6 +17,7 @@ const (
 	ReasonMoved       = "moved"
 	ReasonOffline     = "offline"
 	ReasonFailed      = "github_failed"
+	ReasonDuplicate   = "duplicate"
 )
 
 // Failure is github.Failure; what it and its fields mean is written once, on that alias.
@@ -51,8 +52,9 @@ const (
 	Moved
 	Offline
 	Failed
-	Stopped // the caller's context ended the call
-	Kept    // the cache could not be read or written
+	Stopped   // the caller's context ended the call
+	Kept      // the cache could not be read or written
+	Duplicate // a write would make what is already there
 )
 
 // The calls of the port, as a Fault names them.
@@ -64,7 +66,37 @@ const (
 	Repo          = "Repo"
 	Tags          = "Tags"
 	WhoAmI        = "WhoAmI"
+	OrgRepos      = "OrgRepos"
+	Pulls         = "Pulls"
+	Pull          = "Pull"
+	Reviews       = "Reviews"
+	SearchPulls   = "SearchPulls"
+	Branches      = "Branches"
+	Commits       = "Commits"
+	Commit        = "Commit"
+	Compare       = "Compare"
+	Ref           = "Ref"
+	Contents      = "Contents"
+	Dir           = "Dir"
+	Runs          = "Runs"
+	Jobs          = "Jobs"
+	CheckRuns     = "CheckRuns"
+	Status        = "Status"
+	Variable      = "Variable"
+	OrgVariables  = "OrgVariables"
+	Runners       = "Runners"
+	RepoLabels    = "RepoLabels"
+	Label         = "Label"
+	PullLabels    = "PullLabels"
+	CreateLabel   = "CreateLabel"
+	EditLabel     = "EditLabel"
+	AddLabel      = "AddLabel"
+	RemoveLabel   = "RemoveLabel"
+	Probe         = "Probe"
 )
+
+// lists are the calls whose What names many things, so a not found says "were".
+var lists = map[string]bool{Releases: true, Tags: true, OrgRepos: true, Pulls: true, Reviews: true, SearchPulls: true, Branches: true, Commits: true, Runs: true, Jobs: true, CheckRuns: true, OrgVariables: true, Runners: true, RepoLabels: true, PullLabels: true}
 
 // Fault is one way a call to GitHub went wrong; Failure says it.
 type Fault struct {
@@ -103,6 +135,60 @@ func (f Fault) What() string {
 		return "the tags of " + arg(0)
 	case WhoAmI:
 		return "the token's account"
+	case OrgRepos:
+		return "the repositories of " + arg(0)
+	case Pulls:
+		return "the pull requests of " + arg(0)
+	case Pull:
+		return "pull request " + arg(0) + "#" + arg(1)
+	case Reviews:
+		return "the reviews of " + arg(0) + "#" + arg(1)
+	case SearchPulls:
+		return "the pull requests found by \"" + arg(0) + "\""
+	case Branches:
+		return "the branches of " + arg(0)
+	case Commits:
+		return "the commits of " + arg(0) + " at " + at(arg(1))
+	case Commit:
+		return "commit " + arg(1) + " of " + arg(0)
+	case Compare:
+		return arg(1) + "..." + arg(2) + " in " + arg(0)
+	case Ref:
+		return arg(1) + " of " + arg(0)
+	case Contents:
+		return arg(1) + " of " + arg(0) + " at " + at(arg(2))
+	case Dir:
+		return "the folder " + arg(1) + " of " + arg(0) + " at " + at(arg(2))
+	case Runs:
+		return "the workflow runs of " + arg(0)
+	case Jobs:
+		return "the jobs of run " + arg(1) + " in " + arg(0)
+	case CheckRuns:
+		return "the check runs of " + arg(1) + " in " + arg(0)
+	case Status:
+		return "the status of " + arg(1) + " in " + arg(0)
+	case Variable:
+		return "the variable " + arg(1) + " of " + arg(0)
+	case OrgVariables:
+		return "the organization variables of " + arg(0)
+	case Runners:
+		return "the self-hosted runners of " + arg(0)
+	case RepoLabels:
+		return "the labels of " + arg(0)
+	case Label:
+		return "the label " + arg(1) + " of " + arg(0)
+	case PullLabels:
+		return "the labels of " + arg(0) + "#" + arg(1)
+	case CreateLabel:
+		return "the new label " + arg(1) + " in " + arg(0)
+	case EditLabel:
+		return "the label " + arg(1) + " of " + arg(0)
+	case AddLabel:
+		return "the label " + arg(2) + " for " + arg(0) + "#" + arg(1)
+	case RemoveLabel:
+		return "the label " + arg(2) + " on " + arg(0) + "#" + arg(1)
+	case Probe:
+		return "what the token may do in " + arg(0)
 	}
 	return strings.TrimSpace(f.Call + " " + strings.Join(f.Args, " "))
 }
@@ -143,6 +229,9 @@ func (f Fault) Failure(fix string) *Failure {
 		detail = what + ": GitHub answered" + said(f.Said) + "; try again later"
 	case Stopped:
 		return &Failure{Problem: problem.Fail(typ, "", what+": the call was stopped"+said(f.Said)), stopped: f.Cause}
+	case Duplicate:
+		typ, reason = problem.TypeRefused, ReasonDuplicate
+		detail = what + ": it is already there" + said(f.Said)
 	case Kept:
 		var p *problem.Problem
 		if f.Cause != nil && errors.As(f.Cause, &p) {
@@ -152,7 +241,7 @@ func (f Fault) Failure(fix string) *Failure {
 	default:
 		typ = problem.TypeNotFound
 		notFound := what + " was not found"
-		if f.Call == Releases || f.Call == Tags { // What names a list
+		if lists[f.Call] {
 			notFound = what + " were not found"
 		}
 		switch {
@@ -172,6 +261,14 @@ func (f Fault) Failure(fix string) *Failure {
 	return &Failure{Problem: problem.Fail(typ, reason, detail), Until: f.Until, NewName: f.NewName, Need: f.Need}
 }
 
+// at is a ref as What names it; "" is the default branch.
+func at(ref string) string {
+	if ref == "" {
+		return "the default branch"
+	}
+	return ref
+}
+
 func said(s string) string {
 	if s == "" {
 		return ""
@@ -188,4 +285,22 @@ func then(fix, fallback string) string {
 		return ""
 	}
 	return "; " + fix
+}
+
+// Unsafe is a refused Failure when s, the argument name going into a GitHub path, is empty or has an empty, . or .. step, which would leave the path it is put in; nil when it is safe.
+func Unsafe(name, s string) *Failure {
+	for _, step := range strings.Split(s, "/") {
+		if step == "" || step == "." || step == ".." {
+			return &Failure{Problem: problem.Fail(problem.TypeRefused, "", "\""+s+"\" is not a "+name+" GitHub can be asked for; it has an empty, . or .. step")}
+		}
+	}
+	return nil
+}
+
+// UnsafeName is Unsafe for a name that goes into a GitHub path as one escaped step, such as a label: refused only when it is empty, . or ..
+func UnsafeName(name, s string) *Failure {
+	if s == "" || s == "." || s == ".." {
+		return &Failure{Problem: problem.Fail(problem.TypeRefused, "", "\""+s+"\" is not a "+name+" GitHub can be asked for")}
+	}
+	return nil
 }

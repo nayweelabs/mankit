@@ -22,3 +22,16 @@ func TestParseRepo(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOrg(t *testing.T) {
+	for _, s := range []string{"nayweelabs", "a_b.c-d"} {
+		if o, err := github.ParseOrg(s); err != nil || o != s {
+			t.Errorf("ParseOrg(%q) = %q, %v; want it as it is", s, o, err)
+		}
+	}
+	for _, s := range []string{"", ".", "..", "o/r", "o r", "../x"} {
+		if _, err := github.ParseOrg(s); !problem.Is(err, problem.TypeRefused) {
+			t.Errorf("ParseOrg(%q) = %v; want it refused", s, err)
+		}
+	}
+}

@@ -10,6 +10,7 @@ const (
 	ReasonMoved       = fault.ReasonMoved
 	ReasonOffline     = fault.ReasonOffline
 	ReasonFailed      = fault.ReasonFailed
+	ReasonDuplicate   = fault.ReasonDuplicate
 )
 
 // Failure is every error the port gives: a *problem.Problem a program decides by (type and reason), whose detail ends with the fix, and the facts a program needs beyond it (Until, NewName, Need), never serialized.

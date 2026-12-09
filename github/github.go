@@ -5,11 +5,14 @@
 //   - The token goes to the API host only: never to the web site, never to an asset host, and it is dropped on any redirect that leaves the API host.
 //   - Without a token it takes the paths that need none: the latest release from the web site's redirect, which has no rate limit, and public assets from the web site.
 //   - An API call times out after 20 seconds; a download runs as long as the caller's context allows. An API answer is read up to 16 MiB.
-//   - Lists follow GitHub's Link pages, up to a page cap per call.
+//   - Lists follow GitHub's Link pages, up to a page cap of ten pages per call: 1000 entries at 100 a page, 300 where GitHub gives 30 a page.
 //   - At most Config.MaxInFlight API calls (8 by default) are in flight at once, across the whole Client; a download is not counted, so a long one holds up no call.
 //   - A rate limit is said as a Failure with the time it lifts, never waited out; only a secondary limit that asks for 10 seconds or less is tried once more.
 //   - Answers are kept by their ETag in the store scope the app hands in (Config.Cache), and a 304 is answered from there; callers never see one.
-//   - A read of a renamed repository follows GitHub's redirect and tells the app the new name through Config.OnMoved.
+//   - A read of a renamed repository follows GitHub's redirect and tells the app the new name through Config.OnMoved; a write to one is never followed and fails as moved, with the new name.
+//   - Writes send Config.WriteToken, reads Config.Token, so a read-only token and a write token stay apart; a write without a token is refused without asking GitHub.
+//   - Fresh(ctx) reads past the kept answers: GitHub is asked without the ETag, and its answer kept anew.
+//   - Searches have their own budget: once GitHub says none is left, a search is refused until it resets, without asking.
 //   - Every failure is a *Failure: a *problem.Problem a program decides by (type and reason), whose detail ends with the fix.
 //
 // The port never stores a token: the app hands in its own TokenSource.
@@ -23,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"go.naywee.com/mankit/v5/github/internal/rest"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -31,6 +35,16 @@ import (
 type Repo string
 
 var repoForm = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+var orgForm = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// ParseOrg is s as an organization's (or user's) name, refusing anything with a slash, and . or .., which would leave the path it is put in.
+func ParseOrg(s string) (string, error) {
+	if !orgForm.MatchString(s) || s == "." || s == ".." {
+		return "", &Failure{Problem: problem.Fail(problem.TypeRefused, "", "\""+s+"\" is not a GitHub organization; name it as it is on GitHub, without a slash")}
+	}
+	return s, nil
+}
 
 // ParseRepo is s as a Repo, refusing anything but owner/name, and a . or .. step, which would leave the path it is put in.
 func ParseRepo(s string) (Repo, error) {
@@ -55,6 +69,8 @@ type Config struct {
 	Web string // https://github.com when empty
 	// Token is nil for no token.
 	Token TokenSource
+	// WriteToken is the token writes send, so a read-only Token stays apart from it; nil writes with Token.
+	WriteToken TokenSource
 	// HTTP is the client calls go through; nil is the adapter's own. Its redirect check is always the adapter's.
 	HTTP *http.Client
 	// Cache is where answers are kept by their ETag; nil keeps nothing.
@@ -70,11 +86,14 @@ type Config struct {
 	OnMoved func(old, new Repo)
 }
 
+// Fresh is ctx whose reads ask GitHub past the kept answers: without the ETag, so the answer comes whole, and is kept anew.
+func Fresh(ctx context.Context) context.Context { return rest.Fresh(ctx) }
+
 // Releases reads a repository's releases and their files.
 type Releases interface {
 	// LatestRelease is the newest release that is neither a draft nor a prerelease; without a token only its Tag is filled when the web site answers.
 	LatestRelease(ctx context.Context, r Repo) (Release, error)
-	// Releases is at most max releases, newest first, drafts left out; max 0 or less is as many as the page cap allows (1000 read).
+	// Releases is at most max releases, newest first, drafts left out; max 0 or less is as many as the page cap reads.
 	Releases(ctx context.Context, r Repo, max int) ([]Release, error)
 	// ReleaseByTag is the release tagged tag, with its Assets.
 	ReleaseByTag(ctx context.Context, r Repo, tag string) (Release, error)
@@ -87,7 +106,7 @@ type Releases interface {
 type Repos interface {
 	// Repo is what r is; it is also how an app asks whether its token can see r.
 	Repo(ctx context.Context, r Repo) (RepoInfo, error)
-	// Tags is every tag of r, up to the page cap (1000).
+	// Tags is every tag of r, up to the page cap.
 	Tags(ctx context.Context, r Repo) ([]Tag, error)
 }
 

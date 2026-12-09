@@ -16,7 +16,7 @@ import (
 
 // Harness is how a client is handed to the suite.
 type Harness struct {
-	// Open is a client of the GitHub f holds, sending token's token (nil for none) and telling onMoved of renames, as Config would.
+	// Open is a client of the GitHub f holds, sending token's token (nil for none), and f.WriteToken's for writes when it is set, and telling onMoved of renames, as Config would.
 	// The suite checks it implements each area interface it tests, and Limits() []github.Limit.
 	Open func(t *testing.T, f *Fake, token github.TokenSource, onMoved func(old, new github.Repo)) any
 }
@@ -26,6 +26,12 @@ type client interface {
 	github.Releases
 	github.Repos
 	github.Accounts
+	github.Orgs
+	github.Pulls
+	github.Code
+	github.Actions
+	github.Labels
+	github.Permissions
 	Limits() []github.Limit
 }
 
@@ -39,8 +45,13 @@ func (h Harness) open(t *testing.T, f *Fake, token github.TokenSource, onMoved f
 	if _, ok := c.(github.Repos); !ok {
 		t.Fatalf("%T does not implement github.Repos", c)
 	}
-	if _, ok := c.(github.Accounts); !ok {
-		t.Fatalf("%T does not implement github.Accounts", c)
+	for name, ok := range map[string]bool{
+		"Accounts": is[github.Accounts](c), "Orgs": is[github.Orgs](c), "Pulls": is[github.Pulls](c), "Code": is[github.Code](c),
+		"Actions": is[github.Actions](c), "Labels": is[github.Labels](c), "Permissions": is[github.Permissions](c),
+	} {
+		if !ok {
+			t.Fatalf("%T does not implement github.%s", c, name)
+		}
 	}
 	g, ok := c.(client)
 	if !ok {
@@ -48,6 +59,8 @@ func (h Harness) open(t *testing.T, f *Fake, token github.TokenSource, onMoved f
 	}
 	return g
 }
+
+func is[T any](c any) bool { _, ok := c.(T); return ok }
 
 // Run runs the whole suite against h.
 func Run(t *testing.T, h Harness) {
@@ -76,6 +89,24 @@ func Run(t *testing.T, h Harness) {
 		{"a rate limit on one repository leaves the others", repoLimited},
 		{"a repository not named owner/name is refused before GitHub is asked", badRepo},
 		{"a call whose context is cancelled stops, unwrapping to context.Canceled", cancelled},
+		{"an organization's repositories are read across every page, as the token sees them", orgRepos},
+		{"pull requests are listed by state, head, base, since and max; one alone has its size", pulls},
+		{"a pull request's reviews are read; one not there is not found", reviews},
+		{"a search finds pull requests by its words, and reports its own budget", search},
+		{"a spent search budget is said with when it resets, and other calls still answer", searchLimited},
+		{"branches, commits, refs and comparisons are read", code},
+		{"files and folders are read at a ref or the default branch", contents},
+		{"an argument that would leave its GitHub path is refused before GitHub is asked", unsafeArgs},
+		{"workflow runs are filtered; their jobs are read by attempt", runs},
+		{"a commit's check runs and combined status are read", checks},
+		{"variables are read, the organization's across pages", variables},
+		{"self-hosted runners are read; a token not allowed them is told the permission", runners},
+		{"labels are read, made, changed, put on and taken off", labels},
+		{"a write to a renamed repository is moved, naming the new name, and changes nothing", movedWrite},
+		{"a write without a token is refused before GitHub is asked", writeNoToken},
+		{"a read-only token cannot write; a write token beside it can", writeTokenApart},
+		{"a probe tells what the client may read and write, changing nothing", probe},
+		{"a fresh read answers as a kept one does", freshRead},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, h) })

@@ -34,7 +34,9 @@ type Server struct {
 // Request is one request the Server was sent.
 type Request struct {
 	Host          string // "api" or "web"
+	Method        string
 	Path          string // with its query
+	IfNoneMatch   string // the ETag it was sent with, when it was
 	Authorization string
 	Status        int
 }
@@ -80,7 +82,7 @@ func (s *Server) record(host string, h http.HandlerFunc) http.HandlerFunc {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		h(sw, r)
 		s.mu.Lock()
-		s.requests = append(s.requests, Request{Host: host, Path: r.URL.RequestURI(), Authorization: r.Header.Get("Authorization"), Status: sw.status})
+		s.requests = append(s.requests, Request{Host: host, Method: r.Method, Path: r.URL.RequestURI(), IfNoneMatch: r.Header.Get("If-None-Match"), Authorization: r.Header.Get("Authorization"), Status: sw.status})
 		s.mu.Unlock()
 	}
 }
@@ -96,6 +98,10 @@ func hangUp(w http.ResponseWriter) {
 func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	f := s.fake
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if strings.HasPrefix(r.URL.Path, "/search/") {
+		s.search(w, r, token)
+		return
+	}
 	f.mu.Lock()
 	o := f.gate(token)
 	remaining := f.remaining
@@ -116,9 +122,13 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, o)
 		return
 	}
-	path := r.URL.Path
+	path := r.URL.EscapedPath() // routed as sent, so a name holding an escaped slash stays one step
 	if path == "/user" {
 		s.user(w, token)
+		return
+	}
+	if org, rest, ok := strings.Cut(strings.TrimPrefix(path, "/orgs/"), "/"); ok && strings.HasPrefix(path, "/orgs/") {
+		s.org(w, r, org, "/"+rest, token)
 		return
 	}
 	f.mu.Lock()
@@ -130,12 +140,20 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if to, moved := f.moved[name]; moved && strings.HasPrefix(path, "/repos/") {
 		w.Header().Set("Location", fmt.Sprintf("%s/repositories/%d%s", s.api.URL, f.repos[to].id, strings.TrimPrefix(r.URL.RequestURI(), "/repos/"+string(name))))
-		w.WriteHeader(http.StatusMovedPermanently)
+		status := http.StatusMovedPermanently
+		if r.Method != http.MethodGet { // GitHub keeps a write's method on its way to the new name
+			status = http.StatusTemporaryRedirect
+		}
+		w.WriteHeader(status)
 		return
 	}
 	rp := f.repos[name]
 	if o := f.access(name, rp, token); o.failed() {
 		s.refuse(w, o)
+		return
+	}
+	if r.Method != http.MethodGet {
+		s.write(w, r, rp, rest, token)
 		return
 	}
 	switch {
@@ -154,7 +172,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		s.refuse(w, outcome{kind: fault.NotFound})
 	case strings.HasPrefix(rest, "/releases/tags/"):
-		if rel := rp.byTag(strings.TrimPrefix(rest, "/releases/tags/")); rel != nil {
+		if rel := rp.byTag(unescape(strings.TrimPrefix(rest, "/releases/tags/"))); rel != nil {
 			s.json(w, r, s.release(rp, rel))
 			return
 		}
@@ -177,7 +195,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		s.page(w, r, all)
 	default:
-		s.refuse(w, outcome{kind: fault.NotFound})
+		s.read(w, r, rp, rest)
 	}
 }
 
@@ -265,6 +283,11 @@ func (s *Server) refuse(w http.ResponseWriter, o outcome) {
 		w.Header().Set("X-Accepted-GitHub-Permissions", strings.Join(o.need, ", "))
 	case fault.Failed:
 		status, msg = http.StatusInternalServerError, "Server Error"
+	case fault.Duplicate:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		json.NewEncoder(w).Encode(map[string]any{"message": "Validation Failed", "errors": []any{map[string]string{"resource": "Label", "code": "already_exists", "field": "name"}}})
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -287,6 +310,16 @@ func (s *Server) json(w http.ResponseWriter, r *http.Request, v any) {
 
 // page answers one page of all by per_page and page, with a Link to the next.
 func (s *Server) page(w http.ResponseWriter, r *http.Request, all []any) {
+	s.json(w, r, s.pageOf(w, r, all))
+}
+
+// pageIn answers one page of all as GitHub's wrapped lists do: under key, beside total_count.
+func (s *Server) pageIn(w http.ResponseWriter, r *http.Request, key string, all []any) {
+	s.json(w, r, map[string]any{"total_count": len(all), key: s.pageOf(w, r, all)})
+}
+
+// pageOf is one page of all by per_page and page, the Link to the next set on w.
+func (s *Server) pageOf(w http.ResponseWriter, r *http.Request, all []any) []any {
 	q := r.URL.Query()
 	per, _ := strconv.Atoi(q.Get("per_page"))
 	if per <= 0 || per > 100 {
@@ -302,7 +335,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, all []any) {
 		next := url.URL{Path: r.URL.Path, RawQuery: q.Encode()}
 		w.Header().Set("Link", fmt.Sprintf(`<%s%s>; rel="next"`, s.api.URL, next.RequestURI()))
 	}
-	s.json(w, r, append([]any{}, all[from:to]...))
+	return append([]any{}, all[from:to]...)
 }
 
 func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request) {
