@@ -120,8 +120,8 @@ func TestAKeptAnswerThatCannotBeReadIsSaid(t *testing.T) {
 	}
 	_, err := g.Repo(ctx, priv)
 	f := want(t, err, problem.TypeFailed, "")
-	if !strings.Contains(f.Detail, string(keys[0])) {
-		t.Errorf("detail %q does not name the kept answer %s", f.Detail, keys[0])
+	if want := "remove the file " + string(keys[0]) + " in the app's data folder"; !strings.Contains(f.Detail, want) {
+		t.Errorf("detail %q does not say %q", f.Detail, want)
 	}
 }
 

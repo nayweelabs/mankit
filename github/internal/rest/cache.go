@@ -34,12 +34,17 @@ func (c *Client) recall(path string) (kept, bool, error) {
 	}
 	var k kept
 	if err := json.Unmarshal(item.Body, &k); err != nil {
-		return kept{}, false, &Error{Kind: fault.Kept, Said: fmt.Sprintf("the kept GitHub answer %s cannot be read: %v; remove it", key, err)}
+		return kept{}, false, &Error{Kind: fault.Kept, Said: fmt.Sprintf("the kept GitHub answer %s cannot be read: %v; %s", key, err, removeIt(key))}
 	}
 	if k.ETag == "" {
-		return kept{}, false, &Error{Kind: fault.Kept, Said: fmt.Sprintf("the kept GitHub answer %s has no ETag; remove it", key)}
+		return kept{}, false, &Error{Kind: fault.Kept, Said: fmt.Sprintf("the kept GitHub answer %s has no ETag; %s", key, removeIt(key))}
 	}
 	return k, true, nil
+}
+
+// removeIt is how a person removes a bad kept answer: it is only a copy, read again from GitHub once gone.
+func removeIt(key store.Key) string {
+	return fmt.Sprintf("remove the file %s in the app's data folder, and GitHub is asked again", key)
 }
 
 func (c *Client) keep(ctx context.Context, path, etag string, body []byte) error {
