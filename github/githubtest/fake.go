@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"go.naywee.com/mankit/v5/github"
+	"go.naywee.com/mankit/v5/github/internal/fault"
 )
 
 // Rel is one release a Fake holds.
@@ -18,6 +20,7 @@ type Rel struct {
 	Prerelease bool
 	Draft      bool
 	Assets     map[string][]byte
+	Published  time.Time // zero is an hour after the release before it, from 2026-01-01; releases stay in the order added, whatever their dates
 }
 
 // pageCap is how many entries a list reads: the adapter's ten pages of 100.
@@ -34,6 +37,8 @@ type Fake struct {
 	mu         sync.Mutex
 	repos      map[github.Repo]*repo
 	moved      map[github.Repo]github.Repo
+	hidden     map[github.Repo]map[string]bool // repository → the tokens that cannot see it
+	repoLimits map[github.Repo]time.Time       // repository → when its rate limit lifts
 	accounts   map[string]github.Account
 	refused    bool
 	limitUntil time.Time
@@ -73,7 +78,7 @@ var published = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // NewFake is an empty GitHub with a full rate limit.
 func NewFake() *Fake {
-	return &Fake{repos: map[github.Repo]*repo{}, moved: map[github.Repo]github.Repo{}, accounts: map[string]github.Account{}, remaining: 5000}
+	return &Fake{repos: map[github.Repo]*repo{}, moved: map[github.Repo]github.Repo{}, hidden: map[github.Repo]map[string]bool{}, repoLimits: map[github.Repo]time.Time{}, accounts: map[string]github.Account{}, remaining: 5000}
 }
 
 // TokenOf is a TokenSource giving value, with fix as its Fix.
@@ -106,7 +111,10 @@ func (f *Fake) AddRelease(r github.Repo, rel Rel) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rp := f.repoLocked(r)
-	n := &release{rel: rel, published: published.Add(time.Duration(len(rp.releases)) * time.Hour)}
+	n := &release{rel: rel, published: rel.Published}
+	if n.published.IsZero() {
+		n.published = published.Add(time.Duration(len(rp.releases)) * time.Hour)
+	}
 	names := make([]string, 0, len(rel.Assets))
 	for name := range rel.Assets {
 		names = append(names, name)
@@ -151,6 +159,21 @@ func (f *Fake) TokenRefused() { f.set(func() { f.refused = true }) }
 // RateLimited makes the API refuse every call for its rate limit until until; the web site still answers.
 func (f *Fake) RateLimited(until time.Time) { f.set(func() { f.limitUntil = until }) }
 
+// RateLimitedOn makes the API refuse calls on r alone for its rate limit until until, as RateLimited does every call; r is the repository's current name, after Moved.
+func (f *Fake) RateLimitedOn(r github.Repo, until time.Time) {
+	f.set(func() { f.repoLimits[r] = until })
+}
+
+// Hidden makes r not found for token, a token GitHub takes, as GitHub answers a private repository the token was not given; r is the repository's current name, after Moved.
+func (f *Fake) Hidden(r github.Repo, token string) {
+	f.set(func() {
+		if f.hidden[r] == nil {
+			f.hidden[r] = map[string]bool{}
+		}
+		f.hidden[r][token] = true
+	})
+}
+
 // Offline makes GitHub unreachable, the API and the web site alike.
 func (f *Fake) Offline() { f.set(func() { f.offline = true }) }
 
@@ -185,26 +208,27 @@ func (f *Fake) Limits() []github.Limit {
 
 // outcome is how GitHub answers one call; zero is it answers.
 type outcome struct {
-	reason   string // a github.Reason… word; empty with notFound for not found
-	notFound bool
-	seen     bool
-	said     string
-	until    time.Time
-	need     []string
+	kind  fault.Kind
+	seen  bool
+	said  string
+	until time.Time
+	one   bool // the rate limit is on one repository alone, so the calls left stay as they are
+	need  []string
+	cause error // the context's error, for Stopped
 }
 
-func (o outcome) failed() bool { return o.reason != "" || o.notFound }
+func (o outcome) failed() bool { return o.kind != 0 }
 
 // gate is how the API answers any call with token before it looks at what was asked: unreachable, the token refused, rate limited, not allowed, broken. It counts the call against the rate limit.
 func (f *Fake) gate(token string) outcome {
 	switch {
 	case f.offline:
-		return outcome{reason: github.ReasonOffline, said: "the network is down"}
+		return outcome{kind: fault.Offline, said: "the network is down"}
 	case token != "" && (f.refused || !f.known(token)):
-		return outcome{reason: github.ReasonToken, said: "401 Unauthorized: Bad credentials"}
+		return outcome{kind: fault.Token, said: "401 Unauthorized: Bad credentials"}
 	case !f.limitUntil.IsZero():
 		f.used, f.remaining = true, 0
-		return outcome{reason: github.ReasonRateLimited, until: f.limitUntil}
+		return outcome{kind: fault.RateLimited, until: f.limitUntil}
 	}
 	f.used = true
 	if f.remaining > 0 {
@@ -212,9 +236,9 @@ func (f *Fake) gate(token string) outcome {
 	}
 	switch {
 	case f.need != nil:
-		return outcome{reason: github.ReasonNotAllowed, said: "403 Forbidden: Resource not accessible by personal access token", need: f.need}
+		return outcome{kind: fault.NotAllowed, said: "403 Forbidden: Resource not accessible by personal access token", need: f.need}
 	case f.broken:
-		return outcome{reason: github.ReasonFailed, said: "500 Internal Server Error"}
+		return outcome{kind: fault.Failed, said: "500 Internal Server Error"}
 	}
 	return outcome{}
 }
@@ -224,17 +248,28 @@ func (f *Fake) known(token string) bool {
 	return ok
 }
 
-// find is the repository name names, following a rename, and the name it was renamed to; a private one is not found without a token.
+// find is the repository name names, following a rename, and the name it was renamed to, as access lets token reach it.
 func (f *Fake) find(name github.Repo, token string) (*repo, github.Repo, outcome) {
 	var renamed github.Repo
 	if to, ok := f.moved[name]; ok {
 		name, renamed = to, to
 	}
-	r, ok := f.repos[name]
-	if !ok || r.info.Private && token == "" {
-		return nil, "", outcome{notFound: true}
+	r := f.repos[name]
+	if o := f.access(name, r, token); o.failed() {
+		return nil, "", o
 	}
 	return r, renamed, outcome{}
+}
+
+// access is how the API answers token on the repository r named name now (nil when there is none): not found when it is missing, private without a token, or hidden from the token; rate limited when it is.
+func (f *Fake) access(name github.Repo, r *repo, token string) outcome {
+	if r == nil || r.info.Private && token == "" || token != "" && f.hidden[name][token] {
+		return outcome{kind: fault.NotFound}
+	}
+	if until, ok := f.repoLimits[name]; ok {
+		return outcome{kind: fault.RateLimited, until: until, one: true}
+	}
+	return outcome{}
 }
 
 // latest is the newest release that is neither a draft nor a prerelease.
@@ -275,28 +310,33 @@ func htmlURL(r github.Repo, tag string) string {
 	return fmt.Sprintf("https://github.com/%s/releases/tag/%s", r, tag)
 }
 
-// start is the beginning of every call of the Fake's client: the call noted, the token read.
-func (f *Fake) start(ctx context.Context, call string) (string, string, error) {
+// start is the beginning of every call of the Fake's client: the call noted, a call whose context ended stopped, the token read; fail says how the call went wrong.
+func (f *Fake) start(ctx context.Context, call string, args ...string) (token string, fail func(outcome) error, err error) {
 	f.mu.Lock()
-	f.calls = append(f.calls, call)
+	f.calls = append(f.calls, strings.Join(append([]string{call}, args...), " "))
 	f.mu.Unlock()
+	fix := ""
+	if f.Token != nil {
+		fix = f.Token.Fix()
+	}
+	fail = func(o outcome) error {
+		return fault.Fault{Kind: o.kind, Call: call, Args: args, Said: o.said, Until: o.until, Need: o.need, Token: token != "", Seen: o.seen, Cause: o.cause}.Failure(fix)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, fail(outcome{kind: fault.Stopped, said: err.Error(), cause: err})
+	}
 	if f.Token == nil {
-		return "", "", nil
+		return "", fail, nil
 	}
 	t, err := f.Token.Token(ctx)
 	if err != nil {
-		return "", f.Token.Fix(), err
+		if ctx.Err() != nil {
+			return "", nil, fail(outcome{kind: fault.Stopped, said: ctx.Err().Error(), cause: ctx.Err()})
+		}
+		return "", nil, fail(outcome{kind: fault.Unread, said: err.Error()})
 	}
-	return t, f.Token.Fix(), nil
-}
-
-// fail is o said about what, as the REST adapter says it.
-func fail(o outcome, what, fix string, token bool) error {
-	return github.Fault{Reason: o.reason, What: what, Said: o.said, Until: o.until, Need: o.need, Token: token, Seen: o.seen}.Failure(fix)
-}
-
-func tokenFail(err error, what, fix string) error {
-	return github.Fault{Reason: github.ReasonToken, What: what, Said: "the token cannot be read: " + err.Error()}.Failure(fix)
+	token = t
+	return token, fail, nil
 }
 
 // tell passes a rename on to OnMoved, outside the Fake's lock.
@@ -308,10 +348,12 @@ func (f *Fake) tell(old, new github.Repo) {
 
 // LatestRelease is the newest release that is neither a draft nor a prerelease; without a token only its Tag, from the web site, when it answers.
 func (f *Fake) LatestRelease(ctx context.Context, r github.Repo) (github.Release, error) {
-	what := "the latest release of " + string(r)
-	token, fix, err := f.start(ctx, "LatestRelease "+string(r))
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return github.Release{}, err
+	}
+	token, fail, err := f.start(ctx, fault.LatestRelease, string(r))
 	if err != nil {
-		return github.Release{}, tokenFail(err, what, fix)
+		return github.Release{}, err
 	}
 	f.mu.Lock()
 	if token == "" {
@@ -323,7 +365,7 @@ func (f *Fake) LatestRelease(ctx context.Context, r github.Repo) (github.Release
 	rel, renamed, o := f.apiLatest(r, token)
 	f.mu.Unlock()
 	if o.failed() {
-		return github.Release{}, fail(o, what, fix, token != "")
+		return github.Release{}, fail(o)
 	}
 	f.tell(r, renamed)
 	return rel, nil
@@ -351,17 +393,19 @@ func (f *Fake) apiLatest(name github.Repo, token string) (github.Release, github
 	}
 	rel := r.latest()
 	if rel == nil {
-		return github.Release{}, "", outcome{notFound: true}
+		return github.Release{}, "", outcome{kind: fault.NotFound}
 	}
 	return rel.port(r), renamed, outcome{}
 }
 
 // Releases is at most max releases, newest first, drafts left out, from the entries a list reads.
 func (f *Fake) Releases(ctx context.Context, r github.Repo, max int) ([]github.Release, error) {
-	what := "the releases of " + string(r)
-	token, fix, err := f.start(ctx, "Releases "+string(r))
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
+	token, fail, err := f.start(ctx, fault.Releases, string(r))
 	if err != nil {
-		return nil, tokenFail(err, what, fix)
+		return nil, err
 	}
 	if max <= 0 {
 		max = pageCap
@@ -383,7 +427,7 @@ func (f *Fake) Releases(ctx context.Context, r github.Repo, max int) ([]github.R
 	}
 	f.mu.Unlock()
 	if o.failed() {
-		return nil, fail(o, what, fix, token != "")
+		return nil, fail(o)
 	}
 	f.tell(r, renamed)
 	return out, nil
@@ -391,16 +435,18 @@ func (f *Fake) Releases(ctx context.Context, r github.Repo, max int) ([]github.R
 
 // ReleaseByTag is the release tagged tag, with its Assets.
 func (f *Fake) ReleaseByTag(ctx context.Context, r github.Repo, tag string) (github.Release, error) {
-	what := "the release " + tag + " of " + string(r)
-	token, fix, err := f.start(ctx, "ReleaseByTag "+string(r)+" "+tag)
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return github.Release{}, err
+	}
+	token, fail, err := f.start(ctx, fault.ReleaseByTag, string(r), tag)
 	if err != nil {
-		return github.Release{}, tokenFail(err, what, fix)
+		return github.Release{}, err
 	}
 	f.mu.Lock()
 	rel, renamed, o := f.apiByTag(r, tag, token)
 	f.mu.Unlock()
 	if o.failed() {
-		return github.Release{}, fail(o, what, fix, token != "")
+		return github.Release{}, fail(o)
 	}
 	f.tell(r, renamed)
 	return rel, nil
@@ -416,23 +462,25 @@ func (f *Fake) apiByTag(name github.Repo, tag, token string) (github.Release, gi
 	}
 	rel := r.byTag(tag)
 	if rel == nil {
-		return github.Release{}, "", outcome{notFound: true}
+		return github.Release{}, "", outcome{kind: fault.NotFound}
 	}
 	return rel.port(r), renamed, outcome{}
 }
 
 // DownloadAsset writes the file name of release tag to w: without a token from the web site, with one through the API.
 func (f *Fake) DownloadAsset(ctx context.Context, r github.Repo, tag, name string, w io.Writer) error {
-	what := name + " in " + string(r) + " " + tag
-	token, fix, err := f.start(ctx, "DownloadAsset "+string(r)+" "+tag+" "+name)
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return err
+	}
+	token, fail, err := f.start(ctx, fault.DownloadAsset, string(r), tag, name)
 	if err != nil {
-		return tokenFail(err, what, fix)
+		return err
 	}
 	f.mu.Lock()
 	body, renamed, o := f.download(r, tag, name, token)
 	f.mu.Unlock()
 	if o.failed() {
-		return fail(o, what, fix, token != "")
+		return fail(o)
 	}
 	f.tell(r, renamed)
 	_, err = w.Write(body)
@@ -442,21 +490,21 @@ func (f *Fake) DownloadAsset(ctx context.Context, r github.Repo, tag, name strin
 func (f *Fake) download(name github.Repo, tag, file, token string) ([]byte, github.Repo, outcome) {
 	if token == "" {
 		if f.offline {
-			return nil, "", outcome{reason: github.ReasonOffline, said: "the network is down"}
+			return nil, "", outcome{kind: fault.Offline, said: "the network is down"}
 		}
 		if to, ok := f.moved[name]; ok {
 			name = to
 		}
 		r, ok := f.repos[name]
 		if !ok || r.info.Private {
-			return nil, "", outcome{notFound: true}
+			return nil, "", outcome{kind: fault.NotFound}
 		}
 		if rel := r.byTag(tag); rel != nil {
 			if a, ok := rel.asset(file); ok {
 				return a.body, "", outcome{}
 			}
 		}
-		return nil, "", outcome{notFound: true}
+		return nil, "", outcome{kind: fault.NotFound}
 	}
 	_, renamed, o := f.apiByTag(name, tag, token)
 	if o.failed() {
@@ -465,7 +513,7 @@ func (f *Fake) download(name github.Repo, tag, file, token string) ([]byte, gith
 	r, _, _ := f.find(name, token)
 	a, ok := r.byTag(tag).asset(file)
 	if !ok {
-		return nil, "", outcome{notFound: true, seen: true}
+		return nil, "", outcome{kind: fault.NotFound, seen: true}
 	}
 	if o := f.gate(token); o.failed() {
 		return nil, "", o
@@ -484,9 +532,12 @@ func (rel *release) asset(name string) (asset, bool) {
 
 // Repo is what r is, under its name now.
 func (f *Fake) Repo(ctx context.Context, r github.Repo) (github.RepoInfo, error) {
-	token, fix, err := f.start(ctx, "Repo "+string(r))
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return github.RepoInfo{}, err
+	}
+	token, fail, err := f.start(ctx, fault.Repo, string(r))
 	if err != nil {
-		return github.RepoInfo{}, tokenFail(err, string(r), fix)
+		return github.RepoInfo{}, err
 	}
 	f.mu.Lock()
 	o := f.gate(token)
@@ -500,7 +551,7 @@ func (f *Fake) Repo(ctx context.Context, r github.Repo) (github.RepoInfo, error)
 	}
 	f.mu.Unlock()
 	if o.failed() {
-		return github.RepoInfo{}, fail(o, string(r), fix, token != "")
+		return github.RepoInfo{}, fail(o)
 	}
 	f.tell(r, renamed)
 	return info, nil
@@ -508,10 +559,12 @@ func (f *Fake) Repo(ctx context.Context, r github.Repo) (github.RepoInfo, error)
 
 // Tags is every tag of r, up to the entries a list reads.
 func (f *Fake) Tags(ctx context.Context, r github.Repo) ([]github.Tag, error) {
-	what := "the tags of " + string(r)
-	token, fix, err := f.start(ctx, "Tags "+string(r))
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
+	token, fail, err := f.start(ctx, fault.Tags, string(r))
 	if err != nil {
-		return nil, tokenFail(err, what, fix)
+		return nil, err
 	}
 	f.mu.Lock()
 	o := f.gate(token)
@@ -525,24 +578,26 @@ func (f *Fake) Tags(ctx context.Context, r github.Repo) ([]github.Tag, error) {
 	}
 	f.mu.Unlock()
 	if o.failed() {
-		return nil, fail(o, what, fix, token != "")
+		return nil, fail(o)
 	}
 	f.tell(r, renamed)
 	return tags, nil
 }
 
-// WhoAmI is the account the token belongs to; without one GitHub refuses it.
+// WhoAmI is the account the token belongs to; without one it is refused without asking GitHub.
 func (f *Fake) WhoAmI(ctx context.Context) (github.Account, error) {
-	what := "the token's account"
-	token, fix, err := f.start(ctx, "WhoAmI")
+	token, fail, err := f.start(ctx, fault.WhoAmI)
 	if err != nil {
-		return github.Account{}, tokenFail(err, what, fix)
+		return github.Account{}, err
+	}
+	if token == "" {
+		return github.Account{}, fail(outcome{kind: fault.Token}) // the adapter does not ask GitHub
 	}
 	f.mu.Lock()
 	a, o := f.whoAmI(token)
 	f.mu.Unlock()
 	if o.failed() {
-		return github.Account{}, fail(o, what, fix, token != "")
+		return github.Account{}, fail(o)
 	}
 	return a, nil
 }
@@ -557,7 +612,7 @@ func (f *Fake) whoAmI(token string) (github.Account, outcome) {
 // account is whose token is, once the API let the call through.
 func (f *Fake) account(token string) (github.Account, outcome) {
 	if token == "" {
-		return github.Account{}, outcome{reason: github.ReasonToken, said: "401 Unauthorized: Requires authentication"}
+		return github.Account{}, outcome{kind: fault.Token, said: "401 Unauthorized: Requires authentication"}
 	}
 	return f.accounts[token], outcome{}
 }

@@ -120,8 +120,8 @@ func TestAKeptAnswerThatCannotBeReadIsSaid(t *testing.T) {
 	}
 	_, err := g.Repo(ctx, priv)
 	f := want(t, err, problem.TypeFailed, "")
-	if !strings.Contains(f.Detail, string(keys[0])) {
-		t.Errorf("detail %q does not name the kept answer %s", f.Detail, keys[0])
+	if want := "remove the file " + string(keys[0]) + " in the app's data folder"; !strings.Contains(f.Detail, want) {
+		t.Errorf("detail %q does not say %q", f.Detail, want)
 	}
 }
 
@@ -217,5 +217,93 @@ func TestNoMoreThanMaxInFlightCallsAtOnce(t *testing.T) {
 	wg.Wait()
 	if most.Load() != 2 {
 		t.Fatalf("%d calls were in flight at once; want 2", most.Load())
+	}
+}
+
+// counted is a TokenSource that counts how often it is asked.
+type counted struct{ n atomic.Int32 }
+
+func (c *counted) Token(context.Context) (string, error) { c.n.Add(1); return tok, nil }
+func (c *counted) Fix() string                           { return "" }
+
+func TestTheTokenIsLookedUpOncePerCall(t *testing.T) {
+	srv := githubtest.NewServer(t, fake())
+	src := &counted{}
+	g := open(t, github.Config{API: srv.API(), Web: srv.Web(), Token: src})
+	calls := map[string]func() error{
+		"LatestRelease": func() error { _, err := g.LatestRelease(ctx, pub); return err },
+		"DownloadAsset": func() error { return g.DownloadAsset(ctx, priv, "v0.1.0", "p.zip", &bytes.Buffer{}) },
+		"WhoAmI":        func() error { _, err := g.WhoAmI(ctx); return err },
+		"Tags":          func() error { _, err := g.Tags(ctx, pub); return err },
+	}
+	for name, call := range calls {
+		src.n.Store(0)
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := src.n.Load(); n != 1 {
+			t.Errorf("%s asked the token source %d times; want once", name, n)
+		}
+	}
+}
+
+func TestTheAdapterStopsAtTheTenthPage(t *testing.T) {
+	f := githubtest.NewFake()
+	for i := range 1100 {
+		f.AddRelease(pub, githubtest.Rel{Tag: fmt.Sprintf("v0.0.%d", i), Draft: i%10 == 0})
+		f.AddTag(pub, fmt.Sprintf("t%d", i), fmt.Sprintf("%040d", i))
+	}
+	srv := githubtest.NewServer(t, f)
+	g := open(t, github.Config{API: srv.API(), Web: srv.Web()})
+	if _, err := g.Releases(ctx, pub, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Tags(ctx, pub); err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]int{}
+	for _, r := range srv.Requests() {
+		path, _, _ := strings.Cut(r.Path, "?")
+		pages[path]++
+		if strings.Contains(r.Path, "page=11") {
+			t.Errorf("the adapter asked for an 11th page: %s", r.Path)
+		}
+	}
+	for _, list := range []string{"/repos/" + string(pub) + "/releases", "/repos/" + string(pub) + "/tags"} {
+		if pages[list] != 10 {
+			t.Errorf("%s was read in %d pages; want 10", list, pages[list])
+		}
+	}
+}
+
+func TestADownloadHoldsNoAPISlot(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{})
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("part"))
+		w.(http.Flusher).Flush()
+		close(started)
+		<-release
+	}))
+	defer web.Close()
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	defer letGo() // before web.Close, so a failing test never hangs on the held download
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"full_name":"nayweelabs/public"}`))
+	}))
+	defer api.Close()
+	g := open(t, github.Config{API: api.URL, Web: web.URL, MaxInFlight: 1})
+	done := make(chan error, 1)
+	go func() { done <- g.DownloadAsset(ctx, pub, "v1.0.0", "a.tar.gz", &bytes.Buffer{}) }()
+	<-started
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := g.Repo(c, pub); err != nil {
+		t.Fatalf("Repo while a download runs = %v; want it answered", err)
+	}
+	letGo()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

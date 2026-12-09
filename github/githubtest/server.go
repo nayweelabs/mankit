@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.naywee.com/mankit/v5/github"
+	"go.naywee.com/mankit/v5/github/internal/fault"
 )
 
 // Server emulates GitHub over HTTP for the GitHub a Fake holds: the API on one host and the web site, with its release downloads, on another, so a token leaving the API host shows.
@@ -99,7 +100,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	o := f.gate(token)
 	remaining := f.remaining
 	f.mu.Unlock()
-	if o.reason == github.ReasonOffline {
+	if o.kind == fault.Offline {
 		hangUp(w)
 		return
 	}
@@ -124,7 +125,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	name, rest, ok := s.repoOf(path)
 	if !ok {
-		s.refuse(w, outcome{notFound: true})
+		s.refuse(w, outcome{kind: fault.NotFound})
 		return
 	}
 	if to, moved := f.moved[name]; moved && strings.HasPrefix(path, "/repos/") {
@@ -132,9 +133,9 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMovedPermanently)
 		return
 	}
-	rp, ok := f.repos[name]
-	if !ok || rp.info.Private && token == "" {
-		s.refuse(w, outcome{notFound: true})
+	rp := f.repos[name]
+	if o := f.access(name, rp, token); o.failed() {
+		s.refuse(w, o)
 		return
 	}
 	switch {
@@ -142,8 +143,8 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.json(w, r, map[string]any{"full_name": rp.info.Name, "default_branch": rp.info.DefaultBranch, "private": rp.info.Private, "archived": rp.info.Archived})
 	case rest == "/releases":
 		var all []any
-		for _, rel := range rp.newest() {
-			all = append(all, s.release(rp, rel))
+		for i := len(rp.releases) - 1; i >= 0; i-- { // every release, newest first: the cap is the client's to keep
+			all = append(all, s.release(rp, rp.releases[i]))
 		}
 		s.page(w, r, all)
 	case rest == "/releases/latest":
@@ -151,13 +152,13 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			s.json(w, r, s.release(rp, rel))
 			return
 		}
-		s.refuse(w, outcome{notFound: true})
+		s.refuse(w, outcome{kind: fault.NotFound})
 	case strings.HasPrefix(rest, "/releases/tags/"):
 		if rel := rp.byTag(strings.TrimPrefix(rest, "/releases/tags/")); rel != nil {
 			s.json(w, r, s.release(rp, rel))
 			return
 		}
-		s.refuse(w, outcome{notFound: true})
+		s.refuse(w, outcome{kind: fault.NotFound})
 	case strings.HasPrefix(rest, "/releases/assets/"):
 		id, _ := strconv.Atoi(strings.TrimPrefix(rest, "/releases/assets/"))
 		for _, rel := range rp.releases {
@@ -168,7 +169,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		s.refuse(w, outcome{notFound: true})
+		s.refuse(w, outcome{kind: fault.NotFound})
 	case rest == "/tags":
 		var all []any
 		for _, t := range rp.tags {
@@ -176,7 +177,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		s.page(w, r, all)
 	default:
-		s.refuse(w, outcome{notFound: true})
+		s.refuse(w, outcome{kind: fault.NotFound})
 	}
 }
 
@@ -248,16 +249,21 @@ func (s *Server) release(rp *repo, rel *release) map[string]any {
 // refuse answers o as GitHub's status and message.
 func (s *Server) refuse(w http.ResponseWriter, o outcome) {
 	status, msg := http.StatusNotFound, "Not Found"
-	switch o.reason {
-	case github.ReasonToken:
+	switch o.kind {
+	case fault.Token:
 		status, msg = http.StatusUnauthorized, "Bad credentials"
-	case github.ReasonRateLimited:
+	case fault.RateLimited:
 		status, msg = http.StatusForbidden, "API rate limit exceeded"
+		if o.one { // as GitHub's secondary limit: calls are left, Retry-After says when to ask again
+			w.Header().Set("Retry-After", strconv.Itoa(int((time.Until(o.until)+time.Second-1)/time.Second)))
+			break
+		}
 		w.Header().Set("X-RateLimit-Remaining", "0")
-	case github.ReasonNotAllowed:
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(o.until.Unix(), 10))
+	case fault.NotAllowed:
 		status, msg = http.StatusForbidden, "Resource not accessible by personal access token"
 		w.Header().Set("X-Accepted-GitHub-Permissions", strings.Join(o.need, ", "))
-	case github.ReasonFailed:
+	case fault.Failed:
 		status, msg = http.StatusInternalServerError, "Server Error"
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 
+	"go.naywee.com/mankit/v5/github/internal/fault"
 	"go.naywee.com/mankit/v5/github/internal/rest"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -43,18 +44,24 @@ func Open(c Config) (*Client, error) {
 
 // LatestRelease is the newest release that is neither a draft nor a prerelease.
 func (c *Client) LatestRelease(ctx context.Context, r Repo) (Release, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return Release{}, err
+	}
 	rel, err := c.rest.Latest(ctx, string(r))
 	if err != nil {
-		return Release{}, c.fail(err, "the latest release of "+string(r))
+		return Release{}, c.fail(err, fault.LatestRelease, string(r))
 	}
 	return release(rel), nil
 }
 
 // Releases is at most max releases, newest first, drafts left out.
 func (c *Client) Releases(ctx context.Context, r Repo, max int) ([]Release, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
 	rels, err := c.rest.Releases(ctx, string(r), max)
 	if err != nil {
-		return nil, c.fail(err, "the releases of "+string(r))
+		return nil, c.fail(err, fault.Releases, string(r))
 	}
 	out := make([]Release, len(rels))
 	for i, rel := range rels {
@@ -65,35 +72,47 @@ func (c *Client) Releases(ctx context.Context, r Repo, max int) ([]Release, erro
 
 // ReleaseByTag is the release tagged tag, with its Assets.
 func (c *Client) ReleaseByTag(ctx context.Context, r Repo, tag string) (Release, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return Release{}, err
+	}
 	rel, err := c.rest.ReleaseByTag(ctx, string(r), tag)
 	if err != nil {
-		return Release{}, c.fail(err, "the release "+tag+" of "+string(r))
+		return Release{}, c.fail(err, fault.ReleaseByTag, string(r), tag)
 	}
 	return release(rel), nil
 }
 
 // DownloadAsset writes the file name of release tag to w.
 func (c *Client) DownloadAsset(ctx context.Context, r Repo, tag, name string, w io.Writer) error {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return err
+	}
 	if err := c.rest.Download(ctx, string(r), tag, name, w); err != nil {
-		return c.fail(err, name+" in "+string(r)+" "+tag)
+		return c.fail(err, fault.DownloadAsset, string(r), tag, name)
 	}
 	return nil
 }
 
 // Repo is what r is.
 func (c *Client) Repo(ctx context.Context, r Repo) (RepoInfo, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return RepoInfo{}, err
+	}
 	got, err := c.rest.Repo(ctx, string(r))
 	if err != nil {
-		return RepoInfo{}, c.fail(err, string(r))
+		return RepoInfo{}, c.fail(err, fault.Repo, string(r))
 	}
 	return RepoInfo{Name: Repo(got.FullName), DefaultBranch: got.DefaultBranch, Private: got.Private, Archived: got.Archived}, nil
 }
 
 // Tags is every tag of r, up to the page cap.
 func (c *Client) Tags(ctx context.Context, r Repo) ([]Tag, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
 	tags, err := c.rest.Tags(ctx, string(r))
 	if err != nil {
-		return nil, c.fail(err, "the tags of "+string(r))
+		return nil, c.fail(err, fault.Tags, string(r))
 	}
 	out := make([]Tag, len(tags))
 	for i, t := range tags {
@@ -106,7 +125,7 @@ func (c *Client) Tags(ctx context.Context, r Repo) ([]Tag, error) {
 func (c *Client) WhoAmI(ctx context.Context) (Account, error) {
 	u, err := c.rest.User(ctx)
 	if err != nil {
-		return Account{}, c.fail(err, "the token's account")
+		return Account{}, c.fail(err, fault.WhoAmI)
 	}
 	return Account(u), nil
 }
@@ -129,33 +148,15 @@ func release(r rest.Release) Release {
 	return out
 }
 
-// fail is the adapter's error as a Failure about what.
-func (c *Client) fail(err error, what string) *Failure {
+// fail is the adapter's error as a Failure of call with args.
+func (c *Client) fail(err error, call string, args ...string) *Failure {
 	var e *rest.Error
 	if !errors.As(err, &e) {
-		return Fault{Reason: ReasonFailed, What: what, Said: err.Error()}.Failure("")
-	}
-	switch e.Kind {
-	case rest.Kept:
-		var p *problem.Problem
-		if errors.As(e.Cause, &p) {
-			return &Failure{Problem: p}
-		}
-		return &Failure{Problem: problem.Fail(problem.TypeFailed, "", what+": "+e.Said)}
-	case rest.Stopped:
-		return &Failure{Problem: problem.Fail(problem.TypeFailed, "", what+": the call was stopped ("+e.Said+")")}
-	}
-	reasons := map[rest.Kind]string{
-		rest.NotFound:    "",
-		rest.Token:       ReasonToken,
-		rest.NotAllowed:  ReasonNotAllowed,
-		rest.RateLimited: ReasonRateLimited,
-		rest.Offline:     ReasonOffline,
-		rest.Failed:      ReasonFailed,
+		return fault.Fault{Kind: fault.Failed, Call: call, Args: args, Said: err.Error()}.Failure("")
 	}
 	fix := ""
 	if c.token != nil {
 		fix = c.token.Fix()
 	}
-	return Fault{Reason: reasons[e.Kind], What: what, Said: e.Said, Until: e.Until, Need: e.Need, Token: e.Token, Seen: e.Seen}.Failure(fix)
+	return fault.Fault{Kind: e.Kind, Call: call, Args: args, Said: e.Said, Until: e.Until, Need: e.Need, Token: e.Token, Seen: e.Seen, Cause: e.Cause}.Failure(fix)
 }

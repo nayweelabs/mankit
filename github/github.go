@@ -6,7 +6,7 @@
 //   - Without a token it takes the paths that need none: the latest release from the web site's redirect, which has no rate limit, and public assets from the web site.
 //   - An API call times out after 20 seconds; a download runs as long as the caller's context allows. An API answer is read up to 16 MiB.
 //   - Lists follow GitHub's Link pages, up to a page cap per call.
-//   - At most Config.MaxInFlight calls (8 by default) are in flight at once, across the whole Client.
+//   - At most Config.MaxInFlight API calls (8 by default) are in flight at once, across the whole Client; a download is not counted, so a long one holds up no call.
 //   - A rate limit is said as a Failure with the time it lifts, never waited out; only a secondary limit that asks for 10 seconds or less is tried once more.
 //   - Answers are kept by their ETag in the store scope the app hands in (Config.Cache), and a 304 is answered from there; callers never see one.
 //   - A read of a renamed repository follows GitHub's redirect and tells the app the new name through Config.OnMoved.
@@ -58,10 +58,11 @@ type Config struct {
 	// HTTP is the client calls go through; nil is the adapter's own. Its redirect check is always the adapter's.
 	HTTP *http.Client
 	// Cache is where answers are kept by their ETag; nil keeps nothing.
+	// Keeping an answer takes the turn of the store thing CachePrefix starts with, so calls that keep answers write one at a time.
 	Cache *store.Scope
 	// CachePrefix is the key the kept answers sit under inside Cache; "github" when empty.
 	CachePrefix store.Key
-	// MaxInFlight is how many calls may be in flight at once; 0 is 8.
+	// MaxInFlight is how many API calls may be in flight at once; 0 is 8. Downloads are not counted.
 	MaxInFlight int
 	// Now is the clock rate limits are reckoned by; nil is time.Now.
 	Now func() time.Time
@@ -78,6 +79,7 @@ type Releases interface {
 	// ReleaseByTag is the release tagged tag, with its Assets.
 	ReleaseByTag(ctx context.Context, r Repo, tag string) (Release, error)
 	// DownloadAsset writes the file name of release tag to w.
+	// When it fails, w may hold part of the file: write to a temporary file and rename it into place once whole (G-CODE-5).
 	DownloadAsset(ctx context.Context, r Repo, tag, name string, w io.Writer) error
 }
 
@@ -91,7 +93,7 @@ type Repos interface {
 
 // Accounts reads whose the token is.
 type Accounts interface {
-	// WhoAmI is the account the token belongs to; without a token GitHub refuses it.
+	// WhoAmI is the account the token belongs to; without a token it is refused/github_token, without asking GitHub.
 	WhoAmI(ctx context.Context) (Account, error)
 }
 
