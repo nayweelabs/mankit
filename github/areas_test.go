@@ -128,9 +128,28 @@ func TestAProbeSendsOnlyBodiesGitHubRejects(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	posts := 0
 	for _, r := range srv.Requests() {
-		if r.Method == http.MethodPost && r.Status != http.StatusUnprocessableEntity && r.Status != http.StatusForbidden {
-			t.Errorf("probe %s %s was answered %d; want 422 or 403, so nothing was made", r.Method, r.Path, r.Status)
+		if r.Method == http.MethodPost {
+			posts++
+			if r.Status != http.StatusUnprocessableEntity && r.Status != http.StatusForbidden {
+				t.Errorf("probe %s %s was answered %d; want 422 or 403, so nothing was made", r.Method, r.Path, r.Status)
+			}
+		}
+	}
+	if posts != 6 {
+		t.Fatalf("%d write probes reached GitHub; want 3 for each token", posts)
+	}
+	for path, body := range map[string]string{"git/refs": `{"ref":"refs/heads/x","sha":"m1"}`, "pulls": `{"title":"x","head":"feat/x","base":"main"}`, "issues": `{"title":"x"}`} {
+		req, _ := http.NewRequest(http.MethodPost, srv.API()+"/repos/"+string(priv)+"/"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+writer)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Errorf("POST %s with a body GitHub takes was answered %d; want 201, so the check above can fail", path, resp.StatusCode)
 		}
 	}
 }

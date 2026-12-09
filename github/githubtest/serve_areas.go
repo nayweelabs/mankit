@@ -257,7 +257,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, rp *repo, rest str
 	}
 }
 
-// write answers a write under a repository: label changes, and the invalid bodies of a permission probe, as GitHub does a token that may or may not write.
+// write answers a write under a repository as GitHub does a token that may or may not write: label changes, and a ref, pull request or issue made, 201 for a body GitHub takes and 422 for one it refuses.
 func (s *Server) write(w http.ResponseWriter, r *http.Request, rp *repo, rest, token string) {
 	f := s.fake
 	if f.readOnly[token] {
@@ -309,9 +309,14 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, rp *repo, rest, t
 	case r.Method == http.MethodDelete && len(parts) == 4 && parts[0] == "issues" && parts[2] == "labels":
 		answer(rp.remove(atoi(parts[1]), lastStep(r)), http.StatusOK, []any{})
 	case r.Method == http.MethodPost && (rest == "/git/refs" || rest == "/pulls" || rest == "/issues"):
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnprocessableEntity) // allowed, and the probe's body is refused as invalid
-		json.NewEncoder(w).Encode(map[string]string{"message": "Validation Failed"})
+		var made struct{ Ref, SHA, Title, Head, Base string }
+		json.Unmarshal(sent, &made)
+		valid := map[string]bool{"/git/refs": made.Ref != "" && rp.known(made.SHA), "/pulls": made.Title != "" && made.Head != "" && made.Base != "", "/issues": made.Title != ""}[rest]
+		if !valid {
+			answer(outcome{}, http.StatusUnprocessableEntity, map[string]string{"message": "Validation Failed"}) // allowed, and the body refused as invalid
+			return
+		}
+		answer(outcome{}, http.StatusCreated, map[string]string{}) // a body GitHub takes makes the thing: Requests holds the 201
 	default:
 		s.refuse(w, notFound())
 	}

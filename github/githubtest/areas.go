@@ -433,6 +433,12 @@ func (r *repo) ref(ref string) (string, bool) {
 	return "", false
 }
 
+// known is whether sha is a commit r holds: a branch's, a tag's, or one of its commits.
+func (r *repo) known(sha string) bool {
+	_, ok := r.commit(sha)
+	return ok || slices.ContainsFunc(r.branches, func(b github.Branch) bool { return b.SHA == sha }) || slices.ContainsFunc(r.tags, func(t github.Tag) bool { return t.SHA == sha })
+}
+
 func (r *repo) commit(sha string) (github.Commit, bool) {
 	for _, list := range r.commits {
 		if i := slices.IndexFunc(list, func(c github.Commit) bool { return c.SHA == sha }); i >= 0 {
