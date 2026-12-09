@@ -488,6 +488,26 @@ func labels(t *testing.T, h Harness) {
 	failure(t, g.AddLabel(ctx, pub, 99, "epic:port"), problem.TypeNotFound, "", "the label epic:port for "+string(pub)+"#99 was not found with the token; check what it can see: "+fixWords)
 	_, err = g.PullLabels(ctx, pub, 99)
 	failure(t, err, problem.TypeNotFound, "", "the labels of "+string(pub)+"#99 were not found with the token; check what it can see: "+fixWords)
+	for _, name := range []string{"needs review", "ü-ok", "area/ui"} {
+		if err := g.CreateLabel(ctx, pub, github.Label{Name: name, Color: "000000"}); err != nil {
+			t.Fatalf("CreateLabel(%q) = %v", name, err)
+		}
+		if err := g.EditLabel(ctx, pub, name, github.LabelEdit{Description: strp("odd")}); err != nil {
+			t.Fatalf("EditLabel(%q) = %v", name, err)
+		}
+		if l, err := g.Label(ctx, pub, name); err != nil || l != (github.Label{Name: name, Description: "odd", Color: "000000"}) {
+			t.Fatalf("Label(%q) = %+v, %v", name, l, err)
+		}
+		if err := g.AddLabel(ctx, pub, 2, name); err != nil {
+			t.Fatalf("AddLabel(%q) = %v", name, err)
+		}
+		if err := g.RemoveLabel(ctx, pub, 2, name); err != nil {
+			t.Fatalf("RemoveLabel(%q) = %v", name, err)
+		}
+		if got, err := g.PullLabels(ctx, pub, 2); err != nil || slices.Contains(got, name) {
+			t.Fatalf("PullLabels after RemoveLabel(%q) = %v, %v; want it gone", name, got, err)
+		}
+	}
 }
 
 func movedWrite(t *testing.T, h Harness) {

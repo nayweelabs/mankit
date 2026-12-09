@@ -122,7 +122,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, o)
 		return
 	}
-	path := r.URL.Path
+	path := r.URL.EscapedPath() // routed as sent, so a name holding an escaped slash stays one step
 	if path == "/user" {
 		s.user(w, token)
 		return
@@ -172,7 +172,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		s.refuse(w, outcome{kind: fault.NotFound})
 	case strings.HasPrefix(rest, "/releases/tags/"):
-		if rel := rp.byTag(strings.TrimPrefix(rest, "/releases/tags/")); rel != nil {
+		if rel := rp.byTag(unescape(strings.TrimPrefix(rest, "/releases/tags/"))); rel != nil {
 			s.json(w, r, s.release(rp, rel))
 			return
 		}

@@ -82,7 +82,7 @@ func (s *Server) org(w http.ResponseWriter, r *http.Request, org, rest, token st
 func (s *Server) read(w http.ResponseWriter, r *http.Request, rp *repo, rest string) {
 	f := s.fake
 	q := r.URL.Query()
-	parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+	parts := steps(rest)
 	switch {
 	case rest == "/pulls" || rest == "/issues":
 		flt := github.PullFilter{State: q.Get("state"), Base: q.Get("base")}
@@ -139,7 +139,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, rp *repo, rest str
 		}
 		s.json(w, r, map[string]any{"sha": c.SHA, "tree": map[string]string{"sha": c.Tree}, "committer": map[string]string{"date": c.Date.Format(time.RFC3339)}})
 	case parts[0] == "compare" && len(parts) > 1:
-		c, ok := rp.compares[strings.TrimPrefix(rest, "/compare/")]
+		c, ok := rp.compares[strings.Join(parts[1:], "/")]
 		if !ok {
 			s.refuse(w, notFound())
 			return
@@ -217,7 +217,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, rp *repo, rest str
 		}
 		s.pageIn(w, r, "variables", all)
 	case len(parts) == 3 && parts[0] == "actions" && parts[1] == "variables":
-		name := lastStep(r)
+		name := parts[2]
 		if v, ok := rp.vars[name]; ok {
 			s.json(w, r, map[string]string{"name": name, "value": v})
 			return
@@ -236,7 +236,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, rp *repo, rest str
 		}
 		s.page(w, r, all)
 	case len(parts) == 2 && parts[0] == "labels":
-		if i := rp.label(lastStep(r)); i >= 0 {
+		if i := rp.label(parts[1]); i >= 0 {
 			s.json(w, r, labelJSON(rp.labels[i]))
 			return
 		}
@@ -275,7 +275,7 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, rp *repo, rest, t
 	json.Unmarshal(sent, &body)
 	raw := map[string]json.RawMessage{} // which fields were sent, so an edit leaves the others
 	json.Unmarshal(sent, &raw)
-	parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+	parts := steps(rest)
 	answer := func(o outcome, status int, v any) {
 		if o.failed() {
 			s.refuse(w, o)
@@ -297,7 +297,7 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, rp *repo, rest, t
 		if _, ok := raw["color"]; ok {
 			e.Color = &body.Color
 		}
-		answer(rp.edit(lastStep(r), e), http.StatusOK, map[string]string{})
+		answer(rp.edit(parts[1], e), http.StatusOK, map[string]string{})
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[0] == "issues" && parts[2] == "labels":
 		o := outcome{}
 		for _, name := range body.Labels {
@@ -307,7 +307,7 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, rp *repo, rest, t
 		}
 		answer(o, http.StatusOK, []any{})
 	case r.Method == http.MethodDelete && len(parts) == 4 && parts[0] == "issues" && parts[2] == "labels":
-		answer(rp.remove(atoi(parts[1]), lastStep(r)), http.StatusOK, []any{})
+		answer(rp.remove(atoi(parts[1]), parts[3]), http.StatusOK, []any{})
 	case r.Method == http.MethodPost && (rest == "/git/refs" || rest == "/pulls" || rest == "/issues"):
 		var made struct{ Ref, SHA, Title, Head, Base string }
 		json.Unmarshal(sent, &made)
@@ -363,9 +363,16 @@ func atoi(s string) int {
 	return n
 }
 
-// lastStep is the last step of r's path as it was sent, unescaped, so a name holding a slash stays one name.
-func lastStep(r *http.Request) string {
-	p := r.URL.EscapedPath()
-	step, _ := url.PathUnescape(p[strings.LastIndex(p, "/")+1:])
-	return step
+// steps is the escaped path rest split at its slashes, each step unescaped, so a name holding an escaped slash stays one step.
+func steps(rest string) []string {
+	out := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+	for i, s := range out {
+		out[i] = unescape(s)
+	}
+	return out
+}
+
+func unescape(s string) string {
+	out, _ := url.PathUnescape(s)
+	return out
 }
