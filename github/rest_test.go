@@ -146,6 +146,26 @@ func TestARedirectOffGitHubIsRefused(t *testing.T) {
 	want(t, err, problem.TypeFailed, github.ReasonFailed)
 }
 
+func TestAWriteRedirectedToNoRepositoryIDIsNotRead(t *testing.T) {
+	for _, id := range []string{"abc", "..", "1x"} {
+		var reads atomic.Int32
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				reads.Add(1)
+				return
+			}
+			w.Header().Set("Location", "http://"+r.Host+"/repositories/"+id+"/labels")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}))
+		err := open(t, github.Config{API: api.URL, Token: githubtest.TokenOf(tok, "")}).CreateLabel(ctx, pub, github.Label{Name: "x"})
+		api.Close()
+		want(t, err, problem.TypeFailed, github.ReasonFailed)
+		if reads.Load() != 0 {
+			t.Errorf("a redirect to /repositories/%s was read %d times; want none", id, reads.Load())
+		}
+	}
+}
+
 func TestAnAnswerOver16MiBIsRefused(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`"`))

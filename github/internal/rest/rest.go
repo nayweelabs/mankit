@@ -667,6 +667,9 @@ func (c *Client) movedWrite(ctx context.Context, resp *http.Response) error {
 		return gone
 	}
 	id, _, _ := strings.Cut(rest, "/")
+	if id == "" || strings.Trim(id, "0123456789") != "" { // anything but digits could lead the read token elsewhere
+		return gone
+	}
 	var repo Repo
 	if err := c.read(ctx, "", "/repositories/"+id, true, &repo); err != nil || repo.FullName == "" {
 		return gone
