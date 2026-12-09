@@ -36,6 +36,7 @@ three, instead of being made three times.
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
 | `store/sqlstore` | A store scope in a SQL database through bun, in any dialect bun speaks: what a database adapter shares; a `store.Keeper` behind the port, so turns, Wants and the read-back stay the store's |
 | `store/sqlite` | The enterprise feature `store-sqlite`: `sqlstore` over SQLite in pure Go; on, every scope the app opens is kept in one database in its data folder, never in files |
+| `store/postgres` | The enterprise feature `store-postgres`: `sqlstore` over PostgreSQL (pgx); on, every scope the app opens is kept in the database its `store.postgres.url` names, never in files |
 
 ## Settings
 
