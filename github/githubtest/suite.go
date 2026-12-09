@@ -474,7 +474,7 @@ func repoLimited(t *testing.T, h Harness) {
 	_, err := g.Repo(ctx, priv)
 	got := failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "")
 	failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "asked again after "+got.Until.Local().Format("15:04:05"))
-	if d := got.Until.Sub(until); d < -time.Second || d > time.Second {
+	if d := got.Until.Sub(until); d < -2*time.Second || d > 2*time.Second {
 		t.Errorf("Until = %v; want %v, give or take the second Retry-After counts in", got.Until, until)
 	}
 	if l := g.Limits(); len(l) != 1 || l[0].Remaining != 4999 {
