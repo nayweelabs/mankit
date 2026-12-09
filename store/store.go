@@ -513,11 +513,13 @@ func (x *tx) list(prefix Key) ([]Key, error) {
 			out = append(out, k)
 		}
 	}
-	// A walk of the folders: a key's steps compared one by one, so shop/a/x.yml comes before shop/a-b.yml as Scope.List has it.
-	slices.SortFunc(out, func(a, b Key) int {
-		return slices.Compare(strings.Split(string(a), "/"), strings.Split(string(b), "/"))
-	})
+	slices.SortFunc(out, walkOrder)
 	return out, nil
+}
+
+// walkOrder is a walk of the folders: a key's steps compared one by one, so shop/a/x.yml comes before shop/a-b.yml as Scope.List has it.
+func walkOrder(a, b Key) int {
+	return slices.Compare(strings.Split(string(a), "/"), strings.Split(string(b), "/"))
 }
 
 // PutExec is Put of a file that may be run, such as a script: it is written with the run bit wherever it may be read.

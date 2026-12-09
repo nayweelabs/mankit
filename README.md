@@ -34,6 +34,7 @@ three, instead of being made three times.
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
+| `store/mongostore` | The enterprise feature `store-mongodb`: every scope kept in a MongoDB replica set, each change one transaction (see [MongoDB](#mongodb)) |
 
 ## Settings
 
@@ -1080,13 +1081,48 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
 - The adapter is picked in one place, through the app's feature list
   (G-CODE-7): files, always on, unless an enterprise adapter's feature is on
   (ADR-E9); a feature that is on but cannot run refuses the scope and never
-  falls back to files. No other adapter is built yet.
+  falls back to files. An adapter in a package of its own is an `Opener`,
+  whose `Backend` makes a change all or nothing by itself: no journal, no
+  marks, nothing ever unfinished. MongoDB is the one built (below).
 - Problems are ADR-S21's, with `at[].file` the key: `outside`, `changed`,
   `not_owned`, `unfinished_change` (`store.Reason…`), and the queue's reasons.
 
 `storetest.Run(t, harness)` is the conformance suite any adapter runs, with a
 crash after each write of every kind of change. `store/testdata/twouser.sh`
 runs two users on two machines (containers) sharing one served folder.
+
+### MongoDB
+
+`store/mongostore` is the enterprise feature `store-mongodb` (ADR-E9): every
+scope the app opens is kept in a MongoDB replica set instead of files. An app
+that does not import it links none of the driver; off, nothing changes.
+
+```go
+list := features.New([]features.Feature{mongostore.Feature}, store)
+err := mongostore.Attach(list, mongostore.Config{}) // the URL from NW_STORE_MONGODB_URL
+```
+
+- `NW_STORE_MONGODB_URL` is a connection string naming a replica set, the
+  database in its path (`naywee` when none), such as
+  `mongodb://127.0.0.1:27017/naywee?replicaSet=rs0`. It is never written to a
+  message or a log: the string and its password show as `[REDACTED]`.
+- A change is one transaction (snapshot reads, majority writes): each `Want`
+  is checked again inside it, every file is one document in `things`, and the
+  scope's count in `revisions` goes up, so two commits to one scope from any
+  machine meet as a write conflict and one is tried again. A transaction needs
+  a replica set; a single node is enough (`mongod --replSet rs0`, then
+  `rs.initiate()`). A lone server is refused as `no_replica_set`.
+- A scope is named by its folder's path; the turns are still taken in that
+  folder's `.queue` on each machine, and across machines the transaction keeps
+  a change whole. A folder is there while a file is inside it.
+- A process killed half way leaves nothing: its transaction never commits.
+  The server holds its open transaction until `transactionLifetimeLimitSeconds`
+  (60 by default) passes, so the next change to the same things waits that
+  long, trying again.
+- A file is at most MongoDB's 16 MB document.
+
+`MANKIT_TEST_MONGO_URL` runs its tests, the conformance suite among them,
+against a replica set; unset, they are skipped.
 
 ## Why textinput is vendored
 
