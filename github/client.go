@@ -12,8 +12,8 @@ import (
 
 // Client is the port over GitHub's REST API; it implements every area interface.
 type Client struct {
-	rest  *rest.Client
-	token TokenSource
+	rest         *rest.Client
+	token, write TokenSource
 }
 
 var (
@@ -28,6 +28,13 @@ func Open(c Config) (*Client, error) {
 	if c.Token != nil {
 		rc.Token = c.Token.Token
 	}
+	write := c.WriteToken
+	if write == nil {
+		write = c.Token
+	}
+	if write != nil {
+		rc.WriteToken = write.Token
+	}
 	if c.OnMoved != nil {
 		rc.OnMoved = func(old, new string) { c.OnMoved(Repo(old), Repo(new)) }
 	}
@@ -39,7 +46,7 @@ func Open(c Config) (*Client, error) {
 		}
 		return nil, &Failure{Problem: problem.Fail(problem.TypeRefused, "", "GitHub cannot be opened: "+err.Error())}
 	}
-	return &Client{rest: r, token: c.Token}, nil
+	return &Client{rest: r, token: c.Token, write: write}, nil
 }
 
 // LatestRelease is the newest release that is neither a draft nor a prerelease.
@@ -148,15 +155,24 @@ func release(r rest.Release) Release {
 	return out
 }
 
-// fail is the adapter's error as a Failure of call with args.
+// fail is the adapter's error of a read as a Failure of call with args, its fix the read token's.
 func (c *Client) fail(err error, call string, args ...string) *Failure {
+	return failure(err, c.token, call, args)
+}
+
+// failWrite is the adapter's error of a write as a Failure of call with args, its fix the write token's.
+func (c *Client) failWrite(err error, call string, args ...string) *Failure {
+	return failure(err, c.write, call, args)
+}
+
+func failure(err error, token TokenSource, call string, args []string) *Failure {
 	var e *rest.Error
 	if !errors.As(err, &e) {
 		return fault.Fault{Kind: fault.Failed, Call: call, Args: args, Said: err.Error()}.Failure("")
 	}
 	fix := ""
-	if c.token != nil {
-		fix = c.token.Fix()
+	if token != nil {
+		fix = token.Fix()
 	}
-	return fault.Fault{Kind: e.Kind, Call: call, Args: args, Said: e.Said, Until: e.Until, Need: e.Need, Token: e.Token, Seen: e.Seen, Cause: e.Cause}.Failure(fix)
+	return fault.Fault{Kind: e.Kind, Call: call, Args: args, Said: e.Said, Until: e.Until, NewName: e.NewName, Need: e.Need, Token: e.Token, Seen: e.Seen, Cause: e.Cause}.Failure(fix)
 }

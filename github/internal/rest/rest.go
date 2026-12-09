@@ -2,6 +2,7 @@
 package rest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,7 @@ var githubHosts = []string{
 type Config struct {
 	API, Web    string
 	Token       func(ctx context.Context) (string, error) // nil is no token
+	WriteToken  func(ctx context.Context) (string, error) // nil writes with Token
 	HTTP        *http.Client
 	Cache       *store.Scope
 	CachePrefix store.Key
@@ -51,13 +53,14 @@ type Config struct {
 
 // Error is a call gone wrong, with the facts the port words it from.
 type Error struct {
-	Kind  fault.Kind
-	Said  string // what GitHub or the network said, never the token
-	Until time.Time
-	Need  []string
-	Token bool  // a token was sent
-	Seen  bool  // the repository was seen, the thing inside it was not
-	Cause error // the store's error, for Kept; the context's, for Stopped
+	Kind    fault.Kind
+	Said    string // what GitHub or the network said, never the token
+	Until   time.Time
+	NewName string // moved: the repository's new name
+	Need    []string
+	Token   bool  // a token was sent
+	Seen    bool  // the repository was seen, the thing inside it was not
+	Cause   error // the store's error, for Kept; the context's, for Stopped
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("github: kind %d: %s", e.Kind, e.Said) }
@@ -66,6 +69,7 @@ func (e *Error) Error() string { return fmt.Sprintf("github: kind %d: %s", e.Kin
 type Client struct {
 	api, web *url.URL
 	token    func(context.Context) (string, error)
+	write    func(context.Context) (string, error)
 	http     *http.Client
 	cache    *store.Scope
 	prefix   store.Key
@@ -94,9 +98,12 @@ func New(c Config) (*Client, error) {
 	if n == 0 {
 		n = defaultInFlght
 	}
-	cl := &Client{api: api, web: web, token: c.Token, cache: c.Cache, prefix: c.CachePrefix, slots: make(chan struct{}, n), now: c.Now, onMoved: c.OnMoved, limits: map[string]Limit{}}
+	cl := &Client{api: api, web: web, token: c.Token, write: c.WriteToken, cache: c.Cache, prefix: c.CachePrefix, slots: make(chan struct{}, n), now: c.Now, onMoved: c.OnMoved, limits: map[string]Limit{}}
 	if cl.token == nil {
 		cl.token = func(context.Context) (string, error) { return "", nil }
+	}
+	if cl.write == nil {
+		cl.write = cl.token
 	}
 	if cl.now == nil {
 		cl.now = time.Now
@@ -158,6 +165,13 @@ func (c *Client) allowed(u *url.URL) error {
 	}
 	return fmt.Errorf("refusing %s: only https is allowed", u.Redacted())
 }
+
+type freshKey struct{}
+
+// Fresh is ctx whose reads ask GitHub without the kept ETag, so the answer comes whole and is kept anew.
+func Fresh(ctx context.Context) context.Context { return context.WithValue(ctx, freshKey{}, true) }
+
+func fresh(ctx context.Context) bool { v, _ := ctx.Value(freshKey{}).(bool); return v }
 
 // call is what one request carries through its redirects.
 type call struct {
@@ -250,11 +264,16 @@ type answer struct {
 }
 
 // tokenOf is the token to send, looked up once per call; "" is none. A done ctx stops the call before the TokenSource is asked, and when it ends the asking.
-func (c *Client) tokenOf(ctx context.Context) (string, error) {
+func (c *Client) tokenOf(ctx context.Context) (string, error) { return c.lookUp(ctx, c.token) }
+
+// writeTokenOf is the token a write sends: the write token, or the read token when the app set none.
+func (c *Client) writeTokenOf(ctx context.Context) (string, error) { return c.lookUp(ctx, c.write) }
+
+func (c *Client) lookUp(ctx context.Context, source func(context.Context) (string, error)) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", &Error{Kind: fault.Stopped, Said: err.Error(), Cause: err}
 	}
-	token, err := c.token(ctx)
+	token, err := source(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", &Error{Kind: fault.Stopped, Said: ctx.Err().Error(), Cause: ctx.Err()}
@@ -269,7 +288,7 @@ func (c *Client) get(ctx context.Context, token, path string, keep bool) (answer
 	keep = keep && c.cache != nil
 	var known kept
 	var have bool
-	if keep {
+	if keep && !fresh(ctx) {
 		var err error
 		if known, have, err = c.recall(path); err != nil {
 			return answer{}, err
@@ -286,7 +305,7 @@ func (c *Client) get(ctx context.Context, token, path string, keep bool) (answer
 			h.Set("If-None-Match", known.ETag)
 		}
 		st := &call{}
-		resp, body, err := c.do(ctx, c.api.String()+path, h, st, apiTimeout)
+		resp, body, err := c.do(ctx, http.MethodGet, c.api.String()+path, h, nil, st, apiTimeout)
 		if err != nil {
 			return answer{}, err
 		}
@@ -313,25 +332,25 @@ func (c *Client) get(ctx context.Context, token, path string, keep bool) (answer
 	}
 }
 
-// do sends one GET to rawURL in a slot, read whole up to maxBody, within timeout when it is not zero.
-func (c *Client) do(ctx context.Context, rawURL string, h http.Header, st *call, timeout time.Duration) (*http.Response, []byte, error) {
-	resp, done, err := c.open(ctx, rawURL, h, st, timeout, true)
+// do sends one request to rawURL in a slot, its answer read whole up to maxBody, within timeout when it is not zero.
+func (c *Client) do(ctx context.Context, method, rawURL string, h http.Header, body []byte, st *call, timeout time.Duration) (*http.Response, []byte, error) {
+	resp, done, err := c.open(ctx, method, rawURL, h, body, st, timeout, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer done()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return nil, nil, c.netErr(ctx, err)
 	}
-	if len(body) > maxBody {
+	if len(answer) > maxBody {
 		return nil, nil, &Error{Kind: fault.Failed, Said: fmt.Sprintf("its answer to %s is larger than 16 MiB", redacted(rawURL))}
 	}
-	return resp, body, nil
+	return resp, answer, nil
 }
 
-// open sends one GET to rawURL, in a slot when slot is set; done closes the body and gives the slot back.
-func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *call, timeout time.Duration, slot bool) (*http.Response, func(), error) {
+// open sends one request to rawURL, in a slot when slot is set; done closes the body and gives the slot back.
+func (c *Client) open(ctx context.Context, method, rawURL string, h http.Header, body []byte, st *call, timeout time.Duration, slot bool) (*http.Response, func(), error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, nil, &Error{Kind: fault.Failed, Said: fmt.Sprintf("%q is no URL", rawURL)}
@@ -350,7 +369,11 @@ func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *cal
 	if timeout > 0 {
 		callCtx, cancel = context.WithTimeout(ctx, timeout)
 	}
-	req, err := http.NewRequestWithContext(context.WithValue(callCtx, callKey{}, st), http.MethodGet, rawURL, nil)
+	var in io.Reader
+	if body != nil {
+		in = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(context.WithValue(callCtx, callKey{}, st), method, rawURL, in)
 	if err != nil {
 		cancel()
 		give()
@@ -501,7 +524,7 @@ func (c *Client) next(h http.Header) (string, error) {
 
 // told passes a rename the API redirected repo to on to OnMoved, with the new name GitHub gives for it.
 func (c *Client) told(ctx context.Context, token, repo, movedTo string) {
-	if movedTo == "" || c.onMoved == nil {
+	if movedTo == "" || repo == "" || c.onMoved == nil {
 		return
 	}
 	a, err := c.get(ctx, token, movedTo, true)
@@ -519,6 +542,145 @@ func (c *Client) told(ctx context.Context, token, repo, movedTo string) {
 func decode(body []byte, into any, what string) error {
 	if err := json.Unmarshal(body, into); err != nil {
 		return &Error{Kind: fault.Failed, Said: what + ": its answer is not the JSON expected: " + err.Error()}
+	}
+	return nil
+}
+
+// read is the API's answer to path decoded into v, kept by its ETag when keep is set; a rename of repo it followed is told.
+func (c *Client) read(ctx context.Context, repo, path string, keep bool, v any) error {
+	token, err := c.tokenOf(ctx)
+	if err != nil {
+		return err
+	}
+	a, err := c.get(ctx, token, path, keep)
+	if err != nil {
+		return err
+	}
+	if err := decode(a.body, v, path); err != nil {
+		return err
+	}
+	c.told(ctx, token, repo, a.moved)
+	return nil
+}
+
+// list is at most max entries of path's list, every page up to the page cap; key names the field the entries are in, "" when the answer is the list itself.
+func list[T any](ctx context.Context, c *Client, repo, path string, keep bool, max int, key string) ([]T, error) {
+	token, err := c.tokenOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if max <= 0 {
+		max = pageCap * 100
+	}
+	out := []T{}
+	moved, err := c.pages(ctx, token, path, pageCap, keep, func(body []byte) (bool, error) {
+		page, err := entries[T](body, key, path)
+		if err != nil {
+			return false, err
+		}
+		out = append(out, page[:min(len(page), max-len(out))]...)
+		return len(out) < max && len(page) > 0, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.told(ctx, token, repo, moved)
+	return out, nil
+}
+
+// entries is one page of a list, from the field key or, when key is "", the answer itself.
+func entries[T any](body []byte, key, path string) ([]T, error) {
+	if key != "" {
+		var wrapped map[string]json.RawMessage
+		if err := decode(body, &wrapped, path); err != nil {
+			return nil, err
+		}
+		body = wrapped[key]
+		if body == nil {
+			return nil, nil
+		}
+	}
+	var page []T
+	return page, decode(body, &page, path)
+}
+
+// send is one write with the write token, body sent as JSON when it is not nil: refused without a token, without asking GitHub; a write to a renamed repository is Moved with its new name, never followed.
+func (c *Client) send(ctx context.Context, method, path string, body any) ([]byte, error) {
+	token, err := c.writeTokenOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if token == "" {
+		return nil, &Error{Kind: fault.Token} // no token is set: GitHub would only refuse it
+	}
+	h := http.Header{}
+	h.Set("Accept", "application/vnd.github+json")
+	h.Set("X-GitHub-Api-Version", apiVersion)
+	h.Set("Authorization", "Bearer "+token)
+	var in []byte
+	if body != nil {
+		if in, err = json.Marshal(body); err != nil {
+			return nil, &Error{Kind: fault.Failed, Said: err.Error()}
+		}
+		h.Set("Content-Type", "application/json")
+	}
+	resp, answer, err := c.do(ctx, method, c.api.String()+path, h, in, &call{noFollow: true}, apiTimeout)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode <= 299:
+		return answer, nil
+	case resp.StatusCode >= 300 && resp.StatusCode <= 399:
+		return nil, c.movedWrite(ctx, resp)
+	case resp.StatusCode == http.StatusUnprocessableEntity && exists(answer):
+		return nil, &Error{Kind: fault.Duplicate, Token: true}
+	}
+	return nil, c.fault(resp, answer, true, method+" "+path)
+}
+
+// exists is whether a 422's errors say the thing is already there.
+func exists(body []byte) bool {
+	var v struct {
+		Errors []struct {
+			Code string `json:"code"`
+		} `json:"errors"`
+	}
+	json.Unmarshal(body, &v)
+	for _, e := range v.Errors {
+		if e.Code == "already_exists" {
+			return true
+		}
+	}
+	return false
+}
+
+// movedWrite is a write GitHub redirected, as it does one to a renamed repository: Moved, with the new name read with the read token.
+func (c *Client) movedWrite(ctx context.Context, resp *http.Response) error {
+	gone := &Error{Kind: fault.Failed, Said: resp.Status + ": the write was redirected to " + redacted(resp.Header.Get("Location")), Token: true}
+	loc, err := resp.Location()
+	if err != nil || loc.Host != c.api.Host {
+		return gone
+	}
+	rest, ok := strings.CutPrefix(loc.Path, c.api.Path+"/repositories/")
+	if !ok {
+		return gone
+	}
+	id, _, _ := strings.Cut(rest, "/")
+	var repo Repo
+	if err := c.read(ctx, "", "/repositories/"+id, true, &repo); err != nil || repo.FullName == "" {
+		return gone
+	}
+	return &Error{Kind: fault.Moved, NewName: repo.FullName, Token: true}
+}
+
+// searchSpent is a rate_limited Error while the search budget GitHub last said is spent, so a search is refused without asking.
+func (c *Client) searchSpent() error {
+	c.mu.Lock()
+	l, ok := c.limits["search"]
+	c.mu.Unlock()
+	if ok && l.Remaining == 0 && l.Reset.After(c.now()) {
+		return &Error{Kind: fault.RateLimited, Until: l.Reset}
 	}
 	return nil
 }
