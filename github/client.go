@@ -23,6 +23,7 @@ var (
 	_ Orgs     = (*Client)(nil)
 	_ Code     = (*Client)(nil)
 	_ Pulls    = (*Client)(nil)
+	_ Actions  = (*Client)(nil)
 )
 
 // Open is a Client for c; a base URL that is neither https nor plain http to this machine is refused.
