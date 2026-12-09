@@ -151,15 +151,22 @@ func (f Fault) Failure(fix string) *Failure {
 		detail = what + ": " + f.Said
 	default:
 		typ = problem.TypeNotFound
+		notFound := what + " was not found"
+		if f.Call == Releases || f.Call == Tags { // What names a list
+			notFound = what + " were not found"
+		}
 		switch {
 		case f.Seen:
-			detail = what + " was not found"
+			detail = notFound
 		case f.Token:
-			detail = what + " was not found with the token; check what it can see" + then(fix, "")
+			detail = notFound + " with the token; check what it can see"
+			if fix != "" {
+				detail += ": " + fix
+			}
 		case fix != "":
-			detail = what + " was not found; if it is private, set a token: " + fix
+			detail = notFound + "; if it is private, set a token: " + fix
 		default:
-			detail = what + " was not found; if it is private, a GitHub token is needed"
+			detail = notFound + "; if it is private, a GitHub token is needed"
 		}
 	}
 	return &Failure{Problem: problem.Fail(typ, reason, detail), Until: f.Until, NewName: f.NewName, Need: f.Need}

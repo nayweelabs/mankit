@@ -28,7 +28,10 @@ func TestWords(t *testing.T) {
 		{Fault{Kind: Failed, Call: Repo, Args: []string{"o/r"}, Said: "500"}, "", problem.TypeFailed, ReasonFailed, "(500); try again later"},
 		{Fault{Kind: NotFound, Call: Repo, Args: []string{"o/r"}}, "nw-x token set", problem.TypeNotFound, "", "if it is private, set a token: nw-x token set"},
 		{Fault{Kind: NotFound, Call: Repo, Args: []string{"o/r"}}, "", problem.TypeNotFound, "", "if it is private, a GitHub token is needed"},
-		{Fault{Kind: NotFound, Call: Repo, Args: []string{"o/r"}, Token: true}, "nw-x token set", problem.TypeNotFound, "", "check what it can see; nw-x token set"},
+		{Fault{Kind: NotFound, Call: Repo, Args: []string{"o/r"}, Token: true}, "nw-x token set", problem.TypeNotFound, "", "check what it can see: nw-x token set"},
+		{Fault{Kind: NotFound, Call: Repo, Args: []string{"o/r"}, Token: true}, "", problem.TypeNotFound, "", "o/r was not found with the token; check what it can see"},
+		{Fault{Kind: NotFound, Call: Releases, Args: []string{"o/x"}}, "", problem.TypeNotFound, "", "the releases of o/x were not found; if it is private, a GitHub token is needed"},
+		{Fault{Kind: NotFound, Call: Tags, Args: []string{"o/x"}, Token: true}, "nw-x token set", problem.TypeNotFound, "", "the tags of o/x were not found with the token; check what it can see: nw-x token set"},
 		{Fault{Kind: NotFound, Call: DownloadAsset, Args: []string{"o/r", "v1", "x"}, Token: true, Seen: true}, "nw-x token set", problem.TypeNotFound, "", "x in o/r v1 was not found"},
 		{Fault{Kind: Stopped, Call: Repo, Args: []string{"o/r"}, Said: "context canceled"}, "", problem.TypeFailed, "", "o/r: the call was stopped (context canceled)"},
 	}

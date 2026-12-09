@@ -228,7 +228,7 @@ func privateHidden(t *testing.T, h Harness) {
 	err = g.DownloadAsset(ctx, priv, "v0.1.0", "p.zip", &bytes.Buffer{})
 	failure(t, err, problem.TypeNotFound, "", "if it is private, set a token: "+fixWords)
 	_, err = h.open(t, world(), withToken(classic), nil).Repo(ctx, "nayweelabs/nowhere")
-	failure(t, err, problem.TypeNotFound, "", "check what it can see; "+fixWords)
+	failure(t, err, problem.TypeNotFound, "", "check what it can see: "+fixWords)
 }
 
 func repoAndTags(t *testing.T, h Harness) {
@@ -441,9 +441,11 @@ func hidden(t *testing.T, h Harness) {
 	f := world()
 	f.Hidden(priv, fine)
 	_, err := h.open(t, f, withToken(fine), nil).Repo(ctx, priv)
-	failure(t, err, problem.TypeNotFound, "", "check what it can see; "+fixWords)
+	failure(t, err, problem.TypeNotFound, "", string(priv)+" was not found with the token; check what it can see: "+fixWords)
+	_, err = h.open(t, f, withToken(fine), nil).Releases(ctx, priv, 0)
+	failure(t, err, problem.TypeNotFound, "", "the releases of "+string(priv)+" were not found with the token; check what it can see: "+fixWords)
 	err = h.open(t, f, withToken(fine), nil).DownloadAsset(ctx, priv, "v0.1.0", "p.zip", &bytes.Buffer{})
-	failure(t, err, problem.TypeNotFound, "", "check what it can see; "+fixWords)
+	failure(t, err, problem.TypeNotFound, "", "check what it can see: "+fixWords)
 	if _, err := h.open(t, f, withToken(classic), nil).Repo(ctx, priv); err != nil {
 		t.Fatalf("Repo with a token it is not hidden from = %v", err)
 	}
