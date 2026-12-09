@@ -39,9 +39,9 @@ func Attach(list *features.List) error {
 
 type module struct{}
 
-// OpenKeeper is the scope whose folder is root in the database of app, made with its folder when it is not there.
-func (module) OpenKeeper(app store.App, root string) (store.Keeper, error) {
-	path, err := File(app.ID)
+// Open is the scope at in the database of its app, made with its folder when it is not there.
+func (module) Open(at store.Place) (store.Backend, error) {
+	path, err := File(at.App.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -50,13 +50,18 @@ func (module) OpenKeeper(app store.App, root string) (store.Keeper, error) {
 		if errors.Is(err, disk.ErrNotOwned) || errors.Is(err, disk.ErrLink) {
 			reason = store.ReasonNotOwned
 		}
-		return nil, problem.FailAt(problem.TypeFailed, reason, "", fmt.Sprintf("the folder of %s's database cannot be used: %v", app.ID, err))
+		return nil, problem.FailAt(problem.TypeFailed, reason, "", fmt.Sprintf("the folder of %s's database cannot be used: %v", at.App.ID, err))
 	}
 	sqldb, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the database %s cannot be opened: %v", path, err))
 	}
-	return sqlstore.Open(context.Background(), bun.NewDB(sqldb, sqlitedialect.New()), root)
+	k, err := sqlstore.Open(context.Background(), bun.NewDB(sqldb, sqlitedialect.New()), at.Root)
+	if err != nil {
+		sqldb.Close()
+		return nil, err
+	}
+	return store.KeeperBackend(k), nil
 }
 
 // File is where app's database is: store.sqlite in the store's own folder of its data folder, private to this user (G-STACK-8).

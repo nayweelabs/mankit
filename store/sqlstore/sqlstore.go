@@ -1,5 +1,5 @@
 // Package sqlstore keeps store scopes in a SQL database through bun, in any dialect bun speaks (ADR-S22): one table of things by scope and key, one of revisions, and a change as one transaction.
-// A database adapter is this package and a dialect: it opens a bun.DB and hands it to Open, as store/sqlite does.
+// A database adapter is this package and a dialect: its store.Opener opens a bun.DB, hands it to Open and gives the port store.KeeperBackend of the keeper, as store/sqlite does.
 package sqlstore
 
 import (
