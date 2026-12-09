@@ -1011,7 +1011,8 @@ func (f *Fake) Probe(ctx context.Context, r github.Repo) ([]github.Access, error
 	return onRepo(ctx, f, fault.Probe, []string{string(r)}, func(rp *repo) ([]github.Access, outcome) {
 		out := make([]github.Access, len(probed))
 		for i, p := range probed {
-			out[i] = github.Access{Permission: p.permission, Read: true, Write: p.write && write != "" && f.known(write) && !f.refused && !f.readOnly[write]}
+			asked := p.write && write != ""
+			out[i] = github.Access{Permission: p.permission, Read: true, Write: asked && f.known(write) && !f.refused && !f.readOnly[write], WriteAsked: asked}
 		}
 		return out, outcome{}
 	})

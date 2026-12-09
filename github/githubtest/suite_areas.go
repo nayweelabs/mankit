@@ -568,20 +568,25 @@ func writeTokenApart(t *testing.T, h Harness) {
 
 func probe(t *testing.T, h Harness) {
 	f := work()
-	want := func(write bool) []github.Access {
-		return []github.Access{{Permission: "Contents", Read: true, Write: write}, {Permission: "Pull requests", Read: true, Write: write}, {Permission: "Issues", Read: true, Write: write}, {Permission: "Actions", Read: true, Write: false}, {Permission: "Variables", Read: true, Write: false}}
+	want := func(write, asked bool) []github.Access {
+		return []github.Access{{Permission: "Contents", Read: true, Write: write, WriteAsked: asked}, {Permission: "Pull requests", Read: true, Write: write, WriteAsked: asked},
+			{Permission: "Issues", Read: true, Write: write, WriteAsked: asked}, {Permission: "Actions", Read: true}, {Permission: "Variables", Read: true}}
 	}
-	got, err := h.open(t, f, withToken(readOnly), nil).Probe(ctx, pub)
-	if err != nil || !slices.Equal(got, want(false)) {
+	got, err := h.open(t, f, nil, nil).Probe(ctx, pub)
+	if err != nil || !slices.Equal(got, want(false, false)) {
+		t.Fatalf("Probe without a token = %+v, %v; want reads, and no write asked", got, err)
+	}
+	got, err = h.open(t, f, withToken(readOnly), nil).Probe(ctx, pub)
+	if err != nil || !slices.Equal(got, want(false, true)) {
 		t.Fatalf("Probe of a read-only token = %+v, %v; want reads alone", got, err)
 	}
 	got, err = h.open(t, f, withToken(writer), nil).Probe(ctx, pub)
-	if err != nil || !slices.Equal(got, want(true)) {
+	if err != nil || !slices.Equal(got, want(true, true)) {
 		t.Fatalf("Probe of a write token = %+v, %v; want reads and writes", got, err)
 	}
 	f.WriteToken = TokenOf(writer, fixWords)
 	got, err = h.open(t, f, withToken(readOnly), nil).Probe(ctx, pub)
-	if err != nil || !slices.Equal(got, want(true)) {
+	if err != nil || !slices.Equal(got, want(true, true)) {
 		t.Fatalf("Probe with a write token beside a read-only one = %+v, %v; want its writes", got, err)
 	}
 	if l, _ := h.open(t, f, withToken(writer), nil).RepoLabels(ctx, pub); len(l) != 2 {

@@ -69,8 +69,8 @@ func (c *Client) RemoveLabel(ctx context.Context, repo string, n int, name strin
 
 // Access is what a Client may do with one permission of a repository, by the name GitHub's token page gives it.
 type Access struct {
-	Permission  string
-	Read, Write bool
+	Permission              string
+	Read, Write, WriteAsked bool
 }
 
 // probe is how one permission is asked: a GET that needs it to read, and a POST with a body GitHub must reject that needs it to write.
@@ -109,7 +109,7 @@ func (c *Client) Probe(ctx context.Context, repo string) ([]Access, error) {
 		if a.Read, err = c.allows(ctx, read, http.MethodGet, repoPath(r.FullName)+"/"+p.read, nil); err != nil {
 			return nil, err
 		}
-		if p.write != "" && write != "" {
+		if a.WriteAsked = p.write != "" && write != ""; a.WriteAsked {
 			if a.Write, err = c.allows(ctx, write, http.MethodPost, repoPath(r.FullName)+"/"+p.write, []byte(p.body)); err != nil {
 				return nil, err
 			}

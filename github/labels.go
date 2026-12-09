@@ -30,7 +30,7 @@ type Labels interface {
 // Permissions asks what a Client may do in a repository.
 type Permissions interface {
 	// Probe is what the Client may read, with Config.Token, and write, with Config.WriteToken, in r, asked without changing anything:
-	// a write is asked with a body GitHub must reject, so an allowed one is refused as invalid. Write is asked for Contents, Pull requests and Issues; it is false for the others.
+	// a write is asked with a body GitHub must reject, so an allowed one is refused as invalid. Write is asked for Contents, Pull requests and Issues, and only when a write token is set.
 	Probe(ctx context.Context, r Repo) ([]Access, error)
 }
 
@@ -53,6 +53,7 @@ type Access struct {
 	Permission string
 	Read       bool
 	Write      bool
+	WriteAsked bool // false when Write was not asked, as no write token is set or the permission's write is not probed: Write is then false and says nothing
 }
 
 // RepoLabels is every label of r.
