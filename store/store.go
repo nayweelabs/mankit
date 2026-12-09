@@ -513,11 +513,15 @@ func (x *tx) list(prefix Key) ([]Key, error) {
 			out = append(out, k)
 		}
 	}
-	// A walk of the folders: a key's steps compared one by one, so shop/a/x.yml comes before shop/a-b.yml as Scope.List has it.
-	slices.SortFunc(out, func(a, b Key) int {
+	sortKeys(out)
+	return out, nil
+}
+
+// sortKeys puts keys in the order of a walk of the folders: a key's steps compared one by one, so shop/a/x.yml comes before shop/a-b.yml as Scope.List has it.
+func sortKeys(keys []Key) {
+	slices.SortFunc(keys, func(a, b Key) int {
 		return slices.Compare(strings.Split(string(a), "/"), strings.Split(string(b), "/"))
 	})
-	return out, nil
 }
 
 // PutExec is Put of a file that may be run, such as a script: it is written with the run bit wherever it may be read.
@@ -610,14 +614,18 @@ func (x *tx) stage(o op) error {
 }
 
 // meets refuses an op the change so far does not allow: a Want not met as changed, a file over a folder, a move onto a taken name or into itself.
-func (x *tx) meets(o op) error {
+func (x *tx) meets(o op) error { return meets(o, x.view) }
+
+// meets refuses an op that what look finds does not allow; look is what is at a key: a file's body, or a folder.
+// A change checks its ops with it as it stages them, against its view, and a keeper again as it makes them (kept).
+func meets(o op, look func(Key) ([]byte, bool, bool, error)) error {
 	at := o.key
 	if o.kind == opMove {
 		at = o.from
 		if o.key.within(o.from) {
 			return problem.FailAt(problem.TypeRefused, "", string(o.key), fmt.Sprintf("%s is inside %s, so %s cannot move there", o.key, o.from, o.from))
 		}
-		_, taken, _, err := x.view(o.key)
+		_, taken, _, err := look(o.key)
 		if err != nil {
 			return err
 		}
@@ -626,11 +634,11 @@ func (x *tx) meets(o op) error {
 		}
 	}
 	if o.kind != opRemove {
-		if err := x.noFileAbove(o.key); err != nil {
+		if err := noFileAbove(o.key, look); err != nil {
 			return err
 		}
 	}
-	body, there, folder, err := x.view(at)
+	body, there, folder, err := look(at)
 	if err != nil {
 		return err
 	}
@@ -643,10 +651,10 @@ func (x *tx) meets(o op) error {
 	return unmet(at, o.want, there, folder, body)
 }
 
-// noFileAbove refuses as changed a key whose folder the change so far has as a file.
-func (x *tx) noFileAbove(k Key) error {
+// noFileAbove refuses as changed a key whose folder look finds as a file.
+func noFileAbove(k Key, look func(Key) ([]byte, bool, bool, error)) error {
 	for p := path.Dir(string(k)); p != "."; p = path.Dir(p) {
-		_, there, folder, err := x.view(Key(p))
+		_, there, folder, err := look(Key(p))
 		if err != nil {
 			return err
 		}
