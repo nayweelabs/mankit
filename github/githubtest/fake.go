@@ -293,7 +293,7 @@ func (f *Fake) start(ctx context.Context, call string, args ...string) (token st
 	}
 	t, err := f.Token.Token(ctx)
 	if err != nil {
-		return "", nil, fail(outcome{kind: fault.Token, said: "the token cannot be read: " + err.Error()})
+		return "", nil, fail(outcome{kind: fault.Unread, said: err.Error()})
 	}
 	token = t
 	return token, fail, nil
@@ -526,11 +526,14 @@ func (f *Fake) Tags(ctx context.Context, r github.Repo) ([]github.Tag, error) {
 	return tags, nil
 }
 
-// WhoAmI is the account the token belongs to; without one GitHub refuses it.
+// WhoAmI is the account the token belongs to; without one it is refused without asking GitHub.
 func (f *Fake) WhoAmI(ctx context.Context) (github.Account, error) {
 	token, fail, err := f.start(ctx, fault.WhoAmI)
 	if err != nil {
 		return github.Account{}, err
+	}
+	if token == "" {
+		return github.Account{}, fail(outcome{kind: fault.Token}) // the adapter does not ask GitHub
 	}
 	f.mu.Lock()
 	a, o := f.whoAmI(token)

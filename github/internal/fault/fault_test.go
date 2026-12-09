@@ -17,7 +17,10 @@ func TestWords(t *testing.T) {
 		reason     string
 		detailEnds string
 	}{
-		{Fault{Kind: Token, Call: Repo, Args: []string{"o/r"}}, "nw-x token set", problem.TypeRefused, ReasonToken, "; nw-x token set"},
+		{Fault{Kind: Token, Call: Repo, Args: []string{"o/r"}, Token: true}, "nw-x token set", problem.TypeRefused, ReasonToken, "o/r: GitHub refused the token: it is wrong, expired or revoked; nw-x token set"},
+		{Fault{Kind: Token, Call: WhoAmI}, "nw-x token set", problem.TypeRefused, ReasonToken, "the token's account: no GitHub token is set; nw-x token set"},
+		{Fault{Kind: Token, Call: WhoAmI}, "", problem.TypeRefused, ReasonToken, "no GitHub token is set; set a GitHub token"},
+		{Fault{Kind: Unread, Call: Repo, Args: []string{"o/r"}, Said: "keychain locked"}, "nw-x token set", problem.TypeRefused, ReasonToken, "o/r: the GitHub token cannot be read (keychain locked); nw-x token set"},
 		{Fault{Kind: NotAllowed, Call: Repo, Args: []string{"o/r"}, Need: []string{"contents=read"}}, "nw-x token set", problem.TypeRefused, ReasonNotAllowed, "it needs contents=read; nw-x token set"},
 		{Fault{Kind: RateLimited, Call: Repo, Args: []string{"o/r"}, Until: until}, "", problem.TypeRefused, ReasonRateLimited, "asked again after 03:04:05"},
 		{Fault{Kind: Moved, Call: Repo, Args: []string{"o/r"}, NewName: "o/new"}, "", problem.TypeNotFound, ReasonMoved, "now o/new; change its name where it is set"},

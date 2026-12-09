@@ -64,6 +64,7 @@ func Run(t *testing.T, h Harness) {
 		{"a repository and its tags are read across pages", repoAndTags},
 		{"whoami tells a classic token from a fine-grained one", whoAmI},
 		{"a refused token is refused/github_token with the fix", tokenRefused},
+		{"a token that cannot be read is refused/github_token, said so, with the fix", tokenUnread},
 		{"a rate limit is said with when it lifts; the web site still answers", rateLimited},
 		{"an unreachable GitHub is failed/offline", offline},
 		{"a missing permission is refused/github_not_allowed naming it", notAllowed},
@@ -240,8 +241,28 @@ func whoAmI(t *testing.T, h Harness) {
 	if err != nil || a.Login != "elderlygate-ai" || !a.FineGrained || len(a.Scopes) != 0 || !a.Expires.Equal(time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)) {
 		t.Fatalf("fine-grained WhoAmI = %+v, %v", a, err)
 	}
-	_, err = h.open(t, world(), TokenOf("", fixWords), nil).WhoAmI(ctx)
-	failure(t, err, problem.TypeRefused, github.ReasonToken, fixWords)
+	g := h.open(t, world(), TokenOf("", fixWords), nil)
+	_, err = g.WhoAmI(ctx)
+	failure(t, err, problem.TypeRefused, github.ReasonToken, "the token's account: no GitHub token is set; "+fixWords)
+	if l := g.Limits(); len(l) != 0 {
+		t.Errorf("WhoAmI without a token asked GitHub (limits %+v); want it answered at once", l)
+	}
+}
+
+// unreadable is a TokenSource whose token cannot be read.
+type unreadable struct{}
+
+func (unreadable) Token(context.Context) (string, error) {
+	return "", errors.New("the keychain is locked")
+}
+func (unreadable) Fix() string { return fixWords }
+
+func tokenUnread(t *testing.T, h Harness) {
+	g := h.open(t, world(), unreadable{}, nil)
+	_, err := g.Repo(ctx, pub)
+	failure(t, err, problem.TypeRefused, github.ReasonToken, string(pub)+": the GitHub token cannot be read (the keychain is locked); "+fixWords)
+	_, err = g.WhoAmI(ctx)
+	failure(t, err, problem.TypeRefused, github.ReasonToken, "the token's account: the GitHub token cannot be read (the keychain is locked); "+fixWords)
 }
 
 func tokenRefused(t *testing.T, h Harness) {
@@ -249,7 +270,7 @@ func tokenRefused(t *testing.T, h Harness) {
 	f.TokenRefused()
 	g := h.open(t, f, withToken(classic), nil)
 	_, err := g.WhoAmI(ctx)
-	failure(t, err, problem.TypeRefused, github.ReasonToken, "; "+fixWords)
+	failure(t, err, problem.TypeRefused, github.ReasonToken, ": GitHub refused the token: it is wrong, expired or revoked (401 Unauthorized: Bad credentials); "+fixWords)
 	_, err = g.ReleaseByTag(ctx, pub, "v1.1.0")
 	failure(t, err, problem.TypeRefused, github.ReasonToken, "; "+fixWords)
 	_, err = h.open(t, world(), withToken("ghp_unknown"), nil).LatestRelease(ctx, pub)

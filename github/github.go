@@ -91,7 +91,7 @@ type Repos interface {
 
 // Accounts reads whose the token is.
 type Accounts interface {
-	// WhoAmI is the account the token belongs to; without a token GitHub refuses it.
+	// WhoAmI is the account the token belongs to; without a token it is refused/github_token, without asking GitHub.
 	WhoAmI(ctx context.Context) (Account, error)
 }
 

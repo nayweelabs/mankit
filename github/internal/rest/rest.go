@@ -253,7 +253,7 @@ type answer struct {
 func (c *Client) tokenOf(ctx context.Context) (string, error) {
 	token, err := c.token(ctx)
 	if err != nil {
-		return "", &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
+		return "", &Error{Kind: fault.Unread, Said: err.Error()}
 	}
 	return token, nil
 }

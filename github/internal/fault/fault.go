@@ -38,7 +38,8 @@ type Kind int
 // The kinds of Fault.
 const (
 	NotFound Kind = iota + 1
-	Token         // GitHub refused the token
+	Token         // GitHub refused the token; with Fault.Token false, none was set
+	Unread        // the app's TokenSource could not give the token
 	NotAllowed
 	RateLimited
 	Moved
@@ -107,7 +108,14 @@ func (f Fault) Failure(fix string) *Failure {
 	switch f.Kind {
 	case Token:
 		typ, reason = problem.TypeRefused, ReasonToken
-		detail = what + ": GitHub refused the token: it is wrong, expired or revoked" + said(f.Said) + then(fix, "give GitHub a token that works")
+		if f.Token {
+			detail = what + ": GitHub refused the token: it is wrong, expired or revoked" + said(f.Said) + then(fix, "give GitHub a token that works")
+		} else {
+			detail = what + ": no GitHub token is set" + said(f.Said) + then(fix, "set a GitHub token")
+		}
+	case Unread:
+		typ, reason = problem.TypeRefused, ReasonToken
+		detail = what + ": the GitHub token cannot be read" + said(f.Said) + then(fix, "give GitHub a token that works")
 	case NotAllowed:
 		typ, reason = problem.TypeRefused, ReasonNotAllowed
 		detail = what + ": GitHub does not allow the token this" + said(f.Said)

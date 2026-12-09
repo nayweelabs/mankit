@@ -251,11 +251,14 @@ func (c *Client) Tags(ctx context.Context, repo string) ([]Tag, error) {
 	return out, nil
 }
 
-// User is whose the token is: its login, a classic token's scopes, when it expires, and whether it is fine-grained. Never kept: its headers are the answer.
+// User is whose the token is, refused without asking GitHub when there is none: its login, a classic token's scopes, when it expires, and whether it is fine-grained. Never kept: its headers are the answer.
 func (c *Client) User(ctx context.Context) (User, error) {
 	token, err := c.tokenOf(ctx)
 	if err != nil {
 		return User{}, err
+	}
+	if token == "" {
+		return User{}, &Error{Kind: fault.Token} // no token is set: GitHub would only refuse it
 	}
 	a, err := c.get(ctx, token, "/user", false)
 	if err != nil {
