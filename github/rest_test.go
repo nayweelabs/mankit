@@ -246,3 +246,32 @@ func TestTheTokenIsLookedUpOncePerCall(t *testing.T) {
 		}
 	}
 }
+
+func TestTheAdapterStopsAtTheTenthPage(t *testing.T) {
+	f := githubtest.NewFake()
+	for i := range 1100 {
+		f.AddRelease(pub, githubtest.Rel{Tag: fmt.Sprintf("v0.0.%d", i), Draft: i%10 == 0})
+		f.AddTag(pub, fmt.Sprintf("t%d", i), fmt.Sprintf("%040d", i))
+	}
+	srv := githubtest.NewServer(t, f)
+	g := open(t, github.Config{API: srv.API(), Web: srv.Web()})
+	if _, err := g.Releases(ctx, pub, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Tags(ctx, pub); err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]int{}
+	for _, r := range srv.Requests() {
+		path, _, _ := strings.Cut(r.Path, "?")
+		pages[path]++
+		if strings.Contains(r.Path, "page=11") {
+			t.Errorf("the adapter asked for an 11th page: %s", r.Path)
+		}
+	}
+	for _, list := range []string{"/repos/" + string(pub) + "/releases", "/repos/" + string(pub) + "/tags"} {
+		if pages[list] != 10 {
+			t.Errorf("%s was read in %d pages; want 10", list, pages[list])
+		}
+	}
+}

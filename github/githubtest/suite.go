@@ -162,15 +162,25 @@ func releases(t *testing.T, h Harness) {
 
 func pageCap1000(t *testing.T, h Harness) {
 	f := NewFake()
-	for i := range 1005 {
-		f.AddRelease(pub, Rel{Tag: fmt.Sprintf("v0.0.%d", i)})
+	for i := range 1100 {
+		f.AddRelease(pub, Rel{Tag: fmt.Sprintf("v0.0.%d", i), Draft: i%10 == 0})
+		f.AddTag(pub, fmt.Sprintf("t%d", i), fmt.Sprintf("%040d", i))
 	}
-	got, err := h.open(t, f, nil, nil).Releases(ctx, pub, 0)
+	g := h.open(t, f, nil, nil)
+	// Every tenth release a draft: ten pages hold 900 releases, so the page cap, not max, ends the list.
+	got, err := g.Releases(ctx, pub, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1000 || got[0].Tag != "v0.0.1004" || got[999].Tag != "v0.0.5" {
-		t.Fatalf("Releases read %d, %s…%s; want the newest 1000", len(got), got[0].Tag, got[len(got)-1].Tag)
+	if len(got) != 900 || got[0].Tag != "v0.0.1099" || got[899].Tag != "v0.0.101" {
+		t.Fatalf("Releases read %d, %s…%s; want the 900 releases of the newest 1000", len(got), got[0].Tag, got[len(got)-1].Tag)
+	}
+	tags, err := g.Tags(ctx, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 1000 || tags[999].Name != "t999" {
+		t.Fatalf("Tags read %d; want the first 1000", len(tags))
 	}
 }
 

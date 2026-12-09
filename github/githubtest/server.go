@@ -143,8 +143,8 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.json(w, r, map[string]any{"full_name": rp.info.Name, "default_branch": rp.info.DefaultBranch, "private": rp.info.Private, "archived": rp.info.Archived})
 	case rest == "/releases":
 		var all []any
-		for _, rel := range rp.newest() {
-			all = append(all, s.release(rp, rel))
+		for i := len(rp.releases) - 1; i >= 0; i-- { // every release, newest first: the cap is the client's to keep
+			all = append(all, s.release(rp, rp.releases[i]))
 		}
 		s.page(w, r, all)
 	case rest == "/releases/latest":
