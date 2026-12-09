@@ -159,12 +159,12 @@ func (f *Fake) TokenRefused() { f.set(func() { f.refused = true }) }
 // RateLimited makes the API refuse every call for its rate limit until until; the web site still answers.
 func (f *Fake) RateLimited(until time.Time) { f.set(func() { f.limitUntil = until }) }
 
-// RateLimitedOn makes the API refuse calls on r alone for its rate limit until until, as RateLimited does every call.
+// RateLimitedOn makes the API refuse calls on r alone for its rate limit until until, as RateLimited does every call; r is the repository's current name, after Moved.
 func (f *Fake) RateLimitedOn(r github.Repo, until time.Time) {
 	f.set(func() { f.repoLimits[r] = until })
 }
 
-// Hidden makes r not found for token, a token GitHub takes, as GitHub answers a private repository the token was not given.
+// Hidden makes r not found for token, a token GitHub takes, as GitHub answers a private repository the token was not given; r is the repository's current name, after Moved.
 func (f *Fake) Hidden(r github.Repo, token string) {
 	f.set(func() {
 		if f.hidden[r] == nil {
