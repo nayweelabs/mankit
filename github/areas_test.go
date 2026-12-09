@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -82,6 +83,36 @@ func TestASpentSearchBudgetIsRefusedWithoutAsking(t *testing.T) {
 	}
 	if asked != 1 {
 		t.Fatalf("GitHub was asked %d searches; want one, the rest refused at home", asked)
+	}
+}
+
+func TestASearchAsksGitHubAgainOnceItsBudgetResets(t *testing.T) {
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	f := busy()
+	f.SearchLimited(until)
+	srv := githubtest.NewServer(t, f)
+	var now atomic.Int64
+	now.Store(time.Now().UnixNano())
+	g := open(t, github.Config{API: srv.API(), Web: srv.Web(), Token: githubtest.TokenOf(tok, ""), Now: func() time.Time { return time.Unix(0, now.Load()) }})
+	asked := func() int {
+		n := 0
+		for _, r := range srv.Requests() {
+			if strings.HasPrefix(r.Path, "/search/") {
+				n++
+			}
+		}
+		return n
+	}
+	for range 2 {
+		g.SearchPulls(ctx, github.PullSearch{Q: "org:nayweelabs"})
+	}
+	if asked() != 1 {
+		t.Fatalf("GitHub was asked %d searches while the budget was spent; want one", asked())
+	}
+	now.Store(until.Add(time.Second).UnixNano())
+	g.SearchPulls(ctx, github.PullSearch{Q: "org:nayweelabs"})
+	if asked() != 2 {
+		t.Fatalf("GitHub was asked %d searches after the budget reset; want the next one asked", asked())
 	}
 }
 
