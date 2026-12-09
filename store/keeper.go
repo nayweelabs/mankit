@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store/internal/crash"
@@ -162,6 +163,12 @@ func (e *ends) add(o op) {
 		*e = ends{}
 	}
 	m := *e
+	// A keeper's folder is there only while a thing is inside it, so a folder an op takes things out of may go: it is no longer read back.
+	for k, v := range m {
+		if v.there && !v.file && slices.ContainsFunc(o.keys(), func(at Key) bool { return at != k && at.within(k) }) {
+			delete(m, k)
+		}
+	}
 	switch o.kind {
 	case opPut:
 		m[o.key] = end{there: true, file: true, body: o.body}
