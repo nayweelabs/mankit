@@ -254,6 +254,10 @@ func (s *Server) refuse(w http.ResponseWriter, o outcome) {
 		status, msg = http.StatusUnauthorized, "Bad credentials"
 	case fault.RateLimited:
 		status, msg = http.StatusForbidden, "API rate limit exceeded"
+		if o.one { // as GitHub's secondary limit: calls are left, Retry-After says when to ask again
+			w.Header().Set("Retry-After", strconv.Itoa(int((time.Until(o.until)+time.Second-1)/time.Second)))
+			break
+		}
 		w.Header().Set("X-RateLimit-Remaining", "0")
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(o.until.Unix(), 10))
 	case fault.NotAllowed:

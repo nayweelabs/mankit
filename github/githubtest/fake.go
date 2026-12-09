@@ -212,6 +212,7 @@ type outcome struct {
 	seen  bool
 	said  string
 	until time.Time
+	one   bool // the rate limit is on one repository alone, so the calls left stay as they are
 	need  []string
 	cause error // the context's error, for Stopped
 }
@@ -266,7 +267,7 @@ func (f *Fake) access(name github.Repo, r *repo, token string) outcome {
 		return outcome{kind: fault.NotFound}
 	}
 	if until, ok := f.repoLimits[name]; ok {
-		return outcome{kind: fault.RateLimited, until: until}
+		return outcome{kind: fault.RateLimited, until: until, one: true}
 	}
 	return outcome{}
 }

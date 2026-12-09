@@ -470,9 +470,13 @@ func repoLimited(t *testing.T, h Harness) {
 	f.RateLimitedOn(priv, until)
 	g := h.open(t, f, withToken(classic), nil)
 	_, err := g.Repo(ctx, priv)
-	got := failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "asked again after "+until.Local().Format("15:04:05"))
-	if !got.Until.Equal(until) {
-		t.Errorf("Until = %v; want %v", got.Until, until)
+	got := failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "")
+	failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "asked again after "+got.Until.Local().Format("15:04:05"))
+	if d := got.Until.Sub(until); d < -time.Second || d > time.Second {
+		t.Errorf("Until = %v; want %v, give or take the second Retry-After counts in", got.Until, until)
+	}
+	if l := g.Limits(); len(l) != 1 || l[0].Remaining != 4999 {
+		t.Errorf("Limits = %+v; want core with 4999 left, as one repository's limit spends none of the others'", l)
 	}
 	if _, err := g.Repo(ctx, pub); err != nil {
 		t.Fatalf("Repo of another repository = %v; want it answered", err)
