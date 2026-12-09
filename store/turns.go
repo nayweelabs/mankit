@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"sync/atomic"
+
+	"go.naywee.com/mankit/v5/store/internal/crash"
 )
 
 // turns are the turns one change holds, each a ticket in a line's change queue (ADR-S14), taken the folder's first and given up last first; a line two keys share is taken once.
@@ -94,6 +96,14 @@ func (t *turns) over() bool {
 	return false
 }
 
+// stop says, once a turn's limit has passed, that the change stops before its next write.
+func (t *turns) stop() error {
+	if t.over() {
+		return errors.New("the turn's limit passed, so the change stopped before its next write")
+	}
+	return nil
+}
+
 // give lets go of every turn, last first, with the change's error; the queue's own answer, such as change_too_long, wins over it.
 func (t *turns) give(err error) error {
 	var queueErr error
@@ -105,7 +115,7 @@ func (t *turns) give(err error) error {
 		}
 	}
 	t.held = nil
-	if queueErr != nil && !errors.Is(err, errCrashed) {
+	if queueErr != nil && !errors.Is(err, crash.Err) {
 		return queueErr
 	}
 	return err
