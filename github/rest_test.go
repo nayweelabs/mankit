@@ -275,3 +275,35 @@ func TestTheAdapterStopsAtTheTenthPage(t *testing.T) {
 		}
 	}
 }
+
+func TestADownloadHoldsNoAPISlot(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{})
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("part"))
+		w.(http.Flusher).Flush()
+		close(started)
+		<-release
+	}))
+	defer web.Close()
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	defer letGo() // before web.Close, so a failing test never hangs on the held download
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"full_name":"nayweelabs/public"}`))
+	}))
+	defer api.Close()
+	g := open(t, github.Config{API: api.URL, Web: web.URL, MaxInFlight: 1})
+	done := make(chan error, 1)
+	go func() { done <- g.DownloadAsset(ctx, pub, "v1.0.0", "a.tar.gz", &bytes.Buffer{}) }()
+	<-started
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := g.Repo(c, pub); err != nil {
+		t.Fatalf("Repo while a download runs = %v; want it answered", err)
+	}
+	letGo()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

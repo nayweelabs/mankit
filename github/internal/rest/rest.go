@@ -309,7 +309,7 @@ func (c *Client) get(ctx context.Context, token, path string, keep bool) (answer
 
 // do sends one GET to rawURL in a slot, read whole up to maxBody, within timeout when it is not zero.
 func (c *Client) do(ctx context.Context, rawURL string, h http.Header, st *call, timeout time.Duration) (*http.Response, []byte, error) {
-	resp, done, err := c.open(ctx, rawURL, h, st, timeout)
+	resp, done, err := c.open(ctx, rawURL, h, st, timeout, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -324,8 +324,8 @@ func (c *Client) do(ctx context.Context, rawURL string, h http.Header, st *call,
 	return resp, body, nil
 }
 
-// open sends one GET to rawURL in a slot; done closes the body and gives the slot back.
-func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *call, timeout time.Duration) (*http.Response, func(), error) {
+// open sends one GET to rawURL, in a slot when slot is set; done closes the body and gives the slot back.
+func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *call, timeout time.Duration, slot bool) (*http.Response, func(), error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, nil, &Error{Kind: fault.Failed, Said: fmt.Sprintf("%q is no URL", rawURL)}
@@ -333,8 +333,12 @@ func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *cal
 	if err := c.allowed(u); err != nil {
 		return nil, nil, &Error{Kind: fault.Failed, Said: err.Error()}
 	}
-	if err := c.take(ctx); err != nil {
-		return nil, nil, err
+	give := func() {}
+	if slot {
+		if err := c.take(ctx); err != nil {
+			return nil, nil, err
+		}
+		give = c.give
 	}
 	callCtx, cancel := ctx, context.CancelFunc(func() {})
 	if timeout > 0 {
@@ -343,18 +347,18 @@ func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *cal
 	req, err := http.NewRequestWithContext(context.WithValue(callCtx, callKey{}, st), http.MethodGet, rawURL, nil)
 	if err != nil {
 		cancel()
-		c.give()
+		give()
 		return nil, nil, &Error{Kind: fault.Failed, Said: err.Error()}
 	}
 	req.Header = h
 	resp, err := c.http.Do(req)
 	if err != nil {
 		cancel()
-		c.give()
+		give()
 		return nil, nil, c.netErr(ctx, err)
 	}
 	c.note(resp.Header)
-	return resp, func() { resp.Body.Close(); cancel(); c.give() }, nil
+	return resp, func() { resp.Body.Close(); cancel(); give() }, nil
 }
 
 // refusedRedirect is a redirect the host rules refuse: GitHub answered, so it is no network failure.

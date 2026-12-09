@@ -92,7 +92,7 @@ func jsonQuote(s string) string {
 
 // latestWeb is the tag the web site's releases/latest redirects to; any failure is left to the API.
 func (c *Client) latestWeb(ctx context.Context, repo string) (string, bool) {
-	resp, done, err := c.open(ctx, c.web.String()+"/"+repo+"/releases/latest", http.Header{}, &call{noFollow: true}, apiTimeout)
+	resp, done, err := c.open(ctx, c.web.String()+"/"+repo+"/releases/latest", http.Header{}, &call{noFollow: true}, apiTimeout, true)
 	if err != nil {
 		return "", false
 	}
@@ -190,9 +190,9 @@ func (c *Client) Download(ctx context.Context, repo, tag, name string, w io.Writ
 	return &Error{Kind: fault.NotFound, Token: true, Seen: true}
 }
 
-// stream copies rawURL's body to w, bounded by ctx alone.
+// stream copies rawURL's body to w, bounded by ctx alone and outside the MaxInFlight slots, so a long download holds up no API call.
 func (c *Client) stream(ctx context.Context, rawURL string, h http.Header, w io.Writer, token bool) error {
-	resp, done, err := c.open(ctx, rawURL, h, &call{}, 0)
+	resp, done, err := c.open(ctx, rawURL, h, &call{}, 0, false)
 	if err != nil {
 		return err
 	}
