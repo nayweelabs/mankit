@@ -34,6 +34,8 @@ three, instead of being made three times.
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
+| `store/sqlstore` | A store scope in a SQL database through bun, in any dialect bun speaks: what a database adapter shares; a `store.Keeper` behind the port, so turns, Wants and the read-back stay the store's |
+| `store/sqlite` | The enterprise feature `store-sqlite`: `sqlstore` over SQLite in pure Go; on, every scope the app opens is kept in one database in its data folder, never in files |
 
 ## Settings
 
