@@ -1,0 +1,323 @@
+package githubtest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"go.naywee.com/mankit/v5/github"
+	"go.naywee.com/mankit/v5/problem"
+)
+
+// GitHub is everything the port offers in G1, as the suite calls it.
+type GitHub interface {
+	github.Releases
+	github.Repos
+	github.Accounts
+	Limits() []github.Limit
+}
+
+// Harness is how a client is handed to the suite.
+type Harness struct {
+	// Open is a client of the GitHub f holds, sending token's token (nil for none) and telling onMoved of renames, as Config would.
+	Open func(t *testing.T, f *Fake, token github.TokenSource, onMoved func(old, new github.Repo)) GitHub
+}
+
+// Run runs the whole suite against h.
+func Run(t *testing.T, h Harness) {
+	tests := []struct {
+		name string
+		run  func(*testing.T, Harness)
+	}{
+		{"the latest release is found with a token and without", latest},
+		{"releases come newest first, drafts left out, up to max", releases},
+		{"a list stops at the page cap", pageCap1000},
+		{"a release by tag has its assets; a tag not there is not found", byTag},
+		{"an asset downloads, public without a token and private with one", download},
+		{"a private repository without a token is not found, hinting the fix", privateHidden},
+		{"a repository and its tags are read across pages", repoAndTags},
+		{"whoami tells a classic token from a fine-grained one", whoAmI},
+		{"a refused token is refused/github_token with the fix", tokenRefused},
+		{"a rate limit is said with when it lifts; the web site still answers", rateLimited},
+		{"an unreachable GitHub is failed/offline", offline},
+		{"a missing permission is refused/github_not_allowed naming it", notAllowed},
+		{"GitHub failing is failed/github_failed", broken},
+		{"a renamed repository is read under its new name and told", moved},
+		{"the rate limit left is reported", limits},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, h) })
+	}
+}
+
+var ctx = context.Background()
+
+const (
+	pub      = github.Repo("nayweelabs/public")
+	priv     = github.Repo("nayweelabs/private")
+	classic  = "ghp_classic"
+	fine     = "github_pat_fine"
+	fixWords = "nw-test token set"
+)
+
+// world is a GitHub with a public and a private repository, each with releases, and two accounts.
+func world() *Fake {
+	f := NewFake()
+	f.AddRelease(pub, Rel{Tag: "v1.0.0", Assets: map[string][]byte{"a.tar.gz": []byte("one")}})
+	f.AddRelease(pub, Rel{Tag: "v1.1.0", Assets: map[string][]byte{"a.tar.gz": []byte("one-one"), "checksums.txt": []byte("sums")}})
+	f.AddRelease(pub, Rel{Tag: "v1.2.0-rc.1", Prerelease: true})
+	f.AddRelease(pub, Rel{Tag: "v2.0.0", Draft: true})
+	f.AddRepo(github.RepoInfo{Name: priv, DefaultBranch: "trunk", Private: true})
+	f.AddRelease(priv, Rel{Tag: "v0.1.0", Assets: map[string][]byte{"p.zip": []byte("secret")}})
+	f.AddAccount(classic, github.Account{Login: "owner", Scopes: []string{"repo", "read:org"}})
+	f.AddAccount(fine, github.Account{Login: "elderlygate-ai", FineGrained: true, Expires: time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)})
+	return f
+}
+
+func withToken(v string) github.TokenSource { return TokenOf(v, fixWords) }
+
+// failure checks err is a *github.Failure of typ and reason whose detail ends with ends.
+func failure(t *testing.T, err error, typ, reason, ends string) *github.Failure {
+	t.Helper()
+	var f *github.Failure
+	if !errors.As(err, &f) {
+		t.Fatalf("err = %v (%T); want a *github.Failure", err, err)
+	}
+	if !problem.Is(err, typ) || f.Reason != reason {
+		t.Fatalf("failure %s/%s %q; want %s/%s", f.Type, f.Reason, f.Detail, typ, reason)
+	}
+	if !strings.HasSuffix(f.Detail, ends) {
+		t.Fatalf("detail %q does not end with %q", f.Detail, ends)
+	}
+	return f
+}
+
+func latest(t *testing.T, h Harness) {
+	for _, tok := range []github.TokenSource{nil, withToken(classic)} {
+		g := h.Open(t, world(), tok, nil)
+		rel, err := g.LatestRelease(ctx, pub)
+		if err != nil || rel.Tag != "v1.1.0" {
+			t.Fatalf("LatestRelease (token %v) = %+v, %v; want v1.1.0", tok != nil, rel, err)
+		}
+	}
+	f := world()
+	f.AddRepo(github.RepoInfo{Name: "nayweelabs/empty", DefaultBranch: "main"})
+	_, err := h.Open(t, f, nil, nil).LatestRelease(ctx, "nayweelabs/empty")
+	failure(t, err, problem.TypeNotFound, "", "a GitHub token is needed")
+}
+
+func releases(t *testing.T, h Harness) {
+	g := h.Open(t, world(), nil, nil)
+	got, err := g.Releases(ctx, pub, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tags []string
+	for _, r := range got {
+		tags = append(tags, r.Tag)
+	}
+	if want := []string{"v1.2.0-rc.1", "v1.1.0", "v1.0.0"}; !slices.Equal(tags, want) {
+		t.Fatalf("Releases = %v; want %v", tags, want)
+	}
+	if !got[0].Prerelease || got[1].Prerelease {
+		t.Errorf("prerelease flags = %v, %v; want true, false", got[0].Prerelease, got[1].Prerelease)
+	}
+	if !got[1].Published.After(got[2].Published) || got[1].URL == "" || len(got[1].Assets) != 2 {
+		t.Errorf("release %+v lost its time, page or assets", got[1])
+	}
+	two, err := g.Releases(ctx, pub, 2)
+	if err != nil || len(two) != 2 || two[1].Tag != "v1.1.0" {
+		t.Fatalf("Releases max 2 = %+v, %v", two, err)
+	}
+}
+
+func pageCap1000(t *testing.T, h Harness) {
+	f := NewFake()
+	for i := range 1005 {
+		f.AddRelease(pub, Rel{Tag: fmt.Sprintf("v0.0.%d", i)})
+	}
+	got, err := h.Open(t, f, nil, nil).Releases(ctx, pub, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1000 || got[0].Tag != "v0.0.1004" || got[999].Tag != "v0.0.5" {
+		t.Fatalf("Releases read %d, %s…%s; want the newest 1000", len(got), got[0].Tag, got[len(got)-1].Tag)
+	}
+}
+
+func byTag(t *testing.T, h Harness) {
+	g := h.Open(t, world(), nil, nil)
+	rel, err := g.ReleaseByTag(ctx, pub, "v1.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.Asset{{Name: "a.tar.gz", Size: 7}, {Name: "checksums.txt", Size: 4}}
+	if rel.Tag != "v1.1.0" || !slices.Equal(rel.Assets, want) {
+		t.Fatalf("ReleaseByTag = %+v; want assets %+v", rel, want)
+	}
+	_, err = g.ReleaseByTag(ctx, pub, "v9.9.9")
+	failure(t, err, problem.TypeNotFound, "", "a GitHub token is needed")
+	_, err = g.ReleaseByTag(ctx, pub, "v2.0.0")
+	failure(t, err, problem.TypeNotFound, "", "a GitHub token is needed")
+}
+
+func download(t *testing.T, h Harness) {
+	var buf bytes.Buffer
+	if err := h.Open(t, world(), nil, nil).DownloadAsset(ctx, pub, "v1.1.0", "a.tar.gz", &buf); err != nil || buf.String() != "one-one" {
+		t.Fatalf("public download = %q, %v", buf.String(), err)
+	}
+	buf.Reset()
+	g := h.Open(t, world(), withToken(classic), nil)
+	if err := g.DownloadAsset(ctx, priv, "v0.1.0", "p.zip", &buf); err != nil || buf.String() != "secret" {
+		t.Fatalf("private download with a token = %q, %v", buf.String(), err)
+	}
+	err := g.DownloadAsset(ctx, priv, "v0.1.0", "missing.zip", &buf)
+	failure(t, err, problem.TypeNotFound, "", "missing.zip in nayweelabs/private v0.1.0 was not found")
+	err = h.Open(t, world(), nil, nil).DownloadAsset(ctx, pub, "v1.1.0", "missing.zip", &buf)
+	failure(t, err, problem.TypeNotFound, "", "a GitHub token is needed")
+}
+
+func privateHidden(t *testing.T, h Harness) {
+	g := h.Open(t, world(), TokenOf("", fixWords), nil)
+	_, err := g.Repo(ctx, priv)
+	failure(t, err, problem.TypeNotFound, "", "if it is private, set a token: "+fixWords)
+	_, err = g.LatestRelease(ctx, priv)
+	failure(t, err, problem.TypeNotFound, "", "if it is private, set a token: "+fixWords)
+	err = g.DownloadAsset(ctx, priv, "v0.1.0", "p.zip", &bytes.Buffer{})
+	failure(t, err, problem.TypeNotFound, "", "if it is private, set a token: "+fixWords)
+	_, err = h.Open(t, world(), withToken(classic), nil).Repo(ctx, "nayweelabs/nowhere")
+	failure(t, err, problem.TypeNotFound, "", "check what it can see; "+fixWords)
+}
+
+func repoAndTags(t *testing.T, h Harness) {
+	f := world()
+	for i := range 150 {
+		f.AddTag(priv, fmt.Sprintf("t%d", i), fmt.Sprintf("%040d", i))
+	}
+	g := h.Open(t, f, withToken(fine), nil)
+	info, err := g.Repo(ctx, priv)
+	if want := (github.RepoInfo{Name: priv, DefaultBranch: "trunk", Private: true}); err != nil || info != want {
+		t.Fatalf("Repo = %+v, %v; want %+v", info, err, want)
+	}
+	tags, err := g.Tags(ctx, priv)
+	if err != nil || len(tags) != 150 || tags[149] != (github.Tag{Name: "t149", SHA: fmt.Sprintf("%040d", 149)}) {
+		t.Fatalf("Tags = %d tags, %v; want all 150", len(tags), err)
+	}
+}
+
+func whoAmI(t *testing.T, h Harness) {
+	a, err := h.Open(t, world(), withToken(classic), nil).WhoAmI(ctx)
+	if err != nil || a.Login != "owner" || a.FineGrained || !slices.Equal(a.Scopes, []string{"repo", "read:org"}) || !a.Expires.IsZero() {
+		t.Fatalf("classic WhoAmI = %+v, %v", a, err)
+	}
+	a, err = h.Open(t, world(), withToken(fine), nil).WhoAmI(ctx)
+	if err != nil || a.Login != "elderlygate-ai" || !a.FineGrained || len(a.Scopes) != 0 || !a.Expires.Equal(time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("fine-grained WhoAmI = %+v, %v", a, err)
+	}
+	_, err = h.Open(t, world(), TokenOf("", fixWords), nil).WhoAmI(ctx)
+	failure(t, err, problem.TypeRefused, github.ReasonToken, fixWords)
+}
+
+func tokenRefused(t *testing.T, h Harness) {
+	f := world()
+	f.TokenRefused()
+	g := h.Open(t, f, withToken(classic), nil)
+	_, err := g.WhoAmI(ctx)
+	failure(t, err, problem.TypeRefused, github.ReasonToken, "; "+fixWords)
+	_, err = g.ReleaseByTag(ctx, pub, "v1.1.0")
+	failure(t, err, problem.TypeRefused, github.ReasonToken, "; "+fixWords)
+	_, err = h.Open(t, world(), withToken("ghp_unknown"), nil).LatestRelease(ctx, pub)
+	failure(t, err, problem.TypeRefused, github.ReasonToken, "; "+fixWords)
+}
+
+func rateLimited(t *testing.T, h Harness) {
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	f := world()
+	f.RateLimited(until)
+	_, err := h.Open(t, f, withToken(classic), nil).Repo(ctx, pub)
+	got := failure(t, err, problem.TypeRefused, github.ReasonRateLimited, "asked again after "+until.Local().Format("15:04:05"))
+	if !got.Until.Equal(until) {
+		t.Errorf("Until = %v; want %v", got.Until, until)
+	}
+	g := h.Open(t, f, nil, nil)
+	if rel, err := g.LatestRelease(ctx, pub); err != nil || rel.Tag != "v1.1.0" {
+		t.Errorf("LatestRelease without a token while limited = %+v, %v; want it from the web site", rel, err)
+	}
+	if err := g.DownloadAsset(ctx, pub, "v1.0.0", "a.tar.gz", &bytes.Buffer{}); err != nil {
+		t.Errorf("a public download while limited = %v; want it from the web site", err)
+	}
+}
+
+func offline(t *testing.T, h Harness) {
+	f := world()
+	f.Offline()
+	for _, tok := range []github.TokenSource{nil, withToken(classic)} {
+		g := h.Open(t, f, tok, nil)
+		_, err := g.Repo(ctx, pub)
+		failure(t, err, problem.TypeFailed, github.ReasonOffline, "check the network")
+		_, err = g.LatestRelease(ctx, pub)
+		failure(t, err, problem.TypeFailed, github.ReasonOffline, "check the network")
+		err = g.DownloadAsset(ctx, pub, "v1.0.0", "a.tar.gz", &bytes.Buffer{})
+		failure(t, err, problem.TypeFailed, github.ReasonOffline, "check the network")
+	}
+}
+
+func notAllowed(t *testing.T, h Harness) {
+	f := world()
+	f.NotAllowed("contents=read", "metadata=read")
+	_, err := h.Open(t, f, withToken(fine), nil).Repo(ctx, priv)
+	got := failure(t, err, problem.TypeRefused, github.ReasonNotAllowed, "; "+fixWords)
+	if !slices.Equal(got.Need, []string{"contents=read", "metadata=read"}) {
+		t.Errorf("Need = %v", got.Need)
+	}
+}
+
+func broken(t *testing.T, h Harness) {
+	f := world()
+	f.Broken()
+	_, err := h.Open(t, f, withToken(classic), nil).Releases(ctx, pub, 0)
+	got := failure(t, err, problem.TypeFailed, github.ReasonFailed, "try again later")
+	if strings.Contains(got.Detail, classic) {
+		t.Errorf("detail %q holds the token", got.Detail)
+	}
+}
+
+func moved(t *testing.T, h Harness) {
+	const old, now = github.Repo("nayweelabs/old"), github.Repo("nayweelabs/new")
+	f := world()
+	f.AddRelease(old, Rel{Tag: "v3.0.0", Assets: map[string][]byte{"x": []byte("x")}})
+	f.Moved(old, now)
+	var told [][2]github.Repo
+	g := h.Open(t, f, withToken(classic), func(o, n github.Repo) { told = append(told, [2]github.Repo{o, n}) })
+	info, err := g.Repo(ctx, old)
+	if err != nil || info.Name != now {
+		t.Fatalf("Repo(old) = %+v, %v; want it under %s", info, err, now)
+	}
+	if rel, err := g.ReleaseByTag(ctx, old, "v3.0.0"); err != nil || rel.Tag != "v3.0.0" {
+		t.Fatalf("ReleaseByTag(old) = %+v, %v", rel, err)
+	}
+	if len(told) == 0 {
+		t.Fatal("OnMoved was not told")
+	}
+	for _, m := range told {
+		if m != [2]github.Repo{old, now} {
+			t.Errorf("OnMoved told %v; want %s → %s", m, old, now)
+		}
+	}
+}
+
+func limits(t *testing.T, h Harness) {
+	g := h.Open(t, world(), withToken(classic), nil)
+	if _, err := g.Repo(ctx, pub); err != nil {
+		t.Fatal(err)
+	}
+	got := g.Limits()
+	if len(got) != 1 || got[0].Resource != "core" || got[0].Remaining != 4999 || got[0].Reset.IsZero() {
+		t.Fatalf("Limits = %+v; want core with 4999 left", got)
+	}
+}

@@ -1,0 +1,60 @@
+package rest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"go.naywee.com/mankit/v5/store"
+)
+
+// kept is one API answer kept by its ETag.
+type kept struct {
+	ETag string          `json:"etag"`
+	Body json.RawMessage `json:"body"`
+}
+
+// keyOf is where path's answer is kept: its sum, since a path's query holds characters no key step should.
+func (c *Client) keyOf(path string) store.Key {
+	sum := sha256.Sum256([]byte(path))
+	return c.prefix + "/" + store.Key(hex.EncodeToString(sum[:]))
+}
+
+// recall is path's kept answer; one that cannot be read is said, never taken as missing.
+func (c *Client) recall(path string) (kept, bool, error) {
+	key := c.keyOf(path)
+	item, ok, err := c.cache.Get(key)
+	if err != nil || !ok {
+		return kept{}, false, keptErr(err)
+	}
+	var k kept
+	if err := json.Unmarshal(item.Body, &k); err != nil {
+		return kept{}, false, &Error{Kind: Kept, Said: fmt.Sprintf("the kept GitHub answer %s cannot be read: %v; remove it", key, err)}
+	}
+	if k.ETag == "" {
+		return kept{}, false, &Error{Kind: Kept, Said: fmt.Sprintf("the kept GitHub answer %s has no ETag; remove it", key)}
+	}
+	return k, true, nil
+}
+
+func (c *Client) keep(ctx context.Context, path, etag string, body []byte) error {
+	b, err := json.Marshal(kept{ETag: etag, Body: body})
+	if err != nil {
+		return &Error{Kind: Kept, Said: err.Error()}
+	}
+	key := c.keyOf(path)
+	thing, _, _ := strings.Cut(string(key), "/")
+	return keptErr(c.cache.Change(ctx, store.Key(thing), "keep a GitHub answer", func(tx store.Tx) error {
+		return tx.Put(key, b, store.Anything())
+	}))
+}
+
+func keptErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Error{Kind: Kept, Said: err.Error(), Cause: err}
+}
