@@ -329,6 +329,9 @@ func (f *Fake) start(ctx context.Context, call string, args ...string) (token st
 	}
 	t, err := f.Token.Token(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", nil, fail(outcome{kind: fault.Stopped, said: ctx.Err().Error(), cause: ctx.Err()})
+		}
 		return "", nil, fail(outcome{kind: fault.Unread, said: err.Error()})
 	}
 	token = t

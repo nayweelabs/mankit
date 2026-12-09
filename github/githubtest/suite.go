@@ -388,14 +388,35 @@ func cancelled(t *testing.T, h Harness) {
 		_, calls["LatestRelease"] = g.LatestRelease(stopped, pub)
 		_, calls["Repo"] = g.Repo(stopped, pub)
 		calls["DownloadAsset"] = g.DownloadAsset(stopped, pub, "v1.1.0", "a.tar.gz", &bytes.Buffer{})
+		_, calls["WhoAmI"] = g.WhoAmI(stopped)
 		for name, err := range calls {
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("%s (token %v) = %v; want it to unwrap to context.Canceled", name, tok != nil, err)
-			}
-			failure(t, err, problem.TypeFailed, "", "the call was stopped (context canceled)")
+			stoppedCall(t, fmt.Sprintf("%s (token %v)", name, tok != nil), err)
 		}
 	}
+	live, end := context.WithCancel(ctx)
+	defer end()
+	g := h.open(t, world(), cancelling{end}, nil)
+	_, err := g.Repo(live, pub)
+	stoppedCall(t, "Repo whose TokenSource met the end of its context", err)
 }
+
+// stoppedCall checks err is a stopped call that unwraps to context.Canceled.
+func stoppedCall(t *testing.T, name string, err error) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("%s = %v; want it to unwrap to context.Canceled", name, err)
+	}
+	failure(t, err, problem.TypeFailed, "", "the call was stopped (context canceled)")
+}
+
+// cancelling is a TokenSource whose context ends while it is asked: it gives the context's error.
+type cancelling struct{ cancel context.CancelFunc }
+
+func (c cancelling) Token(ctx context.Context) (string, error) {
+	c.cancel()
+	return "", ctx.Err()
+}
+func (cancelling) Fix() string { return fixWords }
 
 func badRepo(t *testing.T, h Harness) {
 	g := h.open(t, world(), withToken(classic), nil)

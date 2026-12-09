@@ -249,10 +249,16 @@ type answer struct {
 	moved  string
 }
 
-// tokenOf is the token to send, looked up once per call; "" is none.
+// tokenOf is the token to send, looked up once per call; "" is none. A done ctx stops the call before the TokenSource is asked, and when it ends the asking.
 func (c *Client) tokenOf(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", &Error{Kind: fault.Stopped, Said: err.Error(), Cause: err}
+	}
 	token, err := c.token(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", &Error{Kind: fault.Stopped, Said: ctx.Err().Error(), Cause: ctx.Err()}
+		}
 		return "", &Error{Kind: fault.Unread, Said: err.Error()}
 	}
 	return token, nil
