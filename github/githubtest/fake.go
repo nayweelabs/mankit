@@ -312,6 +312,9 @@ func (f *Fake) tell(old, new github.Repo) {
 
 // LatestRelease is the newest release that is neither a draft nor a prerelease; without a token only its Tag, from the web site, when it answers.
 func (f *Fake) LatestRelease(ctx context.Context, r github.Repo) (github.Release, error) {
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return github.Release{}, err
+	}
 	token, fail, err := f.start(ctx, fault.LatestRelease, string(r))
 	if err != nil {
 		return github.Release{}, err
@@ -361,6 +364,9 @@ func (f *Fake) apiLatest(name github.Repo, token string) (github.Release, github
 
 // Releases is at most max releases, newest first, drafts left out, from the entries a list reads.
 func (f *Fake) Releases(ctx context.Context, r github.Repo, max int) ([]github.Release, error) {
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
 	token, fail, err := f.start(ctx, fault.Releases, string(r))
 	if err != nil {
 		return nil, err
@@ -393,6 +399,9 @@ func (f *Fake) Releases(ctx context.Context, r github.Repo, max int) ([]github.R
 
 // ReleaseByTag is the release tagged tag, with its Assets.
 func (f *Fake) ReleaseByTag(ctx context.Context, r github.Repo, tag string) (github.Release, error) {
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return github.Release{}, err
+	}
 	token, fail, err := f.start(ctx, fault.ReleaseByTag, string(r), tag)
 	if err != nil {
 		return github.Release{}, err
@@ -424,6 +433,9 @@ func (f *Fake) apiByTag(name github.Repo, tag, token string) (github.Release, gi
 
 // DownloadAsset writes the file name of release tag to w: without a token from the web site, with one through the API.
 func (f *Fake) DownloadAsset(ctx context.Context, r github.Repo, tag, name string, w io.Writer) error {
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return err
+	}
 	token, fail, err := f.start(ctx, fault.DownloadAsset, string(r), tag, name)
 	if err != nil {
 		return err
@@ -484,6 +496,9 @@ func (rel *release) asset(name string) (asset, bool) {
 
 // Repo is what r is, under its name now.
 func (f *Fake) Repo(ctx context.Context, r github.Repo) (github.RepoInfo, error) {
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return github.RepoInfo{}, err
+	}
 	token, fail, err := f.start(ctx, fault.Repo, string(r))
 	if err != nil {
 		return github.RepoInfo{}, err
@@ -508,6 +523,9 @@ func (f *Fake) Repo(ctx context.Context, r github.Repo) (github.RepoInfo, error)
 
 // Tags is every tag of r, up to the entries a list reads.
 func (f *Fake) Tags(ctx context.Context, r github.Repo) ([]github.Tag, error) {
+	if _, err := github.ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
 	token, fail, err := f.start(ctx, fault.Tags, string(r))
 	if err != nil {
 		return nil, err

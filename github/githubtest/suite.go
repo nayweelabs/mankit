@@ -71,6 +71,7 @@ func Run(t *testing.T, h Harness) {
 		{"GitHub failing is failed/github_failed", broken},
 		{"a renamed repository is read under its new name and told", moved},
 		{"the rate limit left is reported", limits},
+		{"a repository not named owner/name is refused before GitHub is asked", badRepo},
 		{"a call whose context is cancelled stops, unwrapping to context.Canceled", cancelled},
 	}
 	for _, tc := range tests {
@@ -380,5 +381,24 @@ func cancelled(t *testing.T, h Harness) {
 			}
 			failure(t, err, problem.TypeFailed, "", "the call was stopped (context canceled)")
 		}
+	}
+}
+
+func badRepo(t *testing.T, h Harness) {
+	g := h.open(t, world(), withToken(classic), nil)
+	for _, r := range []github.Repo{"nayweelabs/public/../../user", "../public", "nayweelabs", ""} {
+		calls := map[string]error{}
+		_, calls["LatestRelease"] = g.LatestRelease(ctx, r)
+		_, calls["Releases"] = g.Releases(ctx, r, 0)
+		_, calls["ReleaseByTag"] = g.ReleaseByTag(ctx, r, "v1.1.0")
+		calls["DownloadAsset"] = g.DownloadAsset(ctx, r, "v1.1.0", "a.tar.gz", &bytes.Buffer{})
+		_, calls["Repo"] = g.Repo(ctx, r)
+		_, calls["Tags"] = g.Tags(ctx, r)
+		for _, err := range calls {
+			failure(t, err, problem.TypeRefused, "", "name it as owner/name")
+		}
+	}
+	if l := g.Limits(); len(l) != 0 {
+		t.Errorf("a refused repository asked GitHub (limits %+v)", l)
 	}
 }

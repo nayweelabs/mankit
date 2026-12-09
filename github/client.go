@@ -44,6 +44,9 @@ func Open(c Config) (*Client, error) {
 
 // LatestRelease is the newest release that is neither a draft nor a prerelease.
 func (c *Client) LatestRelease(ctx context.Context, r Repo) (Release, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return Release{}, err
+	}
 	rel, err := c.rest.Latest(ctx, string(r))
 	if err != nil {
 		return Release{}, c.fail(err, fault.LatestRelease, string(r))
@@ -53,6 +56,9 @@ func (c *Client) LatestRelease(ctx context.Context, r Repo) (Release, error) {
 
 // Releases is at most max releases, newest first, drafts left out.
 func (c *Client) Releases(ctx context.Context, r Repo, max int) ([]Release, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
 	rels, err := c.rest.Releases(ctx, string(r), max)
 	if err != nil {
 		return nil, c.fail(err, fault.Releases, string(r))
@@ -66,6 +72,9 @@ func (c *Client) Releases(ctx context.Context, r Repo, max int) ([]Release, erro
 
 // ReleaseByTag is the release tagged tag, with its Assets.
 func (c *Client) ReleaseByTag(ctx context.Context, r Repo, tag string) (Release, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return Release{}, err
+	}
 	rel, err := c.rest.ReleaseByTag(ctx, string(r), tag)
 	if err != nil {
 		return Release{}, c.fail(err, fault.ReleaseByTag, string(r), tag)
@@ -75,6 +84,9 @@ func (c *Client) ReleaseByTag(ctx context.Context, r Repo, tag string) (Release,
 
 // DownloadAsset writes the file name of release tag to w.
 func (c *Client) DownloadAsset(ctx context.Context, r Repo, tag, name string, w io.Writer) error {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return err
+	}
 	if err := c.rest.Download(ctx, string(r), tag, name, w); err != nil {
 		return c.fail(err, fault.DownloadAsset, string(r), tag, name)
 	}
@@ -83,6 +95,9 @@ func (c *Client) DownloadAsset(ctx context.Context, r Repo, tag, name string, w 
 
 // Repo is what r is.
 func (c *Client) Repo(ctx context.Context, r Repo) (RepoInfo, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return RepoInfo{}, err
+	}
 	got, err := c.rest.Repo(ctx, string(r))
 	if err != nil {
 		return RepoInfo{}, c.fail(err, fault.Repo, string(r))
@@ -92,6 +107,9 @@ func (c *Client) Repo(ctx context.Context, r Repo) (RepoInfo, error) {
 
 // Tags is every tag of r, up to the page cap.
 func (c *Client) Tags(ctx context.Context, r Repo) ([]Tag, error) {
+	if _, err := ParseRepo(string(r)); err != nil {
+		return nil, err
+	}
 	tags, err := c.rest.Tags(ctx, string(r))
 	if err != nil {
 		return nil, c.fail(err, fault.Tags, string(r))
