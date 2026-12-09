@@ -57,7 +57,7 @@ type Error struct {
 	Need  []string
 	Token bool  // a token was sent
 	Seen  bool  // the repository was seen, the thing inside it was not
-	Cause error // the store's error, for Kept
+	Cause error // the store's error, for Kept; the context's, for Stopped
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("github: kind %d: %s", e.Kind, e.Said) }
@@ -199,7 +199,7 @@ func (c *Client) take(ctx context.Context) error {
 	case c.slots <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error()}
+		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error(), Cause: ctx.Err()}
 	}
 }
 
@@ -362,7 +362,7 @@ type refusedRedirect struct{ error }
 
 func (c *Client) netErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error()}
+		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error(), Cause: ctx.Err()}
 	}
 	var refused refusedRedirect
 	if errors.As(err, &refused) {
@@ -423,7 +423,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	case <-ctx.Done():
-		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error()}
+		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error(), Cause: ctx.Err()}
 	}
 }
 

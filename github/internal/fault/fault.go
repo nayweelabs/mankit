@@ -25,12 +25,18 @@ type Failure struct {
 	Until   time.Time // rate_limited: when the limit lifts
 	NewName string    // moved: the repository's new name, as owner/name
 	Need    []string  // github_not_allowed: the permissions GitHub named, such as contents=read
+	stopped error     // the caller's context error, when it ended the call
 }
 
 func (f *Failure) Error() string { return f.Problem.Detail }
 
-// Unwrap is the Problem, so problem.Is and serve's answers work on a Failure as on any Problem.
-func (f *Failure) Unwrap() error { return f.Problem }
+// Unwrap is the Problem, so problem.Is and serve's answers work on a Failure as on any Problem; and, when the caller's context ended the call, its error, so errors.Is(err, context.Canceled) holds.
+func (f *Failure) Unwrap() []error {
+	if f.stopped != nil {
+		return []error{f.Problem, f.stopped}
+	}
+	return []error{f.Problem}
+}
 
 // Kind is how a call went wrong.
 type Kind int
@@ -71,7 +77,7 @@ type Fault struct {
 	Need    []string
 	Token   bool  // a token was sent, which changes what a not found hints
 	Seen    bool  // the repository itself was seen, so a not found hints nothing about access
-	Cause   error // the store's error, for Kept
+	Cause   error // the store's error, for Kept; the context's, for Stopped
 }
 
 // What is what the call asked for, such as "the latest release of owner/name".
@@ -136,7 +142,7 @@ func (f Fault) Failure(fix string) *Failure {
 		reason = ReasonFailed
 		detail = what + ": GitHub answered" + said(f.Said) + "; try again later"
 	case Stopped:
-		detail = what + ": the call was stopped" + said(f.Said)
+		return &Failure{Problem: problem.Fail(typ, "", what+": the call was stopped"+said(f.Said)), stopped: f.Cause}
 	case Kept:
 		var p *problem.Problem
 		if f.Cause != nil && errors.As(f.Cause, &p) {

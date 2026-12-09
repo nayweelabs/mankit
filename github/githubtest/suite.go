@@ -71,6 +71,7 @@ func Run(t *testing.T, h Harness) {
 		{"GitHub failing is failed/github_failed", broken},
 		{"a renamed repository is read under its new name and told", moved},
 		{"the rate limit left is reported", limits},
+		{"a call whose context is cancelled stops, unwrapping to context.Canceled", cancelled},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, h) })
@@ -361,5 +362,23 @@ func limits(t *testing.T, h Harness) {
 	got := g.Limits()
 	if len(got) != 1 || got[0].Resource != "core" || got[0].Remaining != 4999 || got[0].Reset.IsZero() {
 		t.Fatalf("Limits = %+v; want core with 4999 left", got)
+	}
+}
+
+func cancelled(t *testing.T, h Harness) {
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, tok := range []github.TokenSource{nil, withToken(classic)} {
+		g := h.open(t, world(), tok, nil)
+		calls := map[string]error{}
+		_, calls["LatestRelease"] = g.LatestRelease(stopped, pub)
+		_, calls["Repo"] = g.Repo(stopped, pub)
+		calls["DownloadAsset"] = g.DownloadAsset(stopped, pub, "v1.1.0", "a.tar.gz", &bytes.Buffer{})
+		for name, err := range calls {
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("%s (token %v) = %v; want it to unwrap to context.Canceled", name, tok != nil, err)
+			}
+			failure(t, err, problem.TypeFailed, "", "the call was stopped (context canceled)")
+		}
 	}
 }

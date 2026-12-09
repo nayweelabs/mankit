@@ -192,6 +192,7 @@ type outcome struct {
 	said  string
 	until time.Time
 	need  []string
+	cause error // the context's error, for Stopped
 }
 
 func (o outcome) failed() bool { return o.kind != 0 }
@@ -276,7 +277,7 @@ func htmlURL(r github.Repo, tag string) string {
 	return fmt.Sprintf("https://github.com/%s/releases/tag/%s", r, tag)
 }
 
-// start is the beginning of every call of the Fake's client: the call noted, the token read; fail says how the call went wrong.
+// start is the beginning of every call of the Fake's client: the call noted, a call whose context ended stopped, the token read; fail says how the call went wrong.
 func (f *Fake) start(ctx context.Context, call string, args ...string) (token string, fail func(outcome) error, err error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, strings.Join(append([]string{call}, args...), " "))
@@ -286,7 +287,10 @@ func (f *Fake) start(ctx context.Context, call string, args ...string) (token st
 		fix = f.Token.Fix()
 	}
 	fail = func(o outcome) error {
-		return fault.Fault{Kind: o.kind, Call: call, Args: args, Said: o.said, Until: o.until, Need: o.need, Token: token != "", Seen: o.seen}.Failure(fix)
+		return fault.Fault{Kind: o.kind, Call: call, Args: args, Said: o.said, Until: o.until, Need: o.need, Token: token != "", Seen: o.seen, Cause: o.cause}.Failure(fix)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, fail(outcome{kind: fault.Stopped, said: err.Error(), cause: err})
 	}
 	if f.Token == nil {
 		return "", fail, nil
