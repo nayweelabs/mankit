@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"go.naywee.com/mankit/v5/github/internal/fault"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -48,30 +49,15 @@ type Config struct {
 	OnMoved     func(old, new string)
 }
 
-// Kind is how a call went wrong.
-type Kind int
-
-// The kinds of Error.
-const (
-	NotFound Kind = iota + 1
-	Token
-	NotAllowed
-	RateLimited
-	Offline
-	Failed
-	Stopped // the caller's context ended the call
-	Kept    // the cache could not be read or written; Cause is the store's error
-)
-
 // Error is a call gone wrong, with the facts the port words it from.
 type Error struct {
-	Kind  Kind
+	Kind  fault.Kind
 	Said  string // what GitHub or the network said, never the token
 	Until time.Time
 	Need  []string
-	Token bool // a token was sent
-	Seen  bool // the repository was seen, the thing inside it was not
-	Cause error
+	Token bool  // a token was sent
+	Seen  bool  // the repository was seen, the thing inside it was not
+	Cause error // the store's error, for Kept
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("github: kind %d: %s", e.Kind, e.Said) }
@@ -213,7 +199,7 @@ func (c *Client) take(ctx context.Context) error {
 	case c.slots <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return &Error{Kind: Stopped, Said: ctx.Err().Error()}
+		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error()}
 	}
 }
 
@@ -276,7 +262,7 @@ func (c *Client) get(ctx context.Context, path string, keep bool) (answer, error
 	}
 	token, err := c.token(ctx)
 	if err != nil {
-		return answer{}, &Error{Kind: Token, Said: "the token cannot be read: " + err.Error()}
+		return answer{}, &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
 	}
 	for attempt := 0; ; attempt++ {
 		h := http.Header{}
@@ -328,7 +314,7 @@ func (c *Client) do(ctx context.Context, rawURL string, h http.Header, st *call,
 		return nil, nil, c.netErr(ctx, err)
 	}
 	if len(body) > maxBody {
-		return nil, nil, &Error{Kind: Failed, Said: fmt.Sprintf("its answer to %s is larger than 16 MiB", redacted(rawURL))}
+		return nil, nil, &Error{Kind: fault.Failed, Said: fmt.Sprintf("its answer to %s is larger than 16 MiB", redacted(rawURL))}
 	}
 	return resp, body, nil
 }
@@ -337,10 +323,10 @@ func (c *Client) do(ctx context.Context, rawURL string, h http.Header, st *call,
 func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *call, timeout time.Duration) (*http.Response, func(), error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, nil, &Error{Kind: Failed, Said: fmt.Sprintf("%q is no URL", rawURL)}
+		return nil, nil, &Error{Kind: fault.Failed, Said: fmt.Sprintf("%q is no URL", rawURL)}
 	}
 	if err := c.allowed(u); err != nil {
-		return nil, nil, &Error{Kind: Failed, Said: err.Error()}
+		return nil, nil, &Error{Kind: fault.Failed, Said: err.Error()}
 	}
 	if err := c.take(ctx); err != nil {
 		return nil, nil, err
@@ -353,7 +339,7 @@ func (c *Client) open(ctx context.Context, rawURL string, h http.Header, st *cal
 	if err != nil {
 		cancel()
 		c.give()
-		return nil, nil, &Error{Kind: Failed, Said: err.Error()}
+		return nil, nil, &Error{Kind: fault.Failed, Said: err.Error()}
 	}
 	req.Header = h
 	resp, err := c.http.Do(req)
@@ -371,13 +357,13 @@ type refusedRedirect struct{ error }
 
 func (c *Client) netErr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		return &Error{Kind: Stopped, Said: ctx.Err().Error()}
+		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error()}
 	}
 	var refused refusedRedirect
 	if errors.As(err, &refused) {
-		return &Error{Kind: Failed, Said: "a redirect was refused: " + refused.Error()}
+		return &Error{Kind: fault.Failed, Said: "a redirect was refused: " + refused.Error()}
 	}
-	return &Error{Kind: Offline, Said: err.Error(), Cause: err}
+	return &Error{Kind: fault.Offline, Said: err.Error(), Cause: err}
 }
 
 func redacted(rawURL string) string {
@@ -401,21 +387,21 @@ func (c *Client) fault(resp *http.Response, body []byte, token bool, what string
 	secondaryWords := strings.Contains(strings.ToLower(msg.Message), "secondary rate limit") // GitHub says so only in its message
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return &Error{Kind: NotFound, Token: token}
+		return &Error{Kind: fault.NotFound, Token: token}
 	case resp.StatusCode == http.StatusUnauthorized:
-		return &Error{Kind: Token, Said: said, Token: token}
+		return &Error{Kind: fault.Token, Said: said, Token: token}
 	case resp.StatusCode == http.StatusTooManyRequests,
 		resp.StatusCode == http.StatusForbidden && (h.Get("X-RateLimit-Remaining") == "0" || h.Get("Retry-After") != "" || secondaryWords):
-		return &Error{Kind: RateLimited, Until: c.lifts(h), Token: token}
+		return &Error{Kind: fault.RateLimited, Until: c.lifts(h), Token: token}
 	case resp.StatusCode == http.StatusForbidden:
-		return &Error{Kind: NotAllowed, Said: said, Need: needs(h.Get("X-Accepted-GitHub-Permissions")), Token: token}
+		return &Error{Kind: fault.NotAllowed, Said: said, Need: needs(h.Get("X-Accepted-GitHub-Permissions")), Token: token}
 	}
-	return &Error{Kind: Failed, Said: what + ": " + said, Token: token}
+	return &Error{Kind: fault.Failed, Said: what + ": " + said, Token: token}
 }
 
 // retryable is how long to wait before asking once more: only for a secondary limit (calls left, yet refused) that asks for secondaryWait or less.
 func (c *Client) retryable(resp *http.Response, e *Error) (time.Duration, bool) {
-	if e.Kind != RateLimited || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+	if e.Kind != fault.RateLimited || resp.Header.Get("X-RateLimit-Remaining") == "0" {
 		return 0, false
 	}
 	s, err := strconv.Atoi(resp.Header.Get("Retry-After"))
@@ -432,7 +418,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	case <-ctx.Done():
-		return &Error{Kind: Stopped, Said: ctx.Err().Error()}
+		return &Error{Kind: fault.Stopped, Said: ctx.Err().Error()}
 	}
 }
 
@@ -491,7 +477,7 @@ func (c *Client) next(h http.Header) (string, error) {
 		raw := strings.Trim(strings.TrimSpace(target), "<>")
 		path, ok := strings.CutPrefix(raw, c.api.String())
 		if !ok || !strings.HasPrefix(path, "/") {
-			return "", &Error{Kind: Failed, Said: fmt.Sprintf("its next page %s is not on the API", redacted(raw))}
+			return "", &Error{Kind: fault.Failed, Said: fmt.Sprintf("its next page %s is not on the API", redacted(raw))}
 		}
 		return path, nil
 	}
@@ -517,7 +503,7 @@ func (c *Client) told(ctx context.Context, repo, movedTo string) {
 
 func decode(body []byte, into any, what string) error {
 	if err := json.Unmarshal(body, into); err != nil {
-		return &Error{Kind: Failed, Said: what + ": its answer is not the JSON expected: " + err.Error()}
+		return &Error{Kind: fault.Failed, Said: what + ": its answer is not the JSON expected: " + err.Error()}
 	}
 	return nil
 }

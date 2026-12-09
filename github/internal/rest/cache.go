@@ -1,6 +1,8 @@
 package rest
 
 import (
+	"go.naywee.com/mankit/v5/github/internal/fault"
+
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -32,10 +34,10 @@ func (c *Client) recall(path string) (kept, bool, error) {
 	}
 	var k kept
 	if err := json.Unmarshal(item.Body, &k); err != nil {
-		return kept{}, false, &Error{Kind: Kept, Said: fmt.Sprintf("the kept GitHub answer %s cannot be read: %v; remove it", key, err)}
+		return kept{}, false, &Error{Kind: fault.Kept, Said: fmt.Sprintf("the kept GitHub answer %s cannot be read: %v; remove it", key, err)}
 	}
 	if k.ETag == "" {
-		return kept{}, false, &Error{Kind: Kept, Said: fmt.Sprintf("the kept GitHub answer %s has no ETag; remove it", key)}
+		return kept{}, false, &Error{Kind: fault.Kept, Said: fmt.Sprintf("the kept GitHub answer %s has no ETag; remove it", key)}
 	}
 	return k, true, nil
 }
@@ -43,7 +45,7 @@ func (c *Client) recall(path string) (kept, bool, error) {
 func (c *Client) keep(ctx context.Context, path, etag string, body []byte) error {
 	b, err := json.Marshal(kept{ETag: etag, Body: body})
 	if err != nil {
-		return &Error{Kind: Kept, Said: err.Error()}
+		return &Error{Kind: fault.Kept, Said: err.Error()}
 	}
 	key := c.keyOf(path)
 	thing, _, _ := strings.Cut(string(key), "/")
@@ -56,5 +58,5 @@ func keptErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	return &Error{Kind: Kept, Said: err.Error(), Cause: err}
+	return &Error{Kind: fault.Kept, Said: err.Error(), Cause: err}
 }

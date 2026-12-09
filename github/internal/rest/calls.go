@@ -1,6 +1,8 @@
 package rest
 
 import (
+	"go.naywee.com/mankit/v5/github/internal/fault"
+
 	"context"
 	"encoding/json"
 	"io"
@@ -60,7 +62,7 @@ func repoPath(repo string) string { return "/repos/" + repo }
 func (c *Client) Latest(ctx context.Context, repo string) (Release, error) {
 	token, err := c.token(ctx)
 	if err != nil {
-		return Release{}, &Error{Kind: Token, Said: "the token cannot be read: " + err.Error()}
+		return Release{}, &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
 	}
 	if token == "" {
 		if tag, ok := c.latestWeb(ctx, repo); ok {
@@ -77,7 +79,7 @@ func (c *Client) Latest(ctx context.Context, repo string) (Release, error) {
 		return Release{}, err
 	}
 	if r.Tag == "" || strings.Contains(r.Tag, "/") {
-		return Release{}, &Error{Kind: Failed, Said: "an odd tag " + jsonQuote(r.Tag)}
+		return Release{}, &Error{Kind: fault.Failed, Said: "an odd tag " + jsonQuote(r.Tag)}
 	}
 	c.told(ctx, repo, a.moved)
 	return r, nil
@@ -151,7 +153,7 @@ func (c *Client) ReleaseByTag(ctx context.Context, repo, tag string) (Release, e
 func (c *Client) Download(ctx context.Context, repo, tag, name string, w io.Writer) error {
 	token, err := c.token(ctx)
 	if err != nil {
-		return &Error{Kind: Token, Said: "the token cannot be read: " + err.Error()}
+		return &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
 	}
 	if token == "" {
 		return c.stream(ctx, c.web.String()+"/"+repo+"/releases/download/"+url.PathEscape(tag)+"/"+url.PathEscape(name), http.Header{}, w, false)
@@ -165,7 +167,7 @@ func (c *Client) Download(ctx context.Context, repo, tag, name string, w io.Writ
 			continue
 		}
 		if !strings.HasPrefix(a.URL, c.api.String()+"/") {
-			return &Error{Kind: Failed, Said: "an asset URL off the API, " + redacted(a.URL), Token: true}
+			return &Error{Kind: fault.Failed, Said: "an asset URL off the API, " + redacted(a.URL), Token: true}
 		}
 		h := http.Header{}
 		h.Set("Accept", "application/octet-stream")
@@ -173,7 +175,7 @@ func (c *Client) Download(ctx context.Context, repo, tag, name string, w io.Writ
 		h.Set("Authorization", "Bearer "+token)
 		return c.stream(ctx, a.URL, h, w, true)
 	}
-	return &Error{Kind: NotFound, Token: true, Seen: true}
+	return &Error{Kind: fault.NotFound, Token: true, Seen: true}
 }
 
 // stream copies rawURL's body to w, bounded by ctx alone.
@@ -233,7 +235,7 @@ func (c *Client) Tags(ctx context.Context, repo string) ([]Tag, error) {
 func (c *Client) User(ctx context.Context) (User, error) {
 	token, err := c.token(ctx)
 	if err != nil {
-		return User{}, &Error{Kind: Token, Said: "the token cannot be read: " + err.Error()}
+		return User{}, &Error{Kind: fault.Token, Said: "the token cannot be read: " + err.Error()}
 	}
 	a, err := c.get(ctx, "/user", false)
 	if err != nil {
