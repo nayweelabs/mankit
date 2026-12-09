@@ -86,7 +86,7 @@ type Runner struct {
 	Labels []struct{ Name string } `json:"labels"`
 }
 
-// Runs is repo's workflow runs f asks for, newest first.
+// Runs is repo's workflow runs f asks for, newest first; an answer with Since is never kept, as it is read once.
 func (c *Client) Runs(ctx context.Context, repo string, f RunFilter) ([]Run, error) {
 	v := url.Values{"per_page": {"100"}}
 	for key, value := range map[string]string{"branch": f.Branch, "head_sha": f.HeadSHA, "status": f.Status, "event": f.Event} {
@@ -97,7 +97,7 @@ func (c *Client) Runs(ctx context.Context, repo string, f RunFilter) ([]Run, err
 	if !f.Since.IsZero() {
 		v.Set("created", ">="+f.Since.UTC().Format("2006-01-02"))
 	}
-	return list[Run](ctx, c, repo, repoPath(repo)+"/actions/runs?"+v.Encode(), true, f.Max, "workflow_runs")
+	return list[Run](ctx, c, repo, repoPath(repo)+"/actions/runs?"+v.Encode(), f.Since.IsZero(), f.Max, "workflow_runs")
 }
 
 // Jobs is every job of repo's run id, of its latest attempt alone when latest is set; never kept, as a run's jobs change until it ends and then are read once.

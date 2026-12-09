@@ -11,7 +11,7 @@ import (
 
 // Actions reads GitHub Actions: workflow runs and their jobs, a commit's checks and status, variables, and an organization's self-hosted runners.
 type Actions interface {
-	// Runs is r's workflow runs f asks for, newest first, up to the page cap (1000); queued runs are RunFilter{Status: "queued"}.
+	// Runs is r's workflow runs f asks for, newest first, up to the page cap (1000); queued runs are RunFilter{Status: "queued"}; runs asked with Since are never kept.
 	Runs(ctx context.Context, r Repo, f RunFilter) ([]Run, error)
 	// Jobs is every job of r's run, of its latest attempt alone when latest is set; jobs are never kept. A job's minutes are its Completed less its Started.
 	Jobs(ctx context.Context, r Repo, run int64, latest bool) ([]Job, error)

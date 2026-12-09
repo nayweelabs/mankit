@@ -201,7 +201,7 @@ func TestAWriteToARenamedRepositoryIsNotFollowed(t *testing.T) {
 	}
 }
 
-// TestWhichAnswersAreKept holds the design's list: a comparison, a search, jobs, one label, a pull request's labels, variables and runners are never kept; the rest are, by their ETag.
+// TestWhichAnswersAreKept holds the design's list: a comparison, a search, runs since a day, jobs, one label, a pull request's labels, variables and runners are never kept; the rest are, by their ETag.
 func TestWhichAnswersAreKept(t *testing.T) {
 	srv := githubtest.NewServer(t, busy())
 	s := cache(t)
@@ -209,6 +209,7 @@ func TestWhichAnswersAreKept(t *testing.T) {
 	never := map[string]func() error{
 		"Compare":      func() error { _, err := g.Compare(ctx, priv, "main", "feat/x", 0); return err },
 		"SearchPulls":  func() error { _, err := g.SearchPulls(ctx, github.PullSearch{Q: "org:nayweelabs"}); return err },
+		"Runs since":   func() error { _, err := g.Runs(ctx, priv, github.RunFilter{Since: time.Now()}); return err },
 		"Jobs":         func() error { _, err := g.Jobs(ctx, priv, 7, true); return err },
 		"Label":        func() error { _, err := g.Label(ctx, priv, "epic:a"); return err },
 		"PullLabels":   func() error { _, err := g.PullLabels(ctx, priv, 1); return err },
