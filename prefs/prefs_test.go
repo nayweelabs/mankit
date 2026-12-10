@@ -121,6 +121,38 @@ func TestRememberSavesNeverInTheAppsConfig(t *testing.T) {
 	}
 }
 
+// "Never ask again" with a change that fails keeps nothing, so the question stays on; with a change that works it is kept.
+func TestAskDoneKeepsNeverAskAgainOnlyOnceTheChangeWorks(t *testing.T) {
+	config := sandbox(t)
+	var asked ask.Style
+	k := Asker{Config: func() string { return config }, Change: func(_ *cobra.Command, _ ask.Action, s ask.Style) (ask.Answer, error) {
+		asked = s
+		return ask.Answer{Remember: true}, nil
+	}}
+	edit := ask.Action{Type: ask.Edit, What: "edit x"}
+	done, err := k.AskDone(command(""), edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, config); got != "" {
+		t.Fatalf("the answer was kept before the change ran:\n%s", got)
+	}
+	done(errors.New("x: read-only"))
+	if got := readFile(t, config); got != "" {
+		t.Fatalf("a failed change kept the answer:\n%s", got)
+	}
+	if done, err = k.AskDone(command(""), edit); err != nil {
+		t.Fatal(err)
+	}
+	if asked != ask.YesNo {
+		t.Fatalf("asked in %q after the failed change, want the question still on (yes-no)", asked)
+	}
+	done(nil)
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  edit: never\n") {
+		t.Fatalf("app config:\n%s", got)
+	}
+}
+
 func TestAChangeToTheSystemAsksForTheNameUnlessTheAppSetsItsType(t *testing.T) {
 	config := sandbox(t)
 	var asked ask.Style
@@ -292,6 +324,26 @@ func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	rows := answer.Data.Rows
 	if err != nil || answer.Data.File != config || len(rows) != 2 || rows[0] != (Row{ask.Delete, ask.YesNo, ask.FromDefault, ask.YesNo, "", ""}) || rows[1].Source != ask.FromDefault {
 		t.Fatalf("default falls back to the default: %v\n%s", err, out)
+	}
+}
+
+// config set keeps "never ask again" only once its write worked: a write that fails leaves the question on.
+func TestSetConfigKeepsNeverAskAgainOnlyOnceTheWriteWorks(t *testing.T) {
+	config := sandbox(t)
+	asker := Asker{Config: func() string { return config }, Change: func(*cobra.Command, ask.Action, ask.Style) (ask.Answer, error) {
+		return ask.Answer{Remember: true}, nil
+	}}
+	if _, err := cliWith(t, config, asker, "config", "set", "theme", "nord"); err == nil {
+		t.Fatal("config set theme nord: a key this app does not have was written")
+	}
+	if got := readFile(t, config); strings.Contains(got, "confirm") {
+		t.Fatalf("a failed write kept the answer:\n%s", got)
+	}
+	if out, err := cliWith(t, config, asker, "config", "set", "confirm.edit", "name"); err != nil {
+		t.Fatalf("config set confirm.edit name: %v\n%s", err, out)
+	}
+	if got := readFile(t, config); !strings.Contains(got, "settings: never") {
+		t.Fatalf("a write that worked did not keep the answer:\n%s", got)
 	}
 }
 

@@ -333,12 +333,11 @@ archive := &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if answer.Remember {
-			if err := ask.Remember(path, ask.Archive); err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: archive will still ask:", err)
-			}
+		made := board.Archive(args[0])
+		if err := ask.Keep(action, answer.Remember, made == nil, func(t ask.Type) error { return ask.Remember(path, t) }); err != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), "warning: archive will still ask:", err)
 		}
-		return board.Archive(args[0])
+		return made
 	},
 }
 ask.Flag(archive)
@@ -358,8 +357,9 @@ app archive 7 < /dev/null; echo $?   # refused: archive card 7; pass --yes to ma
 ### prefs: the same asking in every app
 
 `prefs.Asker` is the example above, done once: it resolves the style from the
-app's config, asks with `ask.Change`, and saves `never` when the user asks to
-stop asking. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
+app's config, asks with `ask.Change`, and its `done` saves `never` only once
+the app's change worked (`AskDone` and `ask.Keep`, their doc comments; serve
+keeps it at the same moment). `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data and the app's `Extra` places) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
@@ -376,9 +376,13 @@ o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: ask
 err := prefs.AddTo(root, o)
 site.Routes = append(site.Routes, prefs.Routes(o)...)
 // in a verb:
-if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}); err != nil {
+done, err := asker.AskDone(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"})
+if err != nil {
 	return err
 }
+err = deleteBranch("x")
+done(err) // keeps "never ask again" only if the change worked
+return err
 ```
 
 ## Serve
