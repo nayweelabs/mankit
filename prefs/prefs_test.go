@@ -327,6 +327,26 @@ func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	}
 }
 
+// config set keeps "never ask again" only once its write worked: a write that fails leaves the question on.
+func TestSetConfigKeepsNeverAskAgainOnlyOnceTheWriteWorks(t *testing.T) {
+	config := sandbox(t)
+	asker := Asker{Config: func() string { return config }, Change: func(*cobra.Command, ask.Action, ask.Style) (ask.Answer, error) {
+		return ask.Answer{Remember: true}, nil
+	}}
+	if _, err := cliWith(t, config, asker, "config", "set", "theme", "nord"); err == nil {
+		t.Fatal("config set theme nord: a key this app does not have was written")
+	}
+	if got := readFile(t, config); strings.Contains(got, "confirm") {
+		t.Fatalf("a failed write kept the answer:\n%s", got)
+	}
+	if out, err := cliWith(t, config, asker, "config", "set", "confirm.edit", "name"); err != nil {
+		t.Fatalf("config set confirm.edit name: %v\n%s", err, out)
+	}
+	if got := readFile(t, config); !strings.Contains(got, "settings: never") {
+		t.Fatalf("a write that worked did not keep the answer:\n%s", got)
+	}
+}
+
 func TestSetConfigRefusesWhatItCannotUse(t *testing.T) {
 	config := sandbox(t)
 	for _, args := range [][]string{
