@@ -61,7 +61,7 @@ func (k Asker) AskDone(cmd *cobra.Command, a ask.Action) (done func(error), err 
 	}
 	path := k.Config()
 	return func(made error) {
-		_ = ask.Keep(a, answer.Remember, func() bool { return made == nil }, func(t ask.Type) error {
+		_ = ask.Keep(a, answer.Remember, made == nil, func(t ask.Type) error {
 			if err := ask.Remember(path, t); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s will still ask: %v\n", t, err)
 				return err
