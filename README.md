@@ -377,9 +377,13 @@ o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: ask
 err := prefs.AddTo(root, o)
 site.Routes = append(site.Routes, prefs.Routes(o)...)
 // in a verb:
-return asker.Make(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}, func() error {
-	return deleteBranch("x")
-})
+done, err := asker.AskDone(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"})
+if err != nil {
+	return err
+}
+err = deleteBranch("x")
+done(err) // keeps "never ask again" only if the change worked
+return err
 ```
 
 ## Serve

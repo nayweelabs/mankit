@@ -135,16 +135,20 @@ Types: ` + typeNames(o.Types) + `.`
 			}
 		}
 		what := fmt.Sprintf("set %s to %s in %s", key, value, o.Config())
-		return o.Asker.Make(cmd, ask.Action{Type: ask.Settings, What: what}, func() error {
-			if dryRun(cmd) {
-				fmt.Fprintf(cmd.OutOrStdout(), "dry run, nothing changed: %s\n", what)
-				return nil
-			}
-			if isConfirm && value == UseDefault {
-				value = "" // settings' word for the default
-			}
-			return write(cmd, []string{key, value})
-		})
+		done, err := o.Asker.AskDone(cmd, ask.Action{Type: ask.Settings, What: what})
+		if err != nil {
+			return err
+		}
+		if dryRun(cmd) {
+			fmt.Fprintf(cmd.OutOrStdout(), "dry run, nothing changed: %s\n", what)
+			return nil
+		}
+		if isConfirm && value == UseDefault {
+			value = "" // settings' word for the default
+		}
+		err = write(cmd, []string{key, value})
+		done(err)
+		return err
 	}
 }
 

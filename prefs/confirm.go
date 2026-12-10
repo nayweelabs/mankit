@@ -24,46 +24,52 @@ type Asker struct {
 // Ask asks before cmd makes a: the app's style for its type, else a's default; a no is an ask.ErrRefused and writes nothing.
 // A dry run (--dry-run) asks nothing and writes nothing, as the change it is about is not made.
 //
-// Deprecated: Ask keeps "never ask again" at the yes, before the change runs, so a change that then fails still stops the question; use Make.
+// Deprecated: Ask keeps "never ask again" at the yes, before the change runs, so a change that then fails still stops the question; use AskDone.
 func (k Asker) Ask(cmd *cobra.Command, a ask.Action) error {
-	return k.Make(cmd, a, func() error { return nil })
+	done, err := k.AskDone(cmd, a)
+	if err != nil {
+		return err
+	}
+	done(nil)
+	return nil
 }
 
-// Make asks before cmd makes a, as Ask does, then makes it with change and keeps "never ask again" only once change worked (ask.Keep), as serve does:
-// a change that fails keeps nothing, so the question stays on, and Make returns its error. A no is an ask.ErrRefused and change does not run.
-// A dry run (--dry-run) asks nothing and keeps nothing, and change runs, to show what it would do.
-func (k Asker) Make(cmd *cobra.Command, a ask.Action, change func() error) error {
+// AskDone asks as Ask does but keeps nothing yet: the app makes the change and then calls done with its error, and done keeps "never ask again"
+// only if that error is nil (ask.Keep), the moment serve keeps it too; a change that failed keeps nothing, so the question stays on.
+// done is never nil, so the app may call it whatever happened; on a no (an ask.ErrRefused), an error or a dry run it keeps nothing.
+func (k Asker) AskDone(cmd *cobra.Command, a ask.Action) (done func(error), err error) {
+	none := func(error) {}
 	if dryRun(cmd) {
-		return change()
+		return none, nil
 	}
 	style, _, err := resolve(k.read(), a)
 	if err != nil {
-		return err
+		return none, err
 	}
-	asker := k.Change
-	if asker == nil {
-		asker = ask.Change
+	change := k.Change
+	if change == nil {
+		change = ask.Change
 	}
-	answer, err := asker(cmd, a, style)
+	answer, err := change(cmd, a, style)
 	if err != nil {
-		return err
+		return none, err
 	}
 	if k.Migrate != nil {
 		if err := k.Migrate(); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: old files not copied: %v\n", err)
 		}
 	}
-	var made error
 	path := k.Config()
-	_ = ask.Keep(a, answer.Remember, func() bool { made = change(); return made == nil }, func(t ask.Type) error {
-		if err := ask.Remember(path, t); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s will still ask: %v\n", t, err)
-			return err
-		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "%s no longer asks (set in %s)\n", t, path)
-		return nil
-	})
-	return made
+	return func(made error) {
+		_ = ask.Keep(a, answer.Remember, func() bool { return made == nil }, func(t ask.Type) error {
+			if err := ask.Remember(path, t); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s will still ask: %v\n", t, err)
+				return err
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s no longer asks (set in %s)\n", t, path)
+			return nil
+		})
+	}, nil
 }
 
 // dryRun reports whether cmd runs with --dry-run, so it changes nothing.
