@@ -358,8 +358,9 @@ app archive 7 < /dev/null; echo $?   # refused: archive card 7; pass --yes to ma
 ### prefs: the same asking in every app
 
 `prefs.Asker` is the example above, done once: it resolves the style from the
-app's config, asks with `ask.Change`, and saves `never` when the user asks to
-stop asking. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
+app's config, asks with `ask.Change`, makes the change, and saves `never` when
+the user asked to stop asking, only once the change worked (`ask.Keep`, the
+moment serve keeps it too). `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data and the app's `Extra` places) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
@@ -376,9 +377,9 @@ o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: ask
 err := prefs.AddTo(root, o)
 site.Routes = append(site.Routes, prefs.Routes(o)...)
 // in a verb:
-if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}); err != nil {
-	return err
-}
+return asker.Make(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}, func() error {
+	return deleteBranch("x")
+})
 ```
 
 ## Serve

@@ -23,19 +23,28 @@ type Asker struct {
 
 // Ask asks before cmd makes a: the app's style for its type, else a's default; a no is an ask.ErrRefused and writes nothing.
 // A dry run (--dry-run) asks nothing and writes nothing, as the change it is about is not made.
+//
+// Deprecated: Ask keeps "never ask again" at the yes, before the change runs, so a change that then fails still stops the question; use Make.
 func (k Asker) Ask(cmd *cobra.Command, a ask.Action) error {
+	return k.Make(cmd, a, func() error { return nil })
+}
+
+// Make asks before cmd makes a, as Ask does, then makes it with change and keeps "never ask again" only once change worked (ask.Keep), as serve does:
+// a change that fails keeps nothing, so the question stays on, and Make returns its error. A no is an ask.ErrRefused and change does not run.
+// A dry run (--dry-run) asks nothing and keeps nothing, and change runs, to show what it would do.
+func (k Asker) Make(cmd *cobra.Command, a ask.Action, change func() error) error {
 	if dryRun(cmd) {
-		return nil
+		return change()
 	}
 	style, _, err := resolve(k.read(), a)
 	if err != nil {
 		return err
 	}
-	change := k.Change
-	if change == nil {
-		change = ask.Change
+	asker := k.Change
+	if asker == nil {
+		asker = ask.Change
 	}
-	answer, err := change(cmd, a, style)
+	answer, err := asker(cmd, a, style)
 	if err != nil {
 		return err
 	}
@@ -44,16 +53,17 @@ func (k Asker) Ask(cmd *cobra.Command, a ask.Action) error {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: old files not copied: %v\n", err)
 		}
 	}
-	if !answer.Remember {
-		return nil
-	}
+	var made error
 	path := k.Config()
-	if err := ask.Remember(path, a.Type); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s will still ask: %v\n", a.Type, err)
+	_ = ask.Keep(a, answer.Remember, func() bool { made = change(); return made == nil }, func(t ask.Type) error {
+		if err := ask.Remember(path, t); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s will still ask: %v\n", t, err)
+			return err
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s no longer asks (set in %s)\n", t, path)
 		return nil
-	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "%s no longer asks (set in %s)\n", a.Type, path)
-	return nil
+	})
+	return made
 }
 
 // dryRun reports whether cmd runs with --dry-run, so it changes nothing.

@@ -121,6 +121,34 @@ func TestRememberSavesNeverInTheAppsConfig(t *testing.T) {
 	}
 }
 
+// "Never ask again" with a change that fails keeps nothing, so the question stays on, and Make returns the change's error; with a change that works it is kept.
+func TestMakeKeepsNeverAskAgainOnlyOnceTheChangeWorks(t *testing.T) {
+	config := sandbox(t)
+	var asked ask.Style
+	k := Asker{Config: func() string { return config }, Change: func(_ *cobra.Command, _ ask.Action, s ask.Style) (ask.Answer, error) {
+		asked = s
+		return ask.Answer{Remember: true}, nil
+	}}
+	edit := ask.Action{Type: ask.Edit, What: "edit x"}
+	failed := errors.New("x: read-only")
+	if err := k.Make(command(""), edit, func() error { return failed }); !errors.Is(err, failed) {
+		t.Fatalf("failed change: %v, want its error", err)
+	}
+	if got := readFile(t, config); got != "" {
+		t.Fatalf("a failed change kept the answer:\n%s", got)
+	}
+	made := false
+	if err := k.Make(command(""), edit, func() error { made = true; return nil }); err != nil || !made {
+		t.Fatalf("worked change: %v, made %t", err, made)
+	}
+	if asked != ask.YesNo {
+		t.Fatalf("asked in %q after the failed change, want the question still on (yes-no)", asked)
+	}
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  edit: never\n") {
+		t.Fatalf("app config:\n%s", got)
+	}
+}
+
 func TestAChangeToTheSystemAsksForTheNameUnlessTheAppSetsItsType(t *testing.T) {
 	config := sandbox(t)
 	var asked ask.Style
