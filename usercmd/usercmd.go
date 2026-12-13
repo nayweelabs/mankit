@@ -13,8 +13,12 @@
 //	    run: git cherry-pick {hash}
 //	    confirm: true
 //
-// Placeholders such as {hash} are filled with shell-quoted values, so a
-// name with spaces or quotes stays one argument; never quote them yourself.
+// Placeholders such as {hash} are written bare, never quoted: Cmd hands
+// each value to the command in its environment, and the line refers to it
+// as one quoted word, so no value ever becomes part of the line's text. A
+// placeholder inside quotes, backticks, $(...), ${...}, arithmetic, [[ ]],
+// a here-document or here-string, a comment, or the code of eval, sh -c,
+// source or . is refused when the file is read.
 // {input} is the answer to the ask question. The same schema serves every
 // app; only the views and placeholders differ (contracts mankit/v3 app-config, $defs.command).
 package usercmd
@@ -166,6 +170,8 @@ func Load(path string, s Spec) ([]Command, error) {
 	if b, err = configdoc.KeysText(b); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	var doc yaml.Node
+	_ = yaml.Unmarshal(b, &doc) // only for the file lines; the decode below says what is wrong
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var f file
@@ -185,6 +191,9 @@ func Load(path string, s Spec) ([]Command, error) {
 		c.Key = key
 		if err := s.check(*c); err != nil {
 			return nil, fmt.Errorf("%s: command %d (%s): %w", path, i+1, c.ID, err)
+		}
+		if name, why, line := placement(c.Run); name != "" {
+			return nil, fmt.Errorf("%s:%d: command %d (%s): %s", path, runLine(&doc, i)+line-1, i+1, c.ID, placementMessage(name, why))
 		}
 		if seen[c.ID] {
 			return nil, fmt.Errorf("%s: command %d: id %q is used twice", path, i+1, c.ID)
@@ -222,9 +231,57 @@ func (s Spec) check(c Command) error {
 	return nil
 }
 
-// Script fills the placeholders in c.Run from vars, shell-quoted. A
-// placeholder without a value is an error that says which one is missing.
+// runLine is the file line of the run: value of the i-th command in doc, 0 when it cannot tell.
+func runLine(doc *yaml.Node, i int) int {
+	if len(doc.Content) == 0 {
+		return 0
+	}
+	m := doc.Content[0]
+	for k := 0; k+1 < len(m.Content); k += 2 {
+		if m.Content[k].Value != "commands" || len(m.Content[k+1].Content) <= i {
+			continue
+		}
+		c := m.Content[k+1].Content[i]
+		for j := 0; j+1 < len(c.Content); j += 2 {
+			if c.Content[j].Value == "run" {
+				v := c.Content[j+1]
+				if v.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+					return v.Line + 1 // a block's text starts on the next line
+				}
+				return v.Line
+			}
+		}
+	}
+	return 0
+}
+
+func placementMessage(name, why string) string {
+	return fmt.Sprintf("{%s} %s; write placeholders bare, outside quotes: each value is passed as one word, and a value in code runs as code", name, why)
+}
+
+// checkValues refuses a run line whose placeholders do not stand bare (a
+// Command need not come from Load) and a value that opens with "-", which
+// a command would read as an option ({input}, typed by the person, excepted).
+func (c Command) checkValues(vars map[string]string) error {
+	if name, why, _ := placement(c.Run); name != "" {
+		return fmt.Errorf("%s: %s", c.Label, placementMessage(name, why))
+	}
+	for _, m := range placeholderRe.FindAllStringSubmatch(c.Run, -1) {
+		if v := vars[m[1]]; m[1] != "input" && strings.HasPrefix(v, "-") {
+			return fmt.Errorf("%s: {%s} is %q, which starts with \"-\" and would be read as an option", c.Label, m[1], v)
+		}
+	}
+	return nil
+}
+
+// Script is the line as the person reads it: the placeholders filled from
+// vars, each shell-quoted. Run the command with Cmd, which keeps the values
+// out of the line. A placeholder without a value is an error that says
+// which one is missing.
 func (c Command) Script(vars map[string]string) (string, error) {
+	if err := c.checkValues(vars); err != nil {
+		return "", err
+	}
 	var missing []string
 	out := placeholderRe.ReplaceAllStringFunc(c.Run, func(p string) string {
 		name := p[1 : len(p)-1]
@@ -254,7 +311,44 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// Shell runs script in dir with the system shell.
+// EnvPrefix starts the name of the environment variable that holds a
+// placeholder's value: {branch} is MANKIT_V_branch.
+const EnvPrefix = "MANKIT_V_"
+
+// Cmd is c run in dir with vars: each value is in the command's environment
+// (EnvPrefix + name) and the line refers to it as one quoted word, so no
+// value is ever read as shell code. cmd.Env is set; add to it, never replace
+// it. A command that is not Terminal runs in a process group of its own, and
+// the end of ctx stops that whole group (SIGINT, then SIGKILL after a grace).
+func (c Command) Cmd(ctx context.Context, dir string, vars map[string]string) (*exec.Cmd, error) {
+	if _, err := c.Script(vars); err != nil {
+		return nil, err
+	}
+	env := os.Environ()
+	script := placeholderRe.ReplaceAllStringFunc(c.Run, func(p string) string {
+		name := p[1 : len(p)-1]
+		env = append(env, EnvPrefix+name+"="+vars[name])
+		if runtime.GOOS == "windows" {
+			return `"!` + EnvPrefix + name + `!"` // delayed expansion: after the line is read
+		}
+		return `"${` + EnvPrefix + name + `}"`
+	})
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "cmd", "/V:ON", "/C", script)
+		cmd.Dir = dir
+	} else {
+		cmd = Shell(ctx, dir, script)
+	}
+	cmd.Env = env
+	if !c.Terminal {
+		stopGroup(cmd)
+	}
+	return cmd, nil
+}
+
+// Shell runs script in dir with the system shell. It is for an app's own
+// lines; a user command runs with Command.Cmd.
 func Shell(ctx context.Context, dir, script string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
