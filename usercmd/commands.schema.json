@@ -53,7 +53,7 @@
         },
         "run": {
           "type": "string",
-          "description": "Shell line. {name} placeholders are filled with shell-quoted values; do not quote them. gitman: {hash} {short} {branch} {current} {file} {base} {repo}. dcman: {service} {container} {project} {file}. checkman: {env} {place} {key} {spec} {report}. All: {input}, the answer to ask."
+          "description": "Shell line. {name} placeholders stand bare, never inside quotes, backticks, $(...), ${...}, arithmetic, here-documents, comments or the code of eval or sh -c; each value reaches the command as one word. gitman: {hash} {short} {branch} {current} {file} {base} {repo}. dcman: {service} {container} {project} {file}. checkman: {env} {place} {key} {spec} {report}. All: {input}, the answer to ask."
         },
         "ask": {
           "type": "string",
