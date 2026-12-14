@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"go.naywee.com/mankit/v5/internal/localexec"
@@ -56,17 +56,45 @@ type stopper struct {
 	cmd   *exec.Cmd
 	mode  Mode
 	grace time.Duration
-	done  atomic.Bool // Wait returned: the process id may belong to another process now
+
+	mu    sync.Mutex
+	done  bool        // Wait returned: the process id may belong to another process now
+	timer *time.Timer // the kill after the grace
 }
 
 func (s *stopper) stop() error {
-	if s.done.Load() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done {
 		return os.ErrProcessDone
 	}
+	var later func()
+	var err error
 	if s.mode == Terminal {
-		return stopOne(s.cmd, s.grace)
+		later, err = stopOne(s.cmd)
+	} else {
+		later, err = stopGroup(s.cmd.Process.Pid)
 	}
-	return stopGroup(s.cmd.Process.Pid, s.grace)
+	if later != nil && s.timer == nil {
+		s.timer = time.AfterFunc(s.grace, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if !s.done {
+				later()
+			}
+		})
+	}
+	return err
+}
+
+// reaped records that Wait returned and disarms the kill after the grace.
+func (s *stopper) reaped() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.done = true
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 }
 
 type local struct {
@@ -78,7 +106,7 @@ func (p *local) Pid() int { return p.cmd.Process.Pid }
 
 func (p *local) Wait() error {
 	err := p.cmd.Wait()
-	p.stop.done.Store(true)
+	p.stop.reaped()
 	var e *exec.ExitError
 	if errors.As(err, &e) {
 		return &ExitError{Code: e.ExitCode(), Err: err}

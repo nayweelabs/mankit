@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
-	"time"
 )
 
 // setMode starts cmd in a group (Group) or session (Session) of its own; a
@@ -26,22 +25,26 @@ func setMode(cmd *exec.Cmd, m Mode) {
 	}
 }
 
-// stopGroup sends SIGINT to the group of pid, then SIGKILL after grace. The
-// SIGKILL still reaches children left in the group after the first process
-// ended: a group id is not given out again while any of them lives.
-func stopGroup(pid int, grace time.Duration) error {
-	if err := syscall.Kill(-pid, syscall.SIGINT); errors.Is(err, syscall.ESRCH) {
-		return os.ErrProcessDone // the group has gone: nothing to kill later
+// signal sends sig to a process or, for a negative pid, a group. A test
+// replaces it to count the signals.
+var signal = syscall.Kill
+
+// stopGroup sends SIGINT to the group of pid and returns the SIGKILL to send
+// after the grace. That SIGKILL still reaches children left in the group
+// after the first process ended: a group id is not given out again while any
+// of them lives.
+func stopGroup(pid int) (func(), error) {
+	if err := signal(-pid, syscall.SIGINT); errors.Is(err, syscall.ESRCH) {
+		return nil, os.ErrProcessDone // the group has gone: nothing to kill later
 	} else if err != nil {
-		return err
+		return nil, err
 	}
-	time.AfterFunc(grace, func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
-	return nil
+	return func() { _ = signal(-pid, syscall.SIGKILL) }, nil
 }
 
-// stopOne sends SIGINT to cmd's process, then kills it after grace.
-func stopOne(cmd *exec.Cmd, grace time.Duration) error {
-	err := cmd.Process.Signal(os.Interrupt)
-	time.AfterFunc(grace, func() { _ = cmd.Process.Kill() })
-	return err
+// stopOne sends SIGINT to cmd's process and returns the kill to send after
+// the grace.
+func stopOne(cmd *exec.Cmd) (func(), error) {
+	err := signal(cmd.Process.Pid, syscall.SIGINT)
+	return func() { _ = signal(cmd.Process.Pid, syscall.SIGKILL) }, err
 }

@@ -3,20 +3,19 @@ package runner
 import (
 	"os"
 	"os/exec"
-	"time"
 )
 
 // setMode leaves cmd as it is on Windows, which has no groups to signal.
 func setMode(*exec.Cmd, Mode) {}
 
 // stopGroup kills the process on Windows, which has no group to signal.
-func stopGroup(pid int, _ time.Duration) error {
+func stopGroup(pid int) (func(), error) {
 	p, err := os.FindProcess(pid)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return p.Kill()
+	return nil, p.Kill()
 }
 
 // stopOne kills cmd's process on Windows.
-func stopOne(cmd *exec.Cmd, _ time.Duration) error { return cmd.Process.Kill() }
+func stopOne(cmd *exec.Cmd) (func(), error) { return nil, cmd.Process.Kill() }
