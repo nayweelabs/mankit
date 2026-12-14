@@ -1,7 +1,7 @@
 // Package usercmd is the commands a user adds to a dashboard in
 // <config dir>/<app>/config.yaml, the one file of each app a person edits:
-// each gets a palette entry, a key if it is free, and runs a shell line
-// with the selection filled in. The same file holds theme: and background:
+// each gets a palette entry, a key if it is free, and runs its line with
+// the selection filled in. The same file holds theme: and background:
 // (see the theme package).
 //
 //	theme: nord
@@ -13,10 +13,21 @@
 //	    run: git cherry-pick {hash}
 //	    confirm: true
 //
-// Placeholders such as {hash} are filled with shell-quoted values, so a
-// name with spaces or quotes stays one argument; never quote them yourself.
+// A line runs without a shell: Cmd splits it into words (spaces separate
+// them, single and double quotes group them, a backslash takes the next
+// character as it is), fills each {name} in inside its word, and starts the
+// program with those words. A value is always part of one word. A line that
+// needs a shell (| & ; < > ` or $( outside quotes) is refused when the file
+// is read, unless the command says shell: true; it then runs in sh with each
+// value in its environment, which the line names as "${MANKIT_V_name}";
+// there {name} is written bare, not in quotes, since mankit quotes it.
 // {input} is the answer to the ask question. The same schema serves every
-// app; only the views and placeholders differ (contracts mankit/v3 app-config, $defs.command).
+// app; only the views and placeholders differ (contracts mankit/v4 user-command).
+//
+// A caller running a command that is not terminal: true stops it on an
+// interrupt by cancelling ctx (the command runs in its own process group,
+// so the terminal's Ctrl-C does not reach it), and a command that reads the
+// terminal (a password prompt, an editor) must be terminal: true.
 package usercmd
 
 import (
@@ -46,7 +57,8 @@ type Command struct {
 	Key      string `yaml:"key"`      // optional; a key a built-in command has is refused
 	Label    string `yaml:"label"`    // shown in the palette and the footer
 	View     string `yaml:"view"`     // a view name of the app, or "all" (the default)
-	Run      string `yaml:"run"`      // shell line; {name} placeholders are filled in
+	Run      string `yaml:"run"`      // the line; {name} placeholders are filled in
+	Shell    bool   `yaml:"shell"`    // runs the line in sh, values in its environment
 	Ask      string `yaml:"ask"`      // asks this first; the answer is {input}
 	Confirm  bool   `yaml:"confirm"`  // asks "run …?" before running
 	Terminal bool   `yaml:"terminal"` // hands over the terminal, for interactive commands
@@ -166,6 +178,8 @@ func Load(path string, s Spec) ([]Command, error) {
 	if b, err = configdoc.KeysText(b); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	var doc yaml.Node
+	_ = yaml.Unmarshal(b, &doc) // only for the file lines; the decode below says what is wrong
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var f file
@@ -185,6 +199,19 @@ func Load(path string, s Spec) ([]Command, error) {
 		c.Key = key
 		if err := s.check(*c); err != nil {
 			return nil, fmt.Errorf("%s: command %d (%s): %w", path, i+1, c.ID, err)
+		}
+		what, at := "", 0
+		if c.Shell {
+			what, at = quotedPlaceholder(c.Run)
+		} else {
+			_, what, at = words(c.Run)
+			if what != "" {
+				what = shellMessage(what)
+			}
+		}
+		if what != "" {
+			line := runLine(&doc, i) + strings.Count(c.Run[:at], "\n")
+			return nil, fmt.Errorf("%s:%d: command %d (%s): %s", path, line, i+1, c.ID, what)
 		}
 		if seen[c.ID] {
 			return nil, fmt.Errorf("%s: command %d: id %q is used twice", path, i+1, c.ID)
@@ -222,23 +249,198 @@ func (s Spec) check(c Command) error {
 	return nil
 }
 
-// Script fills the placeholders in c.Run from vars, shell-quoted. A
-// placeholder without a value is an error that says which one is missing.
-func (c Command) Script(vars map[string]string) (string, error) {
-	var missing []string
-	out := placeholderRe.ReplaceAllStringFunc(c.Run, func(p string) string {
-		name := p[1 : len(p)-1]
-		v, ok := vars[name]
-		if !ok || v == "" {
-			missing = append(missing, p)
-			return p
-		}
-		return quote(v)
-	})
-	if len(missing) > 0 {
-		return "", fmt.Errorf("%s needs %s; select one first", c.Label, strings.Join(missing, ", "))
+// runLine is the file line of the run: value of the i-th command in doc, 0 when it cannot tell.
+func runLine(doc *yaml.Node, i int) int {
+	if len(doc.Content) == 0 {
+		return 0
 	}
-	return out, nil
+	m := doc.Content[0]
+	for k := 0; k+1 < len(m.Content); k += 2 {
+		if m.Content[k].Value != "commands" || len(m.Content[k+1].Content) <= i {
+			continue
+		}
+		c := m.Content[k+1].Content[i]
+		for j := 0; j+1 < len(c.Content); j += 2 {
+			if c.Content[j].Value == "run" {
+				v := c.Content[j+1]
+				if v.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+					return v.Line + 1 // a block's text starts on the next line
+				}
+				return v.Line
+			}
+		}
+	}
+	return 0
+}
+
+func shellMessage(what string) string {
+	return what + "; this line runs without a shell, so add shell: true to run it in sh"
+}
+
+// words splits line the way Cmd runs it without a shell: spaces and tabs
+// separate words, single quotes keep what they hold as it is, double quotes
+// group a word (a backslash in them takes the next " \ $ or ` as it is),
+// and a backslash outside quotes takes the next character as it is. Nothing
+// else has a meaning. When the line needs a shell (| & ; < > ` or $(
+// outside quotes, a new line, or an open quote), what says so and at is
+// where in line.
+func words(line string) (out []string, what string, at int) {
+	line = strings.TrimRight(line, " \t\r\n")
+	var w strings.Builder
+	inWord := false
+	end := func() {
+		if inWord {
+			out = append(out, w.String())
+		}
+		w.Reset()
+		inWord = false
+	}
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		switch {
+		case ch == ' ' || ch == '\t':
+			end()
+		case ch == '\'':
+			j := strings.IndexByte(line[i+1:], '\'')
+			if j < 0 {
+				return nil, "a ' is not closed", i
+			}
+			w.WriteString(line[i+1 : i+1+j])
+			inWord = true
+			i += j + 1
+		case ch == '"':
+			inWord = true
+			for i++; ; i++ {
+				if i >= len(line) {
+					return nil, "a \" is not closed", len(line) - 1
+				}
+				if line[i] == '"' {
+					break
+				}
+				if line[i] == '\\' && i+1 < len(line) && strings.IndexByte("\"\\$`", line[i+1]) >= 0 {
+					i++
+				}
+				w.WriteByte(line[i])
+			}
+		case ch == '\\':
+			if i+1 < len(line) {
+				i++
+				if line[i] == '\n' {
+					continue // a line continued
+				}
+				w.WriteByte(line[i])
+			}
+			inWord = true
+		case ch == '\n' || ch == '\r':
+			return nil, "it has more than one line", i
+		case strings.IndexByte("|&;<>`", ch) >= 0:
+			return nil, fmt.Sprintf("%q is outside quotes", ch), i
+		case ch == '$' && i+1 < len(line) && line[i+1] == '(':
+			return nil, "\"$(\" is outside quotes", i
+		default:
+			w.WriteByte(ch)
+			inWord = true
+		}
+	}
+	end()
+	return out, "", 0
+}
+
+// quotedPlaceholder finds the first {name} of a shell: true line that
+// stands inside quotes or right next to a quote character: the shell would
+// split or never read its value there. what says so and at is where in line.
+func quotedPlaceholder(line string) (what string, at int) {
+	var quote byte // the open quote, 0 outside quotes
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		switch {
+		case ch == '\\' && quote != '\'':
+			i++
+		case ch == '\'' || ch == '"':
+			if quote == 0 {
+				quote = ch
+			} else if quote == ch {
+				quote = 0
+			}
+		case ch == '{':
+			m := placeholderRe.FindStringIndex(line[i:])
+			if m == nil || m[0] != 0 {
+				continue
+			}
+			end := i + m[1]
+			if quote != 0 || (i > 0 && strings.IndexByte(`'"`, line[i-1]) >= 0) || (end < len(line) && strings.IndexByte(`'"`, line[end]) >= 0) {
+				return line[i:end] + " is in quotes; write " + line[i:end] + " bare: mankit quotes it", i
+			}
+			i = end - 1
+		}
+	}
+	return "", 0
+}
+
+// checkValues refuses a placeholder without a value and a value that opens
+// with "-", which a command would read as an option ({input}, typed by the
+// person, excepted).
+func (c Command) checkValues(vars map[string]string) error {
+	var missing []string
+	for _, m := range placeholderRe.FindAllStringSubmatch(c.Run, -1) {
+		v := vars[m[1]]
+		switch {
+		case v == "":
+			if !slices.Contains(missing, m[0]) {
+				missing = append(missing, m[0])
+			}
+		case m[1] != "input" && strings.HasPrefix(v, "-"):
+			return fmt.Errorf("%s: {%s} is %q, which starts with \"-\" and would be read as an option", c.Label, m[1], v)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%s needs %s; select one first", c.Label, strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// fill puts the values of vars in for the placeholders of s, in one pass, so
+// a value is never read for placeholders itself.
+func fill(s string, vars map[string]string, value func(string) string) string {
+	return placeholderRe.ReplaceAllStringFunc(s, func(p string) string {
+		return value(vars[p[1:len(p)-1]])
+	})
+}
+
+// argv is the program and its arguments of a line without a shell: its
+// words, each placeholder filled in inside its word.
+func (c Command) argv(vars map[string]string) ([]string, error) {
+	ws, what, _ := words(c.Run)
+	if what != "" {
+		return nil, fmt.Errorf("%s: %s", c.Label, shellMessage(what))
+	}
+	if len(ws) == 0 {
+		return nil, fmt.Errorf("%s: run is empty", c.Label)
+	}
+	for i, w := range ws {
+		ws[i] = fill(w, vars, func(v string) string { return v })
+	}
+	return ws, nil
+}
+
+// Script is the line as the person reads it: the placeholders filled from
+// vars, each quoted. A placeholder without a value is an error that says
+// which one is missing. Run the command with Cmd.
+func (c Command) Script(vars map[string]string) (string, error) {
+	if err := c.checkValues(vars); err != nil {
+		return "", err
+	}
+	if c.Shell {
+		return fill(c.Run, vars, quote), nil
+	}
+	args, err := c.argv(vars)
+	if err != nil {
+		return "", err
+	}
+	for i, a := range args {
+		args[i] = quote(a)
+	}
+	return strings.Join(args, " "), nil
 }
 
 var plainRe = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,^~-]+$`)
@@ -254,7 +456,71 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// Shell runs script in dir with the system shell.
+// EnvPrefix starts the name of the environment variable that holds a
+// placeholder's value in a shell: true line: {branch} is MANKIT_V_branch.
+const EnvPrefix = "MANKIT_V_"
+
+// Cmd is c ready to run in dir with vars; the caller sets Stdin, Stdout and
+// Stderr and starts it. Without Shell the program of the line's first word
+// starts directly with the line's words, each value inside its word. With
+// Shell the line runs in sh (cmd on Windows) with each value in the
+// environment (EnvPrefix + name), which the line refers to as one quoted
+// word, so {name} stands bare there. A placeholder without a value, a value
+// but {input} that opens with "-", a line without Shell that needs a shell
+// and a Shell line with {name} in quotes are errors. cmd.Env holds the
+// dashboard's environment in both kinds; append to it, never replace it.
+// A command that is not Terminal runs in a process group of its own, and
+// the end of ctx stops that whole group (SIGINT, then SIGKILL after a grace).
+func (c Command) Cmd(ctx context.Context, dir string, vars map[string]string) (*exec.Cmd, error) {
+	if err := c.checkValues(vars); err != nil {
+		return nil, err
+	}
+	var cmd *exec.Cmd
+	if c.Shell {
+		if what, _ := quotedPlaceholder(c.Run); what != "" {
+			return nil, fmt.Errorf("%s: %s", c.Label, what)
+		}
+		cmd = c.shellCmd(ctx, dir, vars)
+	} else {
+		args, err := c.argv(vars)
+		if err != nil {
+			return nil, err
+		}
+		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = dir
+		cmd.Env = os.Environ()
+	}
+	if !c.Terminal {
+		stopGroup(cmd)
+	}
+	return cmd, nil
+}
+
+// shellCmd runs c's line in the system shell with each value in the
+// environment, so no value is part of the line's text.
+func (c Command) shellCmd(ctx context.Context, dir string, vars map[string]string) *exec.Cmd {
+	env := os.Environ()
+	script := placeholderRe.ReplaceAllStringFunc(c.Run, func(p string) string {
+		name := p[1 : len(p)-1]
+		env = append(env, EnvPrefix+name+"="+vars[name])
+		if runtime.GOOS == "windows" {
+			return `"!` + EnvPrefix + name + `!"` // delayed expansion: after the line is read
+		}
+		return `"${` + EnvPrefix + name + `}"`
+	})
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "cmd", "/V:ON", "/C", script)
+		cmd.Dir = dir
+	} else {
+		cmd = Shell(ctx, dir, script)
+	}
+	cmd.Env = env
+	return cmd
+}
+
+// Shell runs script in dir with the system shell. It is for an app's own
+// lines; a user command runs with Command.Cmd.
 func Shell(ctx context.Context, dir, script string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
