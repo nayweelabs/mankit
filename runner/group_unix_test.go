@@ -46,7 +46,7 @@ func TestEachModeRunsWhereItSays(t *testing.T) {
 func TestASessionHasNoControllingTerminal(t *testing.T) {
 	var out bytes.Buffer
 	p, err := runner.Local{}.Start(context.Background(), runner.Spec{
-		Program: "sh", Args: []string{"-c", "if : 2>/dev/null </dev/tty; then echo tty; else echo none; fi"},
+		Program: "sh", Args: []string{"-c", "if ( : </dev/tty ) 2>/dev/null; then echo tty; else echo none; fi"},
 		Stdout: &out, Mode: runner.Session,
 	})
 	if err != nil {
