@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels the older run of the same pull request or branch; main and tags run to the end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   rule-dates:
     uses: nayweelabs/.github/.github/workflows/rule-dates.yml@main
