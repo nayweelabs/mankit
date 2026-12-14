@@ -15,10 +15,7 @@
 //
 // Placeholders such as {hash} are written bare, never quoted: Cmd hands
 // each value to the command in its environment, and the line refers to it
-// as one quoted word, so no value ever becomes part of the line's text. A
-// placeholder inside quotes, backticks, $(...), ${...}, arithmetic, [[ ]],
-// a here-document or here-string, a comment, or the code of eval, sh -c,
-// source or . is refused when the file is read.
+// as one quoted word, so a value is data, never part of the line's text.
 // {input} is the answer to the ask question. The same schema serves every
 // app; only the views and placeholders differ (see commands.schema.json).
 package usercmd
@@ -165,8 +162,6 @@ func Load(path string, s Spec) ([]Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc yaml.Node
-	_ = yaml.Unmarshal(b, &doc) // only for the file lines; the decode below says what is wrong
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var f file
@@ -186,9 +181,6 @@ func Load(path string, s Spec) ([]Command, error) {
 		c.Key = key
 		if err := s.check(*c); err != nil {
 			return nil, fmt.Errorf("%s: command %d (%s): %w", path, i+1, c.ID, err)
-		}
-		if name, why, line := placement(c.Run); name != "" {
-			return nil, fmt.Errorf("%s:%d: command %d (%s): %s", path, runLine(&doc, i)+line-1, i+1, c.ID, placementMessage(name, why))
 		}
 		if seen[c.ID] {
 			return nil, fmt.Errorf("%s: command %d: id %q is used twice", path, i+1, c.ID)
@@ -226,41 +218,9 @@ func (s Spec) check(c Command) error {
 	return nil
 }
 
-// runLine is the file line of the run: value of the i-th command in doc, 0 when it cannot tell.
-func runLine(doc *yaml.Node, i int) int {
-	if len(doc.Content) == 0 {
-		return 0
-	}
-	m := doc.Content[0]
-	for k := 0; k+1 < len(m.Content); k += 2 {
-		if m.Content[k].Value != "commands" || len(m.Content[k+1].Content) <= i {
-			continue
-		}
-		c := m.Content[k+1].Content[i]
-		for j := 0; j+1 < len(c.Content); j += 2 {
-			if c.Content[j].Value == "run" {
-				v := c.Content[j+1]
-				if v.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
-					return v.Line + 1 // a block's text starts on the next line
-				}
-				return v.Line
-			}
-		}
-	}
-	return 0
-}
-
-func placementMessage(name, why string) string {
-	return fmt.Sprintf("{%s} %s; write placeholders bare, outside quotes: each value is passed as one word, and a value in code runs as code", name, why)
-}
-
-// checkValues refuses a run line whose placeholders do not stand bare (a
-// Command need not come from Load) and a value that opens with "-", which
-// a command would read as an option ({input}, typed by the person, excepted).
+// checkValues refuses a value that opens with "-", which a command would
+// read as an option ({input}, typed by the person, excepted).
 func (c Command) checkValues(vars map[string]string) error {
-	if name, why, _ := placement(c.Run); name != "" {
-		return fmt.Errorf("%s: %s", c.Label, placementMessage(name, why))
-	}
 	for _, m := range placeholderRe.FindAllStringSubmatch(c.Run, -1) {
 		if v := vars[m[1]]; m[1] != "input" && strings.HasPrefix(v, "-") {
 			return fmt.Errorf("%s: {%s} is %q, which starts with \"-\" and would be read as an option", c.Label, m[1], v)
@@ -312,7 +272,7 @@ const EnvPrefix = "MANKIT_V_"
 
 // Cmd is c run in dir with vars: each value is in the command's environment
 // (EnvPrefix + name) and the line refers to it as one quoted word, so no
-// value is ever read as shell code. cmd.Env is set; add to it, never replace
+// value is ever part of the line's text. cmd.Env is set; add to it, never replace
 // it. A command that is not Terminal runs in a process group of its own, and
 // the end of ctx stops that whole group (SIGINT, then SIGKILL after a grace).
 func (c Command) Cmd(ctx context.Context, dir string, vars map[string]string) (*exec.Cmd, error) {

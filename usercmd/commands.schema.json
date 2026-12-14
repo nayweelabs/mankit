@@ -53,7 +53,7 @@
         },
         "run": {
           "type": "string",
-          "description": "Shell line. {name} placeholders stand bare, never inside quotes, backticks, $(...), ${...}, arithmetic, here-documents, comments or the code of eval or sh -c; each value reaches the command as one word. gitman: {hash} {short} {branch} {current} {file} {base} {repo}. dcman: {service} {container} {project} {file}. checkman: {env} {place} {key} {spec} {report}. All: {input}, the answer to ask."
+          "description": "Shell line. {name} placeholders are written bare, never quoted; each value reaches the command as data in its environment (MANKIT_V_<name>), and a value other than {input} that starts with '-' is refused. Do not hand a value to eval, sh -c or arithmetic. gitman: {hash} {short} {branch} {current} {file} {base} {repo}. dcman: {service} {container} {project} {file}. checkman: {env} {place} {key} {spec} {report}. All: {input}, the answer to ask."
         },
         "ask": {
           "type": "string",
