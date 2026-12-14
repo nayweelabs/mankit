@@ -50,6 +50,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/localexec"
 	"go.naywee.com/mankit/v5/runner"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -472,7 +473,7 @@ func (c Command) Cmd(ctx context.Context, dir string, vars map[string]string) (*
 	if err != nil {
 		return nil, err
 	}
-	return runner.Command(ctx, s)
+	return localexec.Command(ctx, s)
 }
 
 // stopGrace is how long a stopped command has between SIGINT and SIGKILL.
@@ -493,7 +494,10 @@ func (c Command) RunSpec(dir string, vars map[string]string) (runner.Spec, error
 	if err := c.checkValues(vars); err != nil {
 		return runner.Spec{}, err
 	}
-	s := runner.Spec{Dir: dir, Env: os.Environ(), Terminal: c.Terminal, Group: !c.Terminal, Grace: stopGrace}
+	s := runner.Spec{Dir: dir, Env: os.Environ(), Mode: runner.Group, Grace: stopGrace}
+	if c.Terminal {
+		s.Mode = runner.Terminal
+	}
 	if c.Shell {
 		if what, _ := quotedPlaceholder(c.Run); what != "" {
 			return runner.Spec{}, fmt.Errorf("%s: %s", c.Label, what)
@@ -527,7 +531,7 @@ func (c Command) shellLine(vars map[string]string, env *[]string) (string, []str
 }
 
 // Shell runs script in dir with the system shell. It is for an app's own
-// lines; a user command runs with Command.Cmd.
+// lines; a user command runs with Command.RunSpec and a runner.Runner.
 func Shell(ctx context.Context, dir, script string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {

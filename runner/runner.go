@@ -7,12 +7,15 @@
 // The rules the port keeps:
 //   - A Spec names its program and each argument apart; nothing is read by a
 //     shell unless the Spec itself starts one (sh -c).
-//   - A Spec with Group and without Terminal runs in a process group of its
-//     own: Stop, and the end of the context Start was given, stop the whole
-//     group (SIGINT, then SIGKILL after Grace), so nothing it started outlives
-//     the stop. On Windows a stop kills the process.
-//   - A Terminal Spec stays in the caller's process group, so it can read the
-//     terminal; the end of the context kills it.
+//   - A Spec's Mode says where it runs: Group (the default) in a process
+//     group of its own, Session in a session of its own with no controlling
+//     terminal (so ssh asks an askpass helper, never the terminal), Terminal
+//     in the caller's group, so it can read the terminal.
+//   - Stop and the end of the context Start was given stop it the same way:
+//     SIGINT, then SIGKILL after Grace, to the whole group (Group, Session),
+//     so nothing it started outlives the stop, or to the process (Terminal).
+//     On Windows a stop kills the process.
+//   - A Stop after Wait returned does nothing and returns os.ErrProcessDone.
 //   - A process that ends with another code than 0 makes Wait return an
 //     *ExitError with that code.
 package runner
@@ -35,17 +38,25 @@ type Runner interface {
 type Spec struct {
 	Program string   // the program: a name looked up in PATH, or a path
 	Args    []string // its arguments, each one as it is, without the program
-	Env     []string // its whole environment as KEY=value; nil is the caller's environment
+	Env     []string // its whole environment as KEY=value; nil is the caller's environment, an empty slice none at all
 	Dir     string   // its working folder; "" is the caller's
 
 	Stdin  io.Reader // nil reads nothing
 	Stdout io.Writer // nil drops the output
 	Stderr io.Writer // nil drops the output
 
-	Terminal bool          // it takes over the terminal (a prompt, an editor): it stays in the caller's group
-	Group    bool          // it runs in a process group of its own, which a stop ends as a whole; ignored with Terminal
-	Grace    time.Duration // how long a stop waits between SIGINT and SIGKILL; 0 is DefaultGrace
+	Mode  Mode          // where it runs; the zero value is Group
+	Grace time.Duration // how long a stop waits between SIGINT and SIGKILL; 0 is DefaultGrace
 }
+
+// Mode is where a process runs; a stop of Group or Session ends the whole group.
+type Mode int
+
+const (
+	Group    Mode = iota // a process group of its own, no terminal handover
+	Terminal             // the caller's group and terminal (a prompt, an editor)
+	Session              // a session of its own with no controlling terminal; the session id is its group id
+)
 
 // DefaultGrace is the time between SIGINT and SIGKILL of a stop when the Spec names none.
 const DefaultGrace = 2 * time.Second
@@ -56,7 +67,7 @@ type Process interface {
 	Pid() int
 	// Wait waits until it ends and its output is copied: nil for exit code 0, an *ExitError for another code.
 	Wait() error
-	// Stop stops it: its group when the Spec has Group, SIGINT then SIGKILL after the grace. Wait says how it ended.
+	// Stop stops it as the package rules say; after Wait returned it does nothing. Wait says how it ended.
 	Stop() error
 }
 
@@ -93,6 +104,3 @@ func (s Spec) grace() time.Duration {
 	}
 	return DefaultGrace
 }
-
-// group is whether s runs in a process group of its own.
-func (s Spec) group() bool { return s.Group && !s.Terminal }

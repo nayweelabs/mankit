@@ -28,7 +28,7 @@ func TestACommandStartsThroughARunnerWithoutARealProcess(t *testing.T) {
 		t.Fatalf("%q %v", out.String(), err)
 	}
 	got := f.Specs()[0]
-	if got.Program != "git" || !slices.Equal(got.Args, []string{"cherry-pick", "a b; rm -rf ~"}) || got.Dir != "/work/repo" || !got.Group || got.Terminal {
+	if got.Program != "git" || !slices.Equal(got.Args, []string{"cherry-pick", "a b; rm -rf ~"}) || got.Dir != "/work/repo" || got.Mode != runner.Group {
 		t.Fatalf("spec %+v", got)
 	}
 }
@@ -42,7 +42,7 @@ func TestAShellCommandsSpecCarriesItsValuesInTheEnvironment(t *testing.T) {
 	if slices.ContainsFunc(s.Args, func(a string) bool { return bytes.Contains([]byte(a), []byte("$(date)")) }) {
 		t.Fatalf("the value is in the line: %q", s.Args)
 	}
-	if !slices.Contains(s.Env, EnvPrefix+"hash=$(date)") || !s.Terminal {
+	if !slices.Contains(s.Env, EnvPrefix+"hash=$(date)") || s.Mode != runner.Terminal {
 		t.Fatalf("spec %+v", s)
 	}
 	var f runnertest.Fake

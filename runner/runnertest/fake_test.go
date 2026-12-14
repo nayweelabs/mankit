@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,5 +94,20 @@ func TestAHeldFakeProcessEndsOnStopOrContext(t *testing.T) {
 	cancel()
 	if err := p.Wait(); runner.Code(err) != -1 {
 		t.Fatalf("want code -1 after the context ends: %v", err)
+	}
+}
+
+func TestTheFakeRecordsWhatStdinHeld(t *testing.T) {
+	var f runnertest.Fake
+	f.On(runnertest.Answer{}, "git", "commit")
+	for _, in := range []io.Reader{strings.NewReader("the message\n"), nil} {
+		p, err := f.Start(context.Background(), runner.Spec{Program: "git", Args: []string{"commit", "-F", "-"}, Stdin: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Wait()
+	}
+	if got := f.Inputs(); !slices.Equal(got, []string{"the message\n", ""}) {
+		t.Fatalf("inputs %q", got)
 	}
 }

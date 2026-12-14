@@ -3,29 +3,40 @@
 package runner
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
 	"time"
 )
 
-// inGroup starts cmd in a process group of its own and makes the end of its
-// context stop the whole group, so nothing it started outlives a stop, even
-// once its first process is gone.
-func inGroup(cmd *exec.Cmd, grace time.Duration) {
+// setMode starts cmd in a group (Group) or session (Session) of its own; a
+// Terminal cmd stays in the caller's group.
+func setMode(cmd *exec.Cmd, m Mode) {
+	if m == Terminal {
+		return
+	}
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Setpgid = true
-	cmd.WaitDelay = grace + time.Second
-	cmd.Cancel = func() error { return stopGroup(cmd.Process.Pid, grace) }
+	if m == Session {
+		cmd.SysProcAttr.Setsid = true
+	} else {
+		cmd.SysProcAttr.Setpgid = true
+	}
 }
 
-// stopGroup sends SIGINT to the group of pid, then SIGKILL after grace.
+// stopGroup sends SIGINT to the group of pid, then SIGKILL after grace. The
+// SIGKILL still reaches children left in the group after the first process
+// ended: a group id is not given out again while any of them lives.
 func stopGroup(pid int, grace time.Duration) error {
-	err := syscall.Kill(-pid, syscall.SIGINT)
+	if err := syscall.Kill(-pid, syscall.SIGINT); errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone // the group has gone: nothing to kill later
+	} else if err != nil {
+		return err
+	}
 	time.AfterFunc(grace, func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
-	return err
+	return nil
 }
 
 // stopOne sends SIGINT to cmd's process, then kills it after grace.

@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// inGroup leaves cmd as it is on Windows: the end of the context kills it.
-func inGroup(*exec.Cmd, time.Duration) {}
+// setMode leaves cmd as it is on Windows, which has no groups to signal.
+func setMode(*exec.Cmd, Mode) {}
 
 // stopGroup kills the process on Windows, which has no group to signal.
 func stopGroup(pid int, _ time.Duration) error {

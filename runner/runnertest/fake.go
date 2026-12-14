@@ -27,6 +27,7 @@ type Fake struct {
 	mu      sync.Mutex
 	answers []rule
 	specs   []runner.Spec
+	inputs  []string
 	pid     int
 }
 
@@ -50,6 +51,13 @@ func (f *Fake) Specs() []runner.Spec {
 	return slices.Clone(f.specs)
 }
 
+// Inputs are what each Spec's Stdin held, in the order of Specs; the fake reads it to its end once the process runs, so check after Wait.
+func (f *Fake) Inputs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.inputs)
+}
+
 // Lines are the Specs Start was given as "program arg …", in order, for a short check.
 func (f *Fake) Lines() []string {
 	var out []string
@@ -63,6 +71,8 @@ func (f *Fake) Lines() []string {
 func (f *Fake) Start(ctx context.Context, s runner.Spec) (runner.Process, error) {
 	f.mu.Lock()
 	f.specs = append(f.specs, s)
+	f.inputs = append(f.inputs, "")
+	idx := len(f.inputs) - 1
 	var a *Answer
 	for i := len(f.answers) - 1; i >= 0; i-- {
 		r := f.answers[i]
@@ -81,7 +91,7 @@ func (f *Fake) Start(ctx context.Context, s runner.Spec) (runner.Process, error)
 		return nil, a.StartErr
 	}
 	p := &process{pid: pid, answer: *a, done: make(chan struct{}), stop: make(chan struct{})}
-	go p.run(ctx, s)
+	go p.run(ctx, s, func(in string) { f.mu.Lock(); f.inputs[idx] = in; f.mu.Unlock() })
 	return p, nil
 }
 
@@ -94,8 +104,12 @@ type process struct {
 	code   int
 }
 
-func (p *process) run(ctx context.Context, s runner.Spec) {
+func (p *process) run(ctx context.Context, s runner.Spec, input func(string)) {
 	defer close(p.done)
+	if s.Stdin != nil {
+		b, _ := io.ReadAll(s.Stdin)
+		input(string(b))
+	}
 	write(s.Stdout, p.answer.Stdout)
 	write(s.Stderr, p.answer.Stderr)
 	p.code = p.answer.Code

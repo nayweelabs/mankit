@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,7 +35,6 @@ func TestLocalRunsTheSpec(t *testing.T) {
 		Stdin:   strings.NewReader("typed\n"),
 		Stdout:  &out,
 		Stderr:  &errOut,
-		Group:   true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +79,12 @@ func TestLocalRefusesASpecWithoutAProgramAndAMissingProgram(t *testing.T) {
 // TestAStopEndsTheWholeGroup stops a line whose children ignore SIGINT or keep the output open, by Stop and by the end of the context.
 func TestAStopEndsTheWholeGroup(t *testing.T) {
 	unixOnly(t)
+	for _, mode := range []runner.Mode{runner.Group, runner.Session} {
+		stopsTheWholeGroup(t, mode)
+	}
+}
+
+func stopsTheWholeGroup(t *testing.T, mode runner.Mode) {
 	lines := map[string]string{
 		"subshell":          "(sleep 1; touch survived); echo end",
 		"ignores SIGINT":    "(trap '' INT; sleep 1; touch survived)",
@@ -86,13 +93,13 @@ func TestAStopEndsTheWholeGroup(t *testing.T) {
 	}
 	for what, line := range lines {
 		for _, by := range []string{"Stop", "context"} {
-			t.Run(what+" by "+by, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s by %s in mode %d", what, by, mode), func(t *testing.T) {
 				t.Parallel()
 				dir := t.TempDir()
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				var out bytes.Buffer
-				p, err := runner.Local{}.Start(ctx, runner.Spec{Program: "sh", Args: []string{"-c", line}, Dir: dir, Stdout: &out, Group: true, Grace: 300 * time.Millisecond})
+				p, err := runner.Local{}.Start(ctx, runner.Spec{Program: "sh", Args: []string{"-c", line}, Dir: dir, Stdout: &out, Mode: mode, Grace: 300 * time.Millisecond})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -110,4 +117,89 @@ func TestAStopEndsTheWholeGroup(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestAStopSendsSIGINTFirst lets a process that traps SIGINT clean up, in every mode, by Stop and by the end of the context.
+func TestAStopSendsSIGINTFirst(t *testing.T) {
+	unixOnly(t)
+	for _, mode := range []runner.Mode{runner.Group, runner.Terminal, runner.Session} {
+		for _, by := range []string{"Stop", "context"} {
+			t.Run(fmt.Sprintf("mode %d by %s", mode, by), func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				var out syncBuffer
+				p, err := runner.Local{}.Start(ctx, runner.Spec{
+					Program: "sh", Args: []string{"-c", `trap 'echo cleaned; kill $! 2>/dev/null; exit 0' INT; echo ready; sleep 5 & wait`},
+					Stdout: &out, Mode: mode, Grace: 3 * time.Second,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for !strings.Contains(out.String(), "ready") {
+					time.Sleep(10 * time.Millisecond)
+				}
+				if by == "Stop" {
+					_ = p.Stop()
+				} else {
+					cancel()
+				}
+				_ = p.Wait()
+				if !strings.Contains(out.String(), "cleaned") {
+					t.Fatalf("no SIGINT before the kill: %q", out.String())
+				}
+			})
+		}
+	}
+}
+
+func TestAStopAfterWaitDoesNothing(t *testing.T) {
+	unixOnly(t)
+	for _, mode := range []runner.Mode{runner.Group, runner.Terminal, runner.Session} {
+		p, err := runner.Local{}.Start(context.Background(), runner.Spec{Program: "true", Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Stop(); !errors.Is(err, os.ErrProcessDone) {
+			t.Fatalf("mode %d: Stop after Wait: %v", mode, err)
+		}
+	}
+}
+
+// TestWaitDoesNotHangOnAChildHoldingTheOutput: a Terminal process is not stopped as a group, so only WaitDelay ends the wait.
+func TestWaitDoesNotHangOnAChildHoldingTheOutput(t *testing.T) {
+	unixOnly(t)
+	var out bytes.Buffer
+	p, err := runner.Local{}.Start(context.Background(), runner.Spec{
+		Program: "sh", Args: []string{"-c", "sleep 4 & echo started"}, Stdout: &out, Mode: runner.Terminal, Grace: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_ = p.Wait()
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("Wait took %v", d)
+	}
+}
+
+// syncBuffer is a bytes.Buffer a test reads while the process writes it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
