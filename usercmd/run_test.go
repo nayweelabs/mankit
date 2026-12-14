@@ -100,6 +100,44 @@ func TestAShellLineGetsItsValuesFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestAShellLineRefusesAPlaceholderInQuotes(t *testing.T) {
+	for _, run := range []string{`printf '[%s]' "{hash}"`, `printf '[%s]' '{hash}'`, `echo "pre {hash} post"`, `echo x"{hash}"`, `echo {hash}"x"`} {
+		c := Command{Label: "show", Run: run, Shell: true}
+		if _, err := c.Cmd(context.Background(), t.TempDir(), map[string]string{"hash": "a b"}); err == nil || !strings.Contains(err.Error(), "write {hash} bare: mankit quotes it") {
+			t.Errorf("%q: %v", run, err)
+		}
+	}
+	path := write(t, "commands:\n  - id: a\n    label: a\n    shell: true\n    run: |\n      git log \\\n        \"{hash}\" | less\n")
+	if _, err := Load(path, spec); err == nil || !strings.Contains(err.Error(), path+":7:") || !strings.Contains(err.Error(), "write {hash} bare") {
+		t.Fatalf("want the file line 7 and the hint: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("sh lines")
+	}
+	c := Command{Label: "show", Run: `printf '[%s]' {hash} | cat`, Shell: true}
+	cmd, err := c.Cmd(context.Background(), t.TempDir(), map[string]string{"hash": "a b *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.Output(); err != nil || string(out) != "[a b *]" {
+		t.Fatalf("got %q %v, want one argument", out, err)
+	}
+}
+
+func TestAppendingToEnvKeepsTheEnvironment(t *testing.T) {
+	for _, sh := range []bool{false, true} {
+		c := Command{Label: "env", Run: "env", Shell: sh}
+		cmd, err := c.Cmd(context.Background(), t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(cmd.Env, "MANKIT_TEST_EXTRA=1")
+		if !slices.ContainsFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, "PATH=") }) {
+			t.Fatalf("shell %v: PATH is gone after an append: %q", sh, cmd.Env)
+		}
+	}
+}
+
 // needShell are lines that mean something only to a shell.
 var needShell = map[string]string{
 	"pipe":                 "git log | less",

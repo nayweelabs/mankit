@@ -19,9 +19,15 @@
 // program with those words. A value is always part of one word. A line that
 // needs a shell (| & ; < > ` or $( outside quotes) is refused when the file
 // is read, unless the command says shell: true; it then runs in sh with each
-// value in its environment, which the line names as "${MANKIT_V_name}".
+// value in its environment, which the line names as "${MANKIT_V_name}";
+// there {name} is written bare, not in quotes, since mankit quotes it.
 // {input} is the answer to the ask question. The same schema serves every
 // app; only the views and placeholders differ (contracts mankit/v4 user-command).
+//
+// A caller running a command that is not terminal: true stops it on an
+// interrupt by cancelling ctx (the command runs in its own process group,
+// so the terminal's Ctrl-C does not reach it), and a command that reads the
+// terminal (a password prompt, an editor) must be terminal: true.
 package usercmd
 
 import (
@@ -194,11 +200,18 @@ func Load(path string, s Spec) ([]Command, error) {
 		if err := s.check(*c); err != nil {
 			return nil, fmt.Errorf("%s: command %d (%s): %w", path, i+1, c.ID, err)
 		}
-		if !c.Shell {
-			if _, what, at := words(c.Run); what != "" {
-				line := runLine(&doc, i) + strings.Count(c.Run[:at], "\n")
-				return nil, fmt.Errorf("%s:%d: command %d (%s): %s", path, line, i+1, c.ID, shellMessage(what))
+		what, at := "", 0
+		if c.Shell {
+			what, at = quotedPlaceholder(c.Run)
+		} else {
+			_, what, at = words(c.Run)
+			if what != "" {
+				what = shellMessage(what)
 			}
+		}
+		if what != "" {
+			line := runLine(&doc, i) + strings.Count(c.Run[:at], "\n")
+			return nil, fmt.Errorf("%s:%d: command %d (%s): %s", path, line, i+1, c.ID, what)
 		}
 		if seen[c.ID] {
 			return nil, fmt.Errorf("%s: command %d: id %q is used twice", path, i+1, c.ID)
@@ -333,6 +346,37 @@ func words(line string) (out []string, what string, at int) {
 	return out, "", 0
 }
 
+// quotedPlaceholder finds the first {name} of a shell: true line that
+// stands inside quotes or right next to a quote character: the shell would
+// split or never read its value there. what says so and at is where in line.
+func quotedPlaceholder(line string) (what string, at int) {
+	var quote byte // the open quote, 0 outside quotes
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		switch {
+		case ch == '\\' && quote != '\'':
+			i++
+		case ch == '\'' || ch == '"':
+			if quote == 0 {
+				quote = ch
+			} else if quote == ch {
+				quote = 0
+			}
+		case ch == '{':
+			m := placeholderRe.FindStringIndex(line[i:])
+			if m == nil || m[0] != 0 {
+				continue
+			}
+			end := i + m[1]
+			if quote != 0 || (i > 0 && strings.IndexByte(`'"`, line[i-1]) >= 0) || (end < len(line) && strings.IndexByte(`'"`, line[end]) >= 0) {
+				return line[i:end] + " is in quotes; write " + line[i:end] + " bare: mankit quotes it", i
+			}
+			i = end - 1
+		}
+	}
+	return "", 0
+}
+
 // checkValues refuses a placeholder without a value and a value that opens
 // with "-", which a command would read as an option ({input}, typed by the
 // person, excepted).
@@ -421,17 +465,21 @@ const EnvPrefix = "MANKIT_V_"
 // starts directly with the line's words, each value inside its word. With
 // Shell the line runs in sh (cmd on Windows) with each value in the
 // environment (EnvPrefix + name), which the line refers to as one quoted
-// word. A placeholder without a value, a value but {input} that opens with
-// "-", and a line without Shell that needs a shell are errors. cmd.Env may
-// be set; add to it, never replace it. A command that is not Terminal runs
-// in a process group of its own, and the end of ctx stops that whole group
-// (SIGINT, then SIGKILL after a grace).
+// word, so {name} stands bare there. A placeholder without a value, a value
+// but {input} that opens with "-", a line without Shell that needs a shell
+// and a Shell line with {name} in quotes are errors. cmd.Env holds the
+// dashboard's environment in both kinds; append to it, never replace it.
+// A command that is not Terminal runs in a process group of its own, and
+// the end of ctx stops that whole group (SIGINT, then SIGKILL after a grace).
 func (c Command) Cmd(ctx context.Context, dir string, vars map[string]string) (*exec.Cmd, error) {
 	if err := c.checkValues(vars); err != nil {
 		return nil, err
 	}
 	var cmd *exec.Cmd
 	if c.Shell {
+		if what, _ := quotedPlaceholder(c.Run); what != "" {
+			return nil, fmt.Errorf("%s: %s", c.Label, what)
+		}
 		cmd = c.shellCmd(ctx, dir, vars)
 	} else {
 		args, err := c.argv(vars)
@@ -440,6 +488,7 @@ func (c Command) Cmd(ctx context.Context, dir string, vars map[string]string) (*
 		}
 		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
 		cmd.Dir = dir
+		cmd.Env = os.Environ()
 	}
 	if !c.Terminal {
 		stopGroup(cmd)
