@@ -24,10 +24,12 @@
 // {input} is the answer to the ask question. The same schema serves every
 // app; only the views and placeholders differ (contracts mankit/v4 user-command).
 //
-// A caller running a command that is not terminal: true stops it on an
-// interrupt by cancelling ctx (the command runs in its own process group,
-// so the terminal's Ctrl-C does not reach it), and a command that reads the
-// terminal (a password prompt, an editor) must be terminal: true.
+// A caller starts a command through a runner (RunSpec, then
+// runner.Runner.Start), or as an *exec.Cmd (Cmd). It stops one that is not
+// terminal: true on an interrupt by cancelling ctx or with Process.Stop (the
+// command runs in its own process group, so the terminal's Ctrl-C does not
+// reach it), and a command that reads the terminal (a password prompt, an
+// editor) must be terminal: true.
 package usercmd
 
 import (
@@ -48,6 +50,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/runner"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -460,63 +463,67 @@ func quote(s string) string {
 // placeholder's value in a shell: true line: {branch} is MANKIT_V_branch.
 const EnvPrefix = "MANKIT_V_"
 
-// Cmd is c ready to run in dir with vars; the caller sets Stdin, Stdout and
-// Stderr and starts it. Without Shell the program of the line's first word
-// starts directly with the line's words, each value inside its word. With
-// Shell the line runs in sh (cmd on Windows) with each value in the
-// environment (EnvPrefix + name), which the line refers to as one quoted
-// word, so {name} stands bare there. A placeholder without a value, a value
-// but {input} that opens with "-", a line without Shell that needs a shell
-// and a Shell line with {name} in quotes are errors. cmd.Env holds the
-// dashboard's environment in both kinds; append to it, never replace it.
-// A command that is not Terminal runs in a process group of its own, and
-// the end of ctx stops that whole group (SIGINT, then SIGKILL after a grace).
+// Cmd is c ready to run in dir with vars, as the *exec.Cmd the local runner
+// starts for RunSpec; the caller sets Stdin, Stdout and Stderr and starts it.
+// cmd.Env holds the dashboard's environment; append to it, never replace it.
+// RunSpec says the rest. Prefer RunSpec with a runner.Runner.
 func (c Command) Cmd(ctx context.Context, dir string, vars map[string]string) (*exec.Cmd, error) {
-	if err := c.checkValues(vars); err != nil {
+	s, err := c.RunSpec(dir, vars)
+	if err != nil {
 		return nil, err
 	}
-	var cmd *exec.Cmd
-	if c.Shell {
-		if what, _ := quotedPlaceholder(c.Run); what != "" {
-			return nil, fmt.Errorf("%s: %s", c.Label, what)
-		}
-		cmd = c.shellCmd(ctx, dir, vars)
-	} else {
-		args, err := c.argv(vars)
-		if err != nil {
-			return nil, err
-		}
-		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
-		cmd.Dir = dir
-		cmd.Env = os.Environ()
-	}
-	if !c.Terminal {
-		stopGroup(cmd)
-	}
-	return cmd, nil
+	return runner.Command(ctx, s)
 }
 
-// shellCmd runs c's line in the system shell with each value in the
-// environment, so no value is part of the line's text.
-func (c Command) shellCmd(ctx context.Context, dir string, vars map[string]string) *exec.Cmd {
-	env := os.Environ()
+// stopGrace is how long a stopped command has between SIGINT and SIGKILL.
+var stopGrace = runner.DefaultGrace
+
+// RunSpec is c ready to run in dir with vars, for a runner.Runner; the
+// caller sets Stdin, Stdout and Stderr. Without Shell the program of the
+// line's first word starts directly with the line's words, each value
+// inside its word. With Shell the line runs in sh (cmd on Windows) with each
+// value in the environment (EnvPrefix + name), which the line refers to as
+// one quoted word, so {name} stands bare there. A placeholder without a
+// value, a value but {input} that opens with "-", a line without Shell that
+// needs a shell and a Shell line with {name} in quotes are errors. Env holds
+// the dashboard's environment in both kinds. A command that is not Terminal
+// runs in a process group of its own, which a stop ends as a whole (SIGINT,
+// then SIGKILL after a grace).
+func (c Command) RunSpec(dir string, vars map[string]string) (runner.Spec, error) {
+	if err := c.checkValues(vars); err != nil {
+		return runner.Spec{}, err
+	}
+	s := runner.Spec{Dir: dir, Env: os.Environ(), Terminal: c.Terminal, Group: !c.Terminal, Grace: stopGrace}
+	if c.Shell {
+		if what, _ := quotedPlaceholder(c.Run); what != "" {
+			return runner.Spec{}, fmt.Errorf("%s: %s", c.Label, what)
+		}
+		s.Program, s.Args = c.shellLine(vars, &s.Env)
+		return s, nil
+	}
+	args, err := c.argv(vars)
+	if err != nil {
+		return runner.Spec{}, err
+	}
+	s.Program, s.Args = args[0], args[1:]
+	return s, nil
+}
+
+// shellLine is the system shell running c's line, each value added to env,
+// so no value is part of the line's text.
+func (c Command) shellLine(vars map[string]string, env *[]string) (string, []string) {
 	script := placeholderRe.ReplaceAllStringFunc(c.Run, func(p string) string {
 		name := p[1 : len(p)-1]
-		env = append(env, EnvPrefix+name+"="+vars[name])
+		*env = append(*env, EnvPrefix+name+"="+vars[name])
 		if runtime.GOOS == "windows" {
 			return `"!` + EnvPrefix + name + `!"` // delayed expansion: after the line is read
 		}
 		return `"${` + EnvPrefix + name + `}"`
 	})
-	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd", "/V:ON", "/C", script)
-		cmd.Dir = dir
-	} else {
-		cmd = Shell(ctx, dir, script)
+		return "cmd", []string{"/V:ON", "/C", script}
 	}
-	cmd.Env = env
-	return cmd
+	return "sh", []string{"-c", script}
 }
 
 // Shell runs script in dir with the system shell. It is for an app's own
