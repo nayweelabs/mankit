@@ -1,6 +1,6 @@
 //go:build mongodb
 
-package mongostore_test
+package mongodb_test
 
 import (
 	"fmt"

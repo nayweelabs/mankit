@@ -1,6 +1,6 @@
 //go:build mongodb
 
-package mongostore_test
+package mongodb_test
 
 import (
 	"errors"
@@ -18,7 +18,7 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/store/internal/crash"
-	"go.naywee.com/mankit/v5/store/mongostore"
+	"go.naywee.com/mankit/v5/store/mongodb"
 	"go.naywee.com/mankit/v5/store/storetest"
 )
 
@@ -48,7 +48,7 @@ func TestOffBeforeTheScopeIsKeptThereKeepsFiles(t *testing.T) {
 // Closed, a scope the replica set holds is still read there and every write is refused naming the feature: nothing goes to files instead.
 func TestClosedItStillReadsTheReplicaSetAndRefusesEveryWrite(t *testing.T) {
 	closedBy := func(by string) features.Closer {
-		return features.Closer{By: by, Closed: func() ([]string, error) { return []string{mongostore.Feature.ID}, nil }}
+		return features.Closer{By: by, Closed: func() ([]string, error) { return []string{mongodb.Feature.ID}, nil }}
 	}
 	for _, c := range []struct {
 		name    string
@@ -73,8 +73,8 @@ func TestClosedItStillReadsTheReplicaSetAndRefusesEveryWrite(t *testing.T) {
 			for _, k := range []string{"shop/b.yml", "till/c.yml"} {
 				err := put(s, key(t, k), "x", store.Anything())
 				var p *problem.Problem
-				if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != c.reason || !strings.Contains(p.Detail, mongostore.Feature.ID) {
-					t.Fatalf("put %s: err = %v, want refused as %s naming %s", k, err, c.reason, mongostore.Feature.ID)
+				if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != c.reason || !strings.Contains(p.Detail, mongodb.Feature.ID) {
+					t.Fatalf("put %s: err = %v, want refused as %s naming %s", k, err, c.reason, mongodb.Feature.ID)
 				}
 			}
 			for _, thing := range []string{"shop", "till"} {
@@ -240,8 +240,8 @@ func TestTwoProcessesKeepEveryChange(t *testing.T) {
 
 // The variables that tell a child process its role and its folder.
 const (
-	childVar = "NW_MANKIT_TEST_MONGOSTORE_CHILD"
-	dirVar   = "NW_MANKIT_TEST_MONGOSTORE_DIR"
+	childVar = "NW_MANKIT_TEST_MONGODB_CHILD"
+	dirVar   = "NW_MANKIT_TEST_MONGODB_DIR"
 )
 
 // childCount is how many changes each counting child makes.

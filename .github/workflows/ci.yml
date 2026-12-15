@@ -54,7 +54,7 @@ jobs:
       # The MongoDB adapter against a real replica set, started in a container.
       - name: store, MongoDB
         if: steps.scope.outputs.code == 'true'
-        run: ./store/mongostore/testdata/mongodb.sh
+        run: ./store/mongodb/testdata/mongodb.sh
       # A break in the public API fails, unless the module path moved to a new major (/vN): that is how a major is declared.
       - name: gorelease
         if: steps.scope.outputs.code == 'true'

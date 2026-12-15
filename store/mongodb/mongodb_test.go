@@ -1,4 +1,4 @@
-package mongostore_test
+package mongodb_test
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
-	"go.naywee.com/mankit/v5/store/mongostore"
+	"go.naywee.com/mankit/v5/store/mongodb"
 )
 
 var ctx = context.Background()
@@ -21,11 +21,11 @@ var ctx = context.Background()
 // app is an app whose feature list holds store-mongodb, switched on or off and closed further by closers, with url as its connection string.
 func app(t testing.TB, url string, off bool, closers ...features.Closer) store.App {
 	t.Helper()
-	list := features.New([]features.Feature{mongostore.Feature}, features.Store{
-		Off:  func() ([]string, error) { return map[bool][]string{true: {mongostore.Feature.ID}}[off], nil },
+	list := features.New([]features.Feature{mongodb.Feature}, features.Store{
+		Off:  func() ([]string, error) { return map[bool][]string{true: {mongodb.Feature.ID}}[off], nil },
 		Keep: func(string, bool) error { return nil },
-	}, closers...).WithLookup(func(name string) bool { return name == mongostore.Key && url != "" })
-	if err := mongostore.Attach(list, func() string { return url }); err != nil {
+	}, closers...).WithLookup(func(name string) bool { return name == mongodb.Key && url != "" })
+	if err := mongodb.Attach(list, func() string { return url }); err != nil {
 		t.Fatal(err)
 	}
 	return store.App{ID: "mongotest", Version: "1.0.0", Features: list, Log: io.Discard}
@@ -109,8 +109,8 @@ func TestOnWithoutItsURLIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	_, err := served(t, app(t, "", false), dir, filepath.Join(dir, ".queue"))
 	var nv *features.NeedsValues
-	if !errors.As(err, &nv) || nv.ID != mongostore.Feature.ID {
-		t.Fatalf("on without its URL: %v, want NeedsValues of %s", err, mongostore.Feature.ID)
+	if !errors.As(err, &nv) || nv.ID != mongodb.Feature.ID {
+		t.Fatalf("on without its URL: %v, want NeedsValues of %s", err, mongodb.Feature.ID)
 	}
 }
 
@@ -136,11 +136,11 @@ func TestAServerNotReachedIsRefusedWithoutTheSecret(t *testing.T) {
 func TestTheSettingIsSecret(t *testing.T) {
 	const password = "not-a-real-pw-82"
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(mongostore.Key+": mongodb://someone:"+password+"@db/shop?replicaSet=rs0\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(mongodb.Key+": mongodb://someone:"+password+"@db/shop?replicaSet=rs0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := settings.Load(path, []settings.Key{mongostore.Setting})
+	rows, err := settings.Load(path, []settings.Key{mongodb.Setting})
 	if err != nil || len(rows) != 1 || !rows[0].Set || strings.Contains(rows[0].Value, password) {
-		t.Fatalf("config lists %+v, %v; want %s set and its value hidden", rows, err, mongostore.Key)
+		t.Fatalf("config lists %+v, %v; want %s set and its value hidden", rows, err, mongodb.Key)
 	}
 }

@@ -15,4 +15,4 @@ until docker exec "$name" mongosh --quiet --eval 'rs.initiate().ok' >/dev/null 2
 	sleep 1
 done
 # The member is named as the container sees itself, so the tests connect straight to it rather than by the set's own list.
-NW_MANKIT_TEST_MONGODB_URL="mongodb://127.0.0.1:$port/mankittest?directConnection=true" go test -count=1 -tags mongodb ./store/mongostore
+NW_MANKIT_TEST_MONGODB_URL="mongodb://127.0.0.1:$port/mankittest?directConnection=true" go test -count=1 -tags mongodb ./store/mongodb
