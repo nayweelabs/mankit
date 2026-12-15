@@ -465,10 +465,10 @@ func quote(s string) string {
 // placeholder's value in a shell: true line: {branch} is NW_MANKIT_V_branch.
 const EnvPrefix = "NW_MANKIT_V_"
 
-// OldEnvPrefix is EnvPrefix before G-STACK-20: {branch} was MANKIT_V_branch.
+// oldEnvPrefix is EnvPrefix before G-STACK-20: {branch} was MANKIT_V_branch.
 // A shell: true line of a user's file may still name it, so the child's
-// environment holds both for one release. Remove it at the next minor.
-const OldEnvPrefix = "MANKIT_V_"
+// environment holds both for one release. Unexported, so removing it later breaks no API.
+const oldEnvPrefix = "MANKIT_V_"
 
 // Cmd is c ready to run in dir with vars, as the *exec.Cmd the local runner
 // starts for RunSpec; the caller sets Stdin, Stdout and Stderr and starts it.
@@ -489,7 +489,7 @@ var stopGrace = runner.DefaultGrace
 // caller sets Stdin, Stdout and Stderr. Without Shell the program of the
 // line's first word starts directly with the line's words, each value
 // inside its word. With Shell the line runs in sh (cmd on Windows) with each
-// value in the environment (EnvPrefix + name, and OldEnvPrefix + name for one release), which the line refers to as
+// value in the environment (EnvPrefix + name, and the old MANKIT_V_ name for one release), which the line refers to as
 // one quoted word, so {name} stands bare there. A placeholder without a
 // value, a value but {input} that opens with "-", a line without Shell that
 // needs a shell and a Shell line with {name} in quotes are errors. Env holds
@@ -524,7 +524,7 @@ func (c Command) RunSpec(dir string, vars map[string]string) (runner.Spec, error
 func (c Command) shellLine(vars map[string]string, env *[]string) (string, []string) {
 	script := placeholderRe.ReplaceAllStringFunc(c.Run, func(p string) string {
 		name := p[1 : len(p)-1]
-		*env = append(*env, EnvPrefix+name+"="+vars[name], OldEnvPrefix+name+"="+vars[name])
+		*env = append(*env, EnvPrefix+name+"="+vars[name], oldEnvPrefix+name+"="+vars[name])
 		if runtime.GOOS == "windows" {
 			return `"!` + EnvPrefix + name + `!"` // delayed expansion: after the line is read
 		}

@@ -10,19 +10,28 @@ import (
 	"sync"
 )
 
-// noticed holds the old names Lookup has already told the user about, so a
-// variable read many times says it once.
+// noticed holds the old names Lookup has already told the user about (keyed by
+// the old name alone), so a variable read many times says it once.
 var noticed sync.Map
+
+// stderr is where Lookup's notice goes.
+var stderr io.Writer = os.Stderr
 
 // Lookup is the value of newName when it is set (even empty), else the value
 // of oldName when that is set, else not found. The first time the old name
-// answers, a one-line notice naming the new name goes to os.Stderr.
+// answers, a one-line notice naming the new name goes to os.Stderr; a call that
+// finds the new name, or neither, does not use up the notice.
 func Lookup(newName, oldName string) (string, bool) {
-	var w io.Writer = io.Discard
-	if _, seen := noticed.LoadOrStore(oldName, true); !seen {
-		w = os.Stderr
+	if v, ok := os.LookupEnv(newName); ok {
+		return v, true
 	}
-	return LookupIn(os.LookupEnv, w, newName, oldName)
+	v, ok := os.LookupEnv(oldName)
+	if ok {
+		if _, seen := noticed.LoadOrStore(oldName, true); !seen {
+			notify(stderr, newName, oldName)
+		}
+	}
+	return v, ok
 }
 
 // LookupIn is Lookup with its own lookup function and notice writer, and a
@@ -33,7 +42,11 @@ func LookupIn(lookup func(string) (string, bool), notice io.Writer, newName, old
 	}
 	v, ok := lookup(oldName)
 	if ok {
-		fmt.Fprintf(notice, "%s is the old name of %s; set %s instead (the old name stops working in a later release)\n", oldName, newName, newName)
+		notify(notice, newName, oldName)
 	}
 	return v, ok
+}
+
+func notify(w io.Writer, newName, oldName string) {
+	fmt.Fprintf(w, "%s is the old name of %s; set %s instead (the old name stops working in a later release)\n", oldName, newName, newName)
 }

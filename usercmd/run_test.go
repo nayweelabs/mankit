@@ -88,7 +88,7 @@ func TestAShellLineGetsItsValuesFromTheEnvironment(t *testing.T) {
 		if strings.Contains(strings.Join(cmd.Args, " "), v) {
 			t.Fatalf("%q: the value is in the line: %q", v, cmd.Args)
 		}
-		if !slices.Contains(cmd.Env, EnvPrefix+"hash="+v) || !slices.Contains(cmd.Env, OldEnvPrefix+"hash="+v) {
+		if !slices.Contains(cmd.Env, EnvPrefix+"hash="+v) || !slices.Contains(cmd.Env, oldEnvPrefix+"hash="+v) {
 			t.Fatalf("%q: not in the environment under both names", v)
 		}
 		out, err := cmd.Output()
@@ -129,12 +129,11 @@ func TestAShellLineMayStillNameTheOldVariable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sh lines")
 	}
-	c := Command{Label: "show", Run: "printf '%s|%s' {x} {x}", Shell: true}
+	c := Command{Label: "show", Run: `printf '%s|%s' {x} "${MANKIT_V_x}"`, Shell: true}
 	s, err := c.RunSpec(t.TempDir(), map[string]string{"x": "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Args = []string{"-c", `printf '%s|%s' "${NW_MANKIT_V_x}" "${MANKIT_V_x}"`}
 	cmd := exec.Command(s.Program, s.Args...)
 	cmd.Env = s.Env
 	out, err := cmd.Output()

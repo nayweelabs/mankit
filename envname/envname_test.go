@@ -2,6 +2,7 @@ package envname
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -59,5 +60,32 @@ func TestLookupReadsTheProcessEnvironment(t *testing.T) {
 	t.Setenv("NW_SHOP_DIR_NEW_T", "/a")
 	if v, _ := Lookup("NW_SHOP_DIR_NEW_T", "SHOP_DIR_OLD_T"); v != "/a" {
 		t.Fatalf("got %q, want the new one", v)
+	}
+}
+
+func TestTheNoticePrintsOnceAcrossCallsEvenAfterTheNewNameWasSet(t *testing.T) {
+	var w bytes.Buffer
+	old := stderr
+	stderr = &w
+	t.Cleanup(func() { stderr = old })
+	const newName, oldName = "NW_SHOP_ONCE_T", "SHOP_ONCE_T"
+	noticed.Delete(oldName)
+
+	if _, ok := Lookup(newName, oldName); ok || w.Len() != 0 {
+		t.Fatalf("neither set: found %v, notice %q", ok, w.String())
+	}
+	t.Setenv(newName, "/a")
+	t.Setenv(oldName, "/b")
+	if v, _ := Lookup(newName, oldName); v != "/a" || w.Len() != 0 {
+		t.Fatalf("new set: got %q, notice %q", v, w.String())
+	}
+	os.Unsetenv(newName)
+	for i := 0; i < 3; i++ {
+		if v, ok := Lookup(newName, oldName); !ok || v != "/b" {
+			t.Fatalf("old name: got %q, %v", v, ok)
+		}
+	}
+	if n := w.String(); strings.Count(n, "\n") != 1 || !strings.Contains(n, newName) {
+		t.Fatalf("notice %q, want exactly one line naming %s", n, newName)
 	}
 }
