@@ -1,6 +1,7 @@
 // Package sqlite is the feature store-sqlite: while it is on, every scope the app opens through the store is kept in one SQLite database in the app's data folder instead of in files (ADR-S22);
 // once that database is there, a closed feature still reads it and refuses every write, never falling back to files (store.Opener).
 // It is sqlstore with bun's SQLite dialect over a driver in pure Go, so no build needs cgo. As every storage adapter but files, it is an enterprise feature (ADR-E9).
+// A scope switched on starts empty: nothing moves from files yet (card b219).
 package sqlite
 
 import (
