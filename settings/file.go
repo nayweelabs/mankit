@@ -54,6 +54,8 @@ type Put struct {
 type Door struct {
 	Path func() string // the app's config.yaml, as AddTo takes it; "" is no config folder
 	Keys []Key         // the app's keys (Keys); a Secret one is shown Hidden
+	// Schema is the contracts path of the config's schema, such as mankit/v3/app-config.schema.json: a write it refuses is refused at the first problem's line (configcheck.Check), and the schemas routes check the config against it; "" checks against none.
+	Schema string
 	// Check is the app's own reading of a whole config, text as it would be written; nil checks it is YAML with keys at the top, which mankit checks first anyway.
 	// A *problem.Problem it gives keeps its type and reason; any other error is refused, pointing at the file and at the line its message names ("line 3: …"). Either way no secret value shows in it.
 	// It runs twice: in Prepare, and again inside the config folder's turn on the text as it is written, so it must be quick and must never write.
@@ -127,6 +129,9 @@ func (d Door) Prepare(text []byte, version string) ([]byte, error) {
 	if err != nil {
 		return nil, refusedAt(path, err, secrets)
 	}
+	if err := d.schemaCheck(path, full); err != nil {
+		return nil, refusedAt(path, err, secrets)
+	}
 	if full, err = configdoc.Form(path, full); err != nil {
 		return nil, refusedAt(path, err, secrets)
 	}
@@ -173,6 +178,9 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if err != nil {
 			return nil, refusedAt(path, err, secrets)
 		}
+		if err := d.schemaCheck(path, full); err != nil {
+			return nil, refusedAt(path, err, secrets)
+		}
 		if full, err = configdoc.Form(path, full); err != nil {
 			return nil, refusedAt(path, err, secrets)
 		}
@@ -184,6 +192,26 @@ func (d Door) replace(path string, text []byte, version string) error {
 		}
 		return append([]byte{}, full...), nil
 	})
+}
+
+// schemaCheck refuses text, the config as typed with its secrets given back, where Schema finds a problem, at the first one's line: before Form, so the line is the text's own.
+func (d Door) schemaCheck(path string, text []byte) error {
+	if d.Schema == "" {
+		return nil
+	}
+	found, err := configcheck.Check(d.Schema, configdoc.IDOf(path), string(text))
+	if err != nil {
+		return problem.FailAt(problem.TypeFailed, "", path, fmt.Sprintf("%s cannot be checked against %s: %v", path, d.Schema, err))
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	first := found[0]
+	detail := fmt.Sprintf("nothing was written: %s: line %d: %s", path, first.Line, first.Detail)
+	if len(found) > 1 {
+		detail += fmt.Sprintf("; and %d more problems", len(found)-1)
+	}
+	return &problem.Problem{Type: problem.TypeRefused, Detail: detail, At: []problem.Place{{File: path, Line: first.Line, Path: first.Path}}}
 }
 
 // versionForm is every version Read gives: empty for no file, or sha256: and its hex.
