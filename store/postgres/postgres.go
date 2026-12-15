@@ -51,12 +51,15 @@ func Attach(list *features.List, url func() string) error {
 
 type module struct{ url func() string }
 
-// Open is the scope at in the database the URL names, with the store's tables made when they are not there.
+// Open is the scope at in the database the URL names, with the store's tables made when they are not there, unless at is closed: Keeps said the scope is there, and nothing is made.
 func (m module) Open(at store.Place) (store.Backend, error) {
 	raw := strings.TrimSpace(m.url())
 	db, err := connect(raw)
 	if err != nil {
 		return nil, err
+	}
+	if at.Closed {
+		return store.KeeperBackend(sqlstore.Opened(db, at.Root)), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openWait)
 	defer cancel()

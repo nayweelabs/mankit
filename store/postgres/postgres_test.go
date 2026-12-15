@@ -304,6 +304,17 @@ func TestClosedItStillReadsItsDatabaseAndRefusesEveryWrite(t *testing.T) {
 	}
 }
 
+// Closed, a scope the database keeps opens on a connection that may only read, since nothing is made.
+func TestClosedItOpensOnAConnectionThatMayOnlyRead(t *testing.T) {
+	dir, dsn := t.TempDir(), database(t)
+	put(t, served(t, app(t, dsn, nil), dir), "shop/a.yml", "in postgres")
+	off := true
+	s := served(t, app(t, dsn+"&default_transaction_read_only=on", &off), dir)
+	if got, want := state(t, s), map[string]string{"shop/a.yml": "in postgres"}; !maps.Equal(got, want) {
+		t.Fatalf("closed, the scope reads %v, want its database's %v", got, want)
+	}
+}
+
 func TestOffBeforeTheDatabaseKeepsTheScopeTheAppKeepsFiles(t *testing.T) {
 	dir := t.TempDir()
 	off := true
