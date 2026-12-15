@@ -249,9 +249,7 @@ func ownAt(app App, dir string) (*Scope, error) {
 	if err != nil {
 		return nil, diskFail(err, "", fmt.Sprintf("%s's own folder %s", app.ID, dir))
 	}
-	for _, p := range tightened {
-		fmt.Fprintf(logOf(app), "store: %s was open to other users; it is now this user's alone\n", p)
-	}
+	app.Tightened(tightened)
 	for _, p := range skipped {
 		fmt.Fprintf(logOf(app), "store: %s is another user's, so it was left as it is\n", p)
 	}
@@ -356,6 +354,13 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 			fmt.Fprintf(logOf(s.app), "store: %s held its turn in %s past the queue's limit, and was made\n", what, s.root)
 		}
 		return err
+	}
+}
+
+// Tightened says on the app's log each of paths, which were open to other users and are now this user's alone, as every scope and adapter says it.
+func (app App) Tightened(paths []string) {
+	for _, p := range paths {
+		fmt.Fprintf(logOf(app), "store: %s was open to other users; it is now this user's alone\n", p)
 	}
 }
 

@@ -236,6 +236,28 @@ func TestOffBeforeItsDatabaseIsMadeTheAppKeepsFiles(t *testing.T) {
 	}
 }
 
+// A database folder others could read is made this user's alone, and said on the app's log as a files scope says it.
+func TestOpenSaysWhatItMadePrivate(t *testing.T) {
+	dir := fresh(t)
+	a := app(t, nil)
+	var log strings.Builder
+	a.Log = &log
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	served(t, a, dir)
+	if !strings.Contains(log.String(), filepath.Dir(file)+" was open to other users") {
+		t.Fatalf("the log says %q, want the folder made private", log.String())
+	}
+}
+
 func TestOnButUnusableItRefusesAndNeverFallsBackToFiles(t *testing.T) {
 	dir := fresh(t)
 	a := app(t, nil)

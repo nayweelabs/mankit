@@ -49,13 +49,15 @@ func (module) Open(at store.Place) (store.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := disk.Private(filepath.Dir(path)); err != nil {
+	tightened, err := disk.Private(filepath.Dir(path))
+	if err != nil {
 		reason := ""
 		if errors.Is(err, disk.ErrNotOwned) || errors.Is(err, disk.ErrLink) {
 			reason = store.ReasonNotOwned
 		}
 		return nil, problem.FailAt(problem.TypeFailed, reason, "", fmt.Sprintf("the folder of %s's database cannot be used: %v", at.App.ID, err))
 	}
+	at.App.Tightened(tightened)
 	sqldb, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the database %s cannot be opened: %v", path, err))
