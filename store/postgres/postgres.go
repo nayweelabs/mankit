@@ -29,7 +29,7 @@ const Key = "store.postgres.url"
 // Feature is the PostgreSQL adapter for the app's list: off, the app keeps everything in files as before.
 // As an enterprise feature it starts on once the trial or a license unlocks it (ADR-E9); on without its URL, the list says so as feature_needs_values and no scope opens.
 var Feature = features.Feature{ID: "store-postgres", Title: "PostgreSQL storage", Covers: "keeps every scope the app opens in one PostgreSQL database, instead of in files",
-	Needs: []features.Value{{Name: Key, Purpose: "the URL of the PostgreSQL database the app keeps its scopes in"}}, Tier: features.Enterprise}
+	Needs: []features.Value{{Name: Key, Purpose: "the URL of the PostgreSQL database the app keeps its scopes in, as NW_{PRODUCT}_STORE_POSTGRES_URL"}}, Tier: features.Enterprise}
 
 // openWait is how long opening a scope may wait for the database to answer.
 const openWait = 30 * time.Second
