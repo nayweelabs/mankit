@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/encode"
@@ -21,14 +22,30 @@ import (
 // Kind is the kind of an app's config file.
 const Kind = "Config"
 
-// versions is the version of each app's config form that the app named (Use); it is written only in an app's init.
-var versions = map[string]int{}
+// versions is the version of each app's config form that the app named (Use), guarded by mu.
+var (
+	mu       sync.RWMutex
+	versions = map[string]int{}
+)
 
 // Use makes v the version of the config form of the app id, such as hubman's 2; an app calls it in an init, before anything reads its config, and an app that calls nothing stays on 1.
-func Use(id string, v int) { versions[id] = v }
+// A version below 1, an id that is no product ID, or a second call for id with another version is a programming error, so it panics at start-up.
+func Use(id string, v int) {
+	if v < 1 || !idForm.MatchString(id) {
+		panic(fmt.Sprintf("configdoc: config form %d of app %q: the version must be 1 or more and the id a product ID", v, id))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if was, ok := versions[id]; ok && was != v {
+		panic(fmt.Sprintf("configdoc: app %q already reads config form %d, not %d", id, was, v))
+	}
+	versions[id] = v
+}
 
 // Version is the version of the config form of the app id: the one it named (Use), else 1.
 func Version(id string) int {
+	mu.RLock()
+	defer mu.RUnlock()
 	if v, ok := versions[id]; ok {
 		return v
 	}

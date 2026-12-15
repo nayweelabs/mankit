@@ -154,3 +154,26 @@ func TestWritableTakesAnEmptySpecAndRefusesAnyOther(t *testing.T) {
 		}
 	}
 }
+
+// A bad config form call is a programming error, refused at start-up; naming the same form twice is fine.
+func TestUseRefusesABadForm(t *testing.T) {
+	Use("usetwice", 2)
+	Use("usetwice", 2)
+	for name, call := range map[string]func(){
+		"version 0":       func() { Use("usezero", 0) },
+		"no product ID":   func() { Use("Not An ID", 2) },
+		"another version": func() { Use("usetwice", 3) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("no panic")
+				}
+			}()
+			call()
+		})
+	}
+	if v := Version("usetwice"); v != 2 {
+		t.Fatalf("Version = %d", v)
+	}
+}

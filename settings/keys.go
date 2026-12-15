@@ -13,7 +13,7 @@ import (
 func KeysIn(root *yaml.Node) (*yaml.Node, error) { return configdoc.Writable(root) }
 
 // ConfigForm makes version the version of the config form the app id reads and writes, naywee/<id>/config/v<version>, such as hubman's 2; an app that calls nothing stays on 1.
-// The app calls it in an init, before anything reads its config. A file in another form is then refused, naming the file and the form, and never rewritten: moving it is the app's own upgrade.
+// The app calls it in an init, before anything reads its config; a version below 1, or a second call for id with another version, panics. A file in another form is then refused, naming the file and the form, and never rewritten: moving it is the app's own upgrade.
 func ConfigForm(id string, version int) { configdoc.Use(id, version) }
 
 // Form is b, the whole config.yaml an app is about to write at path (Path), in the Resource form of the app the path's folder names: a bare text, an empty one too, gets its keys under spec, and a Resource stays as it is.
