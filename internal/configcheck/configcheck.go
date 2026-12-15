@@ -80,7 +80,7 @@ func Check(schema, text string, config *Config) ([]Problem, error) {
 		if n != nil && n.Kind == yaml.ScalarNode && n.Value == Hidden && config.secret(root, loc) {
 			continue
 		}
-		p := Problem{Line: line, Path: pointer(loc), Detail: f.Message}
+		p := Problem{Line: line, Path: pointer(loc), Detail: detailOf(f)}
 		if !seen[p] {
 			seen[p] = true
 			out = append(out, p)
@@ -93,6 +93,14 @@ func Check(schema, text string, config *Config) ([]Problem, error) {
 		return strings.Compare(a.Path, b.Path)
 	})
 	return out, nil
+}
+
+// detailOf is f's reason for a person, decided by its keyword: a key unevaluatedProperties refuses has only "false schema" as its message.
+func detailOf(f contracts.Failure) string {
+	if f.Keyword == "unevaluatedProperties" {
+		return "key not allowed here"
+	}
+	return f.Message
 }
 
 // secret reports whether loc, a place in the text whose top node is root, is where one of the door's secret keys sits; a bare text's loc is already among the app's keys.

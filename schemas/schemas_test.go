@@ -356,24 +356,44 @@ func TestTheConfigIsCheckedAsTheDoorWritesIt(t *testing.T) {
 	for _, p := range got.Problems {
 		lines[p.Path] = p.Line
 	}
-	if want := map[string]int{"/theme": 1, "/confirm/edit": 3}; !reflect.DeepEqual(lines, want) {
+	// One problem for each bad value, at its own line.
+	if want := map[string]int{"/theme": 1, "/confirm/edit": 3}; len(got.Problems) != 2 || !reflect.DeepEqual(lines, want) {
 		t.Fatalf("problems by path %v, want %v (%+v)", lines, want, got.Problems)
 	}
-	// The write lists every problem the check finds, each at its line, its detail their bare reasons in the same order.
+	// The write refuses once for every problem the check finds, each at its own line with its own bare reason.
 	err := door.Write(ctx, []byte(bad), settings.AnyVersion)
-	var p *problem.Problem
-	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != len(got.Problems) {
-		t.Fatalf("the write: %v (%+v), want a refusal at each of %+v", err, p, got.Problems)
+	var refused problem.Problems
+	if !errors.As(err, &refused) || len(refused) != len(got.Problems) {
+		t.Fatalf("the write: %v, want a refusal for each of %+v", err, got.Problems)
 	}
-	reasons := make([]string, len(got.Problems))
+	text := "nothing was written:"
 	for i, want := range got.Problems {
-		reasons[i] = want.Detail
-		if p.At[i].Line != want.Line || p.At[i].Path != want.Path || p.At[i].File != "config.yaml" {
-			t.Errorf("place %d is %+v, want line %d, %s", i, p.At[i], want.Line, want.Path)
+		p := refused[i]
+		if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != want.Line || p.At[0].Path != want.Path || p.At[0].File != "config.yaml" || p.Detail != want.Detail {
+			t.Errorf("refusal %d is %+v at %+v, want %+v", i, p, p.At, want)
 		}
+		text += fmt.Sprintf("\nconfig.yaml:%d: %s", want.Line, want.Detail)
 	}
-	if p.Detail != strings.Join(reasons, "; ") {
-		t.Errorf("detail %q, want the bare reasons %q", p.Detail, reasons)
+	// What `config apply` prints: each problem at its file and line, and that nothing was written.
+	if err.Error() != text {
+		t.Errorf("a person reads %q, want %q", err, text)
+	}
+}
+
+// A key an unevaluatedProperties schema refuses reads as not allowed, decided by its keyword; a bad value beside good keys is one problem at its line, never those keys too.
+func TestAKeyNotAllowedAndABadValueAreOneProblemEach(t *testing.T) {
+	h := serverOf(t, configDoor(t), schemas.Files{"design": "designer/v3/app-config.schema.json"})
+	head := "apiVersion: naywee/designer/config/v1\nkind: Config\nmetadata:\n  id: designer\nspec:\n  theme: nord\n"
+	for name, c := range map[string]struct {
+		text string
+		want schemas.Problem
+	}{
+		"unknown key": {head + "  colour: red\n", schemas.Problem{Line: 7, Path: "/spec/colour", Detail: "key not allowed here"}},
+		"bad value":   {head + "  background: purple\n", schemas.Problem{Line: 7, Path: "/spec/background", Detail: "value must be one of 'auto', 'dark', 'light'"}},
+	} {
+		if got := checkText(t, h, "design", c.text); len(got.Problems) != 1 || got.Problems[0] != c.want {
+			t.Errorf("%s: problems %+v, want %+v", name, got.Problems, c.want)
+		}
 	}
 }
 
@@ -412,6 +432,23 @@ func TestHiddenIsGoodOnlyForTheDoorsSecrets(t *testing.T) {
 	}
 	if p := writeRefusal(t, door, text); len(p.At) != 1 || p.At[0].Line != 7 {
 		t.Errorf("the write refused at %+v, want line 7", p.At)
+	}
+}
+
+// A bare text's Hidden is checked as the door writes it, at a confirm.<type> secret too: good where that secret sits, a problem anywhere else.
+func TestABareHiddenIsGoodOnlyAtItsSecret(t *testing.T) {
+	door := configDoor(t)
+	if err := door.Write(context.Background(), []byte("theme: nord\nconfirm:\n  edit: never\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	door.Keys = settings.Keys(app.ID, settings.Key{Name: "confirm.edit", Secret: true})
+	text := "theme: <hidden>\nconfirm:\n  edit: <hidden>\n"
+	got := checkText(t, serverWith(t, door), schemas.Config, text)
+	if len(got.Problems) != 1 || got.Problems[0].Path != "/theme" || got.Problems[0].Line != 1 {
+		t.Fatalf("problems %+v, want one at /theme, line 1", got.Problems)
+	}
+	if p := writeRefusal(t, door, text); len(p.At) != 1 || p.At[0].Line != 1 {
+		t.Errorf("the write refused at %+v, want line 1", p.At)
 	}
 }
 
