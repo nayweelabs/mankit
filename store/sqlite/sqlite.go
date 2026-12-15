@@ -1,4 +1,5 @@
-// Package sqlite is the feature store-sqlite: while it is on, every scope the app opens through the store is kept in one SQLite database in the app's data folder instead of in files (ADR-S22).
+// Package sqlite is the feature store-sqlite: while it is on, every scope the app opens through the store is kept in one SQLite database in the app's data folder instead of in files (ADR-S22);
+// once that database is there, a closed feature still reads it and refuses every write, never falling back to files (store.Opener).
 // It is sqlstore with bun's SQLite dialect over a driver in pure Go, so no build needs cgo. As every storage adapter but files, it is an enterprise feature (ADR-E9).
 package sqlite
 
@@ -7,7 +8,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 
 	"github.com/uptrace/bun"
@@ -22,7 +25,7 @@ import (
 	"go.naywee.com/mankit/v5/store/sqlstore"
 )
 
-// Feature is the SQLite adapter for the app's list: off, the app keeps everything in files as before.
+// Feature is the SQLite adapter for the app's list: off before its database is made, the app keeps everything in files as before; it needs no value (G-CODE-8).
 // As an enterprise feature it starts on once the trial or a license unlocks it (ADR-E9).
 var Feature = features.Feature{ID: "store-sqlite", Title: "SQLite storage", Covers: "keeps every scope the app opens in one SQLite database in its data folder, instead of in files", Tier: features.Enterprise}
 
@@ -62,6 +65,22 @@ func (module) Open(at store.Place) (store.Backend, error) {
 		return nil, err
 	}
 	return store.KeeperBackend(k), nil
+}
+
+// Keeps reports whether at's app has its database: every scope of such an app is kept in it, so a closed feature still reads them there.
+func (module) Keeps(at store.Place) (bool, error) {
+	path, err := File(at.App.ID)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the database %s cannot be read: %v", path, err))
+	}
+	return true, nil
 }
 
 // File is where app's database is: store.sqlite in the store's own folder of its data folder, private to this user (G-STACK-8).
