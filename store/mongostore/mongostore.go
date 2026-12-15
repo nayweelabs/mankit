@@ -1,6 +1,15 @@
 // Package mongostore is the store-mongodb feature: an adapter of mankit's storage port (ADR-S22) that keeps every scope in a MongoDB replica set instead of files, each change made all or nothing in one MongoDB transaction.
 // It is an enterprise feature (ADR-E9): not attached, or off before a scope is kept there, the scope stays in files; on, a scope it cannot open is refused;
 // closed, a scope the replica set holds is still read there and every write refused, naming the feature (store.Opener). It never falls back to files.
+// An app that does not import it links none of the driver. The app attaches it with mongostore.Attach(list, mongostore.Config{URL: ...}).
+//
+// The URL names a replica set, such as mongodb://127.0.0.1:27017/naywee?replicaSet=rs0, with the database in its path (DefaultDatabase when none).
+// A transaction needs a replica set; a single node is enough (mongod --replSet rs0, then rs.initiate()), and a lone server is refused as ReasonNoReplicaSet.
+// The URL and its password never reach a message or a log: they show as [REDACTED].
+//
+// A scope is named by its folder's path. Its turns are still taken in that folder's .queue on each machine; across machines the transaction keeps a change whole.
+// A process killed half way leaves nothing, as its transaction never commits; the server holds it open until transactionLifetimeLimitSeconds (60 by default),
+// so the next change to the same things waits that long, trying again. A file is at most MongoDB's 16 MB document.
 package mongostore
 
 import (
