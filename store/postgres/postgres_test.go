@@ -534,11 +534,15 @@ func TestScopesOpeningAtOnceInANewDatabaseAllOpen(t *testing.T) {
 	dsn := database(t)
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
+	apps, dirs := make([]store.App, len(errs)), make([]string, len(errs))
+	for i := range errs {
+		apps[i], dirs[i] = app(t, dsn, nil), t.TempDir()
+	}
 	for i := range errs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s, err := openServed(app(t, dsn, nil), t.TempDir())
+			s, err := openServed(apps[i], dirs[i])
 			if err == nil {
 				s.Close()
 			}
