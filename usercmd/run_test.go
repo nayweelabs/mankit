@@ -88,7 +88,7 @@ func TestAShellLineGetsItsValuesFromTheEnvironment(t *testing.T) {
 		if strings.Contains(strings.Join(cmd.Args, " "), v) {
 			t.Fatalf("%q: the value is in the line: %q", v, cmd.Args)
 		}
-		if !slices.Contains(cmd.Env, EnvPrefix+"hash="+v) || !slices.Contains(cmd.Env, oldEnvPrefix+"hash="+v) {
+		if !slices.Contains(cmd.Env, ValuePrefix+"hash="+v) || !slices.Contains(cmd.Env, EnvPrefix+"hash="+v) {
 			t.Fatalf("%q: not in the environment under both names", v)
 		}
 		out, err := cmd.Output()
