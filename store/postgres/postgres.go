@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
+	"go.naywee.com/mankit/v5/store/internal/secret"
 	"go.naywee.com/mankit/v5/store/sqlstore"
 )
 
@@ -128,44 +128,5 @@ func open(ctx context.Context, db *bun.DB, root string) (store.Keeper, error) {
 
 // fail says what could not be done, naming the database without its password and leaving the password out of the driver's words too (card secret-logs).
 func fail(raw, what string, err error) error {
-	return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s %s: %s", what, Redacted(raw), hide(err.Error(), raw)))
-}
-
-// Redacted is the URL as it may be shown or logged: its password, in the user part or in a password= option, replaced; a URL that cannot be read shows as its scheme only.
-func Redacted(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" {
-		return "(a URL that cannot be read)"
-	}
-	if q := u.Query(); q.Has("password") {
-		q.Set("password", "xxxxx")
-		u.RawQuery = q.Encode()
-	}
-	return u.Redacted()
-}
-
-// hide is text with every form of raw's password replaced, so a driver that repeats it says nothing secret.
-func hide(text, raw string) string {
-	for _, p := range passwords(raw) {
-		if p != "" {
-			text = strings.ReplaceAll(text, p, "xxxxx")
-		}
-	}
-	return text
-}
-
-// passwords are raw's password as written and as decoded, from the user part and a password= option; none when raw cannot be read, so the whole of raw is hidden instead.
-func passwords(raw string) []string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" {
-		return []string{raw}
-	}
-	var out []string
-	if p, ok := u.User.Password(); ok {
-		out = append(out, p, url.UserPassword("", p).String()[1:])
-	}
-	if p := u.Query().Get("password"); p != "" {
-		out = append(out, p, url.QueryEscape(p))
-	}
-	return out
+	return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s %s: %s", what, secret.Redacted(raw), secret.Hide(err.Error(), raw)))
 }
