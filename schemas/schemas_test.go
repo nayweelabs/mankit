@@ -150,10 +150,19 @@ func TestAnUnknownFileIsNotFound(t *testing.T) {
 	}
 }
 
-// The check never asks: a request with no yes is answered, not asked (Reading never asks).
+// The check never asks: a request with no yes is answered, not asked (Reading never asks); its route is a POST that only reads, with nothing to ask, so its tool changes nothing.
 func TestCheckNeverAsks(t *testing.T) {
 	if got := checkText(t, server(t), "settings", good); len(got.Problems) != 0 {
 		t.Fatalf("a good text has problems: %+v", got.Problems)
+	}
+	routes, err := schemas.Routes(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rt := range routes {
+		if rt.Command == "schema check" && (!rt.Reads || rt.Action.Type != "" || rt.ActionFor != nil) {
+			t.Errorf("the check route is not a plain read: %+v", rt)
+		}
 	}
 }
 

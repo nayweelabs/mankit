@@ -13,7 +13,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -28,14 +27,13 @@ type Body struct {
 
 // Routes are the thing schema on the app's server, which an app adds to its Site's routes beside mounting Command with the same files:
 // GET Path/{file} answers FileSchema as `schema show <file>` does; POST Path/{file}/check takes Body and answers FileCheck as `schema check <file>` does.
-// Both only read: the check is a POST because a text is too long for an address, and it never asks (G-STACK-13). An unknown file is not_found; a bad body refused.
+// Both only read: the check is a POST because a text is too long for an address, marked Reads, so it never asks and its tool changes nothing (G-STACK-13). An unknown file is not_found; a bad body refused.
 // A word or path in files that is wrong is refused here, so the app does not start with it.
 func Routes(files Files) ([]serve.Route, error) {
 	s, err := load(files)
 	if err != nil {
 		return nil, err
 	}
-	check := ask.Action{Type: ask.Edit, What: "check a text against a file's schema, changing nothing"}
 	return []serve.Route{
 		{Pattern: http.MethodGet + " " + Path + "/{file}", Command: "schema show", Handler: func(w http.ResponseWriter, r *http.Request) {
 			answer, err := s.show(r.PathValue("file"))
@@ -48,9 +46,7 @@ func Routes(files Files) ([]serve.Route, error) {
 		{
 			Pattern: http.MethodPost + " " + Path + "/{file}/check",
 			Command: "schema check",
-			// A POST needs a type, but this one changes nothing, so it is never asked.
-			Action:    check,
-			ActionFor: func(*http.Request) (ask.Action, bool) { return check, false },
+			Reads:   true,
 			Handler: func(w http.ResponseWriter, r *http.Request) {
 				answer, err := checkBody(s, r)
 				if err != nil {
