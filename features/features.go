@@ -112,6 +112,9 @@ const ReasonLocked = "feature_locked"
 // and of a door that is such a feature, such as `<app> mcp`, refused as it starts or is called (ADR-S24).
 const ReasonEnvOff = "feature_env_off"
 
+// ReasonOff is the reason of a refusal, with the type refused, of what a feature does while the owner's switch keeps it off; switching it on opens it again.
+const ReasonOff = "feature_off"
+
 // NeedsValues is a feature switched on, or on, without values it needs; Missing names every one.
 type NeedsValues struct {
 	ID      string
