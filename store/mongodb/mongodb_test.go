@@ -127,6 +127,9 @@ func TestAServerNotReachedIsRefusedWithoutTheSecret(t *testing.T) {
 	if strings.Contains(err.Error(), secret) || strings.Contains(p.Detail, secret) {
 		t.Fatalf("the refusal holds the password: %v", err)
 	}
+	if !strings.Contains(p.Detail, "someone:xxxxx@127.0.0.1:1/shop") {
+		t.Fatalf("the refusal does not name the replica set: %v", err)
+	}
 	_, err = served(t, app(t, "postgres://someone:"+secret+"@x/y", false), dir, filepath.Join(dir, ".queue"))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("a URL that is not MongoDB's: %v, want refused without the password", err)

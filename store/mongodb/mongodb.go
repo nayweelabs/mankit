@@ -5,7 +5,7 @@
 //
 // The URL names a replica set, such as mongodb://127.0.0.1:27017/naywee?replicaSet=rs0, with the database in its path (DefaultDatabase when none).
 // A transaction needs a replica set; a single node is enough (mongod --replSet rs0, then rs.initiate()), and a lone server is refused as ReasonNoReplicaSet.
-// The URL and its password never reach a message or a log: they show as [REDACTED].
+// Its password never reaches a message or a log: a message names the URL with the password as xxxxx (Redacted).
 //
 // A scope is named by its folder's path. Its turns are still taken in that folder's .queue on each machine; across machines the transaction keeps a change whole.
 // A process killed half way leaves nothing, as its transaction never commits; the server holds it open until transactionLifetimeLimitSeconds (60 by default),
@@ -98,17 +98,16 @@ func (o *opener) Keeps(at store.Place) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fail(s.hide, "", "MongoDB cannot be reached", err)
+		return false, fail(s.raw, "", "MongoDB cannot be reached", err)
 	}
 	return true, nil
 }
 
 // connect is the scope at on the replica set raw names, its database the one in raw's path; it asks the server nothing yet.
 func connect(raw string, at store.Place) (*scope, error) {
-	hide := secrets(raw)
 	cs, err := connstring.ParseAndValidate(raw)
 	if err != nil {
-		return nil, fail(hide, "", Key+" is no MongoDB connection string", err)
+		return nil, fail(raw, "", Key+" is no MongoDB connection string", err)
 	}
 	db := cs.Database
 	if db == "" {
@@ -119,9 +118,9 @@ func connect(raw string, at store.Place) (*scope, error) {
 		SetWriteConcern(writeconcern.Majority()).
 		SetAppName(at.App.ID))
 	if err != nil {
-		return nil, fail(hide, "", "MongoDB cannot be reached", err)
+		return nil, fail(raw, "", "MongoDB cannot be reached", err)
 	}
-	return &scope{client: client, db: client.Database(db), name: at.Root, hide: hide}, nil
+	return &scope{client: client, db: client.Database(db), name: at.Root, raw: raw}, nil
 }
 
 // ready refuses a server that is not the primary of a replica set and, with index, makes the index every scope's reads and writes go through.
@@ -132,7 +131,7 @@ func (s *scope) ready(index bool) error {
 		SetName string `bson:"setName"`
 	}
 	if err := s.db.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&hello); err != nil {
-		return fail(s.hide, "", "MongoDB cannot be reached", err)
+		return fail(s.raw, "", "MongoDB cannot be reached", err)
 	}
 	if hello.SetName == "" {
 		return problem.FailAt(problem.TypeFailed, ReasonNoReplicaSet, "", "the MongoDB server is no replica set, so a change cannot be made all or nothing; start it with --replSet, a single node is enough")
@@ -142,7 +141,7 @@ func (s *scope) ready(index bool) error {
 	}
 	_, err := s.things().Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "scope", Value: 1}, {Key: "key", Value: 1}}, Options: options.Index().SetUnique(true)})
 	if err != nil {
-		return fail(s.hide, "", "the index of the things cannot be made", err)
+		return fail(s.raw, "", "the index of the things cannot be made", err)
 	}
 	return nil
 }
@@ -150,28 +149,50 @@ func (s *scope) ready(index bool) error {
 // ReasonNoReplicaSet is the reason a server that has no transactions is refused, with the type failed.
 const ReasonNoReplicaSet = "no_replica_set"
 
-// secrets are the parts of the connection string that never reach a message or a log: the string itself and its password.
-func secrets(raw string) []string {
-	out := []string{raw}
-	if u, err := url.Parse(raw); err == nil && u.User != nil {
-		if pw, ok := u.User.Password(); ok && pw != "" {
-			out = append(out, pw, url.QueryEscape(pw), url.PathEscape(pw))
-		}
-	}
-	return out
-}
-
-// fail is the failure what, with err's words and none of the secrets in them.
-func fail(hide []string, key store.Key, what string, err error) error {
+// fail says what could not be done, naming the replica set without its password and leaving the password out of the driver's words too; a Problem stays as it is.
+func fail(raw string, key store.Key, what string, err error) error {
 	var p *problem.Problem
 	if errors.As(err, &p) {
 		return err
 	}
-	msg := err.Error()
-	for _, h := range hide {
-		if h != "" {
-			msg = strings.ReplaceAll(msg, h, "[REDACTED]")
+	return problem.FailAt(problem.TypeFailed, "", string(key), fmt.Sprintf("%s %s: %s", what, Redacted(raw), hide(err.Error(), raw)))
+}
+
+// Redacted is the URL as it may be shown or logged: its password, in the user part or in a password= option, replaced; a URL that cannot be read shows as its scheme only.
+func Redacted(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return "(a URL that cannot be read)"
+	}
+	if q := u.Query(); q.Has("password") {
+		q.Set("password", "xxxxx")
+		u.RawQuery = q.Encode()
+	}
+	return u.Redacted()
+}
+
+// hide is text with every form of raw's password replaced, so a driver that repeats it says nothing secret.
+func hide(text, raw string) string {
+	for _, p := range passwords(raw) {
+		if p != "" {
+			text = strings.ReplaceAll(text, p, "xxxxx")
 		}
 	}
-	return problem.FailAt(problem.TypeFailed, "", string(key), what+": "+msg)
+	return text
+}
+
+// passwords are raw's password as written and as decoded, from the user part and a password= option; none when raw cannot be read, so the whole of raw is hidden instead.
+func passwords(raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return []string{raw}
+	}
+	var out []string
+	if p, ok := u.User.Password(); ok {
+		out = append(out, p, url.UserPassword("", p).String()[1:])
+	}
+	if p := u.Query().Get("password"); p != "" {
+		out = append(out, p, url.QueryEscape(p))
+	}
+	return out
 }

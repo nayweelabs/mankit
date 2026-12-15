@@ -22,7 +22,7 @@ type scope struct {
 	client *mongo.Client
 	db     *mongo.Database
 	name   string
-	hide   []string
+	raw    string
 }
 
 // thing is one file as kept.
@@ -53,7 +53,7 @@ func (s *scope) fail(key store.Key, err error) error {
 	if err == nil {
 		return nil
 	}
-	return fail(s.hide, key, "MongoDB", err)
+	return fail(s.raw, key, "MongoDB", err)
 }
 
 // wrap names what failed and keeps err inside, so a transaction still sees the driver's labels and tries a write conflict again.
@@ -89,7 +89,7 @@ func (s *scope) Commit(ctx context.Context, fn func(store.KeeperTx) error) error
 		return nil, fn(tx{reader{s, ctx}})
 	}, txn)
 	if err != nil {
-		return fail(s.hide, "", "MongoDB did not make the change", err)
+		return fail(s.raw, "", "MongoDB did not make the change", err)
 	}
 	return nil
 }
