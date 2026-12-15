@@ -249,9 +249,7 @@ func ownAt(app App, dir string) (*Scope, error) {
 	if err != nil {
 		return nil, diskFail(err, "", fmt.Sprintf("%s's own folder %s", app.ID, dir))
 	}
-	for _, p := range tightened {
-		fmt.Fprintf(logOf(app), "store: %s was open to other users; it is now this user's alone\n", p)
-	}
+	app.Tightened(tightened)
 	for _, p := range skipped {
 		fmt.Fprintf(logOf(app), "store: %s is another user's, so it was left as it is\n", p)
 	}
@@ -356,6 +354,13 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 			fmt.Fprintf(logOf(s.app), "store: %s held its turn in %s past the queue's limit, and was made\n", what, s.root)
 		}
 		return err
+	}
+}
+
+// Tightened says on the app's log each of paths, which were open to other users and are now this user's alone, as every scope and adapter says it.
+func (app App) Tightened(paths []string) {
+	for _, p := range paths {
+		fmt.Fprintf(logOf(app), "store: %s was open to other users; it is now this user's alone\n", p)
 	}
 }
 
@@ -612,14 +617,18 @@ func (x *tx) stage(o op) error {
 }
 
 // meets refuses an op the change so far does not allow: a Want not met as changed, a file over a folder, a move onto a taken name or into itself.
-func (x *tx) meets(o op) error {
+func (x *tx) meets(o op) error { return meets(o, x.view) }
+
+// meets refuses an op that what look finds does not allow; look is what is at a key: a file's body, or a folder.
+// A change checks its ops with it as it stages them, against its view, and a keeper again as it makes them (kept).
+func meets(o op, look func(Key) ([]byte, bool, bool, error)) error {
 	at := o.key
 	if o.kind == opMove {
 		at = o.from
 		if o.key.within(o.from) {
 			return problem.FailAt(problem.TypeRefused, "", string(o.key), fmt.Sprintf("%s is inside %s, so %s cannot move there", o.key, o.from, o.from))
 		}
-		_, taken, _, err := x.view(o.key)
+		_, taken, _, err := look(o.key)
 		if err != nil {
 			return err
 		}
@@ -628,11 +637,11 @@ func (x *tx) meets(o op) error {
 		}
 	}
 	if o.kind != opRemove {
-		if err := x.noFileAbove(o.key); err != nil {
+		if err := noFileAbove(o.key, look); err != nil {
 			return err
 		}
 	}
-	body, there, folder, err := x.view(at)
+	body, there, folder, err := look(at)
 	if err != nil {
 		return err
 	}
@@ -645,10 +654,10 @@ func (x *tx) meets(o op) error {
 	return unmet(at, o.want, there, folder, body)
 }
 
-// noFileAbove refuses as changed a key whose folder the change so far has as a file.
-func (x *tx) noFileAbove(k Key) error {
+// noFileAbove refuses as changed a key whose folder look finds as a file.
+func noFileAbove(k Key, look func(Key) ([]byte, bool, bool, error)) error {
 	for p := path.Dir(string(k)); p != "."; p = path.Dir(p) {
-		_, there, folder, err := x.view(Key(p))
+		_, there, folder, err := look(Key(p))
 		if err != nil {
 			return err
 		}

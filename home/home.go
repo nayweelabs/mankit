@@ -96,7 +96,7 @@ func ProductData(id string) (string, error) {
 	return under(Data, Folder(id))
 }
 
-// ProductDataAsIs is ProductData without the move of the app's old folders, for the store's own files while a move runs, such as a copy's journal; nothing else uses it.
+// ProductDataAsIs is ProductData without the move of the app's old folders, for the store's own files while a move runs, such as a copy's journal or a database adapter's file.
 func ProductDataAsIs(id string) (string, error) { return under(Data, Folder(id)) }
 
 // File is <Product(id)>/<name>; it only names the path and never touches a file (Migrate copies the old ones).

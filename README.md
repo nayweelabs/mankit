@@ -36,6 +36,8 @@ three, instead of being made three times.
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
 | `store/mongostore` | The enterprise feature `store-mongodb`: every scope kept in a MongoDB replica set, each change one transaction; its rules in the package's doc comment |
+| `store/sqlstore` | What a SQL database adapter shares: a store scope in any dialect bun speaks; its rules in the package's doc comment |
+| `store/sqlite` | The enterprise feature `store-sqlite`: the app's store in one SQLite database in its data folder; its rules in the package's doc comment |
 | `github` | The one GitHub port: small area interfaces over one REST adapter, its rules in the package's doc comment; `github/githubtest` is the fake, a GitHub emulator and the suite both pass |
 | `runner` | The one port for starting processes: `Runner.Start(ctx, Spec)` gives a `Process` (Pid, Wait, Stop); its rules in the package's doc comment. `runner.Local` starts real processes (a Spec's Mode: own group, the caller's terminal, or own session without a terminal; a stop is SIGINT then SIGKILL); `runner/runnertest.Fake` records each Spec and answers from a script without a process. `usercmd`'s `Command.RunSpec` builds a command's Spec |
 

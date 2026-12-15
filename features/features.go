@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // Feature is one part of an app that can be switched off, what it covers, the values it needs, whether it starts off and its tier.
@@ -336,6 +338,39 @@ func (l *List) LockedBy(id string) (string, error) {
 func (l *List) OffByEnv(id string) (bool, error) {
 	by, err := l.closing(id, func(c Closer) bool { return c.By == Env })
 	return by != "", err
+}
+
+// Closed is the refusal, type refused, of using the feature id while something closes it, or nil while it is on; result says what refusing means, such as "mcp cannot run".
+// It is the one text of every such refusal: a lock is feature_locked, naming the license's `license show` when the license is the lock (ADR-L2, G-STACK-19);
+// this machine's variable is feature_env_off, naming it (ADR-E9); anything else, such as the owner's switch, is feature_off.
+// A feature that is on but broken is not closed: On says so.
+func (l *List) Closed(id, result string) error {
+	lock, err := l.LockedBy(id)
+	if err != nil {
+		return err
+	}
+	if lock == License {
+		return problem.Fail(problem.TypeRefused, ReasonLocked, fmt.Sprintf("the feature %s is closed by the license: no license opens it, so %s; `license show` says where it is unlocked from", id, result))
+	}
+	if lock != "" {
+		return problem.Fail(problem.TypeRefused, ReasonLocked, fmt.Sprintf("the feature %s is locked by %s: no switch opens it, so %s", id, lock, result))
+	}
+	states, err := l.States()
+	if err != nil {
+		return err
+	}
+	s := states[slices.IndexFunc(states, func(s State) bool { return s.ID == id })]
+	switch {
+	case s.On:
+		return nil
+	case s.By == Env && s.Variable != "":
+		return problem.Fail(problem.TypeRefused, ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, as %s=%s says, so %s; unset %s and start again", id, s.Variable, OffValue, result, s.Variable))
+	case s.By == Env:
+		return problem.Fail(problem.TypeRefused, ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, so %s", id, result))
+	case s.By == Switch || s.By == Default:
+		return problem.Fail(problem.TypeRefused, ReasonOff, fmt.Sprintf("the feature %s is off, so %s; `feature enable %s` switches it on", id, result, id))
+	}
+	return problem.Fail(problem.TypeRefused, ReasonOff, fmt.Sprintf("the feature %s is closed by %s, so %s", id, s.By, result))
 }
 
 // closing is the By of the first closer which, as which says, closes the feature id and may close it, or empty when none does.
