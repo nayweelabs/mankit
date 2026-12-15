@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -410,4 +411,69 @@ func Lookup(m *yaml.Node, key string) *yaml.Node {
 		return m.Content[i+1]
 	}
 	return nil
+}
+
+// EditMap is the edit of the map key in config text old, for store.EditFile: change edits the map, made when missing and only when adds, and reports whether it changed anything.
+// An unchanged edit returns old, and a map left empty is removed; notMap ends the refusal "key is not <notMap>" of a key that holds something else.
+func EditMap(path string, old []byte, key string, adds bool, notMap string, change func(m *yaml.Node) bool) ([]byte, error) {
+	start := old
+	if len(bytes.TrimSpace(old)) == 0 && adds {
+		var err error
+		if start, err = Form(path, old); err != nil { // a new file is a Resource
+			return nil, err
+		}
+	}
+	doc, err := Parse(path, start)
+	if err != nil {
+		return nil, err
+	}
+	resource := IsResource(doc.Content[0])
+	root, err := Writable(doc.Content[0])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	m := Lookup(root, key)
+	switch {
+	case m == nil && !adds:
+		return old, nil
+	case m == nil:
+		m = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, Scalar(key), m)
+	case m.Tag == "!!null":
+		*m = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", HeadComment: m.HeadComment, LineComment: m.LineComment, FootComment: m.FootComment}
+	case m.Kind != yaml.MappingNode:
+		return nil, fmt.Errorf("%s: %s is not %s", path, key, notMap)
+	}
+	if !change(m) {
+		return old, nil
+	}
+	if len(m.Content) == 0 {
+		i := slices.Index(root.Content, m)
+		root.Content = slices.Delete(root.Content, i-1, i+1)
+	}
+	if len(root.Content) == 0 && !resource {
+		return []byte{}, nil
+	}
+	return encode.YAML(doc)
+}
+
+// PutEntry sets entry of mapping m to v, or removes it when v is nil, and reports whether m changed; a replaced value keeps its comments.
+func PutEntry(m *yaml.Node, entry string, v *yaml.Node) bool {
+	at := KeyAt(m, entry)
+	switch {
+	case v == nil && at < 0:
+		return false
+	case v == nil:
+		m.Content = slices.Delete(m.Content, at, at+2)
+	case at >= 0:
+		was := m.Content[at+1]
+		v.HeadComment, v.LineComment, v.FootComment = was.HeadComment, was.LineComment, was.FootComment
+		m.Content[at+1] = v
+	default:
+		if len(m.Content) == 0 {
+			m.Style = 0 // {} takes its first entry in block style
+		}
+		m.Content = append(m.Content, Scalar(entry), v)
+	}
+	return true
 }
