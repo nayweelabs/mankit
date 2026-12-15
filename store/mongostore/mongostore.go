@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -24,12 +23,12 @@ import (
 	"go.naywee.com/mankit/v5/store"
 )
 
-// Variable is where the connection string is found unless Config says otherwise: a MongoDB URL naming a replica set, and the database in its path.
-const Variable = "NW_STORE_MONGODB_URL"
+// Key is the setting of the connection string, a MongoDB URL naming a replica set and the database in its path; its variable is NW_{PRODUCT}_STORE_MONGODB_URL (G-STACK-20).
+const Key = "store.mongodb.url"
 
 // Feature is the store-mongodb feature for the app's list.
 var Feature = features.Feature{ID: "store-mongodb", Title: "MongoDB storage", Covers: "every scope kept in a MongoDB replica set instead of files",
-	Needs: []features.Value{{Name: Variable, Purpose: "the MongoDB connection string of a replica set, with the database in its path"}}, Tier: features.Enterprise}
+	Needs: []features.Value{{Name: Key, Purpose: "the MongoDB connection string of a replica set, with the database in its path, as NW_{PRODUCT}_STORE_MONGODB_URL"}}, Tier: features.Enterprise}
 
 // DefaultDatabase is the database a connection string naming none is given.
 const DefaultDatabase = "naywee"
@@ -39,7 +38,7 @@ const openWait = 10 * time.Second
 
 // Config says where the connection string is found.
 type Config struct {
-	URL func() string // nil reads Variable
+	URL func() string // the app reads Key in G-STACK-19's order: its flag, its variable, its config file
 }
 
 // Attach puts the MongoDB adapter on the app's feature list, which must hold Feature; the store then keeps every scope it opens in MongoDB while the feature is on.
@@ -48,7 +47,7 @@ func Attach(list *features.List, cfg Config) error {
 		return errors.New("mongostore: needs the app's feature list")
 	}
 	if cfg.URL == nil {
-		cfg.URL = func() string { return os.Getenv(Variable) }
+		return errors.New("mongostore: needs Config.URL, which reads " + Key)
 	}
 	if err := list.Attach(Feature.ID, &opener{url: cfg.URL}); err != nil {
 		return fmt.Errorf("mongostore: %w", err)
@@ -103,7 +102,7 @@ func connect(raw string, at store.Place) (*scope, error) {
 	hide := secrets(raw)
 	cs, err := connstring.ParseAndValidate(raw)
 	if err != nil {
-		return nil, fail(hide, "", Variable+" is no MongoDB connection string", err)
+		return nil, fail(hide, "", Key+" is no MongoDB connection string", err)
 	}
 	db := cs.Database
 	if db == "" {
