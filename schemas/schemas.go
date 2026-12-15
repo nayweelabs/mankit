@@ -3,24 +3,18 @@
 package schemas
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"math"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"go.naywee.com/contracts/v2"
-	"golang.org/x/text/language"
-	"golang.org/x/text/message"
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/internal/configdoc"
@@ -60,19 +54,16 @@ type Problem struct {
 // word is the form of a file's word, the same as a feature id (G-STACK-17).
 var word = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
-// printer words the schema errors for people.
-var printer = message.NewPrinter(language.English)
-
-// file is one file's answer and its schema compiled once.
+// file is one file's answer and its schema's contracts path, which contracts.Validate checks a text against.
 type file struct {
-	answer   Schema
-	compiled *jsonschema.Schema
+	answer Schema
+	path   string
 }
 
 // set is every file of an app by its word.
 type set map[string]file
 
-// load closes over and compiles every file's schema, refusing a word not of the feature-id form or a path contracts cannot close over, so a wrong one stops the app at start (G-CODE-8).
+// load closes over every file's schema, refusing a word not of the feature-id form or a path contracts cannot close over, so a wrong one stops the app at start (G-CODE-8).
 func load(files Files) (set, error) {
 	out := set{}
 	for name, path := range files {
@@ -83,62 +74,9 @@ func load(files Files) (set, error) {
 		if err != nil {
 			return nil, fmt.Errorf("schemas: file %s: %w", name, err)
 		}
-		c := jsonschema.NewCompiler()
-		// The settings contracts.Validate compiles with, so a text is checked as contracts would check it.
-		c.DefaultDraft(jsonschema.Draft2020)
-		c.AssertFormat()
-		c.UseLoader(closure(all))
-		compiled, err := c.Compile(root)
-		if err != nil {
-			return nil, fmt.Errorf("schemas: file %s: %w", name, err)
-		}
-		out[name] = file{answer: Schema{File: name, Schema: root, Schemas: all}, compiled: compiled}
+		out[name] = file{answer: Schema{File: name, Schema: root, Schemas: all}, path: path}
 	}
 	return out, nil
-}
-
-// closure loads a schema from the closure contracts gave, dropping each $ref to a file outside it: the compiler resolves a loaded file whole, but such a $ref is in a part the root never reaches.
-type closure map[string]json.RawMessage
-
-func (c closure) Load(address string) (any, error) {
-	text, ok := c[address]
-	if !ok {
-		return nil, fmt.Errorf("no schema %s in the closure", address)
-	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(text))
-	if err != nil {
-		return nil, err
-	}
-	id, _ := doc.(map[string]any)["$id"].(string)
-	base, err := url.Parse(id)
-	if err != nil {
-		return nil, err
-	}
-	c.prune(doc, base)
-	return doc, nil
-}
-
-// prune drops from node each $ref whose file, resolved against base, is not in the closure.
-func (c closure) prune(node any, base *url.URL) {
-	switch n := node.(type) {
-	case map[string]any:
-		if ref, ok := n["$ref"].(string); ok {
-			if r, err := url.Parse(ref); err == nil {
-				target := base.ResolveReference(r)
-				target.Fragment, target.RawFragment = "", ""
-				if _, in := c[target.String()]; !in {
-					delete(n, "$ref")
-				}
-			}
-		}
-		for _, v := range n {
-			c.prune(v, base)
-		}
-	case []any:
-		for _, v := range n {
-			c.prune(v, base)
-		}
-	}
 }
 
 // find is the file named, or not_found naming the words there are.
@@ -175,12 +113,12 @@ func (s set) check(name, text string) (Check, error) {
 		out.Problems = bad
 		return out, nil
 	}
-	var verr *jsonschema.ValidationError
-	if err := f.compiled.Validate(data); !errors.As(err, &verr) {
+	var invalid *contracts.Invalid
+	if err := contracts.Validate(f.path, data); !errors.As(err, &invalid) {
 		return out, err
 	}
 	seen := map[Problem]bool{}
-	for _, p := range problems(verr, root) {
+	for _, p := range problems(invalid.Failures, root) {
 		if !seen[p] {
 			seen[p] = true
 			out.Problems = append(out.Problems, p)
@@ -216,32 +154,18 @@ func parse(text string) (*yaml.Node, []Problem) {
 	return doc.Content[0], nil
 }
 
-// problems are the leaves of e, each at its node's line; an error about a Hidden scalar is none.
-func problems(e *jsonschema.ValidationError, root *yaml.Node) []Problem {
-	if len(e.Causes) > 0 {
-		var out []Problem
-		for _, c := range e.Causes {
-			out = append(out, problems(c, root)...)
-		}
-		return out
-	}
-	at := func(loc []string, detail string) []Problem {
+// problems are the failures, each at its node's line; one about a Hidden scalar is none.
+func problems(failures []contracts.Failure, root *yaml.Node) []Problem {
+	var out []Problem
+	for _, f := range failures {
+		loc := tokens(f.Location)
 		n, line := lookup(root, loc)
 		if n != nil && n.Kind == yaml.ScalarNode && n.Value == settings.Hidden {
-			return nil
+			continue
 		}
-		return []Problem{{Line: line, Path: pointer(loc), Detail: detail}}
+		out = append(out, Problem{Line: line, Path: f.Location, Detail: f.Message})
 	}
-	// Each property not allowed is its own problem, on its own key's line.
-	if extra, ok := e.ErrorKind.(*kind.AdditionalProperties); ok {
-		var out []Problem
-		for _, name := range extra.Properties {
-			one := &kind.AdditionalProperties{Properties: []string{name}}
-			out = append(out, at(append(slices.Clone(e.InstanceLocation), name), one.LocalizedString(printer))...)
-		}
-		return out
-	}
-	return at(e.InstanceLocation, e.ErrorKind.LocalizedString(printer))
+	return out
 }
 
 // lookup is the node at loc under n and its line: the key's line for a mapping's value, so a value on the lines below still points at its key; nil and the nearest line found when loc goes further than the text.
@@ -276,13 +200,16 @@ func lookup(n *yaml.Node, loc []string) (*yaml.Node, int) {
 	return n, line
 }
 
-// pointer is loc as a JSON pointer.
-func pointer(loc []string) string {
-	var b strings.Builder
-	for _, seg := range loc {
-		b.WriteString("/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(seg))
+// tokens are the reference tokens of p, a JSON pointer (RFC 6901).
+func tokens(p string) []string {
+	if p == "" {
+		return nil
 	}
-	return b.String()
+	out := strings.Split(p[1:], "/")
+	for i, t := range out {
+		out[i] = strings.NewReplacer("~1", "/", "~0", "~").Replace(t)
+	}
+	return out
 }
 
 // yamlProblems are err, yaml.v3's, as problems: one for each error it lists, at the line its text names (it gives none typed), and that line cut from the detail.
@@ -300,22 +227,18 @@ func yamlProblems(err error) []Problem {
 	return out
 }
 
-// value is n as the JSON value the schema checks, decoded by yaml.v3's decoder, which refuses an alias holding itself, aliases expanding too far and a duplicate key, and merges <<.
+// value is n as the JSON document the schema checks, decoded by yaml.v3's decoder, which refuses an alias holding itself, aliases expanding too far and a duplicate key, and merges <<.
 // Keys are their text; a value JSON has no form for, such as .nan, is a problem at its line.
-func value(n *yaml.Node) (any, []Problem) {
+func value(n *yaml.Node) ([]byte, []Problem) {
 	var v any
 	if err := n.Decode(&v); err != nil {
 		return nil, yamlProblems(err)
 	}
-	// Through JSON, so numbers and times are as a JSON reader has them.
 	raw, err := json.Marshal(stringKeys(v))
-	if err == nil {
-		v, err = jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	}
 	if err != nil {
 		return nil, []Problem{{Line: nonJSON(n), Detail: "a value JSON cannot hold: " + err.Error()}}
 	}
-	return v, nil
+	return raw, nil
 }
 
 // stringKeys is v with every mapping's keys as their text, as JSON has them: yaml.v3 gives a mapping whose keys are not all strings as map[any]any.
