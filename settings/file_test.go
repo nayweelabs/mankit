@@ -458,6 +458,14 @@ func TestABrokenFilesVersionMatchesNothing(t *testing.T) {
 	}
 }
 
+// A broken config reads once with its file and line, as a person at a terminal sees it.
+func TestABrokenConfigNamesItsFileAndLineOnce(t *testing.T) {
+	_, err := door(configAt(t, "token: aaa\ntoken: bbb\n")).Read()
+	if err == nil || err.Error() != "config.yaml:2: it cannot be read as a config, so it is not shown; write a good one with config apply <file>" {
+		t.Fatalf("read of a broken config: %v", err)
+	}
+}
+
 // A Check that quotes the text with %q shows no secret either, nor does one quoting it YAML's way, for a secret holding quotes, a backslash or a line break.
 func TestNoQuotedFormOfASecretShows(t *testing.T) {
 	for _, file := range []string{

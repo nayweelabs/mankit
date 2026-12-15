@@ -96,11 +96,11 @@ func (d Door) Read() (File, error) {
 	return f, nil
 }
 
-// broken is the failure of a config.yaml the door cannot read as a config, naming its line but none of its text.
+// broken is the failure of a config.yaml the door cannot read as a config, its file and line in At and none of its text.
 func broken(path string, err error) error {
 	place := problem.Place{File: fileOf(path)}
 	place.Line, _ = lineOf(err)
-	return &problem.Problem{Type: problem.TypeFailed, Detail: fmt.Sprintf("%s cannot be read as a config (line %d), so it is not shown; write a good one with config apply <file>", path, place.Line), At: []problem.Place{place}}
+	return &problem.Problem{Type: problem.TypeFailed, Detail: "it cannot be read as a config, so it is not shown; write a good one with config apply <file>", At: []problem.Place{place}}
 }
 
 // Prepare is text as Write would write it, without writing: in the Resource form (a bare text moved into spec, contracts mankit/v3 app-config); refused when the file is no longer at version (reason changed),
