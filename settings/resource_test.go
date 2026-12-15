@@ -168,3 +168,49 @@ func TestTheFirstKeyKeepsACommentOnlyFilesComments(t *testing.T) {
 		t.Fatalf("file:\n%s", got)
 	}
 }
+
+// inExample is a config.yaml with text in a folder named example, the id a Resource there takes.
+func inExample(t *testing.T, text string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Prepare, which an app's Apply hook relies on, refuses a text the schema refuses at its line and returns nothing.
+func TestPrepareRefusesATextTheSchemaRefuses(t *testing.T) {
+	path := inExample(t, "theme: nord\n")
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example"), Schema: "mankit/v3/app-config.schema.json"}
+	full, err := door.Prepare([]byte("theme: nord\nconfirm:\n  edit: sometimes\n"), settings.AnyVersion)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 3 || full != nil {
+		t.Fatalf("prepare = %q, %v, want a refusal at line 3", full, err)
+	}
+}
+
+// A secret changed while the app's Apply ran is checked against the schema as it is then, so the write refuses it and leaves the file as it is.
+func TestTheWriteChecksTheSecretsItPutsBack(t *testing.T) {
+	path := inExample(t, "theme: nord\n")
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example", settings.Key{Name: "theme", Secret: true}), Schema: "mankit/v3/app-config.schema.json"}
+	changed := "theme: Nord Bad\n"
+	door.Apply = func(_ context.Context, full []byte, write func([]byte) error) error {
+		if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return write(full)
+	}
+	err := door.Write(context.Background(), []byte("theme: "+settings.Hidden+"\n"), settings.AnyVersion)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused {
+		t.Fatalf("write = %v, want a refusal", err)
+	}
+	if got := text(t, path); got != changed {
+		t.Fatalf("file:\n%s", got)
+	}
+}
