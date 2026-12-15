@@ -218,6 +218,16 @@ func TestCheckGivesAYAMLErrorItsLine(t *testing.T) {
 	}
 }
 
+// A second YAML document is one problem at its line, as the config write refuses it; a syntax error in it is one at its line too.
+func TestCheckRefusesASecondDocument(t *testing.T) {
+	h := server(t)
+	for text, line := range map[string]int{good + "---\ntheme: nord\n": 9, good + "---\ncolour: [\n": 10} {
+		if got := checkText(t, h, "settings", text); len(got.Problems) != 1 || got.Problems[0].Line != line {
+			t.Errorf("%q: problems %+v, want one at line %d", text, got.Problems, line)
+		}
+	}
+}
+
 // An alias that holds itself, or aliases that would expand past bounds, are one problem each, answered at once: yaml.v3's decoder refuses them.
 func TestCheckRefusesAnAliasLoopAndAnAliasBomb(t *testing.T) {
 	h := server(t)

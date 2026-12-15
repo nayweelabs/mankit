@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"net/url"
@@ -164,15 +165,11 @@ func (s set) check(name, text string) (Check, error) {
 		return Check{}, err
 	}
 	out := Check{File: name, Problems: []Problem{}}
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
-		out.Problems = yamlProblems(err)
+	root, bad := parse(text)
+	if root == nil {
+		out.Problems = append(out.Problems, bad...)
 		return out, nil
 	}
-	if len(doc.Content) == 0 {
-		return out, nil
-	}
-	root := doc.Content[0]
 	data, bad := value(root)
 	if bad != nil {
 		out.Problems = bad
@@ -196,6 +193,27 @@ func (s set) check(name, text string) (Check, error) {
 		return strings.Compare(a.Path, b.Path)
 	})
 	return out, nil
+}
+
+// parse is the top node of text's one YAML document, nil with no problem for an empty text; a syntax error is a problem at its line, and so is a second document, as the config write refuses one.
+func parse(text string) (*yaml.Node, []Problem) {
+	dec := yaml.NewDecoder(strings.NewReader(text))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+		return nil, nil
+	} else if err != nil {
+		return nil, yamlProblems(err)
+	}
+	var more yaml.Node
+	if err := dec.Decode(&more); err == nil {
+		return nil, []Problem{{Line: more.Line, Detail: "a second YAML document; the file holds one"}}
+	} else if !errors.Is(err, io.EOF) {
+		return nil, yamlProblems(err)
+	}
+	if len(doc.Content) == 0 {
+		return nil, nil
+	}
+	return doc.Content[0], nil
 }
 
 // problems are the leaves of e, each at its node's line; an error about a Hidden scalar is none.
