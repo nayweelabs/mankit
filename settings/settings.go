@@ -237,19 +237,30 @@ func pair(doc *yaml.Node, key string) (k, v *yaml.Node) {
 		return nil, nil
 	}
 	m := configdoc.Keys(doc.Content[0])
+	at := keyPath(key)
+	for _, section := range at[:len(at)-1] {
+		if m == nil {
+			return nil, nil
+		}
+		if m = configdoc.Lookup(m, section); m == nil || m.Kind != yaml.MappingNode {
+			return nil, nil
+		}
+	}
 	if m == nil {
 		return nil, nil
 	}
-	if t, ok := strings.CutPrefix(key, ask.Section+"."); ok {
-		if _, m = pair(doc, ask.Section); m == nil || m.Kind != yaml.MappingNode {
-			return nil, nil
-		}
-		key = t
-	}
-	if i := configdoc.KeyAt(m, key); i >= 0 {
+	if i := configdoc.KeyAt(m, at[len(at)-1]); i >= 0 {
 		return m.Content[i], m.Content[i+1]
 	}
 	return nil, nil
+}
+
+// keyPath is where the key named name sits among the app's keys: a confirm.<type> in the confirm section, any other at the top.
+func keyPath(name string) []string {
+	if t, ok := strings.CutPrefix(name, ask.Section+"."); ok {
+		return []string{ask.Section, t}
+	}
+	return []string{name}
 }
 
 // count is the number of entries of a list node.
