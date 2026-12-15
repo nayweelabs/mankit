@@ -19,7 +19,8 @@
 // program with those words. A value is always part of one word. A line that
 // needs a shell (| & ; < > ` or $( outside quotes) is refused when the file
 // is read, unless the command says shell: true; it then runs in sh with each
-// value in its environment, which the line names as "${MANKIT_V_name}";
+// value in its environment, which the line names as "${NW_MANKIT_V_name}", its prefix ValuePrefix (the old name
+// "${MANKIT_V_name}" is set too, for one release);
 // there {name} is written bare, not in quotes, since mankit quotes it.
 // {input} is the answer to the ask question. The same schema serves every
 // app; only the views and placeholders differ (contracts mankit/v4 user-command).
@@ -460,8 +461,12 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// EnvPrefix starts the name of the environment variable that holds a
-// placeholder's value in a shell: true line: {branch} is MANKIT_V_branch.
+// ValuePrefix starts the name of the environment variable that holds a
+// placeholder's value in a shell: true line: {branch} is NW_MANKIT_V_branch.
+const ValuePrefix = "NW_MANKIT_V_"
+
+// Deprecated: use ValuePrefix. MANKIT_V_ is still set for one release, so a
+// user's line that names "${MANKIT_V_branch}" keeps working; then it goes.
 const EnvPrefix = "MANKIT_V_"
 
 // Cmd is c ready to run in dir with vars, as the *exec.Cmd the local runner
@@ -483,7 +488,7 @@ var stopGrace = runner.DefaultGrace
 // caller sets Stdin, Stdout and Stderr. Without Shell the program of the
 // line's first word starts directly with the line's words, each value
 // inside its word. With Shell the line runs in sh (cmd on Windows) with each
-// value in the environment (EnvPrefix + name), which the line refers to as
+// value in the environment (ValuePrefix + name, and the deprecated EnvPrefix + name for one release), which the line refers to as
 // one quoted word, so {name} stands bare there. A placeholder without a
 // value, a value but {input} that opens with "-", a line without Shell that
 // needs a shell and a Shell line with {name} in quotes are errors. Env holds
@@ -518,11 +523,11 @@ func (c Command) RunSpec(dir string, vars map[string]string) (runner.Spec, error
 func (c Command) shellLine(vars map[string]string, env *[]string) (string, []string) {
 	script := placeholderRe.ReplaceAllStringFunc(c.Run, func(p string) string {
 		name := p[1 : len(p)-1]
-		*env = append(*env, EnvPrefix+name+"="+vars[name])
+		*env = append(*env, ValuePrefix+name+"="+vars[name], EnvPrefix+name+"="+vars[name])
 		if runtime.GOOS == "windows" {
-			return `"!` + EnvPrefix + name + `!"` // delayed expansion: after the line is read
+			return `"!` + ValuePrefix + name + `!"` // delayed expansion: after the line is read
 		}
-		return `"${` + EnvPrefix + name + `}"`
+		return `"${` + ValuePrefix + name + `}"`
 	})
 	if runtime.GOOS == "windows" {
 		return "cmd", []string{"/V:ON", "/C", script}

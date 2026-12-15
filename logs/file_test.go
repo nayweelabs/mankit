@@ -45,7 +45,7 @@ func TestTakeStdFollowsTheFileAcrossARotation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stdout cannot be pointed at a file here")
 	}
-	path := os.Getenv("LOGS_TAKESTD_CHILD")
+	path := os.Getenv("NW_MANKIT_TEST_LOGS_TAKESTD_CHILD")
 	if path != "" {
 		defer logs.Rotation(50, 5)()
 		f, err := logs.Open(path)
@@ -65,7 +65,7 @@ func TestTakeStdFollowsTheFileAcrossARotation(t *testing.T) {
 	}
 	path = filepath.Join(t.TempDir(), "std.log")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestTakeStdFollowsTheFileAcrossARotation$")
-	cmd.Env = append(os.Environ(), "LOGS_TAKESTD_CHILD="+path)
+	cmd.Env = append(os.Environ(), "NW_MANKIT_TEST_LOGS_TAKESTD_CHILD="+path)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the child failed: %v\n%s", err, out)
 	}

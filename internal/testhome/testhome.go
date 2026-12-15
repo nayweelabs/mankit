@@ -10,7 +10,7 @@ import (
 )
 
 // marker names the temp home of a run, so a test binary a test starts again, as a child process, keeps its parent's home.
-const marker = "MANKIT_TEST_HOME"
+const marker = "NW_MANKIT_TEST_HOME"
 
 // prefix begins the name of every temp home Run makes.
 const prefix = "mankit-test-home-"

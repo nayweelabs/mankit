@@ -512,7 +512,7 @@ func TestAJournalThatCannotBeReadPutsNothingBack(t *testing.T) {
 
 // A process killed for real after a write, its tickets and locks left behind, is put back by the next process.
 func TestAProcessKilledHalfWayIsPutBack(t *testing.T) {
-	if dir := os.Getenv("STORE_KILLED_IN"); dir != "" {
+	if dir := os.Getenv("NW_MANKIT_TEST_STORE_KILLED_IN"); dir != "" {
 		s := served(t, dir)
 		store.ExitAfter(4)
 		_ = s.Change(ctx, "shop", "three writes", func(tx store.Tx) error {
@@ -531,7 +531,7 @@ func TestAProcessKilledHalfWayIsPutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestAProcessKilledHalfWayIsPutBack$")
-	cmd.Env = append(os.Environ(), "STORE_KILLED_IN="+dir)
+	cmd.Env = append(os.Environ(), "NW_MANKIT_TEST_STORE_KILLED_IN="+dir)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 3 {

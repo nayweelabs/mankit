@@ -29,8 +29,8 @@ func TestLocalRunsTheSpec(t *testing.T) {
 	var out, errOut bytes.Buffer
 	p, err := runner.Local{}.Start(context.Background(), runner.Spec{
 		Program: "sh",
-		Args:    []string{"-c", `read in; printf '%s|%s|%s|' "$in" "$1" "$RUNNER_TEST"; pwd; echo oops >&2`, "sh", "one arg; not split"},
-		Env:     []string{"RUNNER_TEST=from env", "PATH=" + os.Getenv("PATH")},
+		Args:    []string{"-c", `read in; printf '%s|%s|%s|' "$in" "$1" "$NW_MANKIT_TEST_RUNNER"; pwd; echo oops >&2`, "sh", "one arg; not split"},
+		Env:     []string{"NW_MANKIT_TEST_RUNNER=from env", "PATH=" + os.Getenv("PATH")},
 		Dir:     dir,
 		Stdin:   strings.NewReader("typed\n"),
 		Stdout:  &out,
