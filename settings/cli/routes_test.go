@@ -382,7 +382,7 @@ func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
 	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
 
 	p := onV2(t, call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: nord\n  bad: indent\n", f.Version)), http.StatusBadRequest)
-	if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 || p.At[0].File != "config.yaml" || !strings.HasPrefix(p.Detail, s.path) {
+	if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, s.path) || strings.HasPrefix(p.Detail, "line ") {
 		t.Fatalf("problem %#v", p)
 	}
 

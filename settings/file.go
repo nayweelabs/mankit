@@ -54,7 +54,7 @@ type Put struct {
 type Door struct {
 	Path func() string // the app's config.yaml, as AddTo takes it; "" is no config folder
 	Keys []Key         // the app's keys (Keys); a Secret one is shown Hidden
-	// Schema is the contracts path of the config's schema, such as mankit/v3/app-config.schema.json: a write it refuses is refused at the first problem's line (configcheck.Check), and the schemas routes check the config against it; "" checks against none.
+	// Schema is the contracts path of the config's schema, such as mankit/v3/app-config.schema.json: a write it refuses is refused at every problem's line (Problems), and the schemas routes check the config against it; "" checks against none.
 	Schema string
 	// Check is the app's own reading of a whole config, text as it would be written; nil checks it is YAML with keys at the top, which mankit checks first anyway.
 	// A *problem.Problem it gives keeps its type and reason; any other error is refused, pointing at the file and at the line its message names ("line 3: …"). Either way no secret value shows in it.
@@ -194,24 +194,39 @@ func (d Door) replace(path string, text []byte, version string) error {
 	})
 }
 
-// schemaCheck refuses text, the config as typed with its secrets given back, where Schema finds a problem, at the first one's line: before Form, so the line is the text's own.
-func (d Door) schemaCheck(path string, text []byte) error {
+// Problems is every problem of text as the config against Schema (configcheck.Check), checked as the write takes it: a bare text as spec of the app's Resource, and Hidden good only as the value of a secret key, the one the write puts back; none when the door names no Schema.
+func (d Door) Problems(text string) ([]configcheck.Problem, error) {
 	if d.Schema == "" {
-		return nil
+		return nil, nil
 	}
-	found, err := configcheck.Check(d.Schema, configdoc.IDOf(path), string(text))
+	var c configcheck.Config
+	if d.Path != nil {
+		c.ID = configdoc.IDOf(d.Path())
+	}
+	for _, k := range d.Keys {
+		if k.Secret {
+			c.Secrets = append(c.Secrets, keyPath(k.Name))
+		}
+	}
+	return configcheck.Check(d.Schema, text, &c)
+}
+
+// schemaCheck refuses text, the config as typed with its secrets given back, where Schema finds a problem, at every problem's line, its detail each problem's reason in the same order: before Form, so the lines are the text's own.
+func (d Door) schemaCheck(path string, text []byte) error {
+	found, err := d.Problems(string(text))
 	if err != nil {
 		return problem.FailAt(problem.TypeFailed, "", path, fmt.Sprintf("%s cannot be checked against %s: %v", path, d.Schema, err))
 	}
 	if len(found) == 0 {
 		return nil
 	}
-	first := found[0]
-	detail := fmt.Sprintf("nothing was written: %s: line %d: %s", path, first.Line, first.Detail)
-	if len(found) > 1 {
-		detail += fmt.Sprintf("; and %d more problems", len(found)-1)
+	reasons := make([]string, len(found))
+	at := make([]problem.Place, len(found))
+	for i, p := range found {
+		reasons[i] = p.Detail
+		at[i] = problem.Place{File: fileOf(path), Line: p.Line, Path: p.Path}
 	}
-	return &problem.Problem{Type: problem.TypeRefused, Detail: detail, At: []problem.Place{{File: path, Line: first.Line, Path: first.Path}}}
+	return &problem.Problem{Type: problem.TypeRefused, Detail: strings.Join(reasons, "; "), At: at}
 }
 
 // versionForm is every version Read gives: empty for no file, or sha256: and its hex.
@@ -264,10 +279,9 @@ func refusedAt(path string, err error, secrets []string) error {
 		}
 		return &out
 	}
-	detail := scrub(strings.TrimPrefix(err.Error(), "yaml: "), secrets)
-	place := problem.Place{File: fileOf(path)}
-	place.Line = configdoc.LineOf(detail)
-	return &problem.Problem{Type: problem.TypeRefused, Detail: path + ": " + detail, At: []problem.Place{place}}
+	// The place names the line, so the detail is the bare reason, as an editor shows it beside the line.
+	line, detail := configdoc.CutLine(scrub(strings.TrimPrefix(err.Error(), "yaml: "), secrets))
+	return &problem.Problem{Type: problem.TypeRefused, Detail: detail, At: []problem.Place{{File: fileOf(path), Line: line}}}
 }
 
 // scrub is s with every secret value in it replaced by Hidden, in every form a message may quote it: as it is and YAML-quoted, and each of those Go-quoted (%q); the longest first, so one secret holding another is hidden whole.
@@ -342,9 +356,9 @@ func scalars(n *yaml.Node) []string {
 	return out
 }
 
-// refusedLine is a refusal at line n of path.
+// refusedLine is a refusal at line n of path, its detail the bare reason, as refusedAt gives it.
 func refusedLine(path string, n int, detail string) error {
-	return &problem.Problem{Type: problem.TypeRefused, Detail: fmt.Sprintf("%s: line %d: %s", path, n, detail), At: []problem.Place{{File: fileOf(path), Line: n}}}
+	return &problem.Problem{Type: problem.TypeRefused, Detail: detail, At: []problem.Place{{File: fileOf(path), Line: n}}}
 }
 
 // fileOf is the config at path as a refusal's place names it: by its name in the app's config folder, never the machine path problem/v2 forbids; the detail names the path for a person.
@@ -374,36 +388,10 @@ func mapping(b []byte) (*yaml.Node, error) {
 	if top := doc.Content[0]; top.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("line %d: expected keys at the top", top.Line)
 	}
-	if err := plainTree(doc.Content[0]); err != nil {
-		return nil, err
+	if p := configcheck.Plain(doc.Content[0]); p != nil {
+		return nil, fmt.Errorf("line %d: %s", p.Line, p.Detail)
 	}
 	return &doc, nil
-}
-
-// plainTree refuses the first anchor, alias, merge key or key written twice in one section of n, naming its line.
-func plainTree(n *yaml.Node) error {
-	switch {
-	case n.Kind == yaml.AliasNode:
-		return fmt.Errorf("line %d: an alias (*%s); a config takes no anchors or aliases, so write the value itself", n.Line, n.Value)
-	case n.Anchor != "":
-		return fmt.Errorf("line %d: an anchor (&%s); a config takes no anchors or aliases, so write the value itself", n.Line, n.Anchor)
-	}
-	seen := map[string]int{}
-	for i, c := range n.Content {
-		if n.Kind == yaml.MappingNode && i%2 == 0 {
-			if c.Tag == "!!merge" {
-				return fmt.Errorf("line %d: a merge key (<<); a config takes none, so write the keys themselves", c.Line)
-			}
-			if first, twice := seen[c.Value]; twice {
-				return fmt.Errorf("line %d: %s is written twice in its section (first on line %d); keep one", c.Line, c.Value, first)
-			}
-			seen[c.Value] = c.Line
-		}
-		if err := plainTree(c); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // secretValue is the value node of a set secret: a scalar that is not empty; nil when the key is not set.

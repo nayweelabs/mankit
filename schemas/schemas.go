@@ -13,7 +13,6 @@ import (
 	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/internal/configcheck"
-	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -49,11 +48,10 @@ type Problem = configcheck.Problem
 // word is the form of a file's word, the same as a feature id (G-STACK-17).
 var word = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
-// file is one file's answer, its schema's contracts path, which configcheck.Check checks a text against, and the app's product ID for the config, which a bare config is checked as (nil for any other file).
+// file is one file's answer and its check of a text: configcheck.Check against its schema, the config's through its door (settings.Door.Problems), so it is checked as the door writes it.
 type file struct {
 	answer Schema
-	path   string
-	id     func() string
+	check  func(text string) ([]Problem, error)
 }
 
 // set is every file of an app by its word.
@@ -65,7 +63,7 @@ func load(door settings.Door, files Files) (set, error) {
 		return nil, fmt.Errorf("schemas: %q is the config's word, whose schema is the config door's Schema", Config)
 	}
 	out := set{}
-	add := func(name, path string, id func() string) error {
+	add := func(name, path string, check func(string) ([]Problem, error)) error {
 		if len(name) > 32 || !word.MatchString(name) {
 			return fmt.Errorf("schemas: %q is not a file word: lowercase words joined by a hyphen, starting with a letter, at most 32 characters", name)
 		}
@@ -73,35 +71,31 @@ func load(door settings.Door, files Files) (set, error) {
 		if err != nil {
 			return fmt.Errorf("schemas: file %s: %w", name, err)
 		}
-		out[name] = file{answer: Schema{File: name, Schema: root, Schemas: all}, path: path, id: id}
+		out[name] = file{answer: Schema{File: name, Schema: root, Schemas: all}, check: check}
 		return nil
 	}
 	for name, path := range files {
-		if err := add(name, path, nil); err != nil {
+		if err := add(name, path, func(text string) ([]Problem, error) { return configcheck.Check(path, text, nil) }); err != nil {
 			return nil, err
 		}
 	}
 	if door.Schema != "" {
-		// The id the door's write wraps a bare config as (configdoc.Form), read at each check as the door reads its path.
-		id := func() string {
-			if door.Path == nil {
-				return ""
-			}
-			return configdoc.IDOf(door.Path())
-		}
-		if err := add(Config, door.Schema, id); err != nil {
+		if err := add(Config, door.Schema, door.Problems); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-// find is the file named, or not_found naming the words there are.
+// find is the file named, or not_found naming the words there are, or saying there are none.
 func (s set) find(name string) (file, error) {
 	f, ok := s[name]
 	if !ok {
-		words := slices.Sorted(maps.Keys(s))
-		return file{}, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("no file %q has a schema here; the files are: %s", name, strings.Join(words, ", ")))
+		there := "no file has one"
+		if len(s) > 0 {
+			there = "the files are: " + strings.Join(slices.Sorted(maps.Keys(s)), ", ")
+		}
+		return file{}, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("no file %q has a schema here; %s", name, there))
 	}
 	return f, nil
 }
@@ -112,16 +106,15 @@ func (s set) show(name string) (Schema, error) {
 	return f.answer, err
 }
 
-// check is the FileCheck of text as the file named (configcheck.Check), a bare config checked as the door writes it.
+// check is the FileCheck of text as the file named.
 func (s set) check(name, text string) (Check, error) {
 	f, err := s.find(name)
 	if err != nil {
 		return Check{}, err
 	}
-	id := ""
-	if f.id != nil {
-		id = f.id()
+	found, err := f.check(text)
+	if found == nil {
+		found = []Problem{}
 	}
-	found, err := configcheck.Check(f.path, id, text)
 	return Check{File: name, Problems: found}, err
 }
