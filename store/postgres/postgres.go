@@ -54,9 +54,6 @@ type module struct{ url func() string }
 // Open is the scope at in the database the URL names, with the store's tables made when they are not there.
 func (m module) Open(at store.Place) (store.Backend, error) {
 	raw := strings.TrimSpace(m.url())
-	if raw == "" {
-		return nil, &features.NeedsValues{ID: Feature.ID, Missing: Feature.Needs}
-	}
 	db, err := connect(raw)
 	if err != nil {
 		return nil, err
