@@ -1086,10 +1086,8 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   mode comes with the next store contract version.
 - `Revision` moves whenever a thing changes; a reader polls it, or a server's
   live events watch it (ADR-E3).
-- The adapter is picked in one place, through the app's feature list
-  (G-CODE-7): files, always on, unless an enterprise adapter's feature is on
-  (ADR-E9); a feature that is on but cannot run refuses the scope and never
-  falls back to files. No other adapter is built yet.
+- Which adapter keeps a scope, and what a closed one still does, is
+  `store.Opener`'s doc comment (G-CODE-7, ADR-E9).
 - Problems are ADR-S21's, with `at[].file` the key: `outside`, `changed`,
   `not_owned`, `unfinished_change` (`store.Reason…`), and the queue's reasons.
 
