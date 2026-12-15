@@ -16,10 +16,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync/atomic"
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store/internal/crash"
 	"go.naywee.com/mankit/v5/store/internal/disk"
 	"go.naywee.com/mankit/v5/store/internal/queue"
 )
@@ -39,14 +39,6 @@ func openFiles(s *Scope) (adapter, error) {
 }
 
 func (f *files) close() error { return f.r.Close() }
-
-// crashAfter, above zero, stops the next change dead after that many writes, leaving the disk as a process killed there would; crashed says it did, and onCrash, when set, ends the process there. Tests only.
-var (
-	crashAfter atomic.Int64
-	crashed    atomic.Bool
-	onCrash    func()
-	errCrashed = errors.New("store: stopped dead after a write, as a test asked")
-)
 
 // beforeReadBack, when set, runs once a change's writes are made and before they are read back, so a test can change the disk there. Tests only.
 var beforeReadBack func()
@@ -414,25 +406,8 @@ func (f *files) sweep(dir, base string) error {
 
 // commit makes ops all or nothing: one write alone is whole by itself; more are marked in every queue held, logged ahead in this user's journal, made, read back, and the journal removed before the marks (contracts store-journal).
 func (f *files) commit(t *turns, ops []op) error {
-	n := 0
-	step := func() error {
-		n++
-		if c := crashAfter.Load(); c > 0 && int64(n) == c {
-			crashAfter.Store(0)
-			crashed.Store(true)
-			if onCrash != nil {
-				onCrash()
-			}
-			return errCrashed
-		}
-		return nil
-	}
-	over := func() error {
-		if t.over() {
-			return errors.New("the turn's limit passed, so the change stopped before its next write")
-		}
-		return nil
-	}
+	// A test may stop the change dead after any write (crash), leaving the disk as a process killed there would.
+	step := crash.Counter()
 	first, err := f.plan(ops[0])
 	if err != nil {
 		return err
@@ -441,7 +416,7 @@ func (f *files) commit(t *turns, ops []op) error {
 		if len(first) == 0 {
 			return nil
 		}
-		if err := over(); err != nil {
+		if err := t.stop(); err != nil {
 			return err
 		}
 		if _, err := f.apply(first[0], true); err != nil {
@@ -502,7 +477,7 @@ func (f *files) commit(t *turns, ops []op) error {
 	journal := filepath.Join(jr.Name(), name)
 	var done []line
 	undo := func(cause error) error {
-		if errors.Is(cause, errCrashed) {
+		if errors.Is(cause, crash.Err) {
 			return cause
 		}
 		if left, err := f.undo(done); left > 0 || err != nil {
@@ -522,7 +497,7 @@ func (f *files) commit(t *turns, ops []op) error {
 	for i, o := range ops {
 		lines := first
 		if i > 0 {
-			if err := over(); err != nil {
+			if err := t.stop(); err != nil {
 				return undo(err)
 			}
 			if lines, err = f.plan(o); err != nil {
@@ -540,7 +515,7 @@ func (f *files) commit(t *turns, ops []op) error {
 			}
 		}
 		for _, l := range lines {
-			if err := over(); err != nil {
+			if err := t.stop(); err != nil {
 				return undo(err)
 			}
 			changed, err := f.apply(l, false)
@@ -651,7 +626,7 @@ func (f *files) readBack(lines []line) error {
 			ok = rerr == nil && body != nil && bytes.Equal(body, e.body)
 		}
 		if !ok {
-			return problem.FailAt(problem.TypeFailed, queue.ReasonNotReadBack, string(k), fmt.Sprintf("%s was written but could not be read back as written", k))
+			return notReadBack(k)
 		}
 	}
 	return nil
