@@ -375,6 +375,34 @@ func onV2(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.Prob
 	return refusal(t, rec, status)
 }
 
+// A text with two problems is refused 400 with two Problems, each at its own line with its own reason, so an editor marks every line.
+func TestAPutWithTwoProblemsIsRefusedWithTwo(t *testing.T) {
+	s := newSite(t)
+	s.door.Schema = "mankit/v3/app-config.schema.json"
+	h := s.server(nil)
+	f := file(t, call(t, h, http.MethodGet, cli.ConfigPath, ""))
+	rec := call(t, h, http.MethodPut, cli.ConfigPath, put(t, "theme: Nord\nconfirm:\n  edit: sometimes\n", f.Version))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate(envelopeSchema, rec.Body.Bytes()); err != nil {
+		t.Fatalf("not on envelope/v2: %v\n%s", err, rec.Body)
+	}
+	var e struct{ Errors []problem.Problem }
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Errors) != 2 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	for i, want := range []problem.Place{{File: "config.yaml", Line: 1, Path: "/theme"}, {File: "config.yaml", Line: 3, Path: "/confirm/edit"}} {
+		p := e.Errors[i]
+		if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0] != want || p.Detail == "" || strings.Contains(p.Detail, "; ") {
+			t.Errorf("error %d is %+v, want refused at %+v with its own reason", i, p, want)
+		}
+	}
+	if s.file() != original {
+		t.Fatal("written")
+	}
+}
+
 // A refusal of the door meets problem/v1 on envelope/v2: 400 at its line, its file named config.yaml, never the machine path, and 409 with reason changed.
 func TestRefusalsMeetProblemV1OnEnvelopeV2(t *testing.T) {
 	s := newSite(t)

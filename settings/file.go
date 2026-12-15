@@ -99,7 +99,7 @@ func (d Door) Read() (File, error) {
 // broken is the failure of a config.yaml the door cannot read as a config, naming its line but none of its text.
 func broken(path string, err error) error {
 	place := problem.Place{File: fileOf(path)}
-	place.Line = configdoc.LineOf(err.Error())
+	place.Line, _ = lineOf(err)
 	return &problem.Problem{Type: problem.TypeFailed, Detail: fmt.Sprintf("%s cannot be read as a config (line %d), so it is not shown; write a good one with config apply <file>", path, place.Line), At: []problem.Place{place}}
 }
 
@@ -211,7 +211,7 @@ func (d Door) Problems(text string) ([]configcheck.Problem, error) {
 	return configcheck.Check(d.Schema, text, &c)
 }
 
-// schemaCheck refuses text, the config as typed with its secrets given back, where Schema finds a problem, at every problem's line, its detail each problem's reason in the same order: before Form, so the lines are the text's own.
+// schemaCheck refuses text, the config as typed with its secrets given back, where Schema finds a problem: one refusal for each, at its own line with its own reason (problem.Problems), before Form, so the lines are the text's own.
 func (d Door) schemaCheck(path string, text []byte) error {
 	found, err := d.Problems(string(text))
 	if err != nil {
@@ -220,13 +220,11 @@ func (d Door) schemaCheck(path string, text []byte) error {
 	if len(found) == 0 {
 		return nil
 	}
-	reasons := make([]string, len(found))
-	at := make([]problem.Place, len(found))
+	out := make(problem.Problems, len(found))
 	for i, p := range found {
-		reasons[i] = p.Detail
-		at[i] = problem.Place{File: fileOf(path), Line: p.Line, Path: p.Path}
+		out[i] = &problem.Problem{Type: problem.TypeRefused, Detail: p.Detail, At: []problem.Place{{File: fileOf(path), Line: p.Line, Path: p.Path}}}
 	}
-	return &problem.Problem{Type: problem.TypeRefused, Detail: strings.Join(reasons, "; "), At: at}
+	return out
 }
 
 // versionForm is every version Read gives: empty for no file, or sha256: and its hex.
@@ -264,24 +262,55 @@ func readFile(path string) ([]byte, error) {
 	return raw, nil
 }
 
-// refusedAt is err as the door's refusal, with every secret value in it shown Hidden: a *problem.Problem keeps its type, reason and places, any other error is refused at path, at the line its message names.
+// refusedAt is err as the door's refusal, saying nothing was written, with every secret value in it shown Hidden: each of problem.Problems, and a *problem.Problem, keeps its type, reason and places; any other error is refused at path, at its line (lineOf).
 func refusedAt(path string, err error, secrets []string) error {
+	var many problem.Problems
+	var one *problem.Problem
+	switch {
+	case errors.As(err, &many):
+		out := make(problem.Problems, len(many))
+		for i, p := range many {
+			out[i] = scrubbed(path, p, secrets)
+		}
+		if len(out) > 1 {
+			// Each problem on a line of its own, as a person reads them at a terminal.
+			return fmt.Errorf("nothing was written:\n%w", out)
+		}
+		err = out
+	case errors.As(err, &one):
+		err = scrubbed(path, one, secrets)
+	default:
+		// The place names the line, so the detail is the bare reason, as an editor shows it beside the line.
+		line, detail := lineOf(err)
+		err = &problem.Problem{Type: problem.TypeRefused, Detail: scrub(detail, secrets), At: []problem.Place{{File: fileOf(path), Line: line}}}
+	}
+	return fmt.Errorf("nothing was written: %w", err)
+}
+
+// scrubbed is p with every secret value in its texts shown Hidden, and each place in the config, named by its path or by a line only, naming the file as fileOf does.
+func scrubbed(path string, p *problem.Problem, secrets []string) *problem.Problem {
+	out := *p
+	out.Detail, out.Title = scrub(p.Detail, secrets), scrub(p.Title, secrets)
+	// The app's Check may name the file by its path, as it is given it; mapping names a line only.
+	out.At = slices.Clone(p.At)
+	for i := range out.At {
+		if out.At[i].File == path || out.At[i].File == "" && out.At[i].Line > 0 {
+			out.At[i].File = fileOf(path)
+		}
+	}
+	return &out
+}
+
+// lineOf is the line err is at and its bare reason: a *problem.Problem's first place and detail; else the line its text names, as yaml.v3 says a syntax error's line only there and an app's Check may give a plain error ("line 3: …").
+func lineOf(err error) (int, string) {
 	var p *problem.Problem
 	if errors.As(err, &p) {
-		out := *p
-		out.Detail, out.Title = scrub(p.Detail, secrets), scrub(p.Title, secrets)
-		// The app's Check may name the file by its path, as it is given it.
-		out.At = slices.Clone(p.At)
-		for i := range out.At {
-			if out.At[i].File == path {
-				out.At[i].File = fileOf(path)
-			}
+		if len(p.At) == 0 {
+			return 0, p.Detail
 		}
-		return &out
+		return p.At[0].Line, p.Detail
 	}
-	// The place names the line, so the detail is the bare reason, as an editor shows it beside the line.
-	line, detail := configdoc.CutLine(scrub(strings.TrimPrefix(err.Error(), "yaml: "), secrets))
-	return &problem.Problem{Type: problem.TypeRefused, Detail: detail, At: []problem.Place{{File: fileOf(path), Line: line}}}
+	return configdoc.CutLine(strings.TrimPrefix(err.Error(), "yaml: "))
 }
 
 // scrub is s with every secret value in it replaced by Hidden, in every form a message may quote it: as it is and YAML-quoted, and each of those Go-quoted (%q); the longest first, so one secret holding another is hidden whole.
@@ -380,18 +409,23 @@ func mapping(b []byte) (*yaml.Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("line %d: a second YAML document; the config is one", line)
+		return nil, atLine(line, "a second YAML document; the config is one")
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Tag == "!!null" {
 		return nil, nil
 	}
 	if top := doc.Content[0]; top.Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("line %d: expected keys at the top", top.Line)
+		return nil, atLine(top.Line, "expected keys at the top")
 	}
 	if p := configcheck.Plain(doc.Content[0]); p != nil {
-		return nil, fmt.Errorf("line %d: %s", p.Line, p.Detail)
+		return nil, atLine(p.Line, p.Detail)
 	}
 	return &doc, nil
+}
+
+// atLine is a refusal at line n of a text whose file mapping does not know: refusedAt names it.
+func atLine(n int, detail string) error {
+	return &problem.Problem{Type: problem.TypeRefused, Detail: detail, At: []problem.Place{{Line: n}}}
 }
 
 // secretValue is the value node of a set secret: a scalar that is not empty; nil when the key is not set.
@@ -503,7 +537,7 @@ func keep(path string, text, raw []byte, keys []Key) ([]byte, error) {
 		_, got := pair(back, key.Name)
 		_, old := pair(now, key.Name)
 		if sent != nil && sent.Kind == yaml.ScalarNode && sent.Value == Hidden && (got == nil || got.Value != old.Value) {
-			err = fmt.Errorf("line %d: %s would not read back as the value it keeps; write its value", sent.Line, key.Name)
+			err = refusedLine(path, sent.Line, fmt.Sprintf("%s would not read back as the value it keeps; write its value", key.Name))
 		}
 	}
 	if err != nil {

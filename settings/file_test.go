@@ -330,6 +330,13 @@ func TestNoKeyTwiceAnchorAliasOrMergeKey(t *testing.T) {
 	}
 }
 
+// A refusal's line is data, never read back from its text: a secret whose value is the line's number, hidden in the text, still leaves the line.
+func TestARefusalKeepsItsLineBesideASecretLikeIt(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	err := door(path).Write(context.Background(), []byte("token: 2\ntheme: &a nord\n"), settings.AnyVersion)
+	refusedAtLine(t, err, path, 2)
+}
+
 // No refusal holds a secret: not a Check that quotes the text, nor YAML that quotes a value, nor an app's own Problem.
 func TestNoRefusalHoldsASecret(t *testing.T) {
 	path := configAt(t, "theme: nord\ntoken: "+secret+"\n")
