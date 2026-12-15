@@ -17,6 +17,7 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
+	"go.naywee.com/mankit/v5/store/internal/crash"
 	"go.naywee.com/mankit/v5/store/mongostore"
 	"go.naywee.com/mankit/v5/store/storetest"
 )
@@ -28,7 +29,7 @@ func TestMongoDBPassesTheConformanceSuite(t *testing.T) {
 			a := app(t, testURL, false)
 			return func() *store.Scope { return mustServe(t, a, dir, filepath.Join(dir, ".queue")) }
 		},
-		Crash: mongostore.CrashAfter,
+		Crash: crash.After,
 	})
 }
 
@@ -256,7 +257,7 @@ func TestChild(t *testing.T) {
 	s := mustServe(t, app(t, testURL, false), dir, filepath.Join(dir, ".queue"))
 	switch role {
 	case "cut-short":
-		mongostore.ExitAfter(2)
+		crash.Exit(2, func() { os.Exit(3) })
 		err := s.Change(ctx, "shop", "three writes", func(tx store.Tx) error {
 			for _, k := range []string{"shop/a.yml", "shop/b.yml", "shop/c/d.yml"} {
 				if err := tx.Put(key(t, k), []byte("cut short"), store.Anything()); err != nil {

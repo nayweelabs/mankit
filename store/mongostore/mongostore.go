@@ -71,6 +71,7 @@ func Attach(list *features.List, cfg Config) error {
 type opener struct{ url func() string }
 
 // Open connects one scope to the replica set: refused with a reason of its own when the URL is missing or wrong, the server cannot be reached, or it is no replica set and so has no transactions.
+// A closed scope makes nothing, not even the index: Keeps found it there, so its index is there too.
 func (o *opener) Open(at store.Place) (store.Backend, error) {
 	raw := o.url()
 	if raw == "" {
@@ -80,11 +81,11 @@ func (o *opener) Open(at store.Place) (store.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ready(); err != nil {
+	if err := s.ready(!at.Closed); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
-	return s, nil
+	return store.KeeperBackend(s), nil
 }
 
 // Keeps reports whether the replica set holds at already, as a scope with a revision, so a closed feature still reads it there; without its URL nothing can be found there.
@@ -131,8 +132,8 @@ func connect(raw string, at store.Place) (*scope, error) {
 	return &scope{client: client, db: client.Database(db), name: at.Root, hide: hide}, nil
 }
 
-// ready refuses a server that is not the primary of a replica set, and makes the index every scope's reads and writes go through.
-func (s *scope) ready() error {
+// ready refuses a server that is not the primary of a replica set and, with index, makes the index every scope's reads and writes go through.
+func (s *scope) ready(index bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), openWait)
 	defer cancel()
 	var hello struct {
@@ -143,6 +144,9 @@ func (s *scope) ready() error {
 	}
 	if hello.SetName == "" {
 		return problem.FailAt(problem.TypeFailed, ReasonNoReplicaSet, "", "the MongoDB server is no replica set, so a change cannot be made all or nothing; start it with --replSet, a single node is enough")
+	}
+	if !index {
+		return nil
 	}
 	_, err := s.things().Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "scope", Value: 1}, {Key: "key", Value: 1}}, Options: options.Index().SetUnique(true)})
 	if err != nil {
