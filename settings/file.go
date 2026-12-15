@@ -96,9 +96,7 @@ func (d Door) Read() (File, error) {
 // broken is the failure of a config.yaml the door cannot read as a config, naming its line but none of its text.
 func broken(path string, err error) error {
 	place := problem.Place{File: fileOf(path)}
-	if m := lineIn.FindStringSubmatch(err.Error()); m != nil {
-		place.Line, _ = strconv.Atoi(m[1])
-	}
+	place.Line = LineOf(err.Error())
 	return &problem.Problem{Type: problem.TypeFailed, Detail: fmt.Sprintf("%s cannot be read as a config (line %d), so it is not shown; write a good one with config apply <file>", path, place.Line), At: []problem.Place{place}}
 }
 
@@ -225,6 +223,16 @@ func readFile(path string) ([]byte, error) {
 // lineIn finds the line a YAML or app message names.
 var lineIn = regexp.MustCompile(`\bline (\d+)\b`)
 
+// LineOf is the line msg names, 0 when it names none: a YAML syntax error says its line only in its text.
+func LineOf(msg string) int {
+	m := lineIn.FindStringSubmatch(msg)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
 // refusedAt is err as the door's refusal, with every secret value in it shown Hidden: a *problem.Problem keeps its type, reason and places, any other error is refused at path, at the line its message names.
 func refusedAt(path string, err error, secrets []string) error {
 	var p *problem.Problem
@@ -242,9 +250,7 @@ func refusedAt(path string, err error, secrets []string) error {
 	}
 	detail := scrub(strings.TrimPrefix(err.Error(), "yaml: "), secrets)
 	place := problem.Place{File: fileOf(path)}
-	if m := lineIn.FindStringSubmatch(detail); m != nil {
-		place.Line, _ = strconv.Atoi(m[1])
-	}
+	place.Line = LineOf(detail)
 	return &problem.Problem{Type: problem.TypeRefused, Detail: path + ": " + detail, At: []problem.Place{place}}
 }
 
