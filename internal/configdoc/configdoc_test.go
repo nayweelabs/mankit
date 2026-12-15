@@ -40,7 +40,7 @@ func TestWrapOfAnEmptyFileIsAnEmptySpec(t *testing.T) {
 			t.Fatal(err)
 		}
 		var c struct{ Theme string }
-		if err := Decode(got, &c); err != nil || c.Theme != "" {
+		if err := Decode("", got, &c); err != nil || c.Theme != "" {
 			t.Fatalf("%q: %v\n%s", bare, err, got)
 		}
 	}
@@ -49,7 +49,7 @@ func TestWrapOfAnEmptyFileIsAnEmptySpec(t *testing.T) {
 func TestDecodeReadsBothForms(t *testing.T) {
 	for _, text := range []string{"theme: nord\n", "apiVersion: naywee/x/config/v1\nkind: Config\nmetadata:\n  id: x\nspec:\n  theme: nord\n"} {
 		var c struct{ Theme string }
-		if err := Decode([]byte(text), &c); err != nil || c.Theme != "nord" {
+		if err := Decode("", []byte(text), &c); err != nil || c.Theme != "nord" {
 			t.Fatalf("%q: %+v %v", text, c, err)
 		}
 	}
@@ -110,7 +110,7 @@ func TestFormRefusesAnotherAppsResource(t *testing.T) {
 // KeysText keeps each key on the line the file has it, so a strict reader names the user's line.
 func TestKeysTextKeepsTheLines(t *testing.T) {
 	text := "apiVersion: naywee/x/config/v1\nkind: Config\nmetadata:\n  id: x\nspec:\n  theme: nord\n  commands:\n    - id: a\n      bogus: 1\n"
-	got, err := KeysText([]byte(text))
+	got, err := KeysText("", []byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}

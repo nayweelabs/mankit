@@ -117,12 +117,9 @@ func Migrate(path string) (string, error) {
 			did = fmt.Sprintf("moved %s to %s", old, path)
 			return tx.Move(oldFile, "config.yaml", store.Holds(b.Sum))
 		}
-		if err := configdoc.InForm(path, cur.Body); err != nil {
-			return err
-		}
 		var f file
-		if err := configdoc.Decode(cur.Body, &f); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+		if err := configdoc.Decode(path, cur.Body, &f); err != nil {
+			return err
 		}
 		if len(f.Commands) > 0 {
 			return nil // config.yaml already has its own commands
@@ -183,11 +180,8 @@ func Load(path string, s Spec) ([]Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := configdoc.InForm(path, b); err != nil {
+	if b, err = configdoc.KeysText(path, b); err != nil {
 		return nil, err
-	}
-	if b, err = configdoc.KeysText(b); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	var doc yaml.Node
 	_ = yaml.Unmarshal(b, &doc) // only for the file lines; the decode below says what is wrong
