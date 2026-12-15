@@ -315,6 +315,37 @@ func TestClosedItOpensOnAConnectionThatMayOnlyRead(t *testing.T) {
 	}
 }
 
+// Closed, a scope opened before but never written is not kept, so it goes to files: no table, revision or thing is added.
+func TestClosedANewScopeAddsNothingToTheDatabase(t *testing.T) {
+	dir := t.TempDir()
+	empty, other := database(t), database(t)
+	put(t, served(t, app(t, other, nil), dir), "shop/a.yml", "in postgres")
+	served(t, app(t, other, nil), filepath.Join(dir, "new")).Close()
+	off := true
+	for _, dsn := range []string{empty, other} {
+		s := served(t, app(t, dsn, &off), filepath.Join(dir, "new"))
+		if got := state(t, s); len(got) != 0 {
+			t.Fatalf("a new scope reads %v, want nothing", got)
+		}
+	}
+	for dsn, want := range map[string]map[string]int{
+		empty: {"SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()": 0},
+		other: {"SELECT count(*) FROM mankit_store_revisions": 1, "SELECT count(*) FROM mankit_store_things": 1},
+	} {
+		db, err := sql.Open("pgx", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for query, n := range want {
+			var got int
+			if err := db.QueryRow(query).Scan(&got); err != nil || got != n {
+				t.Errorf("%s: %d, %v; want %d", query, got, err, n)
+			}
+		}
+		db.Close()
+	}
+}
+
 func TestOffBeforeTheDatabaseKeepsTheScopeTheAppKeepsFiles(t *testing.T) {
 	dir := t.TempDir()
 	off := true
