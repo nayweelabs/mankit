@@ -1,5 +1,6 @@
 // Package mongostore is the store-mongodb feature: an adapter of mankit's storage port (ADR-S22) that keeps every scope in a MongoDB replica set instead of files, each change made all or nothing in one MongoDB transaction.
-// It is an enterprise feature (ADR-E9): off, or not attached, every scope stays in files; on, a scope it cannot open is refused and never falls back to files.
+// It is an enterprise feature (ADR-E9): not attached, or off before a scope is kept there, the scope stays in files; on, a scope it cannot open is refused;
+// closed, a scope the replica set holds is still read there and every write refused, naming the feature (store.Opener). It never falls back to files.
 package mongostore
 
 import (
@@ -63,6 +64,42 @@ func (o *opener) Open(at store.Place) (store.Backend, error) {
 	if raw == "" {
 		return nil, &features.NeedsValues{ID: Feature.ID, Missing: Feature.Needs}
 	}
+	s, err := connect(raw, at)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ready(); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Keeps reports whether the replica set holds at already, as a scope with a revision, so a closed feature still reads it there; without its URL nothing can be found there.
+func (o *opener) Keeps(at store.Place) (bool, error) {
+	raw := o.url()
+	if raw == "" {
+		return false, nil
+	}
+	s, err := connect(raw, at)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), openWait)
+	defer cancel()
+	err = s.revisions().FindOne(ctx, bson.D{{Key: "_id", Value: s.name}}).Err()
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fail(s.hide, "", "MongoDB cannot be reached", err)
+	}
+	return true, nil
+}
+
+// connect is the scope at on the replica set raw names, its database the one in raw's path; it asks the server nothing yet.
+func connect(raw string, at store.Place) (*scope, error) {
 	hide := secrets(raw)
 	cs, err := connstring.ParseAndValidate(raw)
 	if err != nil {
@@ -79,12 +116,7 @@ func (o *opener) Open(at store.Place) (store.Backend, error) {
 	if err != nil {
 		return nil, fail(hide, "", "MongoDB cannot be reached", err)
 	}
-	s := &scope{client: client, db: client.Database(db), name: at.Root, hide: hide}
-	if err := s.ready(); err != nil {
-		_ = client.Disconnect(context.Background())
-		return nil, err
-	}
-	return s, nil
+	return &scope{client: client, db: client.Database(db), name: at.Root, hide: hide}, nil
 }
 
 // ready refuses a server that is not the primary of a replica set, and makes the index every scope's reads and writes go through.

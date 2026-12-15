@@ -36,13 +36,13 @@ func mongoURL(t *testing.T) string {
 	return raw
 }
 
-// app is an app whose feature list holds store-mongodb, on or off, with url as its connection string.
-func app(t testing.TB, url string, off bool) store.App {
+// app is an app whose feature list holds store-mongodb, switched on or off and closed further by closers, with url as its connection string.
+func app(t testing.TB, url string, off bool, closers ...features.Closer) store.App {
 	t.Helper()
 	list := features.New([]features.Feature{mongostore.Feature}, features.Store{
 		Off:  func() ([]string, error) { return map[bool][]string{true: {mongostore.Feature.ID}}[off], nil },
 		Keep: func(string, bool) error { return nil },
-	}).WithLookup(func(name string) bool { return name == mongostore.Variable && url != "" })
+	}, closers...).WithLookup(func(name string) bool { return name == mongostore.Variable && url != "" })
 	if err := mongostore.Attach(list, mongostore.Config{URL: func() string { return url }}); err != nil {
 		t.Fatal(err)
 	}
@@ -125,15 +125,67 @@ func TestMongoDBPassesTheConformanceSuite(t *testing.T) {
 	})
 }
 
-// Off, the feature changes nothing: the scope is kept in files, and no server is asked for.
-func TestOffKeepsEveryScopeInFiles(t *testing.T) {
+// Off before the replica set holds the scope, the feature changes nothing: the scope is kept in files.
+func TestOffBeforeTheScopeIsKeptThereKeepsFiles(t *testing.T) {
 	dir := t.TempDir()
-	s := mustServe(t, app(t, "mongodb://127.0.0.1:1/?replicaSet=rs0", true), dir, filepath.Join(dir, ".queue"))
+	s := mustServe(t, app(t, mongoURL(t), true), dir, filepath.Join(dir, ".queue"))
 	if err := put(s, key(t, "shop/a.yml"), "a", store.Absent()); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dir, "shop", "a.yml")); err != nil || string(got) != "a" {
 		t.Fatalf("the file holds %q, %v; want a, kept in files", got, err)
+	}
+}
+
+// Closed, a scope the replica set holds is still read there and every write is refused naming the feature: nothing goes to files instead.
+func TestClosedItStillReadsTheReplicaSetAndRefusesEveryWrite(t *testing.T) {
+	url := mongoURL(t)
+	closedBy := func(by string) features.Closer {
+		return features.Closer{By: by, Closed: func() ([]string, error) { return []string{mongostore.Feature.ID}, nil }}
+	}
+	for _, c := range []struct {
+		name    string
+		off     bool
+		closers []features.Closer
+		reason  string
+	}{
+		{"switched off", true, nil, features.ReasonOff},
+		{"unlicensed", false, []features.Closer{closedBy(features.License)}, features.ReasonLocked},
+		{"off on this machine", false, []features.Closer{closedBy(features.Env)}, features.ReasonEnvOff},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := put(mustServe(t, app(t, url, false), dir, filepath.Join(dir, ".queue")), key(t, "shop/a.yml"), "in mongodb", store.Absent()); err != nil {
+				t.Fatal(err)
+			}
+			s := mustServe(t, app(t, url, c.off, c.closers...), dir, filepath.Join(dir, ".queue"))
+			want := map[string]string{"shop/a.yml": "in mongodb"}
+			if got := state(t, s); !maps.Equal(got, want) {
+				t.Fatalf("closed, the scope reads %v, want the replica set's %v", got, want)
+			}
+			for _, k := range []string{"shop/b.yml", "till/c.yml"} {
+				err := put(s, key(t, k), "x", store.Anything())
+				var p *problem.Problem
+				if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != c.reason || !strings.Contains(p.Detail, mongostore.Feature.ID) {
+					t.Fatalf("put %s: err = %v, want refused as %s naming %s", k, err, c.reason, mongostore.Feature.ID)
+				}
+			}
+			for _, thing := range []string{"shop", "till"} {
+				if _, err := os.Stat(filepath.Join(dir, thing)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s was written to files: %v", thing, err)
+				}
+			}
+		})
+	}
+}
+
+// Off while the server cannot be asked whether it holds the scope, the scope is refused: it may be kept there, so files are never used instead.
+func TestOffWithAServerNotReachedNeverFallsBackToFiles(t *testing.T) {
+	dir := t.TempDir()
+	_, err := served(t, app(t, "mongodb://127.0.0.1:1/?replicaSet=rs0&serverSelectionTimeoutMS=300", true), dir, filepath.Join(dir, ".queue"))
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeFailed {
+		t.Fatalf("off, a server not reached: %v, want failed", err)
 	}
 }
 
