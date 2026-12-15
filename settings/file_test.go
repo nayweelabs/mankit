@@ -48,11 +48,11 @@ func content(t *testing.T, path string) string {
 	return string(b)
 }
 
-// refusedAtLine checks err is a refusal at line n of path, its place naming the file by its name (problem/v1 takes no machine path) and its detail the path.
+// refusedAtLine checks err is a refusal at line n of path, its place naming the file by its name (problem/v1 takes no machine path) and its detail the bare reason, as an editor shows it beside the line: no path, no line again.
 func refusedAtLine(t *testing.T, err error, path string, n int) {
 	t.Helper()
 	var p *problem.Problem
-	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].File != filepath.Base(path) || p.At[0].Line != n || !strings.HasPrefix(p.Detail, path) {
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].File != filepath.Base(path) || p.At[0].Line != n || strings.Contains(p.Detail, path) || strings.HasPrefix(p.Detail, "line ") {
 		t.Fatalf("want refused at %s line %d, got %#v (%v)", path, n, p, err)
 	}
 }
@@ -330,6 +330,13 @@ func TestNoKeyTwiceAnchorAliasOrMergeKey(t *testing.T) {
 	}
 }
 
+// A refusal's line is data, never read back from its text: a secret whose value is the line's number, hidden in the text, still leaves the line.
+func TestARefusalKeepsItsLineBesideASecretLikeIt(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	err := door(path).Write(context.Background(), []byte("token: 2\ntheme: &a nord\n"), settings.AnyVersion)
+	refusedAtLine(t, err, path, 2)
+}
+
 // No refusal holds a secret: not a Check that quotes the text, nor YAML that quotes a value, nor an app's own Problem.
 func TestNoRefusalHoldsASecret(t *testing.T) {
 	path := configAt(t, "theme: nord\ntoken: "+secret+"\n")
@@ -448,6 +455,14 @@ func TestABrokenFilesVersionMatchesNothing(t *testing.T) {
 	}
 	if got := content(t, path); got != broken {
 		t.Fatalf("written over a broken file: %q", got)
+	}
+}
+
+// A broken config reads once with its file and line, as a person at a terminal sees it.
+func TestABrokenConfigNamesItsFileAndLineOnce(t *testing.T) {
+	_, err := door(configAt(t, "token: aaa\ntoken: bbb\n")).Read()
+	if err == nil || err.Error() != "config.yaml:2: it cannot be read as a config, so it is not shown; write a good one with config apply <file>" {
+		t.Fatalf("read of a broken config: %v", err)
 	}
 }
 

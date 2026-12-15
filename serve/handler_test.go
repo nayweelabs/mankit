@@ -575,15 +575,20 @@ func TestServeAnswersAnAppErrorWithItsCode(t *testing.T) {
 func TestHandlerRefusesARouteItCannotGuard(t *testing.T) {
 	ok := func(http.ResponseWriter, *http.Request) {}
 	for name, rt := range map[string]serve.Route{
-		"no method":             {Pattern: "/api/x", Handler: ok},
-		"outside the api":       {Pattern: "GET /x", Handler: ok},
-		"the version":           {Pattern: "GET /api/version", Handler: ok},
-		"no handler":            {Pattern: "GET /api/x"},
-		"a change without":      {Pattern: "PUT /api/x", Handler: ok},
-		"a change of no type":   {Pattern: "PUT /api/x", Action: ask.Action{Type: "launch"}, Handler: ok},
-		"a read with an asking": {Pattern: "GET /api/x", Action: ask.Action{Type: ask.Edit}, Handler: ok},
-		"a read that changes":   {Pattern: "GET /api/x", Changes: serve.Change{Thing: "x", ID: func(any) string { return "1" }}, Handler: ok},
-		"a change without id":   {Pattern: "PUT /api/x", Action: ask.Action{Type: ask.Edit}, Changes: serve.Change{Thing: "x"}, Handler: ok},
+		"no method":              {Pattern: "/api/x", Handler: ok},
+		"outside the api":        {Pattern: "GET /x", Handler: ok},
+		"the version":            {Pattern: "GET /api/version", Handler: ok},
+		"no handler":             {Pattern: "GET /api/x"},
+		"a change without":       {Pattern: "PUT /api/x", Handler: ok},
+		"a change of no type":    {Pattern: "PUT /api/x", Action: ask.Action{Type: "launch"}, Handler: ok},
+		"a read with an asking":  {Pattern: "GET /api/x", Action: ask.Action{Type: ask.Edit}, Handler: ok},
+		"a read that changes":    {Pattern: "GET /api/x", Changes: serve.Change{Thing: "x", ID: func(any) string { return "1" }}, Handler: ok},
+		"a change without id":    {Pattern: "PUT /api/x", Action: ask.Action{Type: ask.Edit}, Changes: serve.Change{Thing: "x"}, Handler: ok},
+		"a Reads that is a GET":  {Pattern: "GET /api/x", Reads: true, Handler: ok},
+		"a Reads that is a PUT":  {Pattern: "PUT /api/x", Reads: true, Handler: ok},
+		"a Reads with an asking": {Pattern: "POST /api/x", Reads: true, Action: ask.Action{Type: ask.Edit}, Handler: ok},
+		"a Reads with ActionFor": {Pattern: "POST /api/x", Reads: true, ActionFor: func(*http.Request) (ask.Action, bool) { return ask.Action{}, false }, Handler: ok},
+		"a Reads that is Gated":  {Pattern: "POST /api/x", Reads: true, Gated: true, Handler: ok},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := serveHandler(t, app, serve.Site{Routes: []serve.Route{rt}}, nil); err == nil {
@@ -638,6 +643,21 @@ func TestServeNeverAsksForARead(t *testing.T) {
 	broken := func() (map[ask.Type]ask.Style, error) { return nil, errors.New("unreadable") }
 	if w := call(t, handler(t, broken), "GET", "/api/greeting", "", nil); w.Code != http.StatusOK {
 		t.Fatalf("status %d", w.Code)
+	}
+}
+
+// A POST marked Reads is answered with no yes and no question, even when the styles cannot be read, as a read is.
+func TestServeNeverAsksAPostThatReads(t *testing.T) {
+	broken := func() (map[ask.Type]ask.Style, error) { return nil, errors.New("unreadable") }
+	rt := serve.Route{Pattern: "POST /api/x/check", Reads: true, Handler: func(w http.ResponseWriter, r *http.Request) {
+		serve.Write(w, r, http.StatusOK, "X", nil)
+	}}
+	h, err := serveHandler(t, app, serve.Site{Name: "shop", Routes: []serve.Route{rt}, Styles: broken, UserStyles: broken}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, h, "POST", "/api/x/check", `{"text":"hi"}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
 }
 
