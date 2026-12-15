@@ -50,6 +50,15 @@ func Open(ctx context.Context, db *bun.DB, scope string) (store.Keeper, error) {
 	return Opened(db, scope), nil
 }
 
+// Keeps reports whether db holds scope already, making nothing; a database without the store's tables fails with its driver's error in the chain, for the adapter to tell by its code (G-STACK-15).
+func Keeps(ctx context.Context, db bun.IDB, scope string) (bool, error) {
+	there, err := db.NewSelect().Model((*revision)(nil)).Where("scope = ?", scope).Exists(ctx)
+	if err != nil {
+		return false, fmt.Errorf("the scope's revision cannot be read: %w", err)
+	}
+	return there, nil
+}
+
 // Opened is the keeper of the scope named scope in db, whose tables Open made before; it writes nothing until a Commit, so a closed feature opens its scopes with it (store.Place's Closed).
 func Opened(db *bun.DB, scope string) store.Keeper { return &keeper{db: db, scope: scope} }
 
