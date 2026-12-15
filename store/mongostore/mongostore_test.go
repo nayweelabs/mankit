@@ -25,7 +25,7 @@ func app(t testing.TB, url string, off bool, closers ...features.Closer) store.A
 		Off:  func() ([]string, error) { return map[bool][]string{true: {mongostore.Feature.ID}}[off], nil },
 		Keep: func(string, bool) error { return nil },
 	}, closers...).WithLookup(func(name string) bool { return name == mongostore.Key && url != "" })
-	if err := mongostore.Attach(list, mongostore.Config{URL: func() string { return url }}); err != nil {
+	if err := mongostore.Attach(list, func() string { return url }); err != nil {
 		t.Fatal(err)
 	}
 	return store.App{ID: "mongotest", Version: "1.0.0", Features: list, Log: io.Discard}

@@ -1,7 +1,7 @@
 // Package mongostore is the store-mongodb feature: an adapter of mankit's storage port (ADR-S22) that keeps every scope in a MongoDB replica set instead of files, each change made all or nothing in one MongoDB transaction.
 // It is an enterprise feature (ADR-E9): not attached, or off before a scope is kept there, the scope stays in files; on, a scope it cannot open is refused;
 // closed, a scope the replica set holds is still read there and every write refused, naming the feature (store.Opener). It never falls back to files.
-// An app that does not import it links none of the driver. The app attaches it with mongostore.Attach(list, mongostore.Config{URL: ...}).
+// An app that does not import it links none of the driver. The app attaches it with mongostore.Attach(list, url), url reading Key.
 //
 // The URL names a replica set, such as mongodb://127.0.0.1:27017/naywee?replicaSet=rs0, with the database in its path (DefaultDatabase when none).
 // A transaction needs a replica set; a single node is enough (mongod --replSet rs0, then rs.initiate()), and a lone server is refused as ReasonNoReplicaSet.
@@ -49,20 +49,12 @@ const DefaultDatabase = "naywee"
 // openWait is how long opening a scope waits for the replica set's primary.
 const openWait = 10 * time.Second
 
-// Config says where the connection string is found.
-type Config struct {
-	URL func() string // the app reads Key in G-STACK-19's order: its flag, its variable, its config file
-}
-
-// Attach puts the MongoDB adapter on the app's feature list, which must hold Feature; the store then keeps every scope it opens in MongoDB while the feature is on.
-func Attach(list *features.List, cfg Config) error {
-	if list == nil {
-		return errors.New("mongostore: needs the app's feature list")
+// Attach puts the MongoDB adapter on the app's feature list, which must hold Feature; url reads Key as the app finds it. While it is on, the store keeps every scope it opens in MongoDB and never falls back to files.
+func Attach(list *features.List, url func() string) error {
+	if list == nil || url == nil {
+		return errors.New("mongostore: needs the app's feature list and how it reads " + Key)
 	}
-	if cfg.URL == nil {
-		return errors.New("mongostore: needs Config.URL, which reads " + Key)
-	}
-	if err := list.Attach(Feature.ID, &opener{url: cfg.URL}); err != nil {
+	if err := list.Attach(Feature.ID, &opener{url: url}); err != nil {
 		return fmt.Errorf("mongostore: %w", err)
 	}
 	return nil
