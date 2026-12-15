@@ -117,6 +117,9 @@ func Migrate(path string) (string, error) {
 			did = fmt.Sprintf("moved %s to %s", old, path)
 			return tx.Move(oldFile, "config.yaml", store.Holds(b.Sum))
 		}
+		if err := configdoc.InForm(path, cur.Body); err != nil {
+			return err
+		}
 		var f file
 		if err := configdoc.Decode(cur.Body, &f); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
@@ -178,6 +181,9 @@ func Load(path string, s Spec) ([]Command, error) {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := configdoc.InForm(path, b); err != nil {
 		return nil, err
 	}
 	if b, err = configdoc.KeysText(b); err != nil {

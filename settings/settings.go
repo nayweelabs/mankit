@@ -138,6 +138,9 @@ func Set(path string, keys []Key, key, value string) error {
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(b []byte, there bool) ([]byte, error) {
+		if err := configdoc.InForm(path, b); err != nil {
+			return nil, err
+		}
 		if len(bytes.TrimSpace(b)) == 0 && value != "" {
 			var err error
 			if b, err = configdoc.Form(path, b); err != nil { // a new file is a Resource
@@ -210,6 +213,9 @@ func read(path string) (*yaml.Node, error) {
 		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err := configdoc.InForm(path, b); err != nil {
 		return nil, err
 	}
 	var doc yaml.Node

@@ -166,6 +166,9 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if !there {
 			body = nil
 		}
+		if err := configdoc.InForm(path, body); err != nil {
+			return nil, err
+		}
 		if version != AnyVersion && version != shownVersion(body, d.Keys) {
 			return nil, changed(path)
 		}
@@ -218,6 +221,9 @@ func readFile(path string) ([]byte, error) {
 	}
 	if raw == nil {
 		raw = []byte{}
+	}
+	if err := configdoc.InForm(path, raw); err != nil {
+		return nil, err
 	}
 	return raw, nil
 }

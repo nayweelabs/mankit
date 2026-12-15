@@ -14,14 +14,49 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/encode"
+	"go.naywee.com/mankit/v5/problem"
 	"gopkg.in/yaml.v3"
 )
 
 // Kind is the kind of an app's config file.
 const Kind = "Config"
 
-// APIVersion is the form of the config file of the app whose product ID is id: naywee/<id>/config/v1, one per app (contracts apiversion/v2 forms.yaml).
-func APIVersion(id string) string { return "naywee/" + id + "/config/v1" }
+// versions is the version of each app's config form that the app named (Use); it is written only in an app's init.
+var versions = map[string]int{}
+
+// Use makes v the version of the config form of the app id, such as hubman's 2; an app calls it in an init, before anything reads its config, and an app that calls nothing stays on 1.
+func Use(id string, v int) { versions[id] = v }
+
+// Version is the version of the config form of the app id: the one it named (Use), else 1.
+func Version(id string) int {
+	if v, ok := versions[id]; ok {
+		return v
+	}
+	return 1
+}
+
+// APIVersion is the form of the config file of the app whose product ID is id: naywee/<id>/config/v<Version(id)>, one per app (contracts apiversion/v2 forms.yaml).
+func APIVersion(id string) string { return fmt.Sprintf("naywee/%s/config/v%d", id, Version(id)) }
+
+// InForm refuses b, the config.yaml at path, when its app's form is past v1 (Use) and b is in another form: the bare form with keys, or a Resource of another apiVersion.
+// Moving an older form is the app's own upgrade, so such a file is never read or rewritten as if it were new; an app on v1 reads both forms, as before.
+func InForm(path string, b []byte) error {
+	id := IDOf(path)
+	var doc yaml.Node
+	if id == "" || Version(id) == 1 || yaml.Unmarshal(b, &doc) != nil || len(doc.Content) == 0 {
+		return nil // a file that does not parse is refused by its reader, naming the line
+	}
+	root, form := doc.Content[0], "the bare form"
+	switch {
+	case IsResource(root):
+		if form = Lookup(root, "apiVersion").Value; form == APIVersion(id) {
+			return nil
+		}
+	case root.Kind != yaml.MappingNode || len(root.Content) == 0:
+		return nil
+	}
+	return problem.FailAt(problem.TypeRefused, "", filepath.Base(path), fmt.Sprintf("%s is in %s, not in this app's config form %s; it is left as it is until the app's upgrade moves it", path, form, APIVersion(id)))
+}
 
 // idForm is the form of a product ID.
 var idForm = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
@@ -304,11 +339,14 @@ func AppendKeys(cur, add []byte) (out []byte, ok bool) {
 
 func hasKey(m *yaml.Node, key string) bool { return KeyAt(m, key) >= 0 }
 
-// Parse is the config.yaml at path as b holds it, for a writer that changes its node tree: keys at the top, an empty file an empty map.
+// Parse is the config.yaml at path as b holds it, for a writer that changes its node tree: keys at the top, an empty file an empty map; a file not in its app's form is refused (InForm).
 func Parse(path string, b []byte) (*yaml.Node, error) {
 	doc := &yaml.Node{}
 	if err := yaml.Unmarshal(b, doc); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := InForm(path, b); err != nil {
+		return nil, err
 	}
 	if len(doc.Content) == 0 {
 		doc = &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
