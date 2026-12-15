@@ -80,3 +80,34 @@ func TestEntriesAreWrittenInTheAppsForm(t *testing.T) {
 		t.Fatalf("file rewritten: %q", got)
 	}
 }
+
+// A key that holds no map is refused and the file is left as it was; an empty map or null key takes the entry; unsetting in a missing file makes none.
+func TestEntryRefusalsKeepTheFile(t *testing.T) {
+	scalar := "keys: x\n"
+	path := configFile(t, scalar)
+	if err := settings.SetEntry(path, "keys", "open", "o"); err == nil {
+		t.Fatal("SetEntry wrote into a key that is no map")
+	}
+	if got := text(t, path); got != scalar {
+		t.Fatalf("file rewritten: %q", got)
+	}
+	for _, in := range []string{"keys:\n", "keys: {}\n"} {
+		path = configFile(t, in)
+		if err := settings.SetEntry(path, "keys", "open", "o"); err != nil {
+			t.Fatal(err)
+		}
+		if got := text(t, path); got != "keys:\n  open: o\n" {
+			t.Fatalf("%q gave %q", in, got)
+		}
+	}
+	if err := settings.SetEntry(path, "keys", "", "o"); err == nil {
+		t.Fatal("SetEntry took an empty entry")
+	}
+	missing := filepath.Join(t.TempDir(), "config.yaml")
+	if err := settings.UnsetEntry(missing, "keys", "open"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("UnsetEntry made a file")
+	}
+}
