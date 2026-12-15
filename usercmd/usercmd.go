@@ -579,10 +579,7 @@ var named = []string{
 	"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
 }
 
-// NormalizeKey is exported so hubman and gitman check config keys: with this
-// one rule, not a copy. It checks k is a key a terminal can send and writes it the way
-// bubbletea names it: one character (Z, ?), ctrl+<letter>, alt+<character>,
-// or a named key such as f5. "" stays "": the command is palette only.
+// NormalizeKey writes a config key as bubbletea names it; exported so every app checks keys with this one rule.
 func NormalizeKey(k string) (string, error) {
 	if k == "" {
 		return "", nil
