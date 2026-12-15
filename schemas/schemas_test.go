@@ -3,13 +3,16 @@ package schemas_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.naywee.com/contracts/v2"
@@ -178,6 +181,7 @@ spec:
   confirm:
     edit: sometimes
 colour: blue
+size: 3
 `
 	got := checkText(t, h, "settings", text)
 	lines := map[string]int{}
@@ -187,9 +191,13 @@ colour: blue
 			t.Errorf("problem at %s has no detail", p.Path)
 		}
 	}
-	want := map[string]int{"/metadata/id": 4, "/spec/confirm/edit": 8, "/colour": 9}
+	// Each key not allowed is a problem of its own, on its own line, and the problems come in the order of their lines.
+	want := map[string]int{"/metadata/id": 4, "/spec/confirm/edit": 8, "/colour": 9, "/size": 10}
 	if !reflect.DeepEqual(lines, want) {
 		t.Errorf("problems by path %v, want %v (%+v)", lines, want, got.Problems)
+	}
+	if !slices.IsSortedFunc(got.Problems, func(a, b schemas.Problem) int { return a.Line - b.Line }) {
+		t.Errorf("problems not in the order of their lines: %+v", got.Problems)
 	}
 	hidden := strings.Replace(good, "id: atlas", "id: <hidden>", 1)
 	for name, text := range map[string]string{"empty": "", "comment only": "# nothing yet\n", "hidden": hidden} {
@@ -205,8 +213,56 @@ colour: blue
 // A text that is not YAML is one problem at its line, about the whole file.
 func TestCheckGivesAYAMLErrorItsLine(t *testing.T) {
 	got := checkText(t, server(t), "settings", "kind: Config\nmetadata:\n  id: [atlas\n")
-	if len(got.Problems) != 1 || got.Problems[0].Line == 0 || got.Problems[0].Path != "" {
-		t.Fatalf("problems %+v, want one at a line with no path", got.Problems)
+	if len(got.Problems) != 1 || got.Problems[0].Line == 0 || got.Problems[0].Path != "" || strings.HasPrefix(got.Problems[0].Detail, "line ") {
+		t.Fatalf("problems %+v, want one at a line with no path, its detail not saying the line again", got.Problems)
+	}
+}
+
+// An alias that holds itself, or aliases that would expand past bounds, are one problem each, answered at once: yaml.v3's decoder refuses them.
+func TestCheckRefusesAnAliasLoopAndAnAliasBomb(t *testing.T) {
+	h := server(t)
+	bomb := "a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n"
+	for i := 1; i < 9; i++ {
+		bomb += fmt.Sprintf("a%d: &a%d [%s]\n", i, i, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*a%d, ", i-1), 10), ", "))
+	}
+	for name, text := range map[string]string{"loop": "a: &a [*a]\n", "bomb": bomb} {
+		body, _ := json.Marshal(schemas.Body{Text: text})
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- call(t, h, http.MethodPost, schemas.Path+"/settings/check", string(body)) }()
+		select {
+		case rec := <-done:
+			got := answer[schemas.Check](t, rec, http.StatusOK, checkAnswer).Data
+			if len(got.Problems) != 1 || !strings.Contains(got.Problems[0].Detail, "alias") && !strings.Contains(got.Problems[0].Detail, "itself") {
+				t.Errorf("%s: problems %+v, want one about the aliases", name, got.Problems)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: no answer in 10 s", name)
+		}
+	}
+}
+
+// A duplicate key is a problem at its line, as yaml.v3 refuses it; a merge key << merges as yaml.v3 reads it, a merged value checked at its mapping's key.
+func TestCheckReadsKeysAsYAMLDoes(t *testing.T) {
+	h := server(t)
+	dup := strings.Replace(good, "kind: Config\n", "kind: Config\nkind: Config\n", 1)
+	if got := checkText(t, h, "settings", dup); len(got.Problems) != 1 || got.Problems[0].Line != 3 {
+		t.Errorf("a duplicate key: %+v, want one at line 3", got.Problems)
+	}
+	merged := strings.Replace(good, "    edit: never\n", "    <<: {edit: never}\n", 1)
+	if got := checkText(t, h, "settings", merged); len(got.Problems) != 0 {
+		t.Errorf("a good merge: %+v", got.Problems)
+	}
+	bad := strings.Replace(good, "    edit: never\n", "    <<: {edit: sometimes}\n", 1)
+	if got := checkText(t, h, "settings", bad); len(got.Problems) != 1 || got.Problems[0].Path != "/spec/confirm/edit" || got.Problems[0].Line != 7 {
+		t.Errorf("a bad merge: %+v, want one at /spec/confirm/edit, line 7", got.Problems)
+	}
+}
+
+// A value JSON has no form for is one problem at its line.
+func TestCheckGivesAValueJSONCannotHoldItsLine(t *testing.T) {
+	text := strings.Replace(good, "theme: nord", "theme: .nan", 1)
+	if got := checkText(t, server(t), "settings", text); len(got.Problems) != 1 || got.Problems[0].Line != 6 {
+		t.Fatalf("problems %+v, want one at line 6", got.Problems)
 	}
 }
 

@@ -350,3 +350,15 @@ func LineOf(msg string) int {
 	n, _ := strconv.Atoi(m[1])
 	return n
 }
+
+// leadingLine is a "line N: " a YAML message opens with.
+var leadingLine = regexp.MustCompile(`^line (\d+): `)
+
+// CutLine is the line msg names, as LineOf, and msg without a "line N: " it opens with, so a detail shown beside its line does not say it twice.
+func CutLine(msg string) (int, string) {
+	if m := leadingLine.FindStringSubmatch(msg); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n, msg[len(m[0]):]
+	}
+	return LineOf(msg), msg
+}

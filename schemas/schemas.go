@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -165,8 +166,7 @@ func (s set) check(name, text string) (Check, error) {
 	out := Check{File: name, Problems: []Problem{}}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
-		detail := strings.TrimPrefix(err.Error(), "yaml: ")
-		out.Problems = append(out.Problems, Problem{Line: configdoc.LineOf(detail), Detail: detail})
+		out.Problems = yamlProblems(err)
 		return out, nil
 	}
 	if len(doc.Content) == 0 {
@@ -175,7 +175,7 @@ func (s set) check(name, text string) (Check, error) {
 	root := doc.Content[0]
 	data, bad := value(root)
 	if bad != nil {
-		out.Problems = append(out.Problems, *bad)
+		out.Problems = bad
 		return out, nil
 	}
 	var verr *jsonschema.ValidationError
@@ -267,44 +267,72 @@ func pointer(loc []string) string {
 	return b.String()
 }
 
-// value is n as the JSON value the schema checks: keys as their text, scalars as YAML reads them; a scalar JSON has no value for, such as .nan, is a problem at its line.
-func value(n *yaml.Node) (any, *Problem) {
-	switch n.Kind {
-	case yaml.AliasNode:
-		return value(n.Alias)
-	case yaml.MappingNode:
-		m := map[string]any{}
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			item, p := value(n.Content[i+1])
-			if p != nil {
-				return nil, p
-			}
-			m[n.Content[i].Value] = item
-		}
-		return m, nil
-	case yaml.SequenceNode:
-		list := []any{}
-		for _, c := range n.Content {
-			item, p := value(c)
-			if p != nil {
-				return nil, p
-			}
-			list = append(list, item)
-		}
-		return list, nil
+// yamlProblems are err, yaml.v3's, as problems: one for each error it lists, at the line its text names (it gives none typed), and that line cut from the detail.
+func yamlProblems(err error) []Problem {
+	msgs := []string{err.Error()}
+	var te *yaml.TypeError
+	if errors.As(err, &te) {
+		msgs = te.Errors
 	}
+	out := []Problem{}
+	for _, m := range msgs {
+		line, detail := configdoc.CutLine(strings.TrimPrefix(m, "yaml: "))
+		out = append(out, Problem{Line: line, Detail: detail})
+	}
+	return out
+}
+
+// value is n as the JSON value the schema checks, decoded by yaml.v3's decoder, which refuses an alias holding itself, aliases expanding too far and a duplicate key, and merges <<.
+// Keys are their text; a value JSON has no form for, such as .nan, is a problem at its line.
+func value(n *yaml.Node) (any, []Problem) {
 	var v any
-	raw, err := []byte(nil), n.Decode(&v)
+	if err := n.Decode(&v); err != nil {
+		return nil, yamlProblems(err)
+	}
 	// Through JSON, so numbers and times are as a JSON reader has them.
+	raw, err := json.Marshal(stringKeys(v))
 	if err == nil {
-		raw, err = json.Marshal(v)
+		v, err = jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	}
 	if err != nil {
-		return nil, &Problem{Line: n.Line, Detail: "a value JSON cannot hold: " + err.Error()}
+		return nil, []Problem{{Line: nonJSON(n), Detail: "a value JSON cannot hold: " + err.Error()}}
 	}
-	out, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if err != nil {
-		return nil, &Problem{Line: n.Line, Detail: "a value JSON cannot hold: " + err.Error()}
+	return v, nil
+}
+
+// stringKeys is v with every mapping's keys as their text, as JSON has them: yaml.v3 gives a mapping whose keys are not all strings as map[any]any.
+func stringKeys(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			t[k] = stringKeys(x)
+		}
+	case map[any]any:
+		m := make(map[string]any, len(t))
+		for k, x := range t {
+			m[fmt.Sprint(k)] = stringKeys(x)
+		}
+		return m
+	case []any:
+		for i, x := range t {
+			t[i] = stringKeys(x)
+		}
 	}
-	return out, nil
+	return v
+}
+
+// nonJSON is the line of the first float under n JSON has no form for, .nan or an infinity, 0 when there is none; aliases are not followed, as each value is written once where its anchor is.
+func nonJSON(n *yaml.Node) int {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!float" {
+		var f float64
+		if n.Decode(&f) == nil && (math.IsNaN(f) || math.IsInf(f, 0)) {
+			return n.Line
+		}
+	}
+	for _, c := range n.Content {
+		if line := nonJSON(c); line != 0 {
+			return line
+		}
+	}
+	return 0
 }
