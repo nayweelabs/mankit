@@ -422,7 +422,7 @@ func TestAKeptSecretWithALineBreak(t *testing.T) {
 		t.Fatalf("file %q", got)
 	}
 	var back struct{ Token string }
-	if err := configdoc.Decode([]byte(content(t, path)), &back); err != nil || back.Token != "line one\nline \"two\"\n" {
+	if err := configdoc.Decode(path, []byte(content(t, path)), &back); err != nil || back.Token != "line one\nline \"two\"\n" {
 		t.Fatalf("reads back %q %v", back.Token, err)
 	}
 }

@@ -280,8 +280,8 @@ func plain(value string) bool {
 	return n.Kind == yaml.ScalarNode && n.Tag == "!!str" && n.Style == 0 && n.Value == value
 }
 
-// verify parses old and out the way the apps do: key reads back as value and every other key is unchanged.
-func verify(old, out []byte, key, value string) error {
+// verify parses old and out, the config.yaml at path before and after, the way the apps do: key reads back as value and every other key is unchanged.
+func verify(path string, old, out []byte, key, value string) error {
 	var before, m map[string]any
 	if err := yaml.Unmarshal(old, &before); err != nil {
 		return err
@@ -297,7 +297,7 @@ func verify(old, out []byte, key, value string) error {
 		return fmt.Errorf("the change would alter other keys; %s", errByHand)
 	}
 	var c theme.Config
-	if err := configdoc.Decode(out, &c); err != nil {
+	if err := configdoc.Decode(path, out, &c); err != nil {
 		return fmt.Errorf("the change would break the colours (%v); %s", err, errByHand)
 	}
 	got, ok := m[key]
