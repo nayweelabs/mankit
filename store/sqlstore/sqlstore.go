@@ -47,11 +47,11 @@ func Open(ctx context.Context, db *bun.DB, scope string) (store.Keeper, error) {
 			return nil, failed(err, "", "the store's tables cannot be made")
 		}
 	}
-	if _, err := db.NewInsert().Model(&revision{Scope: scope}).Ignore().Exec(ctx); err != nil {
-		return nil, failed(err, "", "the scope's revision cannot be made")
-	}
-	return &keeper{db: db, scope: scope}, nil
+	return Opened(db, scope), nil
 }
+
+// Opened is the keeper of the scope named scope in db, whose tables Open made before; it writes nothing until a Commit, so a closed feature opens its scopes with it (store.Place's Closed).
+func Opened(db *bun.DB, scope string) store.Keeper { return &keeper{db: db, scope: scope} }
 
 func (k *keeper) Close() error { return k.db.Close() }
 
@@ -66,16 +66,20 @@ func (k *keeper) Keys(prefix store.Key) ([]store.Key, error) {
 func (k *keeper) Revision() (string, error) {
 	var n int64
 	err := k.db.NewSelect().Model((*revision)(nil)).Column("n").Where("scope = ?", k.scope).Scan(context.Background(), &n)
-	if err != nil {
+	// A scope no change has reached has no row yet: its revision is the first.
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", failed(err, "", "the scope's revision cannot be read")
 	}
 	return fmt.Sprintf("sql:%d", n), nil
 }
 
-// Commit counts the change in the scope's revision first, so changes of one scope take the database's write lock in the order they begin, then runs fn.
+// Commit counts the change in the scope's revision first, making its row on the scope's first change, so changes of one scope take the database's write lock in the order they begin, then runs fn.
 func (k *keeper) Commit(ctx context.Context, fn func(store.KeeperTx) error) error {
 	var fnErr error
 	err := k.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewInsert().Model(&revision{Scope: k.scope}).Ignore().Exec(ctx); err != nil {
+			return failed(err, "", "the scope's revision cannot be made")
+		}
 		if _, err := tx.NewUpdate().Model((*revision)(nil)).Set("n = n + 1").Where("scope = ?", k.scope).Exec(ctx); err != nil {
 			return failed(err, "", "the scope's revision cannot be written")
 		}

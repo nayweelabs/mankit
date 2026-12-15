@@ -14,11 +14,13 @@ type Opener interface {
 	Keeps(at Place) (bool, error)
 }
 
-// Place is the scope a Backend keeps: the app it writes for, its folder, which names it, and whether it is one of the app's own private folders.
+// Place is the scope a Backend keeps: the app it writes for, its folder, which names it, whether it is one of the app's own private folders,
+// and whether its feature is closed, so the scope is only read and Open must make nothing.
 type Place struct {
 	App     App
 	Root    string
 	Private bool
+	Closed  bool
 }
 
 // Backend keeps a scope's things somewhere that makes a change all or nothing by itself, such as a database's transaction, so nothing is ever left cut short:
@@ -70,7 +72,9 @@ type backendOpener struct {
 }
 
 func (b backendOpener) open(s *Scope) (adapter, error) {
-	be, err := b.o.Open(s.place())
+	at := s.place()
+	at.Closed = b.closed != nil
+	be, err := b.o.Open(at)
 	if err != nil {
 		return nil, err
 	}

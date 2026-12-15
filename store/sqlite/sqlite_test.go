@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -184,6 +185,37 @@ func TestClosedItStillReadsItsDatabaseAndRefusesEveryWrite(t *testing.T) {
 				t.Fatalf("on again, the scope holds %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// Closed, opening a scope the database never held only reads: no revision row and no thing is added.
+func TestClosedANewScopeAddsNothingToTheDatabase(t *testing.T) {
+	dir := fresh(t)
+	a := app(t, nil)
+	put(t, served(t, a, dir), "shop/a.yml", "in sqlite")
+	off := true
+	s := served(t, app(t, &off), filepath.Join(dir, "new"))
+	if got := state(t, s); len(got) != 0 {
+		t.Fatalf("a new scope reads %v, want nothing", got)
+	}
+	if err := s.Change(ctx, "shop", "put", func(tx store.Tx) error { return tx.Put("shop/b.yml", []byte("x"), store.Anything()) }); err == nil {
+		t.Fatal("closed, a write was kept")
+	}
+	s.Close()
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for table, want := range map[string]int{"mankit_store_revisions": 1, "mankit_store_things": 1} {
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != want {
+			t.Fatalf("%s holds %d rows, %v; want %d, the one scope switched on", table, n, err, want)
+		}
 	}
 }
 

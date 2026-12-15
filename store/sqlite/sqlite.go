@@ -42,7 +42,7 @@ func Attach(list *features.List) error {
 
 type module struct{}
 
-// Open is the scope at in the database of its app, made with its folder when it is not there.
+// Open is the scope at in the database of its app, made with its folder when it is not there, unless at is closed: Keeps said the database is there, and nothing is made.
 func (module) Open(at store.Place) (store.Backend, error) {
 	path, err := File(at.App.ID)
 	if err != nil {
@@ -59,7 +59,11 @@ func (module) Open(at store.Place) (store.Backend, error) {
 	if err != nil {
 		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the database %s cannot be opened: %v", path, err))
 	}
-	k, err := sqlstore.Open(context.Background(), bun.NewDB(sqldb, sqlitedialect.New()), at.Root)
+	db := bun.NewDB(sqldb, sqlitedialect.New())
+	if at.Closed {
+		return store.KeeperBackend(sqlstore.Opened(db, at.Root)), nil
+	}
+	k, err := sqlstore.Open(context.Background(), db, at.Root)
 	if err != nil {
 		sqldb.Close()
 		return nil, err
