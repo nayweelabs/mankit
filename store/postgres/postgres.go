@@ -113,7 +113,10 @@ func open(ctx context.Context, db *bun.DB, root string) (store.Keeper, error) {
 		return nil, err
 	}
 	k, err := sqlstore.Open(ctx, db, root)
-	if _, unlockErr := db.ExecContext(context.Background(), "SELECT pg_advisory_unlock(?)", lock); err == nil && unlockErr != nil {
+	// A fresh deadline, since ctx may be spent; a server gone silent must not hold Open past openWait.
+	unlockCtx, cancel := context.WithTimeout(context.Background(), openWait)
+	defer cancel()
+	if _, unlockErr := db.ExecContext(unlockCtx, "SELECT pg_advisory_unlock(?)", lock); err == nil && unlockErr != nil {
 		k.Close()
 		return nil, unlockErr
 	}
