@@ -26,6 +26,7 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/internal/testhome"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/store/internal/crash"
 	"go.naywee.com/mankit/v5/store/postgres"
@@ -340,6 +341,18 @@ func TestClosedWithItsDatabaseUnreachableItRefusesAndNeverFallsBackToFiles(t *te
 	}
 	if entries, err := os.ReadDir(filepath.Join(dir, "served")); err != nil || len(entries) != 0 {
 		t.Fatalf("the served folder holds %v, %v; want nothing", entries, err)
+	}
+}
+
+func TestTheSettingIsSecret(t *testing.T) {
+	const password = "s3cret-Pa55"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(postgres.Key+": postgres://alice:"+password+"@db/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := settings.Load(path, []settings.Key{postgres.Setting})
+	if err != nil || len(rows) != 1 || !rows[0].Set || strings.Contains(rows[0].Value, password) {
+		t.Fatalf("config lists %+v, %v; want %s set and its value hidden", rows, err, postgres.Key)
 	}
 }
 

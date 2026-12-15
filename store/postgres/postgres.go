@@ -19,6 +19,7 @@ import (
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/store/sqlstore"
 )
@@ -30,6 +31,9 @@ const Key = "store.postgres.url"
 // As an enterprise feature it starts on once the trial or a license unlocks it (ADR-E9); on without its URL, the list says so as feature_needs_values and no scope opens.
 var Feature = features.Feature{ID: "store-postgres", Title: "PostgreSQL storage", Covers: "keeps every scope the app opens in one PostgreSQL database, instead of in files",
 	Needs: []features.Value{{Name: Key, Purpose: "the URL of the PostgreSQL database the app keeps its scopes in, as NW_{PRODUCT}_STORE_POSTGRES_URL"}}, Tier: features.Enterprise}
+
+// Setting is Key as the app lists it in its config keys (settings.Keys): secret, since the URL may hold the password, so no listing or answer shows it.
+var Setting = settings.Key{Name: Key, Secret: true, Help: "the URL of the PostgreSQL database the feature store-postgres keeps the app's scopes in"}
 
 // openWait is how long opening a scope may wait for the database to answer.
 const openWait = 30 * time.Second
