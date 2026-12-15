@@ -78,11 +78,11 @@ func inForm(path, id, got string) error {
 	if got == want {
 		return nil
 	}
-	form := "the bare form"
+	found := "has no apiVersion line, so it is in the older form"
 	if got != "" {
-		form = got
+		found = "has apiVersion " + got
 	}
-	return problem.FailAt(problem.TypeRefused, "", filepath.Base(path), fmt.Sprintf("%s is in %s, not in this app's config form %s; it is left as it is until the app's upgrade moves it", path, form, want))
+	return problem.FailAt(problem.TypeRefused, "", filepath.Base(path), fmt.Sprintf("%s %s, but this app expects apiVersion %s. The file is left as it is; the app's upgrade moves it to the new form.", path, found, want))
 }
 
 // idForm is the form of a product ID.
