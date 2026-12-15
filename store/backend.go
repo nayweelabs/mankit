@@ -63,7 +63,7 @@ func (w Want) Check(at Key, there, folder bool, body []byte) error {
 // kinds is each op's kind as a Write names it.
 var kinds = [...]WriteKind{opPut: WritePut, opRemove: WriteRemove, opMove: WriteMove}
 
-// backendOpener is an Opener as pick takes it; closed, when set, refuses every write of the scopes it opens.
+// backendOpener is an Opener as pick opens it; closed, when set, refuses every write of the scopes it opens.
 type backendOpener struct {
 	o      Opener
 	closed error
