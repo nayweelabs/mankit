@@ -154,7 +154,7 @@ func hide(text, raw string) string {
 // passwords are raw's password as written and as decoded, from the user part and a password= option; none when raw cannot be read, so the whole of raw is hidden instead.
 func passwords(raw string) []string {
 	u, err := url.Parse(raw)
-	if err != nil {
+	if err != nil || u.Scheme == "" {
 		return []string{raw}
 	}
 	var out []string

@@ -396,6 +396,23 @@ func TestOnWithoutItsURLItRefusesAndNeverFallsBackToFiles(t *testing.T) {
 	}
 }
 
+func TestAKeywordValueDatabaseThatCannotBeReachedIsRefusedWithoutItsPassword(t *testing.T) {
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "s3cret-Pa55"
+	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=alice password=%s connect_timeout=2", port, password)
+	s, err := openServed(app(t, dsn, nil), t.TempDir())
+	if err == nil {
+		s.Close()
+		t.Fatal("a scope opened though its database cannot be reached")
+	}
+	if strings.Contains(err.Error(), password) {
+		t.Fatalf("the refusal shows the password: %v", err)
+	}
+}
+
 func TestADatabaseThatCannotBeReachedIsRefusedWithoutItsPassword(t *testing.T) {
 	port, err := freePort()
 	if err != nil {
