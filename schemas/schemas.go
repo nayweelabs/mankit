@@ -21,6 +21,7 @@ import (
 	"golang.org/x/text/message"
 	"gopkg.in/yaml.v3"
 
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -165,7 +166,7 @@ func (s set) check(name, text string) (Check, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
 		detail := strings.TrimPrefix(err.Error(), "yaml: ")
-		out.Problems = append(out.Problems, Problem{Line: settings.LineOf(detail), Detail: detail})
+		out.Problems = append(out.Problems, Problem{Line: configdoc.LineOf(detail), Detail: detail})
 		return out, nil
 	}
 	if len(doc.Content) == 0 {
