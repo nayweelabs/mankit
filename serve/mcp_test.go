@@ -487,7 +487,7 @@ func TestMCPIsRefusedWhileItsFeatureIsClosed(t *testing.T) {
 			t.Setenv("NW_E_DESIGNER_FEATURE_MCP_OFF", "true")
 			return features.New(nil, store(), features.EnvOff(nil, app.FeatureOffVariable))
 		}, problem.TypeRefused, features.ReasonEnvOff, "NW_E_DESIGNER_FEATURE_MCP_OFF=true"},
-		"switch": {func(*testing.T) *features.List { return features.New(nil, store(features.MCP.ID)) }, problem.TypeRefused, "", "feature enable mcp"},
+		"switch": {func(*testing.T) *features.List { return features.New(nil, store(features.MCP.ID)) }, problem.TypeRefused, features.ReasonOff, "feature enable mcp"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			machine(t)

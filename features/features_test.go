@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 var all = []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files"}}
@@ -594,5 +595,40 @@ func TestEveryListHoldsMCP(t *testing.T) {
 	got := states(t, features.New(all, memory(), features.EnvOff(all, offVariable)))
 	if last := got[len(got)-1]; last.ID != "mcp" || last.On || last.By != features.Env || last.Tier != features.Enterprise {
 		t.Fatalf("mcp = %+v, want enterprise, off by env", last)
+	}
+}
+
+// Closed refuses using a feature by what closes it, strongest first, each with its reason, its words and what refusing means; an open feature is not refused.
+func TestClosedSaysWhatClosesAFeature(t *testing.T) {
+	feats := []features.Feature{
+		{ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise},
+		{ID: "build", Title: "Build", Covers: "builds"},
+		{ID: "tracing", Title: "Tracing", Covers: "traces"},
+		{ID: "edit", Title: "Edit", Covers: "changes"},
+		{ID: "public", Title: "Public", Covers: "shares"},
+		{ID: "export", Title: "Export", Covers: "files"},
+	}
+	t.Setenv("NW_DESIGNER_FEATURE_TRACING_OFF", "true")
+	closing := func(by string, lock bool, id string) features.Closer {
+		return features.Closer{By: by, Lock: lock, Closed: func() ([]string, error) { return []string{id}, nil }}
+	}
+	list := features.New(feats, memory("edit", "sync"), closing(features.License, false, "sync"), closing("mode", true, "build"), features.EnvOff(feats, offVariable), closing("readonly", false, "public"))
+	for id, want := range map[string]struct{ reason, says string }{
+		"sync":    {features.ReasonLocked, "`license show`"},
+		"build":   {features.ReasonLocked, "locked by mode"},
+		"tracing": {features.ReasonEnvOff, "NW_DESIGNER_FEATURE_TRACING_OFF=true"},
+		"edit":    {features.ReasonOff, "`feature enable edit`"},
+		"public":  {features.ReasonOff, "closed by readonly"},
+	} {
+		var p *problem.Problem
+		if err := list.Closed(id, "nothing runs"); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != want.reason || !strings.Contains(p.Detail, want.says) || !strings.Contains(p.Detail, "nothing runs") {
+			t.Fatalf("%s: err = %v, want refused as %s saying %q", id, err, want.reason, want.says)
+		}
+	}
+	if err := list.Closed("export", "nothing runs"); err != nil {
+		t.Fatalf("export is on, yet %v", err)
+	}
+	if err := list.Closed("nope", "nothing runs"); err == nil {
+		t.Fatal("an unknown feature is not refused")
 	}
 }

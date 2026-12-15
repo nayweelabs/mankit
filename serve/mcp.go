@@ -183,24 +183,18 @@ func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes str
 	return server, nil
 }
 
-// mcpOpen refuses mcp while its feature is closed: a lock or this machine's variable as Closed says, else what else closes it, such as the owner's switch; mcp asks it as it starts and before each call, so a license or trial that ends closes it within the session (ADR-S24).
+// mcpOpen refuses mcp while its feature is closed, as features.List.Closed says, or broken; mcp asks it as it starts and before each call, so a license or trial that ends closes it within the session (ADR-S24).
 func (a App) mcpOpen(list *features.List) error {
 	id := features.MCP.ID
 	// No list is the app's wiring mistake, not a closed feature, so it is a plain error like serve's other wiring checks, never a Problem a person acts on.
 	if list == nil {
 		return fmt.Errorf("serve: %s serves no feature list, so nothing opens the feature %s that mcp is", a.command(), id)
 	}
-	if err := a.Closed(list, id, "mcp cannot run"); err != nil {
+	if err := list.Closed(id, "mcp cannot run"); err != nil {
 		return err
 	}
-	on, err := list.On(id)
-	if err != nil {
-		return err
-	}
-	if !on {
-		return problem.Fail(problem.TypeRefused, "", fmt.Sprintf("the feature %s is off, so mcp cannot run; `%s feature enable %s` switches it on", id, a.command(), id))
-	}
-	return nil
+	_, err := list.On(id)
+	return err
 }
 
 // mcpPath is where serve answers the Model Context Protocol over HTTP, for a remote assistant, behind its guard and token as the API is (ADR-S24).

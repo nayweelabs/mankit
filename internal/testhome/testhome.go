@@ -20,9 +20,12 @@ var folders = map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XD
 
 // Run is a TestMain: it points HOME, XDG_CONFIG_HOME, XDG_DATA_HOME and XDG_STATE_HOME at one temp folder, runs the tests, and removes the folder.
 // A test that sets one of them itself still wins for its own run. A test that panics ends the run before the removal, which leaves a mankit-test-home-* folder in TMPDIR, never in the real home.
-func Run(m *testing.M) {
+func Run(m *testing.M) { RunAround(m.Run) }
+
+// RunAround is Run for a TestMain that needs more around its tests, such as a database server it starts and stops: run runs them in the temp home and gives the exit code.
+func RunAround(run func() int) {
 	if inherited(os.Getenv) {
-		os.Exit(m.Run())
+		os.Exit(run())
 	}
 	dir, err := os.MkdirTemp("", prefix+"*")
 	if err != nil {
@@ -33,7 +36,7 @@ func Run(m *testing.M) {
 	for name, sub := range folders {
 		os.Setenv(name, filepath.Join(dir, sub))
 	}
-	code := m.Run()
+	code := run()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

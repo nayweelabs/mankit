@@ -8,16 +8,14 @@ import (
 )
 
 // other stands for an enterprise adapter's module: it is picked only through the feature it is attached to.
-type other struct{ files }
+type other struct{}
 
-func (o *other) open(s *Scope) (adapter, error) {
-	a, err := openFiles(s)
-	if err != nil {
-		return nil, err
-	}
-	o.files = *a.(*files)
-	return o, nil
-}
+// otherBackend is the Backend other opens; pick only wraps it, so no method is called.
+type otherBackend struct{ Backend }
+
+func (other) Open(Place) (Backend, error) { return otherBackend{}, nil }
+
+func (other) Keeps(Place) (bool, error) { return false, nil }
 
 func listOf(t *testing.T, off bool, set bool) *features.List {
 	t.Helper()
@@ -26,7 +24,7 @@ func listOf(t *testing.T, off bool, set bool) *features.List {
 			Off:  func() ([]string, error) { return map[bool][]string{true: {"store-other"}}[off], nil },
 			Keep: func(string, bool) error { return nil },
 		}).WithLookup(func(string) bool { return set })
-	if err := l.Attach("store-other", &other{}); err != nil {
+	if err := l.Attach("store-other", other{}); err != nil {
 		t.Fatal(err)
 	}
 	return l
@@ -44,7 +42,7 @@ func TestTheAdapterIsPickedInOnePlaceThroughTheFeatureList(t *testing.T) {
 	}
 	if a, err := pick(listOf(t, false, true), s); err != nil {
 		t.Fatal(err)
-	} else if _, ok := a.(*other); !ok {
+	} else if b, ok := a.(backend); !ok || b.b != (otherBackend{}) {
 		t.Fatalf("the feature on: %T, want its module", a)
 	}
 	var nv *features.NeedsValues
