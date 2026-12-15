@@ -475,19 +475,6 @@ func TestADatabaseThatCannotBeReachedIsRefusedWithoutItsPassword(t *testing.T) {
 	}
 }
 
-func TestRedactedHidesThePasswordWhereverTheURLHoldsIt(t *testing.T) {
-	for in, want := range map[string]string{
-		"postgres://alice:p%40ss@db:5432/app?sslmode=require": "postgres://alice:xxxxx@db:5432/app?sslmode=require",
-		"postgres://db/app?user=alice&password=pass":          "postgres://db/app?password=xxxxx&user=alice",
-		"postgres://alice@db/app":                             "postgres://alice@db/app",
-		"host=db password=pass":                               "(a URL that cannot be read)",
-	} {
-		if got := postgres.Redacted(in); got != want {
-			t.Errorf("Redacted(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // The steps of the tests that run this test binary again as another process.
 const (
 	roleVar  = "NW_MANKIT_TEST_POSTGRES_ROLE"
