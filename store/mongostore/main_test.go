@@ -1,3 +1,5 @@
+//go:build !mongodb
+
 package mongostore_test
 
 import (
