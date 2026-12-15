@@ -144,7 +144,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,heard_show" {
+	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,heard_show" {
 		t.Fatalf("tools %s", got)
 	}
 	res, env := callTool(t, s, "greeting_show", nil)
@@ -162,7 +162,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 	if err := os.WriteFile(hearOff(), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow" {
+	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow" {
 		t.Fatalf("tools after hear went off %s", got)
 	}
 }
