@@ -3,11 +3,7 @@ package store
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
-
-	"go.naywee.com/mankit/v5/features"
-	"go.naywee.com/mankit/v5/problem"
 )
 
 // Opener is the module an app attaches to an enterprise feature (ADR-E9) whose adapter lives in a package of its own, such as store/sqlite: the first one on in the app's list opens each scope as a Backend, and with none on a scope is kept in files.
@@ -83,26 +79,6 @@ func (b backendOpener) open(s *Scope) (adapter, error) {
 
 // place is the scope as a Backend names it.
 func (s *Scope) place() Place { return Place{App: s.app, Root: s.root, Private: s.private} }
-
-// closedBy is the refusal of every write to a scope that the closed feature id keeps, by what closes it (G-STACK-15).
-func closedBy(list *features.List, id string) (*problem.Problem, error) {
-	reason, by := features.ReasonOff, "the owner's switch"
-	locked, err := list.LockedBy(id)
-	if err != nil {
-		return nil, err
-	}
-	env, err := list.OffByEnv(id)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case locked != "":
-		reason, by = features.ReasonLocked, "the "+locked
-	case env:
-		reason, by = features.ReasonEnvOff, "this machine's variable"
-	}
-	return problem.Fail(problem.TypeRefused, reason, fmt.Sprintf("the feature %s keeps this scope and is closed by %s, so the scope is only read: nothing is written, and nothing goes to files instead", id, by)), nil
-}
 
 // backend is a Backend as the port drives it: no journal, no marks, so nothing is ever cut short or settled, and blocked only while its feature is closed.
 type backend struct {

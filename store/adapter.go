@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // adapter is how a scope keeps its things; files is the one every build has, always on.
@@ -59,9 +61,10 @@ func pick(list *features.List, s *Scope) (adapter, error) {
 				return nil, err
 			}
 			if keeps {
-				closed, err := closedBy(list, p.ID)
-				if err != nil {
-					return nil, err
+				closed := list.Closed(p.ID, "the scope is only read: nothing is written, and nothing goes to files instead")
+				var refused *problem.Problem
+				if closed != nil && !errors.As(closed, &refused) {
+					return nil, closed
 				}
 				return backendOpener{o: b, closed: closed}.open(s)
 			}
