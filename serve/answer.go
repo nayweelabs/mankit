@@ -198,11 +198,19 @@ func (a App) Answer(name, contract, kind string, data any) Envelope {
 	}
 }
 
-// Failure is the answer that carries err; an error that is not a *Problem is a Problem of type failed.
+// Failure is the answer that carries err: each of problem.Problems in errors, its own place and detail kept; an error that is not a *Problem is a Problem of type failed.
 // The answer's kind is Error in both envelopes: it says the answer failed, and each Problem in errors says why, so the two words never name one thing.
 func (a App) Failure(name, contract string, err error) Envelope {
 	env := a.Answer(name, contract, "Error", nil)
-	env.Errors = []problem.Problem{problemOf(err)}
+	var many problem.Problems
+	if !errors.As(err, &many) {
+		env.Errors = []problem.Problem{problemOf(err)}
+		return env
+	}
+	env.Errors = make([]problem.Problem, len(many))
+	for i, p := range many {
+		env.Errors[i] = problemOf(p)
+	}
 	return env
 }
 

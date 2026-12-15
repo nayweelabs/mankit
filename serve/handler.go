@@ -91,6 +91,9 @@ type Route struct {
 	Gated bool
 	// Machine marks a route of a command for the machine itself rather than the app's data, such as license, feature and config, or the list of projects the machine knows: the CLI and `mcp` serve it, /mcp does not (ADR-S24). It needs a Command.
 	Machine bool
+	// Reads marks a POST that only reads, such as a check whose text is too long for an address: it never asks nor tells a module (G-STACK-13), and its tool changes nothing.
+	// It is for a POST alone, and takes no Action, ActionFor, Gated or Changes, so serve has one place saying a route changes nothing.
+	Reads bool
 }
 
 // Change is the thing a change route changes: its kind, and its id in the data the change answers with.
@@ -415,8 +418,7 @@ func (a App) served(all []mounted) []servedCommand {
 			c = &servedCommand{name: m.Command, cliOnly: a.cliOnlyHere(m.Command)}
 			byName[m.Command] = c
 		}
-		method, _, _ := strings.Cut(m.Pattern, " ")
-		if writing[method] {
+		if m.changes() {
 			c.changes = true
 			switch m.Action.Type {
 			case ask.Delete, ask.Archive, ask.Close:
@@ -596,7 +598,7 @@ func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // gate answers 428 with a Question to a change that asks and came without the user's yes, unless the user picked never for its type; the yes is confirm=<id> for the Question asked, once, or a program's confirm=yes with Bearer.
 func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) http.Handler {
-	if !writing[rt.method()] {
+	if !rt.changes() {
 		return rt.Handler
 	}
 	log := site.Log
@@ -781,12 +783,16 @@ func (rt Route) method() string {
 	return method
 }
 
+// changes reports whether rt changes something: a POST, PUT, PATCH or DELETE that is not Reads.
+func (rt Route) changes() bool { return writing[rt.method()] && !rt.Reads }
+
 // commandWords is the form of Route.Command: thing-first words in small letters, one space apart, as a CLI-only variable is built from them.
 var commandWords = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`)
 
-// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, a Machine route without its command, or a command not in thing-first words.
+// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, a read with what only a change takes, a Machine route without its command, or a command not in thing-first words.
 func (rt Route) check() error {
 	method, path, ok := strings.Cut(rt.Pattern, " ")
+	changes := rt.changes()
 	switch {
 	case !ok || !writing[method] && method != http.MethodGet && method != http.MethodHead:
 		return fmt.Errorf("serve: route %q needs a method: GET, HEAD, POST, PUT, PATCH or DELETE", rt.Pattern)
@@ -796,15 +802,17 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: route %q is answered by serve", rt.Pattern)
 	case rt.Handler == nil:
 		return fmt.Errorf("serve: route %q has no handler", rt.Pattern)
-	case writing[method] && !ask.ValidType(string(rt.Action.Type)):
+	case rt.Reads && method != http.MethodPost:
+		return fmt.Errorf("serve: route %q is Reads, which is for a POST alone", rt.Pattern)
+	case changes && !ask.ValidType(string(rt.Action.Type)):
 		return fmt.Errorf("serve: change %q needs its action type, one of %v", rt.Pattern, ask.Types())
-	case !writing[method] && rt.Action.Type != "":
+	case !changes && rt.Action.Type != "":
 		return fmt.Errorf("serve: read %q never asks, so it takes no action type", rt.Pattern)
-	case !writing[method] && rt.Gated:
+	case !changes && rt.Gated:
 		return fmt.Errorf("serve: read %q never asks, so it is not Gated", rt.Pattern)
-	case !writing[method] && rt.ActionFor != nil:
+	case !changes && rt.ActionFor != nil:
 		return fmt.Errorf("serve: read %q never asks, so it takes no ActionFor", rt.Pattern)
-	case !writing[method] && rt.Changes.Thing != "":
+	case !changes && rt.Changes.Thing != "":
 		return fmt.Errorf("serve: read %q changes nothing", rt.Pattern)
 	case rt.Changes.Thing != "" && rt.Changes.ID == nil:
 		return fmt.Errorf("serve: change %q says the thing it changes but not how to find its id", rt.Pattern)

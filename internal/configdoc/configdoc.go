@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"go.naywee.com/mankit/v5/home"
@@ -335,4 +336,29 @@ func Lookup(m *yaml.Node, key string) *yaml.Node {
 		return m.Content[i+1]
 	}
 	return nil
+}
+
+// lineIn finds the line a YAML or app message names.
+var lineIn = regexp.MustCompile(`\bline (\d+)\b`)
+
+// LineOf is the line msg names, 0 when it names none: yaml.v3 says a syntax error's line only in its text.
+func LineOf(msg string) int {
+	m := lineIn.FindStringSubmatch(msg)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+// leadingLine is a "line N: " a YAML message opens with.
+var leadingLine = regexp.MustCompile(`^line (\d+): `)
+
+// CutLine is the line msg names, as LineOf, and msg without a "line N: " it opens with, so a detail shown beside its line does not say it twice.
+func CutLine(msg string) (int, string) {
+	if m := leadingLine.FindStringSubmatch(msg); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n, msg[len(m[0]):]
+	}
+	return LineOf(msg), msg
 }

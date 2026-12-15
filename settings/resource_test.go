@@ -3,6 +3,8 @@ package settings_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/theme"
 	"gopkg.in/yaml.v3"
@@ -105,7 +108,7 @@ func TestWrittenFilesMeetTheAppConfigSchema(t *testing.T) {
 	if err := ask.Set(path, ask.Delete, ask.Name); err != nil {
 		t.Fatal(err)
 	}
-	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example")}
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example"), Schema: "mankit/v3/app-config.schema.json"}
 	for _, sent := range []string{text(t, path), "theme: gruvbox\nconfirm:\n  edit: never\nfeatures:\n  off: [export]\n  on: [telemetry]\nqueue.wait: 45s\n"} {
 		if err := door.Write(context.Background(), []byte(sent), settings.AnyVersion); err != nil {
 			t.Fatal(err)
@@ -117,6 +120,33 @@ func TestWrittenFilesMeetTheAppConfigSchema(t *testing.T) {
 		raw, _ := json.Marshal(doc)
 		if err := contracts.Validate("mankit/v3/app-config.schema.json", raw); err != nil {
 			t.Fatalf("%v\n%s", err, text(t, path))
+		}
+	}
+}
+
+// A door with a Schema refuses a text the schema refuses, bare or a Resource, at the first problem's line of the text as sent, and writes nothing; a secret's value never shows in the refusal.
+func TestADoorWithASchemaRefusesAtTheLine(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example", settings.Key{Name: "token", Secret: true}), Schema: "mankit/v3/app-config.schema.json"}
+	for sent, line := range map[string]int{
+		"token: Abc-9\ntheme: Nord Abc-9\n": 2,
+		"apiVersion: naywee/example/config/v1\nkind: Config\nmetadata:\n  id: example\nspec:\n  confirm:\n    edit: sometimes\n": 7,
+	} {
+		err := door.Write(context.Background(), []byte(sent), settings.AnyVersion)
+		var p *problem.Problem
+		if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != line || p.At[0].File != "config.yaml" {
+			t.Errorf("%q: %v (%+v), want a refusal at line %d", sent, err, p, line)
+			continue
+		}
+		if strings.Contains(p.Detail, "Abc-9") {
+			t.Errorf("the secret shows: %s", p.Detail)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%q: a file was written", sent)
 		}
 	}
 }
@@ -135,6 +165,52 @@ func TestTheFirstKeyKeepsACommentOnlyFilesComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := text(t, path); got != "# my settings\ntheme: nord\n" {
+		t.Fatalf("file:\n%s", got)
+	}
+}
+
+// inExample is a config.yaml with text in a folder named example, the id a Resource there takes.
+func inExample(t *testing.T, text string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Prepare, which an app's Apply hook relies on, refuses a text the schema refuses at its line and returns nothing.
+func TestPrepareRefusesATextTheSchemaRefuses(t *testing.T) {
+	path := inExample(t, "theme: nord\n")
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example"), Schema: "mankit/v3/app-config.schema.json"}
+	full, err := door.Prepare([]byte("theme: nord\nconfirm:\n  edit: sometimes\n"), settings.AnyVersion)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 3 || full != nil {
+		t.Fatalf("prepare = %q, %v, want a refusal at line 3", full, err)
+	}
+}
+
+// A secret changed while the app's Apply ran is checked against the schema as it is then, so the write refuses it and leaves the file as it is.
+func TestTheWriteChecksTheSecretsItPutsBack(t *testing.T) {
+	path := inExample(t, "theme: nord\n")
+	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example", settings.Key{Name: "theme", Secret: true}), Schema: "mankit/v3/app-config.schema.json"}
+	changed := "theme: Nord Bad\n"
+	door.Apply = func(_ context.Context, full []byte, write func([]byte) error) error {
+		if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return write(full)
+	}
+	err := door.Write(context.Background(), []byte("theme: "+settings.Hidden+"\n"), settings.AnyVersion)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused {
+		t.Fatalf("write = %v, want a refusal", err)
+	}
+	if got := text(t, path); got != changed {
 		t.Fatalf("file:\n%s", got)
 	}
 }

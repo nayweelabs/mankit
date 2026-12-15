@@ -93,6 +93,7 @@ func mcpSite() serve.Site {
 		{Pattern: "GET /api/greeting/broken", Command: "greeting fail", Handler: h},
 		{Pattern: "GET /api/greeting/export", Command: "greeting export", Handler: h},
 		{Pattern: "GET /api/greeting/slow", Command: "greeting slow", Handler: h},
+		{Pattern: "POST /api/greeting/check", Command: "greeting check", Reads: true, Handler: h},
 		{Pattern: "GET /api/machine", Command: "machine show", Machine: true, Handler: h},
 		{Pattern: "POST /api/machine", Command: "machine set", Machine: true, Action: ask.Action{Type: ask.Settings}, Handler: h},
 	}}
@@ -193,7 +194,23 @@ func mcpRoot() *cobra.Command {
 		}
 		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })
 	}
-	thing.AddCommand(show, set, remove, hide, fail, export, slow)
+	// check is a POST that only reads: its tool changes nothing on either door, and --from, a file it reads, keeps it so over standard input and output.
+	check := &cobra.Command{Use: "check", Short: "Check a greeting", Args: cobra.NoArgs}
+	var from string
+	check.Flags().StringVar(&from, "from", "", "the file whose greeting to check")
+	serve.ReadsFlag(check.Flags().Lookup("from"))
+	checkOut := app.Printer(check)
+	check.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := checkOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "checked"}, func(w io.Writer) { fmt.Fprintln(w, "checked") }); err != nil {
+			return err
+		}
+		// A greeting found bad is in the answer already, so the check only exits 1, as schema check does.
+		if b, err := os.ReadFile(from); err == nil && string(b) == "bad" {
+			return helpout.Printed{Err: problem.Fail(problem.TypeRefused, "", "a bad greeting")}
+		}
+		return nil
+	}
+	thing.AddCommand(show, set, remove, hide, fail, export, slow, check)
 	machine := &cobra.Command{Use: "machine", Short: "The machine itself"}
 	machineSet := &cobra.Command{Use: "set", Short: "Change the machine", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
 	ask.Flag(machineSet)
@@ -282,10 +299,16 @@ func TestMCPListsTheServedCommandsAsTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
+	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
 		t.Fatalf("tools %s", got)
 	}
 	show, set, remove := tools["greeting_show"], tools["greeting_set"], tools["greeting_remove"]
+	if a := tools["greeting_check"].Annotations; !a.ReadOnlyHint || !a.IdempotentHint || !strings.Contains(tools["greeting_check"].Description, "Changes nothing.") {
+		t.Fatalf("check, a POST that reads: %+v", a)
+	}
+	if schema, _ := json.Marshal(tools["greeting_check"].InputSchema); !strings.Contains(string(schema), `"from"`) {
+		t.Fatalf("check does not take its flag marked ReadsFlag: %s", schema)
+	}
 	if a := show.Annotations; !a.ReadOnlyHint || !a.IdempotentHint || a.OpenWorldHint == nil || *a.OpenWorldHint || !strings.Contains(show.Description, "Changes nothing.") {
 		t.Fatalf("show %+v %q", a, show.Description)
 	}
@@ -340,6 +363,19 @@ func TestMCPCallsAReadAndAChange(t *testing.T) {
 	_, env = callTool(t, s, "greeting_show", map[string]any{"loud": true})
 	if env["data"].(map[string]any)["text"] != "HI HI" {
 		t.Fatalf("show %v", env)
+	}
+}
+
+// A check that finds a problem answers it and exits 1, yet its answer has no errors: a good read, never a tool error, as its envelope alone says.
+func TestMCPACheckFindingAProblemIsNoToolError(t *testing.T) {
+	mcpMachine(t)
+	bad := filepath.Join(t.TempDir(), "greeting")
+	if err := os.WriteFile(bad, []byte("bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, env := callTool(t, mcpSession(t), "greeting_check", map[string]any{"from": bad})
+	if res.IsError || env["kind"] != "Greeting" || len(env["errors"].([]any)) != 0 {
+		t.Fatalf("check %v %v", res.IsError, env)
 	}
 }
 
