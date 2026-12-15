@@ -366,10 +366,12 @@ func takes(f *pflag.Flag, given []string, remote bool) bool {
 	return !f.Hidden && !slices.Contains(notTool, f.Name) && !slices.Contains(given, f.Name) && (!remote || f.Annotations[remoteAnnotation] != nil)
 }
 
-// remoteAnnotation marks a flag the HTTP route of its command takes too, so /mcp gives it to a tool; writesAnnotation marks a flag that makes its command write beyond its answer, such as a file.
+// remoteAnnotation marks a flag the HTTP route of its command takes too, so /mcp gives it to a tool; writesAnnotation marks a flag that makes its command write beyond its answer, such as a file;
+// readsAnnotation marks a flag of the CLI alone that only reads, such as a file to read.
 const (
 	remoteAnnotation = "mankit-remote"
 	writesAnnotation = "mankit-writes"
+	readsAnnotation  = "mankit-reads"
 )
 
 // RemoteFlag marks f as a flag the HTTP route of its command takes too: /mcp gives it to the tool, which otherwise takes no flag, as the HTTP door takes nothing the route does not (ADR-S24).
@@ -390,6 +392,14 @@ func WritesFlag(f *pflag.Flag) {
 	annotate(f, writesAnnotation)
 }
 
+// ReadsFlag marks f as a flag of the CLI alone that only reads, such as a file whose text the command takes: a tool over standard input and output takes it and stays read-only when its route reads; /mcp does not take it, as the route does not.
+func ReadsFlag(f *pflag.Flag) {
+	if f == nil {
+		panic("serve: ReadsFlag of a flag that is not there")
+	}
+	annotate(f, readsAnnotation)
+}
+
 func annotate(f *pflag.Flag, key string) {
 	if f.Annotations == nil {
 		f.Annotations = map[string][]string{}
@@ -408,7 +418,7 @@ func writesTaken(c *cobra.Command, given []string, remote bool) bool {
 	return writes
 }
 
-// changesOf reports whether a tool of sc changes data, which it does unless it is safe to say it does not: its route is a read, no flag marked WritesFlag is taken, and every flag of the command itself that the tool takes is marked RemoteFlag, the route's own.
+// changesOf reports whether a tool of sc changes data, which it does unless it is safe to say it does not: its route is a read, no flag marked WritesFlag is taken, and every flag of the command itself that the tool takes is marked RemoteFlag, the route's own, or ReadsFlag.
 // An unmarked flag makes the tool a changing one, so the assistant asks; WritesFlag says outright that a flag writes.
 // The app's own flags it inherits, such as where its data is, are not the command's, unless marked WritesFlag.
 func changesOf(sc servedCommand, c *cobra.Command, given []string, remote bool) bool {
@@ -417,7 +427,7 @@ func changesOf(sc servedCommand, c *cobra.Command, given []string, remote bool) 
 	}
 	changes := false
 	c.NonInheritedFlags().VisitAll(func(f *pflag.Flag) {
-		changes = changes || takes(f, given, remote) && f.Annotations[remoteAnnotation] == nil
+		changes = changes || takes(f, given, remote) && f.Annotations[remoteAnnotation] == nil && f.Annotations[readsAnnotation] == nil
 	})
 	return changes
 }

@@ -194,8 +194,10 @@ func mcpRoot() *cobra.Command {
 		}
 		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })
 	}
-	// check is a POST that only reads: its tool changes nothing on either door.
+	// check is a POST that only reads: its tool changes nothing on either door, and --from, a file it reads, keeps it so over standard input and output.
 	check := &cobra.Command{Use: "check", Short: "Check a greeting", Args: cobra.NoArgs}
+	check.Flags().String("from", "", "the file whose greeting to check")
+	serve.ReadsFlag(check.Flags().Lookup("from"))
 	checkOut := app.Printer(check)
 	check.RunE = func(cmd *cobra.Command, _ []string) error {
 		return checkOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "checked"}, func(w io.Writer) { fmt.Fprintln(w, "checked") })
@@ -295,6 +297,9 @@ func TestMCPListsTheServedCommandsAsTools(t *testing.T) {
 	show, set, remove := tools["greeting_show"], tools["greeting_set"], tools["greeting_remove"]
 	if a := tools["greeting_check"].Annotations; !a.ReadOnlyHint || !a.IdempotentHint || !strings.Contains(tools["greeting_check"].Description, "Changes nothing.") {
 		t.Fatalf("check, a POST that reads: %+v", a)
+	}
+	if schema, _ := json.Marshal(tools["greeting_check"].InputSchema); !strings.Contains(string(schema), `"from"`) {
+		t.Fatalf("check does not take its flag marked ReadsFlag: %s", schema)
 	}
 	if a := show.Annotations; !a.ReadOnlyHint || !a.IdempotentHint || a.OpenWorldHint == nil || *a.OpenWorldHint || !strings.Contains(show.Description, "Changes nothing.") {
 		t.Fatalf("show %+v %q", a, show.Description)
