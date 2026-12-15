@@ -268,9 +268,9 @@ func TestCommandsAnswerAsTheRoutes(t *testing.T) {
 	if err := os.WriteFile(textFile, []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, words := range map[string][]string{"stdin": {"check", "settings", "-o", "json"}, "text-file": {"check", "settings", "--text-file", textFile, "-o", "json"}} {
+	for name, words := range map[string][]string{"stdin": {"check", "settings", "-o", "json"}, "text-file": {"check", "settings", "--text-file", textFile, "-o", "json"}, "text": {"check", "settings", "--text", bad, "-o", "json"}} {
 		stdin := bad
-		if name == "text-file" {
+		if name != "stdin" {
 			stdin = ""
 		}
 		out, err := run(t, stdin, words...)
@@ -290,6 +290,12 @@ func TestCommandsAnswerAsTheRoutes(t *testing.T) {
 	}
 	if _, err := run(t, "", "show", "nope"); err == nil {
 		t.Error("show of an unknown file worked")
+	}
+	if _, err := run(t, good, "check", "nope"); err == nil {
+		t.Error("check of an unknown file worked")
+	}
+	if _, err := run(t, "", "check", "settings", "--text-file", filepath.Join(t.TempDir(), "none.yaml")); err == nil {
+		t.Error("check of a text file that is not there worked")
 	}
 	root := &cobra.Command{Use: app.Command}
 	cmd, _ := schemas.Command(app, files)

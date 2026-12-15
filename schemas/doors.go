@@ -78,7 +78,7 @@ func checkBody(s set, r *http.Request) (Check, error) {
 	return s.check(name, b.Text)
 }
 
-// Command is the thing schema of app a, printed through serve's Printer: `schema show <file>` and `schema check <file>`, the text from --text-file or standard input; both only read, so neither asks.
+// Command is the thing schema of app a, printed through serve's Printer: `schema show <file>` and `schema check <file>`, the text from --text, --text-file or standard input; both only read, so neither asks.
 // A word or path in files that is wrong is refused here, as Routes refuses it.
 func Command(a serve.App, files Files) (*cobra.Command, error) {
 	s, err := load(files)
@@ -107,9 +107,13 @@ func Command(a serve.App, files Files) (*cobra.Command, error) {
 		})
 	}
 
-	var textFile string
-	check := &cobra.Command{Use: "check <file>", Short: "Check a text as the file, from --text-file or standard input, and list its problems by line", Args: cobra.ExactArgs(1)}
-	check.Flags().StringVar(&textFile, "text-file", "", "the text to check; standard input when not given")
+	var text, textFile string
+	check := &cobra.Command{Use: "check <file>", Short: "Check a text as the file, from --text, --text-file or standard input, and list its problems by line", Args: cobra.ExactArgs(1)}
+	check.Flags().StringVar(&text, "text", "", "the text to check")
+	// The route's body text, so a tool over /mcp, which reads no file of the server's, takes the text.
+	serve.RemoteFlag(check.Flags().Lookup("text"))
+	check.Flags().StringVar(&textFile, "text-file", "", "the file whose text to check; standard input when neither is given")
+	check.MarkFlagsMutuallyExclusive("text", "text-file")
 	checkOut := a.Printer(check)
 	check.RunE = func(c *cobra.Command, args []string) error {
 		if err := checkOut.Check(); err != nil {
@@ -118,9 +122,11 @@ func Command(a serve.App, files Files) (*cobra.Command, error) {
 		if _, err := s.find(args[0]); err != nil {
 			return err
 		}
-		text, err := readText(c, textFile)
-		if err != nil {
-			return err
+		if !c.Flags().Changed("text") {
+			var err error
+			if text, err = readText(c, textFile); err != nil {
+				return err
+			}
 		}
 		answer, err := s.check(args[0], text)
 		if err != nil {
