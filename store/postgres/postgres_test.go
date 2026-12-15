@@ -25,6 +25,7 @@ import (
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/internal/testhome"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/store/internal/crash"
 	"go.naywee.com/mankit/v5/store/postgres"
@@ -135,15 +136,15 @@ func database(t testing.TB) string {
 	return u.String()
 }
 
-// app is an app with the PostgreSQL adapter on its list, its URL dsn, switched off when off holds it.
-func app(t testing.TB, dsn string, off *bool) store.App {
+// app is an app with the PostgreSQL adapter on its list, its URL dsn, switched off when off holds it, and closed further by closers.
+func app(t testing.TB, dsn string, off *bool, closers ...features.Closer) store.App {
 	t.Helper()
 	list := features.New([]features.Feature{postgres.Feature}, features.Store{
 		Off: func() ([]string, error) {
 			return map[bool][]string{true: {postgres.Feature.ID}}[off != nil && *off], nil
 		},
 		Keep: func(string, bool) error { return nil },
-	}).WithLookup(func(name string) bool { return name == postgres.Key && dsn != "" })
+	}, closers...).WithLookup(func(name string) bool { return name == postgres.Key && dsn != "" })
 	if err := postgres.Attach(list, func() string { return dsn }); err != nil {
 		t.Fatal(err)
 	}
@@ -249,24 +250,96 @@ func TestAnOwnScopePassesTheConformanceSuite(t *testing.T) {
 	})
 }
 
-func TestOnTheThingsAreInTheDatabaseAndOffInFiles(t *testing.T) {
+func TestOnTheThingsAreInTheDatabase(t *testing.T) {
 	dir, dsn := t.TempDir(), database(t)
-	off := false
-	a := app(t, dsn, &off)
-	put(t, served(t, a, dir), "shop/a.yml", "in postgres")
+	put(t, served(t, app(t, dsn, nil), dir), "shop/a.yml", "in postgres")
 	if n := rows(t, dsn); n != 1 {
 		t.Fatalf("the database holds %d things, want 1", n)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "served", "shop")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a file was written in the served folder: %v", err)
 	}
-	off = true
-	if got := state(t, served(t, a, dir)); len(got) != 0 {
-		t.Fatalf("switched off, the scope is its files, yet holds %v", got)
+}
+
+func TestClosedItStillReadsItsDatabaseAndRefusesEveryWrite(t *testing.T) {
+	closedBy := func(by string) features.Closer {
+		return features.Closer{By: by, Closed: func() ([]string, error) { return []string{postgres.Feature.ID}, nil }}
 	}
-	off = false
-	if got := state(t, served(t, a, dir)); !maps.Equal(got, map[string]string{"shop/a.yml": "in postgres"}) {
-		t.Fatalf("switched on again, the scope holds %v", got)
+	for _, c := range []struct {
+		name    string
+		off     bool
+		closers []features.Closer
+		reason  string
+	}{
+		{"switched off", true, nil, features.ReasonOff},
+		{"unlicensed", false, []features.Closer{closedBy(features.License)}, features.ReasonLocked},
+		{"off on this machine", false, []features.Closer{closedBy(features.Env)}, features.ReasonEnvOff},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, dsn := t.TempDir(), database(t)
+			put(t, served(t, app(t, dsn, nil), dir), "shop/a.yml", "in postgres")
+			s := served(t, app(t, dsn, &c.off, c.closers...), dir)
+			want := map[string]string{"shop/a.yml": "in postgres"}
+			if got := state(t, s); !maps.Equal(got, want) {
+				t.Fatalf("closed, the scope reads %v, want its database's %v", got, want)
+			}
+			// One thing is there already and one is new, which takes the folder's turn first.
+			for thing, k := range map[store.Key]store.Key{"shop": "shop/b.yml", "till": "till/c.yml"} {
+				err := s.Change(ctx, thing, "put", func(tx store.Tx) error { return tx.Put(k, []byte("x"), store.Anything()) })
+				var p *problem.Problem
+				if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != c.reason || !strings.Contains(p.Detail, postgres.Feature.ID) {
+					t.Fatalf("put %s: err = %v, want refused as %s naming %s", k, err, c.reason, postgres.Feature.ID)
+				}
+			}
+			for _, thing := range []string{"shop", "till"} {
+				if _, err := os.Stat(filepath.Join(dir, "served", thing)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s was written to files: %v", thing, err)
+				}
+			}
+			if n := rows(t, dsn); n != 1 {
+				t.Fatalf("closed, the database holds %d things, want the 1 before", n)
+			}
+		})
+	}
+}
+
+func TestOffBeforeTheDatabaseKeepsTheScopeTheAppKeepsFiles(t *testing.T) {
+	dir := t.TempDir()
+	off := true
+	// In empty no table is there yet; other keeps a scope, but not this one.
+	empty, other := database(t), database(t)
+	put(t, served(t, app(t, other, nil), t.TempDir()), "shop/a.yml", "another scope")
+	for _, dsn := range []string{empty, other} {
+		put(t, served(t, app(t, dsn, &off), dir), "shop/a.yml", "in a file")
+	}
+	if body, err := os.ReadFile(filepath.Join(dir, "served", "shop", "a.yml")); err != nil || string(body) != "in a file" {
+		t.Fatalf("the file holds %q, %v", body, err)
+	}
+	if n := rows(t, other); n != 1 {
+		t.Fatalf("switched off, the database holds %d things, want the other scope's 1", n)
+	}
+}
+
+func TestClosedWithItsDatabaseUnreachableItRefusesAndNeverFallsBackToFiles(t *testing.T) {
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "s3cret-Pa55"
+	dsn := fmt.Sprintf("postgres://alice:%s@localhost:%d/db?sslmode=disable&connect_timeout=2", password, port)
+	off := true
+	dir := t.TempDir()
+	s, err := openServed(app(t, dsn, &off), dir)
+	if err == nil {
+		s.Close()
+		t.Fatal("a scope opened though the database that may keep it cannot be reached")
+	}
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeFailed || strings.Contains(err.Error(), password) {
+		t.Fatalf("err = %v, want the store's failed Problem without the password", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, "served")); err != nil || len(entries) != 0 {
+		t.Fatalf("the served folder holds %v, %v; want nothing", entries, err)
 	}
 }
 

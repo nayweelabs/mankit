@@ -1,4 +1,5 @@
-// Package postgres is the feature store-postgres: while it is on, every scope the app opens through the store is kept in one PostgreSQL database, named by a URL, instead of in files (ADR-S22).
+// Package postgres is the feature store-postgres: while it is on, every scope the app opens through the store is kept in one PostgreSQL database, named by a URL, instead of in files (ADR-S22);
+// a scope that database keeps is still read there while the feature is closed, every write refused, never falling back to files (store.Opener).
 // It is sqlstore with bun's PostgreSQL dialect over the pgx driver. As every storage adapter but files, it is an enterprise feature (ADR-E9).
 package postgres
 
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // the driver "pgx"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -51,11 +53,10 @@ func (m module) Open(at store.Place) (store.Backend, error) {
 	if raw == "" {
 		return nil, &features.NeedsValues{ID: Feature.ID, Missing: Feature.Needs}
 	}
-	sqldb, err := sql.Open("pgx", raw)
+	db, err := connect(raw)
 	if err != nil {
-		return nil, fail(raw, "the PostgreSQL database cannot be opened", err)
+		return nil, err
 	}
-	db := bun.NewDB(sqldb, pgdialect.New())
 	ctx, cancel := context.WithTimeout(context.Background(), openWait)
 	defer cancel()
 	k, err := open(ctx, db, at.Root)
@@ -64,6 +65,41 @@ func (m module) Open(at store.Place) (store.Backend, error) {
 		return nil, fail(raw, "the scope cannot be opened in the PostgreSQL database", err)
 	}
 	return store.KeeperBackend(k), nil
+}
+
+// undefinedTable is PostgreSQL's code for a table that is not there: a database the store never kept a scope in.
+const undefinedTable = "42P01"
+
+// Keeps reports whether the database the URL names holds the scope at already; with no URL there is no database to hold it.
+func (m module) Keeps(at store.Place) (bool, error) {
+	raw := strings.TrimSpace(m.url())
+	if raw == "" {
+		return false, nil
+	}
+	db, err := connect(raw)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), openWait)
+	defer cancel()
+	keeps, err := sqlstore.Keeps(ctx, db, at.Root)
+	if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == undefinedTable {
+		return false, nil
+	}
+	if err != nil {
+		return false, fail(raw, "the PostgreSQL database cannot be read", err)
+	}
+	return keeps, nil
+}
+
+// connect is the database raw names, not reached yet.
+func connect(raw string) (*bun.DB, error) {
+	sqldb, err := sql.Open("pgx", raw)
+	if err != nil {
+		return nil, fail(raw, "the PostgreSQL database cannot be opened", err)
+	}
+	return bun.NewDB(sqldb, pgdialect.New()), nil
 }
 
 // open makes the store's tables on one connection holding a lock, since two processes making a table at once can collide in PostgreSQL's catalog; the pool is opened up again after.
