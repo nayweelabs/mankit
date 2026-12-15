@@ -138,6 +138,9 @@ func Set(path string, keys []Key, key, value string) error {
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(b []byte, there bool) ([]byte, error) {
+		if _, err := configdoc.Read(path, b); err != nil {
+			return nil, err
+		}
 		if len(bytes.TrimSpace(b)) == 0 && value != "" {
 			var err error
 			if b, err = configdoc.Form(path, b); err != nil { // a new file is a Resource
@@ -146,7 +149,7 @@ func Set(path string, keys []Key, key, value string) error {
 		}
 		out, err := patch(b, key, value)
 		if err == nil {
-			err = verify(b, out, key, value)
+			err = verify(path, b, out, key, value)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -200,7 +203,7 @@ func names(keys []Key) []string {
 	return out
 }
 
-// read is config.yaml as a node tree, nil for a missing file or one without keys.
+// read is config.yaml as a node tree (configdoc.Parse), nil for a missing file.
 func read(path string) (*yaml.Node, error) {
 	if path == "" {
 		return nil, nil
@@ -212,17 +215,7 @@ func read(path string) (*yaml.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if len(doc.Content) == 0 {
-		return nil, nil
-	}
-	if doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s: expected keys at the top", path)
-	}
-	return &doc, nil
+	return configdoc.Parse(path, b)
 }
 
 // value is the node of key, nil when the file does not have it; confirm.<type> is <type> inside confirm:.

@@ -35,8 +35,8 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, err
 	}
 	var c Config
-	if err := configdoc.Decode(b, &c); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+	if err := configdoc.Decode(path, b, &c); err != nil {
+		return Config{}, err
 	}
 	return c, nil
 }

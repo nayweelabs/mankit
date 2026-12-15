@@ -57,8 +57,8 @@ func MoveOld(w io.Writer, id string) error {
 
 // wrapConfig moves the app's config.yaml at path into the Resource form, naywee/<id>/config/v1 with its keys under spec (contracts mankit/v3 app-config), once, through the store, and says so on w; a missing file, or one already a Resource, is left alone.
 func wrapConfig(w io.Writer, path, id string) error {
-	if !exists(path) {
-		return nil // nothing to move, and no folder made for it
+	if !exists(path) || configdoc.Version(id) != 1 {
+		return nil // nothing to move, and no folder made for it; a later form is moved by the app's own upgrade
 	}
 	wrapped := false
 	err := EditFile(path, func(b []byte, there bool) ([]byte, error) {

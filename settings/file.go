@@ -166,6 +166,9 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if !there {
 			body = nil
 		}
+		if _, err := configdoc.Read(path, body); err != nil {
+			return nil, err
+		}
 		if version != AnyVersion && version != shownVersion(body, d.Keys) {
 			return nil, changed(path)
 		}
@@ -219,7 +222,7 @@ func readFile(path string) ([]byte, error) {
 	if raw == nil {
 		raw = []byte{}
 	}
-	return raw, nil
+	return configdoc.Read(path, raw)
 }
 
 // lineIn finds the line a YAML or app message names.

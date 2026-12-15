@@ -89,7 +89,8 @@ func Path(app string) string {
 const oldFile = "commands.yaml"
 
 // Migrate moves <dir>/commands.yaml into path (config.yaml next to it):
-// renamed when there is no config.yaml yet, which keeps its comments, else
+// renamed when there is no config.yaml yet, which keeps its comments (written
+// in the app's own form, Form, for an app past v1), else
 // appended when config.yaml has no commands yet. The old file stays as
 // commands.yaml.migrated. It reports what it did, "" for nothing.
 func Migrate(path string) (string, error) {
@@ -113,13 +114,25 @@ func Migrate(path string) (string, error) {
 		if err != nil {
 			return err
 		}
-		if !curThere {
+		if !curThere && configdoc.Version(configdoc.IDOf(path)) == 1 {
 			did = fmt.Sprintf("moved %s to %s", old, path)
 			return tx.Move(oldFile, "config.yaml", store.Holds(b.Sum))
 		}
+		if !curThere {
+			// An app past v1 reads only its own form, so the old file is written as a Resource of it, as every new config.yaml is.
+			body, err := configdoc.Form(path, b.Body)
+			if err != nil {
+				return fmt.Errorf("%s: %w", old, err)
+			}
+			if err := tx.Put("config.yaml", body, store.Absent()); err != nil {
+				return err
+			}
+			did = fmt.Sprintf("moved %s into %s (the old file is %s.migrated)", old, path, oldFile)
+			return tx.Move(oldFile, oldFile+".migrated", store.Holds(b.Sum))
+		}
 		var f file
-		if err := configdoc.Decode(cur.Body, &f); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+		if err := configdoc.Decode(path, cur.Body, &f); err != nil {
+			return err
 		}
 		if len(f.Commands) > 0 {
 			return nil // config.yaml already has its own commands
@@ -180,8 +193,8 @@ func Load(path string, s Spec) ([]Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	if b, err = configdoc.KeysText(b); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if b, err = configdoc.KeysText(path, b); err != nil {
+		return nil, err
 	}
 	var doc yaml.Node
 	_ = yaml.Unmarshal(b, &doc) // only for the file lines; the decode below says what is wrong
@@ -197,7 +210,7 @@ func Load(path string, s Spec) ([]Command, error) {
 		if c.View == "" {
 			c.View = "all"
 		}
-		key, err := normalizeKey(c.Key)
+		key, err := NormalizeKey(c.Key)
 		if err != nil {
 			return nil, fmt.Errorf("%s: command %d (%s): %w", path, i+1, c.ID, err)
 		}
@@ -566,10 +579,8 @@ var named = []string{
 	"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
 }
 
-// normalizeKey checks k is a key a terminal can send and writes it the way
-// bubbletea names it: one character (Z, ?), ctrl+<letter>, alt+<character>,
-// or a named key such as f5. "" stays "": the command is palette only.
-func normalizeKey(k string) (string, error) {
+// NormalizeKey writes a config key as bubbletea names it; exported so every app checks keys with this one rule.
+func NormalizeKey(k string) (string, error) {
 	if k == "" {
 		return "", nil
 	}

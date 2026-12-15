@@ -40,7 +40,7 @@ func TestWrapOfAnEmptyFileIsAnEmptySpec(t *testing.T) {
 			t.Fatal(err)
 		}
 		var c struct{ Theme string }
-		if err := Decode(got, &c); err != nil || c.Theme != "" {
+		if err := Decode("", got, &c); err != nil || c.Theme != "" {
 			t.Fatalf("%q: %v\n%s", bare, err, got)
 		}
 	}
@@ -49,7 +49,7 @@ func TestWrapOfAnEmptyFileIsAnEmptySpec(t *testing.T) {
 func TestDecodeReadsBothForms(t *testing.T) {
 	for _, text := range []string{"theme: nord\n", "apiVersion: naywee/x/config/v1\nkind: Config\nmetadata:\n  id: x\nspec:\n  theme: nord\n"} {
 		var c struct{ Theme string }
-		if err := Decode([]byte(text), &c); err != nil || c.Theme != "nord" {
+		if err := Decode("", []byte(text), &c); err != nil || c.Theme != "nord" {
 			t.Fatalf("%q: %+v %v", text, c, err)
 		}
 	}
@@ -110,7 +110,7 @@ func TestFormRefusesAnotherAppsResource(t *testing.T) {
 // KeysText keeps each key on the line the file has it, so a strict reader names the user's line.
 func TestKeysTextKeepsTheLines(t *testing.T) {
 	text := "apiVersion: naywee/x/config/v1\nkind: Config\nmetadata:\n  id: x\nspec:\n  theme: nord\n  commands:\n    - id: a\n      bogus: 1\n"
-	got, err := KeysText([]byte(text))
+	got, err := KeysText("", []byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,5 +152,28 @@ func TestWritableTakesAnEmptySpecAndRefusesAnyOther(t *testing.T) {
 		if err := CheckSpec(doc.Content[0]); (err != nil) != refused {
 			t.Errorf("%q: CheckSpec = %v", spec, err)
 		}
+	}
+}
+
+// A bad config form call is a programming error, refused at start-up; naming the same form twice is fine.
+func TestUseRefusesABadForm(t *testing.T) {
+	Use("usetwice", 2)
+	Use("usetwice", 2)
+	for name, call := range map[string]func(){
+		"version 0":       func() { Use("usezero", 0) },
+		"no product ID":   func() { Use("Not An ID", 2) },
+		"another version": func() { Use("usetwice", 3) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("no panic")
+				}
+			}()
+			call()
+		})
+	}
+	if v := Version("usetwice"); v != 2 {
+		t.Fatalf("Version = %d", v)
 	}
 }

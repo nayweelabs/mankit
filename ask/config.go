@@ -1,7 +1,6 @@
 package ask
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,7 +10,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -103,54 +101,16 @@ func SetAll(path string, picks []Pick) error {
 	adds := slices.ContainsFunc(picks, func(p Pick) bool { return p.Style != "" })
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
 	return store.EditFile(path, func(old []byte, _ bool) ([]byte, error) {
-		start := old
-		if len(bytes.TrimSpace(old)) == 0 && adds {
-			var err error
-			if start, err = configdoc.Form(path, old); err != nil { // a new file is a Resource
-				return nil, err
+		return configdoc.EditMap(path, old, Section, adds, "a map of type: style", func(confirm *yaml.Node) bool {
+			for _, p := range picks {
+				var v *yaml.Node
+				if p.Style != "" {
+					v = configdoc.Scalar(string(p.Style))
+				}
+				configdoc.PutEntry(confirm, string(p.Type), v)
 			}
-		}
-		doc, err := configdoc.Parse(path, start)
-		if err != nil {
-			return nil, err
-		}
-		resource := configdoc.IsResource(doc.Content[0])
-		root, err := configdoc.Writable(doc.Content[0])
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		confirm := configdoc.Lookup(root, Section)
-		switch {
-		case confirm == nil && !adds:
-			return old, nil
-		case confirm == nil:
-			confirm = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			root.Content = append(root.Content, configdoc.Scalar(Section), confirm)
-		case confirm.Tag == "!!null":
-			*confirm = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		case confirm.Kind != yaml.MappingNode:
-			return nil, fmt.Errorf("%s: %s is not a map of type: style", path, Section)
-		}
-		for _, p := range picks {
-			at := configdoc.KeyAt(confirm, string(p.Type))
-			switch {
-			case p.Style == "" && at >= 0:
-				confirm.Content = slices.Delete(confirm.Content, at, at+2)
-			case p.Style == "":
-			case at >= 0:
-				confirm.Content[at+1] = configdoc.Scalar(string(p.Style))
-			default:
-				confirm.Content = append(confirm.Content, configdoc.Scalar(string(p.Type)), configdoc.Scalar(string(p.Style)))
-			}
-		}
-		if len(confirm.Content) == 0 {
-			i := slices.Index(root.Content, confirm)
-			root.Content = slices.Delete(root.Content, i-1, i+1)
-		}
-		if len(root.Content) == 0 && !resource {
-			return []byte{}, nil
-		}
-		return encode.YAML(doc)
+			return true
+		})
 	})
 }
 
