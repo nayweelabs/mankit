@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/internal/configcheck"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/problem"
@@ -29,7 +30,7 @@ import (
 const FileKind = "ConfigFile"
 
 // Hidden is what a secret value is shown as; sent back in its place, it keeps the value the file holds when it is written.
-const Hidden = "<hidden>"
+const Hidden = configcheck.Hidden
 
 // AnyVersion is the version of a write that read no file before, such as `config apply <file>`: it replaces whatever is there.
 const AnyVersion = "*"

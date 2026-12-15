@@ -4,22 +4,16 @@ package schemas
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"math"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"go.naywee.com/contracts/v2"
-	"gopkg.in/yaml.v3"
 
-	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/configcheck"
 	"go.naywee.com/mankit/v5/problem"
-	"go.naywee.com/mankit/v5/settings"
 )
 
 // Files names each file an app keeps by hand, by the app's word for it, with the contracts path of its schema, such as mankit/v3/app-config.schema.json, optionally with a #<JSON pointer> to a $defs entry.
@@ -45,11 +39,7 @@ type Check struct {
 }
 
 // Problem is one problem in a text: its line from 1 (0 when none is known), where in the data as a JSON pointer, and what is wrong.
-type Problem struct {
-	Line   int    `json:"line"`
-	Path   string `json:"path"`
-	Detail string `json:"detail"`
-}
+type Problem = configcheck.Problem
 
 // word is the form of a file's word, the same as a feature id (G-STACK-17).
 var word = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
@@ -95,185 +85,12 @@ func (s set) show(name string) (Schema, error) {
 	return f.answer, err
 }
 
-// check is the FileCheck of text as the file named: a YAML syntax error is one problem at its line; else every schema error at the line of the node it is about.
-// An empty text has no problems, and a scalar settings.Hidden is good anywhere, as the config door gives the value it hides back.
+// check is the FileCheck of text as the file named (configcheck.Check).
 func (s set) check(name, text string) (Check, error) {
 	f, err := s.find(name)
 	if err != nil {
 		return Check{}, err
 	}
-	out := Check{File: name, Problems: []Problem{}}
-	root, bad := parse(text)
-	if root == nil {
-		out.Problems = append(out.Problems, bad...)
-		return out, nil
-	}
-	data, bad := value(root)
-	if bad != nil {
-		out.Problems = bad
-		return out, nil
-	}
-	var invalid *contracts.Invalid
-	if err := contracts.Validate(f.path, data); !errors.As(err, &invalid) {
-		return out, err
-	}
-	seen := map[Problem]bool{}
-	for _, p := range problems(invalid.Failures, root) {
-		if !seen[p] {
-			seen[p] = true
-			out.Problems = append(out.Problems, p)
-		}
-	}
-	slices.SortStableFunc(out.Problems, func(a, b Problem) int {
-		if a.Line != b.Line {
-			return a.Line - b.Line
-		}
-		return strings.Compare(a.Path, b.Path)
-	})
-	return out, nil
-}
-
-// parse is the top node of text's one YAML document, nil with no problem for an empty text; a syntax error is a problem at its line, and so is a second document, as the config write refuses one.
-func parse(text string) (*yaml.Node, []Problem) {
-	dec := yaml.NewDecoder(strings.NewReader(text))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
-		return nil, nil
-	} else if err != nil {
-		return nil, yamlProblems(err)
-	}
-	var more yaml.Node
-	if err := dec.Decode(&more); err == nil {
-		return nil, []Problem{{Line: more.Line, Detail: "a second YAML document; the file holds one"}}
-	} else if !errors.Is(err, io.EOF) {
-		return nil, yamlProblems(err)
-	}
-	if len(doc.Content) == 0 {
-		return nil, nil
-	}
-	return doc.Content[0], nil
-}
-
-// problems are the failures, each at its node's line; one about a Hidden scalar is none.
-func problems(failures []contracts.Failure, root *yaml.Node) []Problem {
-	var out []Problem
-	for _, f := range failures {
-		loc := tokens(f.Location)
-		n, line := lookup(root, loc)
-		if n != nil && n.Kind == yaml.ScalarNode && n.Value == settings.Hidden {
-			continue
-		}
-		out = append(out, Problem{Line: line, Path: f.Location, Detail: f.Message})
-	}
-	return out
-}
-
-// lookup is the node at loc under n and its line: the key's line for a mapping's value, so a value on the lines below still points at its key; nil and the nearest line found when loc goes further than the text.
-func lookup(n *yaml.Node, loc []string) (*yaml.Node, int) {
-	line := n.Line
-	for _, seg := range loc {
-		for n.Kind == yaml.AliasNode {
-			n = n.Alias
-		}
-		var next *yaml.Node
-		switch n.Kind {
-		case yaml.MappingNode:
-			for i := 0; i+1 < len(n.Content); i += 2 {
-				if n.Content[i].Value == seg {
-					next, line = n.Content[i+1], n.Content[i].Line
-				}
-			}
-		case yaml.SequenceNode:
-			if i, err := strconv.Atoi(seg); err == nil && i >= 0 && i < len(n.Content) {
-				next = n.Content[i]
-				line = next.Line
-			}
-		}
-		if next == nil {
-			return nil, line
-		}
-		n = next
-	}
-	for n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
-	return n, line
-}
-
-// tokens are the reference tokens of p, a JSON pointer (RFC 6901).
-func tokens(p string) []string {
-	if p == "" {
-		return nil
-	}
-	out := strings.Split(p[1:], "/")
-	for i, t := range out {
-		out[i] = strings.NewReplacer("~1", "/", "~0", "~").Replace(t)
-	}
-	return out
-}
-
-// yamlProblems are err, yaml.v3's, as problems: one for each error it lists, at the line its text names (it gives none typed), and that line cut from the detail.
-func yamlProblems(err error) []Problem {
-	msgs := []string{err.Error()}
-	var te *yaml.TypeError
-	if errors.As(err, &te) {
-		msgs = te.Errors
-	}
-	out := []Problem{}
-	for _, m := range msgs {
-		line, detail := configdoc.CutLine(strings.TrimPrefix(m, "yaml: "))
-		out = append(out, Problem{Line: line, Detail: detail})
-	}
-	return out
-}
-
-// value is n as the JSON document the schema checks, decoded by yaml.v3's decoder, which refuses an alias holding itself, aliases expanding too far and a duplicate key, and merges <<.
-// Keys are their text; a value JSON has no form for, such as .nan, is a problem at its line.
-func value(n *yaml.Node) ([]byte, []Problem) {
-	var v any
-	if err := n.Decode(&v); err != nil {
-		return nil, yamlProblems(err)
-	}
-	raw, err := json.Marshal(stringKeys(v))
-	if err != nil {
-		return nil, []Problem{{Line: nonJSON(n), Detail: "a value JSON cannot hold: " + err.Error()}}
-	}
-	return raw, nil
-}
-
-// stringKeys is v with every mapping's keys as their text, as JSON has them: yaml.v3 gives a mapping whose keys are not all strings as map[any]any.
-func stringKeys(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, x := range t {
-			t[k] = stringKeys(x)
-		}
-	case map[any]any:
-		m := make(map[string]any, len(t))
-		for k, x := range t {
-			m[fmt.Sprint(k)] = stringKeys(x)
-		}
-		return m
-	case []any:
-		for i, x := range t {
-			t[i] = stringKeys(x)
-		}
-	}
-	return v
-}
-
-// nonJSON is the line of the first float under n JSON has no form for, .nan or an infinity, 0 when there is none; aliases are not followed, as each value is written once where its anchor is.
-func nonJSON(n *yaml.Node) int {
-	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!float" {
-		var f float64
-		if n.Decode(&f) == nil && (math.IsNaN(f) || math.IsInf(f, 0)) {
-			return n.Line
-		}
-	}
-	for _, c := range n.Content {
-		if line := nonJSON(c); line != 0 {
-			return line
-		}
-	}
-	return 0
+	found, err := configcheck.Check(f.path, "", text)
+	return Check{File: name, Problems: found}, err
 }
