@@ -33,7 +33,7 @@ var Feature = features.Feature{ID: "store-postgres", Title: "PostgreSQL storage"
 	Needs: []features.Value{{Name: Key, Purpose: "the URL of the PostgreSQL database the app keeps its scopes in, as NW_{PRODUCT}_STORE_POSTGRES_URL"}}, Tier: features.Enterprise}
 
 // Setting is Key as the app lists it in its config keys (settings.Keys): secret, since the URL may hold the password, so no listing or answer shows it.
-var Setting = settings.Key{Name: Key, Secret: true, Help: "the URL of the PostgreSQL database the feature store-postgres keeps the app's scopes in"}
+var Setting = settings.Key{Name: Key, Secret: true, Help: Feature.Needs[0].Purpose}
 
 // openWait is how long opening a scope may wait for the database to answer.
 const openWait = 30 * time.Second
