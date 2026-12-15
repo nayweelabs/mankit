@@ -45,6 +45,17 @@ func TestServeDetachesAndLeavesARecord(t *testing.T) {
 	}
 }
 
+// The child marker has no fallback: the old names of the handshake do not make a run a detached child.
+func TestServeTakesNoOldNameForTheDetachedChildMarker(t *testing.T) {
+	machine(t)
+	t.Setenv("MANKIT_SERVE_DETACHED", "1")
+	t.Setenv("MANKIT_SERVE_LOG", filepath.Join(t.TempDir(), "old.log"))
+	rec := detached(t)
+	if rec["spec"].(map[string]any)["detached"] != true {
+		t.Fatalf("spec %v: the old marker was honoured", rec["spec"])
+	}
+}
+
 func TestServeInTheForegroundLeavesARecordUntilItStops(t *testing.T) {
 	dir := machine(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

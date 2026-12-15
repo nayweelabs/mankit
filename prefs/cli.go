@@ -135,7 +135,8 @@ Types: ` + typeNames(o.Types) + `.`
 			}
 		}
 		what := fmt.Sprintf("set %s to %s in %s", key, value, o.Config())
-		if err := o.Asker.Ask(cmd, ask.Action{Type: ask.Settings, What: what}); err != nil {
+		done, err := o.Asker.AskDone(cmd, ask.Action{Type: ask.Settings, What: what})
+		if err != nil {
 			return err
 		}
 		if dryRun(cmd) {
@@ -145,7 +146,9 @@ Types: ` + typeNames(o.Types) + `.`
 		if isConfirm && value == UseDefault {
 			value = "" // settings' word for the default
 		}
-		return write(cmd, []string{key, value})
+		err = write(cmd, []string{key, value})
+		done(err)
+		return err
 	}
 }
 

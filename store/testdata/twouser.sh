@@ -3,7 +3,7 @@
 # Both have uid 1000, as each user's own workspace container does, so the queue's private folders (ADR-S14) are theirs alike; only the name and the machine tell them apart.
 set -eu
 cd "$(dirname "$0")/../.."
-image=${TWOUSER_IMAGE:-alpine:3.20}
+image=${NW_MANKIT_TEST_TWOUSER_IMAGE:-alpine:3.20}
 work=$(mktemp -d)
 id=$$
 arch=$(docker version -f '{{.Server.Arch}}')
@@ -17,8 +17,8 @@ trap cleanup EXIT
 step() {
 	echo "== $1 on $2: $3"
 	docker run --rm --hostname "$2" -v "twouser-shared-$id:/shared" -v "twouser-$1-$id:/home/$1" -v "$work:/t:ro" \
-		-e STORE_TWOUSER_ROLE="$3" -e STORE_TWOUSER_NAMES="${4:-}" "$image" sh -c \
-		"adduser -D -u 1000 $1 >/dev/null 2>&1; chown 1000 /shared /home/$1; su $1 -c 'HOME=/home/$1 STORE_TWOUSER_DIR=/shared STORE_TWOUSER_ROLE=\$STORE_TWOUSER_ROLE STORE_TWOUSER_NAMES=\"\$STORE_TWOUSER_NAMES\" /t/store.test -test.run ^TestTwoUsers\$'"
+		-e NW_MANKIT_TEST_STORE_TWOUSER_ROLE="$3" -e NW_MANKIT_TEST_STORE_TWOUSER_NAMES="${4:-}" "$image" sh -c \
+		"adduser -D -u 1000 $1 >/dev/null 2>&1; chown 1000 /shared /home/$1; su $1 -c 'HOME=/home/$1 NW_MANKIT_TEST_STORE_TWOUSER_DIR=/shared NW_MANKIT_TEST_STORE_TWOUSER_ROLE=\$NW_MANKIT_TEST_STORE_TWOUSER_ROLE NW_MANKIT_TEST_STORE_TWOUSER_NAMES=\"\$NW_MANKIT_TEST_STORE_TWOUSER_NAMES\" /t/store.test -test.run ^TestTwoUsers\$'"
 }
 
 step alice host-a seed
