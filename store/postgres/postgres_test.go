@@ -106,7 +106,7 @@ func freePort() (int, error) {
 func database(t testing.TB) string {
 	t.Helper()
 	if server == "" {
-		t.Skip(noServer)
+		t.Fatal(noServer)
 	}
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
