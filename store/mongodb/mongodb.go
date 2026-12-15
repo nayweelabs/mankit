@@ -5,7 +5,7 @@
 //
 // The URL names a replica set, such as mongodb://127.0.0.1:27017/naywee?replicaSet=rs0, with the database in its path (DefaultDatabase when none).
 // A transaction needs a replica set; a single node is enough (mongod --replSet rs0, then rs.initiate()), and a lone server is refused as ReasonNoReplicaSet.
-// Its password never reaches a message or a log: a message names the URL with the password as xxxxx (Redacted).
+// Its password never reaches a message or a log: a message names the URL with the password as xxxxx.
 //
 // A scope is named by its folder's path. Its turns are still taken in that folder's .queue on each machine; across machines the transaction keeps a change whole.
 // A process killed half way leaves nothing, as its transaction never commits; the server holds it open until transactionLifetimeLimitSeconds (60 by default),
@@ -16,8 +16,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -31,6 +29,7 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
+	"go.naywee.com/mankit/v5/store/internal/secret"
 )
 
 // Key is the setting of the connection string, a MongoDB URL naming a replica set and the database in its path; its variable is NW_{PRODUCT}_STORE_MONGODB_URL (G-STACK-20).
@@ -155,44 +154,5 @@ func fail(raw string, key store.Key, what string, err error) error {
 	if errors.As(err, &p) {
 		return err
 	}
-	return problem.FailAt(problem.TypeFailed, "", string(key), fmt.Sprintf("%s %s: %s", what, Redacted(raw), hide(err.Error(), raw)))
-}
-
-// Redacted is the URL as it may be shown or logged: its password, in the user part or in a password= option, replaced; a URL that cannot be read shows as its scheme only.
-func Redacted(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" {
-		return "(a URL that cannot be read)"
-	}
-	if q := u.Query(); q.Has("password") {
-		q.Set("password", "xxxxx")
-		u.RawQuery = q.Encode()
-	}
-	return u.Redacted()
-}
-
-// hide is text with every form of raw's password replaced, so a driver that repeats it says nothing secret.
-func hide(text, raw string) string {
-	for _, p := range passwords(raw) {
-		if p != "" {
-			text = strings.ReplaceAll(text, p, "xxxxx")
-		}
-	}
-	return text
-}
-
-// passwords are raw's password as written and as decoded, from the user part and a password= option; none when raw cannot be read, so the whole of raw is hidden instead.
-func passwords(raw string) []string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" {
-		return []string{raw}
-	}
-	var out []string
-	if p, ok := u.User.Password(); ok {
-		out = append(out, p, url.UserPassword("", p).String()[1:])
-	}
-	if p := u.Query().Get("password"); p != "" {
-		out = append(out, p, url.QueryEscape(p))
-	}
-	return out
+	return problem.FailAt(problem.TypeFailed, "", string(key), fmt.Sprintf("%s %s: %s", what, secret.Redacted(raw), secret.Hide(err.Error(), raw)))
 }
