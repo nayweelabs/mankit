@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/store/mongostore"
 )
@@ -128,5 +130,17 @@ func TestAServerNotReachedIsRefusedWithoutTheSecret(t *testing.T) {
 	_, err = served(t, app(t, "postgres://someone:"+secret+"@x/y", false), dir, filepath.Join(dir, ".queue"))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("a URL that is not MongoDB's: %v, want refused without the password", err)
+	}
+}
+
+func TestTheSettingIsSecret(t *testing.T) {
+	const password = "not-a-real-pw-82"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(mongostore.Key+": mongodb://someone:"+password+"@db/shop?replicaSet=rs0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := settings.Load(path, []settings.Key{mongostore.Setting})
+	if err != nil || len(rows) != 1 || !rows[0].Set || strings.Contains(rows[0].Value, password) {
+		t.Fatalf("config lists %+v, %v; want %s set and its value hidden", rows, err, mongostore.Key)
 	}
 }

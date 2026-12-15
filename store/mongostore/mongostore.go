@@ -29,6 +29,7 @@ import (
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -38,6 +39,9 @@ const Key = "store.mongodb.url"
 // Feature is the store-mongodb feature for the app's list.
 var Feature = features.Feature{ID: "store-mongodb", Title: "MongoDB storage", Covers: "every scope kept in a MongoDB replica set instead of files",
 	Needs: []features.Value{{Name: Key, Purpose: "the MongoDB connection string of a replica set, with the database in its path, as NW_{PRODUCT}_STORE_MONGODB_URL"}}, Tier: features.Enterprise}
+
+// Setting is Key as the app lists it in its config keys (settings.Keys): secret, since the URL may hold the password, so no listing or answer shows it.
+var Setting = settings.Key{Name: Key, Secret: true, Help: "the MongoDB connection string of the replica set the feature store-mongodb keeps the app's scopes in"}
 
 // DefaultDatabase is the database a connection string naming none is given.
 const DefaultDatabase = "naywee"
