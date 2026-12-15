@@ -15,6 +15,7 @@ import (
 
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // Path is the root of the files' schemas over HTTP.
@@ -25,12 +26,12 @@ type Body struct {
 	Text string `json:"text"`
 }
 
-// Routes are the thing schema on the app's server, which an app adds to its Site's routes beside mounting Command with the same files:
+// Routes are the thing schema on the app's server, which an app adds to its Site's routes beside mounting Command with the same door and files: files, and the config when door names its Schema (word Config).
 // GET Path/{file} answers FileSchema as `schema show <file>` does; POST Path/{file}/check takes Body and answers FileCheck as `schema check <file>` does.
 // Both only read: the check is a POST because a text is too long for an address, marked Reads, so it never asks and its tool changes nothing (G-STACK-13). An unknown file is not_found; a bad body refused.
-// A word or path in files that is wrong is refused here, so the app does not start with it.
-func Routes(files Files) ([]serve.Route, error) {
-	s, err := load(files)
+// A word or path that is wrong is refused here, so the app does not start with it.
+func Routes(door settings.Door, files Files) ([]serve.Route, error) {
+	s, err := load(door, files)
 	if err != nil {
 		return nil, err
 	}
@@ -79,9 +80,9 @@ func checkBody(s set, r *http.Request) (Check, error) {
 }
 
 // Command is the thing schema of app a, printed through serve's Printer: `schema show <file>` and `schema check <file>`, the text from --text, --text-file or standard input; both only read, so neither asks.
-// A word or path in files that is wrong is refused here, as Routes refuses it.
-func Command(a serve.App, files Files) (*cobra.Command, error) {
-	s, err := load(files)
+// A word or path that is wrong is refused here, as Routes refuses it.
+func Command(a serve.App, door settings.Door, files Files) (*cobra.Command, error) {
+	s, err := load(door, files)
 	if err != nil {
 		return nil, err
 	}

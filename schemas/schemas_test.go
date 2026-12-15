@@ -2,7 +2,9 @@ package schemas_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,8 +21,10 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/routetest"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/schemas"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // The contracts schemas the answers meet.
@@ -59,8 +63,25 @@ type envelope[T any] struct {
 	} `json:"errors"`
 }
 
-// server is the app's server with the schema routes, behind serve's guard with a token of the test's own, asking every change by default.
+// configDoor is the invented app's config door, in a folder of the test's own named by the app's ID, with the config schema every app shares.
+func configDoor(t *testing.T) settings.Door {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), app.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	return settings.Door{Path: func() string { return path }, Keys: settings.Keys(app.ID), Schema: "mankit/v3/app-config.schema.json"}
+}
+
+// server is the app's server with the schema routes of files and of a config door, behind serve's guard with a token of the test's own, asking every change by default.
 func server(t *testing.T) http.Handler {
+	t.Helper()
+	return serverWith(t, configDoor(t))
+}
+
+// serverWith is server with the schema routes of files and of door.
+func serverWith(t *testing.T, door settings.Door) http.Handler {
 	t.Helper()
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
@@ -71,7 +92,7 @@ func server(t *testing.T) http.Handler {
 	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	routes, err := schemas.Routes(files)
+	routes, err := schemas.Routes(door, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +179,7 @@ func TestCheckNeverAsks(t *testing.T) {
 	if got := checkText(t, server(t), "settings", good); len(got.Problems) != 0 {
 		t.Fatalf("a good text has problems: %+v", got.Problems)
 	}
-	routes, err := schemas.Routes(files)
+	routes, err := schemas.Routes(configDoor(t), files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,20 +302,60 @@ func TestCheckRefusesABadBody(t *testing.T) {
 	answer[any](t, call(t, server(t), http.MethodPost, schemas.Path+"/settings/check", `{"txt": "a"}`), http.StatusBadRequest, envelopeSchema)
 }
 
-// A word not of the feature-id form, or a path contracts cannot close over, is refused at start by both doors.
+// A word not of the feature-id form, the config's word in files, or a path contracts cannot close over, the config door's too, is refused at start by both doors.
 func TestBadFilesAreRefused(t *testing.T) {
 	for name, bad := range map[string]schemas.Files{
 		"bad word":      {"App_Config": "mankit/v3/app-config.schema.json"},
 		"long word":     {strings.Repeat("a", 33): "mankit/v3/app-config.schema.json"},
 		"missing file":  {"settings": "mankit/v3/nothing.schema.json"},
 		"missing entry": {"settings": "mankit/v3/app-config.schema.json#/$defs/nothing"},
+		"config word":   {schemas.Config: "mankit/v3/app-config.schema.json"},
 	} {
-		if _, err := schemas.Routes(bad); err == nil {
+		if _, err := schemas.Routes(settings.Door{}, bad); err == nil {
 			t.Errorf("%s: Routes took it", name)
 		}
-		if _, err := schemas.Command(app, bad); err == nil {
+		if _, err := schemas.Command(app, settings.Door{}, bad); err == nil {
 			t.Errorf("%s: Command took it", name)
 		}
+	}
+	door := settings.Door{Schema: "mankit/v3/nothing.schema.json"}
+	if _, err := schemas.Routes(door, files); err == nil {
+		t.Error("Routes took a door whose schema is not there")
+	}
+	if _, err := schemas.Command(app, door, files); err == nil {
+		t.Error("Command took a door whose schema is not there")
+	}
+}
+
+// The config's word is the door's: its schema is the door's Schema, and a bare text is checked as the door writes it, so a text the check finds good the write takes, and one it finds a problem in the write refuses at the same line.
+func TestTheConfigIsCheckedAsTheDoorWritesIt(t *testing.T) {
+	door := configDoor(t)
+	h := serverWith(t, door)
+	shown := answer[schemas.Schema](t, call(t, h, http.MethodGet, schemas.Path+"/"+schemas.Config, ""), http.StatusOK, schemaAnswer).Data
+	if !strings.HasSuffix(shown.Schema, "/mankit/v3/app-config.schema.json") {
+		t.Fatalf("the config's schema is %q", shown.Schema)
+	}
+	ctx := context.Background()
+	bare := "theme: nord\nconfirm:\n  edit: never\n"
+	if got := checkText(t, h, schemas.Config, bare); len(got.Problems) != 0 {
+		t.Fatalf("a good bare config has problems: %+v", got.Problems)
+	}
+	if err := door.Write(ctx, []byte(bare), settings.AnyVersion); err != nil {
+		t.Fatalf("the write refused a text the check found good: %v", err)
+	}
+	bad := "theme: Nord\nconfirm:\n  edit: sometimes\n"
+	got := checkText(t, h, schemas.Config, bad)
+	lines := map[string]int{}
+	for _, p := range got.Problems {
+		lines[p.Path] = p.Line
+	}
+	if want := map[string]int{"/theme": 1, "/confirm/edit": 3}; !reflect.DeepEqual(lines, want) {
+		t.Fatalf("problems by path %v, want %v (%+v)", lines, want, got.Problems)
+	}
+	err := door.Write(ctx, []byte(bad), settings.AnyVersion)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != got.Problems[0].Line || p.At[0].Path != got.Problems[0].Path {
+		t.Fatalf("the write: %v (%+v), want a refusal at line %d, %s", err, p, got.Problems[0].Line, got.Problems[0].Path)
 	}
 }
 
@@ -302,7 +363,7 @@ func TestBadFilesAreRefused(t *testing.T) {
 func run(t *testing.T, stdin string, words ...string) (string, error) {
 	t.Helper()
 	root := &cobra.Command{Use: app.Command, SilenceUsage: true, SilenceErrors: true}
-	cmd, err := schemas.Command(app, files)
+	cmd, err := schemas.Command(app, configDoor(t), files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,8 +425,8 @@ func TestCommandsAnswerAsTheRoutes(t *testing.T) {
 		t.Error("check of a text file that is not there worked")
 	}
 	root := &cobra.Command{Use: app.Command}
-	cmd, _ := schemas.Command(app, files)
+	cmd, _ := schemas.Command(app, configDoor(t), files)
 	root.AddCommand(cmd)
-	routes, _ := schemas.Routes(files)
+	routes, _ := schemas.Routes(configDoor(t), files)
 	routetest.Commands(t, root, routes)
 }
