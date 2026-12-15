@@ -146,6 +146,24 @@ func TestOnTheThingsAreInTheDatabase(t *testing.T) {
 	}
 }
 
+// A data folder whose path holds a ? or a # still keeps the database at File, not at a path cut short there.
+func TestADataPathWithURLSignsKeepsTheDatabaseAtFile(t *testing.T) {
+	dir := fresh(t)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "da?ta #1%20"))
+	a := app(t, nil)
+	put(t, served(t, a, dir), "shop/a.yml", "in sqlite")
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("the database %s: %v", file, err)
+	}
+	if got := state(t, served(t, a, dir)); got["shop/a.yml"] != "in sqlite" {
+		t.Fatalf("opened again, the scope holds %v", got)
+	}
+}
+
 func TestClosedItStillReadsItsDatabaseAndRefusesEveryWrite(t *testing.T) {
 	closedBy := func(by string) features.Closer {
 		return features.Closer{By: by, Closed: func() ([]string, error) { return []string{sqlite.Feature.ID}, nil }}

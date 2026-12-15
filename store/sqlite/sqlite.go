@@ -112,5 +112,6 @@ func dsn(path string) string {
 	q.Add("_pragma", "busy_timeout(30000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(FULL)")
-	return "file:" + path + "?" + q.Encode()
+	// As a URL, a ? or # in the path is escaped, which SQLite decodes, instead of cutting the path short.
+	return (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
 }
