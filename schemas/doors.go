@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
@@ -80,6 +81,7 @@ func checkBody(s set, r *http.Request) (Check, error) {
 }
 
 // Command is the thing schema of app a, printed through serve's Printer: `schema show <file>` and `schema check <file>`, the text from --text, --text-file or standard input; both only read, so neither asks.
+// A check that finds problems answers them and fails as helpout.Printed, so the app exits 1.
 // A word or path that is wrong is refused here, as Routes refuses it.
 func Command(a serve.App, door settings.Door, files Files) (*cobra.Command, error) {
 	s, err := load(door, files)
@@ -136,7 +138,7 @@ func Command(a serve.App, door settings.Door, files Files) (*cobra.Command, erro
 			return err
 		}
 		w := c.OutOrStdout()
-		return checkOut.Print(w, "", CheckKind, answer, func(tw io.Writer) {
+		if err := checkOut.Print(w, "", CheckKind, answer, func(tw io.Writer) {
 			if len(answer.Problems) == 0 {
 				fmt.Fprintf(w, "%s: no problems\n", answer.File)
 				return
@@ -145,7 +147,11 @@ func Command(a serve.App, door settings.Door, files Files) (*cobra.Command, erro
 			for _, p := range answer.Problems {
 				fmt.Fprintf(tw, "%d\t%s\t%s\n", p.Line, p.Path, strings.ReplaceAll(p.Detail, "\n", " "))
 			}
-		})
+		}); err != nil || len(answer.Problems) == 0 {
+			return err
+		}
+		// The answer lists the problems already, so the command only exits 1, as a script tells a good text from a bad one by it.
+		return helpout.Printed{Err: problem.Fail(problem.TypeRefused, "", fmt.Sprintf("%s: %d problems", answer.File, len(answer.Problems)))}
 	}
 	cmd.AddCommand(show, check)
 	return cmd, nil

@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.naywee.com/contracts/v2"
 
+	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/routetest"
 	"go.naywee.com/mankit/v5/problem"
@@ -59,7 +60,8 @@ type envelope[T any] struct {
 	Kind   string `json:"kind"`
 	Data   T      `json:"data"`
 	Errors []struct {
-		Type string `json:"type"`
+		Type   string `json:"type"`
+		Detail string `json:"detail"`
 	} `json:"errors"`
 }
 
@@ -83,6 +85,12 @@ func server(t *testing.T) http.Handler {
 // serverWith is server with the schema routes of files and of door.
 func serverWith(t *testing.T, door settings.Door) http.Handler {
 	t.Helper()
+	return serverOf(t, door, files)
+}
+
+// serverOf is server with the schema routes of these files and of door.
+func serverOf(t *testing.T, door settings.Door, these schemas.Files) http.Handler {
+	t.Helper()
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
 	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
@@ -92,7 +100,7 @@ func serverWith(t *testing.T, door settings.Door) http.Handler {
 	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	routes, err := schemas.Routes(door, files)
+	routes, err := schemas.Routes(door, these)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +198,7 @@ func TestCheckNeverAsks(t *testing.T) {
 	}
 }
 
-// Each problem is on the line of the node it is about, a cross-file $ref's too; a Hidden scalar and an empty text have none.
+// Each problem is on the line of the node it is about, a cross-file $ref's too; an empty text has none. A file other than the config has no secret, so a Hidden in it is a problem like any value.
 func TestCheckFindsEachProblemOnItsLine(t *testing.T) {
 	h := server(t)
 	text := `apiVersion: naywee/atlas/config/v1
@@ -213,15 +221,14 @@ size: 3
 		}
 	}
 	// Each key not allowed is a problem of its own, on its own line, and the problems come in the order of their lines.
-	want := map[string]int{"/metadata/id": 4, "/spec/confirm/edit": 8, "/colour": 9, "/size": 10}
+	want := map[string]int{"/metadata/id": 4, "/spec/theme": 6, "/spec/confirm/edit": 8, "/colour": 9, "/size": 10}
 	if !reflect.DeepEqual(lines, want) {
 		t.Errorf("problems by path %v, want %v (%+v)", lines, want, got.Problems)
 	}
 	if !slices.IsSortedFunc(got.Problems, func(a, b schemas.Problem) int { return a.Line - b.Line }) {
 		t.Errorf("problems not in the order of their lines: %+v", got.Problems)
 	}
-	hidden := strings.Replace(good, "id: atlas", "id: <hidden>", 1)
-	for name, text := range map[string]string{"empty": "", "comment only": "# nothing yet\n", "hidden": hidden} {
+	for name, text := range map[string]string{"empty": "", "comment only": "# nothing yet\n"} {
 		if got := checkText(t, h, "settings", text); len(got.Problems) != 0 {
 			t.Errorf("%s: problems %+v", name, got.Problems)
 		}
@@ -349,13 +356,146 @@ func TestTheConfigIsCheckedAsTheDoorWritesIt(t *testing.T) {
 	for _, p := range got.Problems {
 		lines[p.Path] = p.Line
 	}
-	if want := map[string]int{"/theme": 1, "/confirm/edit": 3}; !reflect.DeepEqual(lines, want) {
+	// One problem for each bad value, at its own line.
+	if want := map[string]int{"/theme": 1, "/confirm/edit": 3}; len(got.Problems) != 2 || !reflect.DeepEqual(lines, want) {
 		t.Fatalf("problems by path %v, want %v (%+v)", lines, want, got.Problems)
 	}
+	// The write refuses once for every problem the check finds, each at its own line with its own bare reason.
 	err := door.Write(ctx, []byte(bad), settings.AnyVersion)
+	var refused problem.Problems
+	if !errors.As(err, &refused) || len(refused) != len(got.Problems) {
+		t.Fatalf("the write: %v, want a refusal for each of %+v", err, got.Problems)
+	}
+	text := "nothing was written:"
+	for i, want := range got.Problems {
+		p := refused[i]
+		if p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != want.Line || p.At[0].Path != want.Path || p.At[0].File != "config.yaml" || p.Detail != want.Detail {
+			t.Errorf("refusal %d is %+v at %+v, want %+v", i, p, p.At, want)
+		}
+		text += fmt.Sprintf("\nconfig.yaml:%d: %s", want.Line, want.Detail)
+	}
+	// What `config apply` prints: each problem at its file and line, and that nothing was written.
+	if err.Error() != text {
+		t.Errorf("a person reads %q, want %q", err, text)
+	}
+}
+
+// A key an unevaluatedProperties schema refuses reads as not allowed, decided by its keyword; a bad value beside good keys is one problem at its line, never those keys too.
+func TestAKeyNotAllowedAndABadValueAreOneProblemEach(t *testing.T) {
+	h := serverOf(t, configDoor(t), schemas.Files{"design": "designer/v3/app-config.schema.json"})
+	head := "apiVersion: naywee/designer/config/v1\nkind: Config\nmetadata:\n  id: designer\nspec:\n  theme: nord\n"
+	for name, c := range map[string]struct {
+		text string
+		want schemas.Problem
+	}{
+		"unknown key": {head + "  colour: red\n", schemas.Problem{Line: 7, Path: "/spec/colour", Detail: "key not allowed here"}},
+		"bad value":   {head + "  background: purple\n", schemas.Problem{Line: 7, Path: "/spec/background", Detail: "value must be one of 'auto', 'dark', 'light'"}},
+	} {
+		if got := checkText(t, h, "design", c.text); len(got.Problems) != 1 || got.Problems[0] != c.want {
+			t.Errorf("%s: problems %+v, want %+v", name, got.Problems, c.want)
+		}
+	}
+}
+
+// writeRefusal is the door's refusal of text written as the config.
+func writeRefusal(t *testing.T, door settings.Door, text string) *problem.Problem {
+	t.Helper()
 	var p *problem.Problem
-	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != got.Problems[0].Line || p.At[0].Path != got.Problems[0].Path {
-		t.Fatalf("the write: %v (%+v), want a refusal at line %d, %s", err, p, got.Problems[0].Line, got.Problems[0].Path)
+	if err := door.Write(context.Background(), []byte(text), settings.AnyVersion); !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) == 0 {
+		t.Fatalf("the write: %v, want a refusal", err)
+	}
+	return p
+}
+
+// A Hidden is good only as a secret key's value, the one the door's write puts back: anywhere else the check finds it a problem and the write refuses it, so no config is written that fails its own schema.
+func TestHiddenIsGoodOnlyForTheDoorsSecrets(t *testing.T) {
+	text := "apiVersion: naywee/atlas/config/v1\nkind: Config\nmetadata:\n  id: atlas\nspec:\n  theme: <hidden>\n  background: <hidden>\n"
+	door := configDoor(t)
+	got := checkText(t, serverWith(t, door), schemas.Config, text)
+	lines := map[string]int{}
+	for _, p := range got.Problems {
+		lines[p.Path] = p.Line
+	}
+	if want := map[string]int{"/spec/theme": 6, "/spec/background": 7}; !reflect.DeepEqual(lines, want) {
+		t.Fatalf("no secret: problems by path %v, want %v", lines, want)
+	}
+	if p := writeRefusal(t, door, text); p.At[0].Line != 6 {
+		t.Errorf("the write refused at %+v, want line 6", p.At)
+	}
+	if err := door.Write(context.Background(), []byte("theme: nord\nbackground: dark\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	door.Keys = settings.Keys(app.ID, settings.Key{Name: "theme", Secret: true})
+	got = checkText(t, serverWith(t, door), schemas.Config, text)
+	if len(got.Problems) != 1 || got.Problems[0].Path != "/spec/background" || got.Problems[0].Line != 7 {
+		t.Fatalf("theme secret: problems %+v, want one at /spec/background, line 7", got.Problems)
+	}
+	if p := writeRefusal(t, door, text); len(p.At) != 1 || p.At[0].Line != 7 {
+		t.Errorf("the write refused at %+v, want line 7", p.At)
+	}
+}
+
+// A bare text's Hidden is checked as the door writes it, at a confirm.<type> secret too: good where that secret sits, a problem anywhere else.
+func TestABareHiddenIsGoodOnlyAtItsSecret(t *testing.T) {
+	door := configDoor(t)
+	if err := door.Write(context.Background(), []byte("theme: nord\nconfirm:\n  edit: never\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	door.Keys = settings.Keys(app.ID, settings.Key{Name: "confirm.edit", Secret: true})
+	text := "theme: <hidden>\nconfirm:\n  edit: <hidden>\n"
+	got := checkText(t, serverWith(t, door), schemas.Config, text)
+	if len(got.Problems) != 1 || got.Problems[0].Path != "/theme" || got.Problems[0].Line != 1 {
+		t.Fatalf("problems %+v, want one at /theme, line 1", got.Problems)
+	}
+	if p := writeRefusal(t, door, text); len(p.At) != 1 || p.At[0].Line != 1 {
+		t.Errorf("the write refused at %+v, want line 1", p.At)
+	}
+}
+
+// A config takes no anchor, alias or merge key: the check finds the first one at the line the write refuses it, an alias bomb's too.
+func TestTheCheckRefusesAnchorsWhereTheWriteDoes(t *testing.T) {
+	head := "apiVersion: naywee/atlas/config/v1\nkind: Config\nmetadata:\n  id: atlas\n"
+	bomb := head + "a: &a [\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]\n"
+	for i, name := range "bcdefgh" {
+		bomb += fmt.Sprintf("%c: &%c [%s]\n", name, name, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*%c,", "abcdefg"[i]), 9), ","))
+	}
+	bomb += "spec:\n  theme: nord\n"
+	door := configDoor(t)
+	h := serverWith(t, door)
+	for name, c := range map[string]struct {
+		text string
+		line int
+	}{
+		"anchor":    {head + "spec:\n  theme: &t nord\n  background: dark\n", 6},
+		"alias":     {head + "spec:\n  theme: &t nord\n  background: *t\n", 6},
+		"merge key": {head + "spec:\n  <<: {theme: nord}\n  background: dark\n", 6},
+		"bomb":      {bomb, 5},
+	} {
+		got := checkText(t, h, schemas.Config, c.text)
+		if len(got.Problems) != 1 || got.Problems[0].Line != c.line {
+			t.Errorf("%s: problems %+v, want one at line %d", name, got.Problems, c.line)
+			continue
+		}
+		if p := writeRefusal(t, door, c.text); p.At[0].Line != c.line || p.Detail != got.Problems[0].Detail {
+			t.Errorf("%s: the write refused %q at %+v, the check %+v", name, p.Detail, p.At, got.Problems[0])
+		}
+	}
+}
+
+// An unknown file's not_found names the files there are, and says so when there are none, never an empty list.
+func TestAnUnknownFileNamesTheFilesThereAre(t *testing.T) {
+	for name, c := range map[string]struct {
+		door  settings.Door
+		files schemas.Files
+		says  string
+	}{
+		"some": {configDoor(t), files, "the files are: config, meta, settings"},
+		"none": {settings.Door{}, schemas.Files{}, "no file has one"},
+	} {
+		e := answer[any](t, call(t, serverOf(t, c.door, c.files), http.MethodGet, schemas.Path+"/nope", ""), http.StatusNotFound, envelopeSchema)
+		if len(e.Errors) != 1 || !strings.HasSuffix(e.Errors[0].Detail, c.says) {
+			t.Errorf("%s: errors %+v, want a detail ending %q", name, e.Errors, c.says)
+		}
 	}
 }
 
@@ -401,8 +541,8 @@ func TestCommandsAnswerAsTheRoutes(t *testing.T) {
 			stdin = ""
 		}
 		out, err := run(t, stdin, words...)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+		if !errors.As(err, new(helpout.Printed)) {
+			t.Fatalf("%s: %v, want the problems answered and a failure already printed", name, err)
 		}
 		if err := contracts.Validate(checkAnswer, []byte(out)); err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -414,6 +554,9 @@ func TestCommandsAnswerAsTheRoutes(t *testing.T) {
 		if !reflect.DeepEqual(e.Data, viaRoute) {
 			t.Errorf("%s: %+v, the route %+v", name, e.Data, viaRoute)
 		}
+	}
+	if _, err := run(t, good, "check", "settings"); err != nil {
+		t.Errorf("check of a good text: %v", err)
 	}
 	if _, err := run(t, "", "show", "nope"); err == nil {
 		t.Error("show of an unknown file worked")
@@ -429,4 +572,21 @@ func TestCommandsAnswerAsTheRoutes(t *testing.T) {
 	root.AddCommand(cmd)
 	routes, _ := schemas.Routes(configDoor(t), files)
 	routetest.Commands(t, root, routes)
+}
+
+// `schema check` exits 1 when it finds a problem, so a script tells a bad text from a good one, and 0 when it finds none.
+func TestCheckExitsOneOnAProblem(t *testing.T) {
+	for text, want := range map[string]int{good: 0, strings.Replace(good, "theme: nord", "theme: Nord", 1): 1} {
+		root := &cobra.Command{Use: app.Command}
+		cmd, err := schemas.Command(app, configDoor(t), files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root.AddCommand(cmd)
+		root.SetOut(new(bytes.Buffer))
+		root.SetArgs([]string{"schema", "check", "settings", "--text", text})
+		if code, err := helpout.Execute(context.Background(), root); code != want || err != nil {
+			t.Errorf("exit %d (%v), want %d", code, err, want)
+		}
+	}
 }

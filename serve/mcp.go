@@ -490,11 +490,10 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 		if json.Unmarshal(answer, &env) != nil {
 			env = nil
 		}
-		if runErr == nil && env != nil {
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(answer)}}, StructuredContent: env}, nil
-		}
 		if env != nil {
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(answer)}}, StructuredContent: env, IsError: true}, nil
+			// The envelope is the answer, so it alone says whether the call failed: a check that finds problems is a good read, though its command exits 1.
+			errs, _ := env["errors"].([]any)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(answer)}}, StructuredContent: env, IsError: len(errs) > 0}, nil
 		}
 		// No answer in the envelope: what the command said on stderr is the Problem, a usage mistake (exit 2) refused.
 		said := strings.TrimSpace(stderr.String())

@@ -17,7 +17,7 @@ import (
 	"go.naywee.com/mankit/v5/internal/configdoc"
 )
 
-// Hidden is what the config door shows a secret value as; sent back in its place, the door gives it the value the file holds, so a scalar Hidden is good anywhere a check looks.
+// Hidden is what the config door shows a secret value as; sent back in its place, the door gives it the value the file holds, so a scalar Hidden is good where a secret key's value is (Config.Secrets).
 const Hidden = "<hidden>"
 
 // Problem is one problem in a text: its line from 1 (0 when none is known), where in the data as a JSON pointer, and what is wrong.
@@ -27,22 +27,35 @@ type Problem struct {
 	Detail string `json:"detail"`
 }
 
+// Config is what a config.yaml is checked with beyond its schema, as the config door writes it.
+type Config struct {
+	// ID is the app's product ID: a bare text (keys at the top, not the Resource form) is checked as spec of the app's Resource (configdoc.Form), each failure in spec at its own key's line; "" checks the text as it is.
+	ID string
+	// Secrets are where the door's secret keys sit among the app's keys, such as [confirm token]: a scalar Hidden there is the value the file holds, so it is good, and nowhere else.
+	Secrets [][]string
+}
+
 // Check is every problem of text against schema, a contracts path with an optional #<JSON pointer> fragment, in the order of their lines: a YAML syntax error is one problem at its line; else each failure at the line of the node it is about.
-// With id, an app's product ID, a bare config text (keys at the top, not the Resource form) is checked as the door writes it: its keys as spec of the app's Resource (configdoc.Form), each failure in spec at its own key's line.
-// An empty text has no problems, and neither has a scalar Hidden; an error is a schema contracts cannot check against.
-func Check(schema, id, text string) ([]Problem, error) {
+// With config, the text is a config.yaml: the first anchor, alias, merge key or key written twice is its one problem (Plain), as the door's write refuses it, and it is checked as config says.
+// An empty text has no problems; an error is a schema contracts cannot check against.
+func Check(schema, text string, config *Config) ([]Problem, error) {
 	out := []Problem{}
 	root, bad := parse(text)
 	if root == nil {
 		return append(out, bad...), nil
 	}
+	if config != nil {
+		if p := Plain(root); p != nil {
+			return []Problem{*p}, nil
+		}
+	}
 	v, bad := value(root)
 	if bad != nil {
 		return bad, nil
 	}
-	bare := id != "" && root.Kind == yaml.MappingNode && !configdoc.IsResource(root)
+	bare := config != nil && config.ID != "" && root.Kind == yaml.MappingNode && !configdoc.IsResource(root)
 	if bare {
-		v = map[string]any{"apiVersion": configdoc.APIVersion(id), "kind": configdoc.Kind, "metadata": map[string]any{"id": id}, "spec": v}
+		v = map[string]any{"apiVersion": configdoc.APIVersion(config.ID), "kind": configdoc.Kind, "metadata": map[string]any{"id": config.ID}, "spec": v}
 	}
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -64,10 +77,10 @@ func Check(schema, id, text string) ([]Problem, error) {
 			}
 		}
 		n, line := lookup(root, loc)
-		if n != nil && n.Kind == yaml.ScalarNode && n.Value == Hidden {
+		if n != nil && n.Kind == yaml.ScalarNode && n.Value == Hidden && config.secret(root, loc) {
 			continue
 		}
-		p := Problem{Line: line, Path: pointer(loc), Detail: f.Message}
+		p := Problem{Line: line, Path: pointer(loc), Detail: detailOf(f)}
 		if !seen[p] {
 			seen[p] = true
 			out = append(out, p)
@@ -80,6 +93,55 @@ func Check(schema, id, text string) ([]Problem, error) {
 		return strings.Compare(a.Path, b.Path)
 	})
 	return out, nil
+}
+
+// detailOf is f's reason for a person, decided by its keyword: a key unevaluatedProperties refuses has only "false schema" as its message.
+func detailOf(f contracts.Failure) string {
+	if f.Keyword == "unevaluatedProperties" {
+		return "key not allowed here"
+	}
+	return f.Message
+}
+
+// secret reports whether loc, a place in the text whose top node is root, is where one of the door's secret keys sits; a bare text's loc is already among the app's keys.
+func (c *Config) secret(root *yaml.Node, loc []string) bool {
+	if c == nil {
+		return false
+	}
+	if configdoc.IsResource(root) {
+		if len(loc) == 0 || loc[0] != "spec" {
+			return false
+		}
+		loc = loc[1:]
+	}
+	return slices.ContainsFunc(c.Secrets, func(s []string) bool { return slices.Equal(s, loc) })
+}
+
+// Plain is the first anchor, alias, merge key or key written twice in one section of n as a problem at its line, nil when there is none.
+// A config takes none of them, as a value they share could carry a secret past the keys that hide it: the one rule the check and the config door's write both keep.
+func Plain(n *yaml.Node) *Problem {
+	switch {
+	case n.Kind == yaml.AliasNode:
+		return &Problem{Line: n.Line, Detail: fmt.Sprintf("an alias (*%s); a config takes no anchors or aliases, so write the value itself", n.Value)}
+	case n.Anchor != "":
+		return &Problem{Line: n.Line, Detail: fmt.Sprintf("an anchor (&%s); a config takes no anchors or aliases, so write the value itself", n.Anchor)}
+	}
+	seen := map[string]int{}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			if c.Tag == "!!merge" {
+				return &Problem{Line: c.Line, Detail: "a merge key (<<); a config takes none, so write the keys themselves"}
+			}
+			if first, twice := seen[c.Value]; twice {
+				return &Problem{Line: c.Line, Detail: fmt.Sprintf("%s is written twice in its section (first on line %d); keep one", c.Value, first)}
+			}
+			seen[c.Value] = c.Line
+		}
+		if p := Plain(c); p != nil {
+			return p
+		}
+	}
+	return nil
 }
 
 // parse is the top node of text's one YAML document, nil with no problem for an empty text; a syntax error is a problem at its line, and so is a second document, as the config write refuses one.
