@@ -27,10 +27,10 @@ import (
 
 // The environment that starts this test binary again as another process on the same queue: what it does, where, and with what.
 const (
-	childEnv  = "MANKIT_QUEUE_CHILD"
-	folderEnv = "MANKIT_QUEUE_FOLDER"
-	argEnv    = "MANKIT_QUEUE_ARG"
-	timesEnv  = "MANKIT_QUEUE_TIMES"
+	childEnv  = "NW_MANKIT_TEST_QUEUE_CHILD"
+	folderEnv = "NW_MANKIT_TEST_QUEUE_FOLDER"
+	argEnv    = "NW_MANKIT_TEST_QUEUE_ARG"
+	timesEnv  = "NW_MANKIT_TEST_QUEUE_TIMES"
 )
 
 // TestMain lets a test start this binary again as another process that changes the same thing.

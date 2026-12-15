@@ -203,7 +203,7 @@ func machine(t *testing.T) string {
 	// The logs folder too, under ~/Library/Logs on macOS (G-STACK-8).
 	t.Setenv("XDG_STATE_HOME", filepath.Join(data, "state"))
 	t.Setenv("HOME", filepath.Join(data, "home"))
-	t.Setenv("SERVE_TEST_CHILD", strconv.Itoa(os.Getpid()))
+	t.Setenv("NW_MANKIT_TEST_SERVE_CHILD", strconv.Itoa(os.Getpid()))
 	return filepath.Join(data, home.Org, home.Folder("designer"), "servers")
 }
 
@@ -401,8 +401,8 @@ var _ io.Writer = (*syncBuffer)(nil)
 func TestMain(m *testing.M) {
 	runMCPChild()
 	// The child of serve --detach is this test binary started again: it runs the app's root, as a real app's binary would.
-	if parent, err := strconv.Atoi(os.Getenv("SERVE_TEST_CHILD")); err == nil && len(os.Args) > 1 && os.Args[1] == "serve" {
-		// SERVE_TEST_CHILD is the pid of the test binary that started it. Once that one is gone, killed too, no cleanup will stop this server,
+	if parent, err := strconv.Atoi(os.Getenv("NW_MANKIT_TEST_SERVE_CHILD")); err == nil && len(os.Args) > 1 && os.Args[1] == "serve" {
+		// NW_MANKIT_TEST_SERVE_CHILD is the pid of the test binary that started it. Once that one is gone, killed too, no cleanup will stop this server,
 		// so it stops itself: on Linux and macOS a child whose parent died is handed to another parent.
 		go func() {
 			for os.Getppid() == parent {

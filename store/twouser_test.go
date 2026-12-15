@@ -15,9 +15,9 @@ import (
 
 // TestTwoUsers is one step of testdata/twouser.sh, which runs each step as one of two users on one of two machines sharing a served folder.
 func TestTwoUsers(t *testing.T) {
-	s := served(t, os.Getenv("STORE_TWOUSER_DIR"))
+	s := served(t, os.Getenv("NW_MANKIT_TEST_STORE_TWOUSER_DIR"))
 	shop := []string{"shop/a.yml", "shop/b.yml", "shop/c/d.yml"}
-	switch role := os.Getenv("STORE_TWOUSER_ROLE"); role {
+	switch role := os.Getenv("NW_MANKIT_TEST_STORE_TWOUSER_ROLE"); role {
 	case "seed":
 		if err := put(t, s, "shop/a.yml", "a"); err != nil {
 			t.Fatal(err)
@@ -39,7 +39,7 @@ func TestTwoUsers(t *testing.T) {
 		if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != store.ReasonUnfinished {
 			t.Fatalf("the other user's change = %v, want refused unfinished_change", err)
 		}
-		for _, says := range strings.Fields(os.Getenv("STORE_TWOUSER_NAMES")) {
+		for _, says := range strings.Fields(os.Getenv("NW_MANKIT_TEST_STORE_TWOUSER_NAMES")) {
 			if !strings.Contains(p.Detail, says) {
 				t.Fatalf("the refusal %q does not name %q", p.Detail, says)
 			}
@@ -64,6 +64,6 @@ func TestTwoUsers(t *testing.T) {
 		}
 		fmt.Println("the other user's change went through")
 	default:
-		t.Fatalf("STORE_TWOUSER_ROLE %q is no step; testdata/twouser.sh runs this test", role)
+		t.Fatalf("NW_MANKIT_TEST_STORE_TWOUSER_ROLE %q is no step; testdata/twouser.sh runs this test", role)
 	}
 }

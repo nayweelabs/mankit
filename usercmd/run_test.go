@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -87,8 +88,8 @@ func TestAShellLineGetsItsValuesFromTheEnvironment(t *testing.T) {
 		if strings.Contains(strings.Join(cmd.Args, " "), v) {
 			t.Fatalf("%q: the value is in the line: %q", v, cmd.Args)
 		}
-		if !slices.Contains(cmd.Env, EnvPrefix+"hash="+v) {
-			t.Fatalf("%q: not in the environment", v)
+		if !slices.Contains(cmd.Env, EnvPrefix+"hash="+v) || !slices.Contains(cmd.Env, OldEnvPrefix+"hash="+v) {
+			t.Fatalf("%q: not in the environment under both names", v)
 		}
 		out, err := cmd.Output()
 		if err != nil {
@@ -124,6 +125,24 @@ func TestAShellLineRefusesAPlaceholderInQuotes(t *testing.T) {
 	}
 }
 
+func TestAShellLineMayStillNameTheOldVariable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh lines")
+	}
+	c := Command{Label: "show", Run: "printf '%s|%s' {x} {x}", Shell: true}
+	s, err := c.RunSpec(t.TempDir(), map[string]string{"x": "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Args = []string{"-c", `printf '%s|%s' "${NW_MANKIT_V_x}" "${MANKIT_V_x}"`}
+	cmd := exec.Command(s.Program, s.Args...)
+	cmd.Env = s.Env
+	out, err := cmd.Output()
+	if err != nil || string(out) != "one|one" {
+		t.Fatalf("got %q, %v, want one|one", out, err)
+	}
+}
+
 func TestAppendingToEnvKeepsTheEnvironment(t *testing.T) {
 	for _, sh := range []bool{false, true} {
 		c := Command{Label: "env", Run: "env", Shell: sh}
@@ -131,7 +150,7 @@ func TestAppendingToEnvKeepsTheEnvironment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd.Env = append(cmd.Env, "MANKIT_TEST_EXTRA=1")
+		cmd.Env = append(cmd.Env, "NW_MANKIT_TEST_EXTRA=1")
 		if !slices.ContainsFunc(cmd.Env, func(e string) bool { return strings.HasPrefix(e, "PATH=") }) {
 			t.Fatalf("shell %v: PATH is gone after an append: %q", sh, cmd.Env)
 		}
