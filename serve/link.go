@@ -272,10 +272,10 @@ func (a App) mcpLink(list *features.List, start, token string) (*linkItem, error
 		}
 		door.rows = [][2]string{{"Locked:", why}}
 	case errors.As(err, &p) && p.Reason == features.ReasonEnvOff:
-		door.Closed = "feature_off"
+		door.Closed = features.ReasonOff
 		door.rows = [][2]string{{"Closed:", fmt.Sprintf("switched off on this machine (%s=%s)", a.FeatureOffVariable(features.MCP.ID), features.OffValue)}}
-	case errors.As(err, &p) && p.Type == problem.TypeRefused:
-		door.Closed = "feature_off"
+	case errors.As(err, &p) && p.Reason == features.ReasonOff:
+		door.Closed = features.ReasonOff
 		door.rows = [][2]string{{"Closed:", fmt.Sprintf("switched off: `%s feature enable %s` switches it on", a.command(), features.MCP.ID)}}
 	default:
 		return nil, err
