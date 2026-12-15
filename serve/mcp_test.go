@@ -93,6 +93,7 @@ func mcpSite() serve.Site {
 		{Pattern: "GET /api/greeting/broken", Command: "greeting fail", Handler: h},
 		{Pattern: "GET /api/greeting/export", Command: "greeting export", Handler: h},
 		{Pattern: "GET /api/greeting/slow", Command: "greeting slow", Handler: h},
+		{Pattern: "POST /api/greeting/check", Command: "greeting check", Reads: true, Handler: h},
 		{Pattern: "GET /api/machine", Command: "machine show", Machine: true, Handler: h},
 		{Pattern: "POST /api/machine", Command: "machine set", Machine: true, Action: ask.Action{Type: ask.Settings}, Handler: h},
 	}}
@@ -193,7 +194,15 @@ func mcpRoot() *cobra.Command {
 		}
 		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })
 	}
-	thing.AddCommand(show, set, remove, hide, fail, export, slow)
+	// check is a POST that only reads: its tool changes nothing on either door, and --from, a file it reads, keeps it so over standard input and output.
+	check := &cobra.Command{Use: "check", Short: "Check a greeting", Args: cobra.NoArgs}
+	check.Flags().String("from", "", "the file whose greeting to check")
+	serve.ReadsFlag(check.Flags().Lookup("from"))
+	checkOut := app.Printer(check)
+	check.RunE = func(cmd *cobra.Command, _ []string) error {
+		return checkOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "checked"}, func(w io.Writer) { fmt.Fprintln(w, "checked") })
+	}
+	thing.AddCommand(show, set, remove, hide, fail, export, slow, check)
 	machine := &cobra.Command{Use: "machine", Short: "The machine itself"}
 	machineSet := &cobra.Command{Use: "set", Short: "Change the machine", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
 	ask.Flag(machineSet)
@@ -282,10 +291,16 @@ func TestMCPListsTheServedCommandsAsTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
+	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
 		t.Fatalf("tools %s", got)
 	}
 	show, set, remove := tools["greeting_show"], tools["greeting_set"], tools["greeting_remove"]
+	if a := tools["greeting_check"].Annotations; !a.ReadOnlyHint || !a.IdempotentHint || !strings.Contains(tools["greeting_check"].Description, "Changes nothing.") {
+		t.Fatalf("check, a POST that reads: %+v", a)
+	}
+	if schema, _ := json.Marshal(tools["greeting_check"].InputSchema); !strings.Contains(string(schema), `"from"`) {
+		t.Fatalf("check does not take its flag marked ReadsFlag: %s", schema)
+	}
 	if a := show.Annotations; !a.ReadOnlyHint || !a.IdempotentHint || a.OpenWorldHint == nil || *a.OpenWorldHint || !strings.Contains(show.Description, "Changes nothing.") {
 		t.Fatalf("show %+v %q", a, show.Description)
 	}
