@@ -210,7 +210,7 @@ func Load(path string, s Spec) ([]Command, error) {
 		if c.View == "" {
 			c.View = "all"
 		}
-		key, err := normalizeKey(c.Key)
+		key, err := NormalizeKey(c.Key)
 		if err != nil {
 			return nil, fmt.Errorf("%s: command %d (%s): %w", path, i+1, c.ID, err)
 		}
@@ -579,10 +579,8 @@ var named = []string{
 	"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
 }
 
-// normalizeKey checks k is a key a terminal can send and writes it the way
-// bubbletea names it: one character (Z, ?), ctrl+<letter>, alt+<character>,
-// or a named key such as f5. "" stays "": the command is palette only.
-func normalizeKey(k string) (string, error) {
+// NormalizeKey writes a config key as bubbletea names it; exported so every app checks keys with this one rule.
+func NormalizeKey(k string) (string, error) {
 	if k == "" {
 		return "", nil
 	}
