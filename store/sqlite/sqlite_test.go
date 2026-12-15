@@ -258,6 +258,36 @@ func TestOpenSaysWhatItMadePrivate(t *testing.T) {
 	}
 }
 
+// A link where the database is kept is never followed: closed, the scope is refused as not_owned, never read through the link.
+func TestClosedALinkAtTheDatabaseIsRefused(t *testing.T) {
+	dir := fresh(t)
+	off := true
+	a := app(t, &off)
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "elsewhere.sqlite"), file); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "served")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Served(a, root, func(store.Key) string { return filepath.Join(root, ".queue") })
+	if err == nil {
+		s.Close()
+		t.Fatal("a scope opened through a link at the database")
+	}
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Reason != store.ReasonNotOwned {
+		t.Fatalf("err = %v, want refused as %s", err, store.ReasonNotOwned)
+	}
+}
+
 func TestOnButUnusableItRefusesAndNeverFallsBackToFiles(t *testing.T) {
 	dir := fresh(t)
 	a := app(t, nil)

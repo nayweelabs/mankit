@@ -74,18 +74,22 @@ func (module) Open(at store.Place) (store.Backend, error) {
 	return store.KeeperBackend(k), nil
 }
 
-// Keeps reports whether at's app has its database: every scope of such an app is kept in it, so a closed feature still reads them there.
+// Keeps reports whether at's app has its database: every scope of such an app is kept in it, so a closed feature still reads them there; anything but a regular file there is refused as not_owned.
 func (module) Keeps(at store.Place) (bool, error) {
 	path, err := File(at.App.ID)
 	if err != nil {
 		return false, err
 	}
-	_, err = os.Lstat(path)
+	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the database %s cannot be read: %v", path, err))
+	}
+	// A link would be followed by Open, out of the private folder, so only a regular file counts, as a scope's own folder refuses one.
+	if !info.Mode().IsRegular() {
+		return false, problem.FailAt(problem.TypeFailed, store.ReasonNotOwned, "", fmt.Sprintf("the database %s is not a regular file, such as a link, so it is not used", path))
 	}
 	return true, nil
 }
