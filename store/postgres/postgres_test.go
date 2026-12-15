@@ -33,8 +33,8 @@ import (
 
 // The variables these tests read: a server of the tester's own, and where embedded PostgreSQL keeps the binaries it downloads.
 const (
-	urlVar   = "MANKIT_TEST_POSTGRES_URL"
-	cacheVar = "MANKIT_TEST_POSTGRES_CACHE"
+	urlVar   = "NW_MANKIT_TEST_POSTGRES_URL"
+	cacheVar = "NW_MANKIT_TEST_POSTGRES_CACHE"
 )
 
 var (
@@ -44,7 +44,7 @@ var (
 	noServer string
 )
 
-// TestMain finds a PostgreSQL: the tester's own at MANKIT_TEST_POSTGRES_URL, else an embedded one it starts and stops; a process a test starts uses its parent's.
+// TestMain finds a PostgreSQL: the tester's own at NW_MANKIT_TEST_POSTGRES_URL, else an embedded one it starts and stops; a process a test starts uses its parent's.
 func TestMain(m *testing.M) {
 	testhome.RunAround(func() int {
 		if os.Getenv(roleVar) != "" {
@@ -345,9 +345,9 @@ func TestRedactedHidesThePasswordWhereverTheURLHoldsIt(t *testing.T) {
 
 // The steps of the tests that run this test binary again as another process.
 const (
-	roleVar  = "POSTGRES_TEST_ROLE"
-	dirVar   = "POSTGRES_TEST_DIR"
-	dsnVar   = "POSTGRES_TEST_DSN"
+	roleVar  = "NW_MANKIT_TEST_POSTGRES_ROLE"
+	dirVar   = "NW_MANKIT_TEST_POSTGRES_DIR"
+	dsnVar   = "NW_MANKIT_TEST_POSTGRES_DSN"
 	adds     = 25
 	cutShort = 3
 )
