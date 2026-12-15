@@ -89,7 +89,8 @@ func Path(app string) string {
 const oldFile = "commands.yaml"
 
 // Migrate moves <dir>/commands.yaml into path (config.yaml next to it):
-// renamed when there is no config.yaml yet, which keeps its comments, else
+// renamed when there is no config.yaml yet, which keeps its comments (written
+// in the app's own form, Form, for an app past v1), else
 // appended when config.yaml has no commands yet. The old file stays as
 // commands.yaml.migrated. It reports what it did, "" for nothing.
 func Migrate(path string) (string, error) {
@@ -113,9 +114,21 @@ func Migrate(path string) (string, error) {
 		if err != nil {
 			return err
 		}
-		if !curThere {
+		if !curThere && configdoc.Version(configdoc.IDOf(path)) == 1 {
 			did = fmt.Sprintf("moved %s to %s", old, path)
 			return tx.Move(oldFile, "config.yaml", store.Holds(b.Sum))
+		}
+		if !curThere {
+			// An app past v1 reads only its own form, so the old file is written as a Resource of it, as every new config.yaml is.
+			body, err := configdoc.Form(path, b.Body)
+			if err != nil {
+				return fmt.Errorf("%s: %w", old, err)
+			}
+			if err := tx.Put("config.yaml", body, store.Absent()); err != nil {
+				return err
+			}
+			did = fmt.Sprintf("moved %s into %s (the old file is %s.migrated)", old, path, oldFile)
+			return tx.Move(oldFile, oldFile+".migrated", store.Holds(b.Sum))
 		}
 		var f file
 		if err := configdoc.Decode(path, cur.Body, &f); err != nil {
