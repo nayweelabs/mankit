@@ -113,6 +113,8 @@ func Command(a serve.App, files Files) (*cobra.Command, error) {
 	// The route's body text, so a tool over /mcp, which reads no file of the server's, takes the text.
 	serve.RemoteFlag(check.Flags().Lookup("text"))
 	check.Flags().StringVar(&textFile, "text-file", "", "the file whose text to check; standard input when neither is given")
+	// A file it only reads, so the tool over standard input and output stays read-only.
+	serve.ReadsFlag(check.Flags().Lookup("text-file"))
 	check.MarkFlagsMutuallyExclusive("text", "text-file")
 	checkOut := a.Printer(check)
 	check.RunE = func(c *cobra.Command, args []string) error {
