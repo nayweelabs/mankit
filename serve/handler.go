@@ -604,19 +604,13 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		log = os.Stderr
 	}
 	rt.Handler = withLog(told(rt.Handler, rt, site.Features, parts, log), log)
-	// A change to the system itself is never remembered (G-STACK-6); without Site.Remember the app keeps no answer, so remember is a yes.
-	// The answer is kept once the change worked (a 2xx), never before; a save that fails then is logged and the change stays.
+	// A change to the system itself is never remembered (G-STACK-13); without Site.Remember the app keeps no answer, so remember is a yes.
+	// The answer is kept once the change worked (a 2xx), never before, by ask.Keep; a save that fails then is logged and the change stays.
 	run := func(w http.ResponseWriter, r *http.Request, action ask.Action, remember bool) {
-		if !remember || site.Remember == nil || action.System {
-			rt.Handler(w, r)
-			return
-		}
 		sw := &statusWriter{ResponseWriter: w}
 		rt.Handler(sw, r)
-		if sw.status != 0 && (sw.status < 200 || sw.status > 299) {
-			return
-		}
-		if err := site.Remember(action.Type); err != nil {
+		worked := sw.status == 0 || sw.status >= 200 && sw.status <= 299
+		if err := ask.Keep(action, remember, worked, site.Remember); err != nil {
 			fmt.Fprintf(log, "%s %s: the change was made, but the answer for %s could not be saved: %v\n", r.Method, r.URL.Path, action.Type, err)
 		}
 	}

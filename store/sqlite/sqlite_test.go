@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -26,13 +27,13 @@ func TestMain(m *testing.M) { testhome.Run(m) }
 
 var ctx = context.Background()
 
-// app is an app with the SQLite adapter on its list, switched off when off holds it.
-func app(t testing.TB, off *bool) store.App {
+// app is an app with the SQLite adapter on its list, switched off when off holds it, and closed further by closers.
+func app(t testing.TB, off *bool, closers ...features.Closer) store.App {
 	t.Helper()
 	list := features.New([]features.Feature{sqlite.Feature}, features.Store{
 		Off:  func() ([]string, error) { return map[bool][]string{true: {sqlite.Feature.ID}}[off != nil && *off], nil },
 		Keep: func(string, bool) error { return nil },
-	})
+	}, closers...)
 	if err := sqlite.Attach(list); err != nil {
 		t.Fatal(err)
 	}
@@ -125,10 +126,9 @@ func TestAnOwnScopePassesTheConformanceSuite(t *testing.T) {
 	})
 }
 
-func TestOnTheThingsAreInTheDatabaseAndOffInFiles(t *testing.T) {
+func TestOnTheThingsAreInTheDatabase(t *testing.T) {
 	dir := fresh(t)
-	off := false
-	a := app(t, &off)
+	a := app(t, nil)
 	put(t, served(t, a, dir), "shop/a.yml", "in sqlite")
 	file, err := sqlite.File(a.ID)
 	if err != nil {
@@ -143,13 +143,64 @@ func TestOnTheThingsAreInTheDatabaseAndOffInFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "served", "shop")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a file was written in the served folder: %v", err)
 	}
-	off = true
-	if got := state(t, served(t, a, dir)); len(got) != 0 {
-		t.Fatalf("switched off, the scope is its files, yet holds %v", got)
+}
+
+func TestClosedItStillReadsItsDatabaseAndRefusesEveryWrite(t *testing.T) {
+	closedBy := func(by string) features.Closer {
+		return features.Closer{By: by, Closed: func() ([]string, error) { return []string{sqlite.Feature.ID}, nil }}
 	}
-	off = false
-	if got := state(t, served(t, a, dir)); !maps.Equal(got, map[string]string{"shop/a.yml": "in sqlite"}) {
-		t.Fatalf("switched on again, the scope holds %v", got)
+	for _, c := range []struct {
+		name    string
+		off     bool
+		closers []features.Closer
+		reason  string
+	}{
+		{"switched off", true, nil, features.ReasonOff},
+		{"unlicensed", false, []features.Closer{closedBy(features.License)}, features.ReasonLocked},
+		{"off on this machine", false, []features.Closer{closedBy(features.Env)}, features.ReasonEnvOff},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := fresh(t)
+			put(t, served(t, app(t, nil), dir), "shop/a.yml", "in sqlite")
+			s := served(t, app(t, &c.off, c.closers...), dir)
+			want := map[string]string{"shop/a.yml": "in sqlite"}
+			if got := state(t, s); !maps.Equal(got, want) {
+				t.Fatalf("closed, the scope reads %v, want its database's %v", got, want)
+			}
+			// One thing is there already and one is new, which takes the folder's turn first.
+			for thing, k := range map[store.Key]store.Key{"shop": "shop/b.yml", "till": "till/c.yml"} {
+				err := s.Change(ctx, thing, "put", func(tx store.Tx) error { return tx.Put(k, []byte("x"), store.Anything()) })
+				var p *problem.Problem
+				if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != c.reason || !strings.Contains(p.Detail, sqlite.Feature.ID) {
+					t.Fatalf("put %s: err = %v, want refused as %s naming %s", k, err, c.reason, sqlite.Feature.ID)
+				}
+			}
+			for _, thing := range []string{"shop", "till"} {
+				if _, err := os.Stat(filepath.Join(dir, "served", thing)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s was written to files: %v", thing, err)
+				}
+			}
+			if got := state(t, served(t, app(t, nil), dir)); !maps.Equal(got, want) {
+				t.Fatalf("on again, the scope holds %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestOffBeforeItsDatabaseIsMadeTheAppKeepsFiles(t *testing.T) {
+	dir := fresh(t)
+	off := true
+	a := app(t, &off)
+	put(t, served(t, a, dir), "shop/a.yml", "in a file")
+	if body, err := os.ReadFile(filepath.Join(dir, "served", "shop", "a.yml")); err != nil || string(body) != "in a file" {
+		t.Fatalf("the file holds %q, %v", body, err)
+	}
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("switched off, a database was made: %v", err)
 	}
 }
 

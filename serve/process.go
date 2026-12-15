@@ -14,8 +14,8 @@ import (
 
 // The child of serve --detach is told what it is by the environment, never by a flag a user could type.
 const (
-	detachedEnv  = "MANKIT_SERVE_DETACHED"
-	logEnv       = "MANKIT_SERVE_LOG"
+	detachedEnv  = "NW_MANKIT_SERVE_DETACHED"
+	logEnv       = "NW_MANKIT_SERVE_LOG"
 	startTimeout = 15 * time.Second
 )
 

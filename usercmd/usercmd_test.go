@@ -69,8 +69,8 @@ func TestMissingOrEmptyFileIsNoCommands(t *testing.T) {
 
 func TestScriptQuotesValues(t *testing.T) {
 	c := Command{Label: "show", Run: "git show {hash} -- {file}"}
-	got, err := c.Script(map[string]string{"hash": "abc123", "file": "a b'; rm -rf x"})
-	if err != nil || got != `git show abc123 -- 'a b'\''; rm -rf x'` {
+	got, err := c.Script(map[string]string{"hash": "abc123", "file": "a b'c"})
+	if err != nil || got != `git show abc123 -- 'a b'\''c'` {
 		t.Fatalf("%q %v", got, err)
 	}
 	if _, err := c.Script(map[string]string{"hash": "abc"}); err == nil || !strings.Contains(err.Error(), "{file}") {

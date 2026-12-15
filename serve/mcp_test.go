@@ -26,7 +26,7 @@ import (
 )
 
 // mcpChild marks this test binary started again as the app of the MCP tests: as mcp itself, and as each command a tool runs.
-const mcpChild = "MCP_TEST_CHILD"
+const mcpChild = "NW_MANKIT_TEST_MCP_CHILD"
 
 // greetingFile is where greeting set writes, so the test sees the change a tool made.
 func greetingFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "greeting") }

@@ -3,12 +3,19 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
 )
 
-// Opener is the module an app attaches to an enterprise feature (ADR-E9) whose adapter lives in a package of its own, such as store/mongostore: it opens one scope as a Backend.
+// Opener is the module an app attaches to an enterprise feature (ADR-E9) whose adapter lives in a package of its own, such as store/sqlite: the first one on in the app's list opens each scope as a Backend, and with none on a scope is kept in files.
+// While its feature is closed (switched off, off on this machine, or locked by the license), a scope it Keeps is still opened through it and read there, every write refused naming the feature: it never falls back to files, which would hide what it keeps.
 type Opener interface {
 	Open(at Place) (Backend, error)
+	// Keeps reports whether the scope at is kept here already; it must not make anything.
+	Keeps(at Place) (bool, error)
 }
 
 // Place is the scope a Backend keeps: the app it writes for, its folder, which names it, and whether it is one of the app's own private folders.
@@ -60,19 +67,48 @@ func (w Want) Check(at Key, there, folder bool, body []byte) error {
 // kinds is each op's kind as a Write names it.
 var kinds = [...]WriteKind{opPut: WritePut, opRemove: WriteRemove, opMove: WriteMove}
 
-// backendOpener is an Opener as pick takes it.
-type backendOpener struct{ o Opener }
+// backendOpener is an Opener as pick takes it; closed, when set, refuses every write of the scopes it opens.
+type backendOpener struct {
+	o      Opener
+	closed error
+}
 
 func (b backendOpener) open(s *Scope) (adapter, error) {
-	be, err := b.o.Open(Place{App: s.app, Root: s.root, Private: s.private})
+	be, err := b.o.Open(s.place())
 	if err != nil {
 		return nil, err
 	}
-	return backend{be}, nil
+	return backend{be, b.closed}, nil
 }
 
-// backend is a Backend as the port drives it: no journal, no marks, so nothing is ever cut short, settled or blocked.
-type backend struct{ b Backend }
+// place is the scope as a Backend names it.
+func (s *Scope) place() Place { return Place{App: s.app, Root: s.root, Private: s.private} }
+
+// closedBy is the refusal of every write to a scope that the closed feature id keeps, by what closes it (G-STACK-15).
+func closedBy(list *features.List, id string) (*problem.Problem, error) {
+	reason, by := features.ReasonOff, "the owner's switch"
+	locked, err := list.LockedBy(id)
+	if err != nil {
+		return nil, err
+	}
+	env, err := list.OffByEnv(id)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case locked != "":
+		reason, by = features.ReasonLocked, "the "+locked
+	case env:
+		reason, by = features.ReasonEnvOff, "this machine's variable"
+	}
+	return problem.Fail(problem.TypeRefused, reason, fmt.Sprintf("the feature %s keeps this scope and is closed by %s, so the scope is only read: nothing is written, and nothing goes to files instead", id, by)), nil
+}
+
+// backend is a Backend as the port drives it: no journal, no marks, so nothing is ever cut short or settled, and blocked only while its feature is closed.
+type backend struct {
+	b      Backend
+	closed error
+}
 
 func (a backend) get(key Key) (Item, bool, error) { return a.b.Get(key) }
 
@@ -99,7 +135,7 @@ func (a backend) revision() (string, error) { return a.b.Revision() }
 
 func (a backend) settle(context.Context, Key) error { return nil }
 
-func (a backend) blocked(*turns, Key) error { return nil }
+func (a backend) blocked(*turns, Key) error { return a.closed }
 
 func (a backend) commit(t *turns, ops []op) error {
 	if t.over() {
