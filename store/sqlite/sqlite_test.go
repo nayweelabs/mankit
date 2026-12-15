@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -145,6 +146,24 @@ func TestOnTheThingsAreInTheDatabase(t *testing.T) {
 	}
 }
 
+// A data folder whose path holds a ? or a # still keeps the database at File, not at a path cut short there.
+func TestADataPathWithURLSignsKeepsTheDatabaseAtFile(t *testing.T) {
+	dir := fresh(t)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "da?ta #1%20"))
+	a := app(t, nil)
+	put(t, served(t, a, dir), "shop/a.yml", "in sqlite")
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("the database %s: %v", file, err)
+	}
+	if got := state(t, served(t, a, dir)); got["shop/a.yml"] != "in sqlite" {
+		t.Fatalf("opened again, the scope holds %v", got)
+	}
+}
+
 func TestClosedItStillReadsItsDatabaseAndRefusesEveryWrite(t *testing.T) {
 	closedBy := func(by string) features.Closer {
 		return features.Closer{By: by, Closed: func() ([]string, error) { return []string{sqlite.Feature.ID}, nil }}
@@ -187,6 +206,37 @@ func TestClosedItStillReadsItsDatabaseAndRefusesEveryWrite(t *testing.T) {
 	}
 }
 
+// Closed, opening a scope the database never held only reads: no revision row and no thing is added.
+func TestClosedANewScopeAddsNothingToTheDatabase(t *testing.T) {
+	dir := fresh(t)
+	a := app(t, nil)
+	put(t, served(t, a, dir), "shop/a.yml", "in sqlite")
+	off := true
+	s := served(t, app(t, &off), filepath.Join(dir, "new"))
+	if got := state(t, s); len(got) != 0 {
+		t.Fatalf("a new scope reads %v, want nothing", got)
+	}
+	if err := s.Change(ctx, "shop", "put", func(tx store.Tx) error { return tx.Put("shop/b.yml", []byte("x"), store.Anything()) }); err == nil {
+		t.Fatal("closed, a write was kept")
+	}
+	s.Close()
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for table, want := range map[string]int{"mankit_store_revisions": 1, "mankit_store_things": 1} {
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != want {
+			t.Fatalf("%s holds %d rows, %v; want %d, the one scope switched on", table, n, err, want)
+		}
+	}
+}
+
 func TestOffBeforeItsDatabaseIsMadeTheAppKeepsFiles(t *testing.T) {
 	dir := fresh(t)
 	off := true
@@ -201,6 +251,58 @@ func TestOffBeforeItsDatabaseIsMadeTheAppKeepsFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("switched off, a database was made: %v", err)
+	}
+}
+
+// A database folder others could read is made this user's alone, and said on the app's log as a files scope says it.
+func TestOpenSaysWhatItMadePrivate(t *testing.T) {
+	dir := fresh(t)
+	a := app(t, nil)
+	var log strings.Builder
+	a.Log = &log
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	served(t, a, dir)
+	if !strings.Contains(log.String(), filepath.Dir(file)+" was open to other users") {
+		t.Fatalf("the log says %q, want the folder made private", log.String())
+	}
+}
+
+// A link where the database is kept is never followed: closed, the scope is refused as not_owned, never read through the link.
+func TestClosedALinkAtTheDatabaseIsRefused(t *testing.T) {
+	dir := fresh(t)
+	off := true
+	a := app(t, &off)
+	file, err := sqlite.File(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "elsewhere.sqlite"), file); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "served")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Served(a, root, func(store.Key) string { return filepath.Join(root, ".queue") })
+	if err == nil {
+		s.Close()
+		t.Fatal("a scope opened through a link at the database")
+	}
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Reason != store.ReasonNotOwned {
+		t.Fatalf("err = %v, want refused as %s", err, store.ReasonNotOwned)
 	}
 }
 

@@ -1,6 +1,7 @@
 // Package sqlite is the feature store-sqlite: while it is on, every scope the app opens through the store is kept in one SQLite database in the app's data folder instead of in files (ADR-S22);
 // once that database is there, a closed feature still reads it and refuses every write, never falling back to files (store.Opener).
 // It is sqlstore with bun's SQLite dialect over a driver in pure Go, so no build needs cgo. As every storage adapter but files, it is an enterprise feature (ADR-E9).
+// A scope switched on starts empty: nothing moves from files yet (card b219).
 package sqlite
 
 import (
@@ -42,24 +43,30 @@ func Attach(list *features.List) error {
 
 type module struct{}
 
-// Open is the scope at in the database of its app, made with its folder when it is not there.
+// Open is the scope at in the database of its app, made with its folder when it is not there, unless at is closed: Keeps said the database is there, and nothing is made.
 func (module) Open(at store.Place) (store.Backend, error) {
 	path, err := File(at.App.ID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := disk.Private(filepath.Dir(path)); err != nil {
+	tightened, err := disk.Private(filepath.Dir(path))
+	if err != nil {
 		reason := ""
 		if errors.Is(err, disk.ErrNotOwned) || errors.Is(err, disk.ErrLink) {
 			reason = store.ReasonNotOwned
 		}
 		return nil, problem.FailAt(problem.TypeFailed, reason, "", fmt.Sprintf("the folder of %s's database cannot be used: %v", at.App.ID, err))
 	}
+	at.App.Tightened(tightened)
 	sqldb, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the database %s cannot be opened: %v", path, err))
 	}
-	k, err := sqlstore.Open(context.Background(), bun.NewDB(sqldb, sqlitedialect.New()), at.Root)
+	db := bun.NewDB(sqldb, sqlitedialect.New())
+	if at.Closed {
+		return store.KeeperBackend(sqlstore.Opened(db, at.Root)), nil
+	}
+	k, err := sqlstore.Open(context.Background(), db, at.Root)
 	if err != nil {
 		sqldb.Close()
 		return nil, err
@@ -67,18 +74,22 @@ func (module) Open(at store.Place) (store.Backend, error) {
 	return store.KeeperBackend(k), nil
 }
 
-// Keeps reports whether at's app has its database: every scope of such an app is kept in it, so a closed feature still reads them there.
+// Keeps reports whether at's app has its database: every scope of such an app is kept in it, so a closed feature still reads them there; anything but a regular file there is refused as not_owned.
 func (module) Keeps(at store.Place) (bool, error) {
 	path, err := File(at.App.ID)
 	if err != nil {
 		return false, err
 	}
-	_, err = os.Lstat(path)
+	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the database %s cannot be read: %v", path, err))
+	}
+	// A link would be followed by Open, out of the private folder, so only a regular file counts, as a scope's own folder refuses one.
+	if !info.Mode().IsRegular() {
+		return false, problem.FailAt(problem.TypeFailed, store.ReasonNotOwned, "", fmt.Sprintf("the database %s is not a regular file, such as a link, so it is not used", path))
 	}
 	return true, nil
 }
@@ -101,5 +112,6 @@ func dsn(path string) string {
 	q.Add("_pragma", "busy_timeout(30000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(FULL)")
-	return "file:" + path + "?" + q.Encode()
+	// As a URL, a ? or # in the path is escaped, which SQLite decodes, instead of cutting the path short.
+	return (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
 }
