@@ -20,9 +20,10 @@ three, instead of being made three times.
 | `list` | The left-hand list: the highlighted row wraps to show its whole text, with scrolling and mouse clicks that account for it |
 | `split` | The border between the list and the pane: `[` widens the pane, `]` the list, `=` resets, or drag the border; the list keeps its width when the window grows, saved in `<app folder>/split` |
 | `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own. `settings/cli` adds `<app> config list` and `<app> config set <key> <value>` |
-| `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a shell line with the selection filled in. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. The file's form, mankit's keys and a command's fields are contracts mankit/v3 app-config |
+| `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a line with the selection filled in, run without a shell (each value one argument) unless the command says `shell: true`. In `shell: true` commands values arrive as data in the environment, as `"${NW_MANKIT_V_name}"` (prefix `usercmd.ValuePrefix`; the old `MANKIT_V_name`, `usercmd.EnvPrefix`, now deprecated, is set too for one release); don't hand them to `eval`, `sh -c` or arithmetic. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. The file's form, mankit's keys and a command's fields are contracts mankit/v3 app-config |
 | `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository |
 | `build` | Whether the running binary is a release or a dev build: `build.Released()`, set only by the release tag stamped at build, and the product line it is sold as: `build.Line()` (see [Release or dev build](#release-or-dev-build)) |
+| `envname` | For a renamed environment variable: `envname.Lookup(newName, oldName)` reads the new name, else the old one with a one-line notice on stderr (G-STACK-20); new wins when both are set. A product uses it for one release, then drops the old name |
 | `home` | Where the org's apps keep their files: the org's config and data folders and a folder per product, `<product id>-dev` in a dev build; it names paths and writes nothing |
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
@@ -34,8 +35,10 @@ three, instead of being made three times.
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
-| `store/sqlstore` | A store scope in a SQL database through bun, in any dialect bun speaks: what a database adapter shares; a `store.Keeper` behind the port, so turns, Wants and the read-back stay the store's |
-| `store/sqlite` | The enterprise feature `store-sqlite`: `sqlstore` over SQLite in pure Go; on, every scope the app opens is kept in one database in its data folder, never in files |
+| `store/sqlstore` | What a SQL database adapter shares: a store scope in any dialect bun speaks; its rules in the package's doc comment |
+| `store/sqlite` | The enterprise feature `store-sqlite`: the app's store in one SQLite database in its data folder; its rules in the package's doc comment |
+| `github` | The one GitHub port: small area interfaces over one REST adapter, its rules in the package's doc comment; `github/githubtest` is the fake, a GitHub emulator and the suite both pass |
+| `runner` | The one port for starting processes: `Runner.Start(ctx, Spec)` gives a `Process` (Pid, Wait, Stop); its rules in the package's doc comment. `runner.Local` starts real processes (a Spec's Mode: own group, the caller's terminal, or own session without a terminal; a stop is SIGINT then SIGKILL); `runner/runnertest.Fake` records each Spec and answers from a script without a process. `usercmd`'s `Command.RunSpec` builds a command's Spec |
 
 ## Settings
 
@@ -334,12 +337,11 @@ archive := &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if answer.Remember {
-			if err := ask.Remember(path, ask.Archive); err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: archive will still ask:", err)
-			}
+		made := board.Archive(args[0])
+		if err := ask.Keep(action, answer.Remember, made == nil, func(t ask.Type) error { return ask.Remember(path, t) }); err != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), "warning: archive will still ask:", err)
 		}
-		return board.Archive(args[0])
+		return made
 	},
 }
 ask.Flag(archive)
@@ -359,8 +361,9 @@ app archive 7 < /dev/null; echo $?   # refused: archive card 7; pass --yes to ma
 ### prefs: the same asking in every app
 
 `prefs.Asker` is the example above, done once: it resolves the style from the
-app's config, asks with `ask.Change`, and saves `never` when the user asks to
-stop asking. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
+app's config, asks with `ask.Change`, and its `done` saves `never` only once
+the app's change worked (`AskDone` and `ask.Keep`, their doc comments; serve
+keeps it at the same moment). `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data and the app's `Extra` places) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
@@ -377,9 +380,13 @@ o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: ask
 err := prefs.AddTo(root, o)
 site.Routes = append(site.Routes, prefs.Routes(o)...)
 // in a verb:
-if err := asker.Ask(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"}); err != nil {
+done, err := asker.AskDone(cmd, ask.Action{Type: ask.Delete, What: "delete branch x", Name: "x"})
+if err != nil {
 	return err
 }
+err = deleteBranch("x")
+done(err) // keeps "never ask again" only if the change worked
+return err
 ```
 
 ## Serve

@@ -66,6 +66,15 @@ func stylesIn(path string, doc *yaml.Node) (map[Type]Style, error) {
 // Remember saves never for t in the config file at path, after the user asked to stop asking for it.
 func Remember(path string, t Type) error { return Set(path, t, Never) }
 
+// Keep keeps the answer only once the change worked, the one moment every door keeps it at: when worked and remember are set, keep is not nil
+// and a is not a change to the system itself, keep saves the answer for a.Type, such as with Remember; otherwise it keeps nothing, so the question stays on.
+func Keep(a Action, remember, worked bool, keep func(Type) error) error {
+	if !worked || !remember || keep == nil || a.System {
+		return nil
+	}
+	return keep(a.Type)
+}
+
 // Set writes style s for t into path's confirm: section, in either form of the file (spec's in the Resource form), keeping every other key; an empty s removes t, so its default holds.
 // It goes through the store (store.EditFile): inside a change that holds the folder's turn, such as remembering an answer in an app's change of its config folder, it joins that change.
 func Set(path string, t Type, s Style) error { return SetAll(path, []Pick{{t, s}}) }

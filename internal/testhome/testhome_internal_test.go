@@ -41,3 +41,15 @@ func TestOnlyAParentRunsHomeIsInherited(t *testing.T) {
 		}
 	}
 }
+
+// The marker of the temp home has no fallback: the name it had before G-STACK-20 is not read.
+func TestAnOldMarkerNameIsNotRead(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), prefix+"x")
+	get := map[string]string{"MANKIT_TEST_HOME": dir, "HOME": filepath.Join(dir, "home")}
+	for name := range folders {
+		get[name] = dir
+	}
+	if inherited(func(k string) string { return get[k] }) {
+		t.Fatal("the old marker name was read")
+	}
+}

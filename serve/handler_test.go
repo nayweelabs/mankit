@@ -1376,3 +1376,29 @@ func TestYesInOneCallIsConfirmYesWithBearer(t *testing.T) {
 		}
 	}
 }
+
+// "Never ask again" with a change that fails keeps nothing, so the next request is asked again; with a change that works it is kept in the app's config and the next is not.
+func TestServeKeepsNeverAskAgainOnlyOnceTheChangeWorks(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	status := http.StatusInternalServerError
+	s := serve.Site{Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }}},
+		Styles:   func() (map[ask.Type]ask.Style, error) { return ask.Load(config) },
+		Remember: func(t ask.Type) error { return ask.Remember(config, t) }}
+	h, err := serveHandler(t, app, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := remembered(t, h, "POST", "/api/x", ""); w.Code != status {
+		t.Fatalf("failed change: status %d: %s", w.Code, w.Body)
+	}
+	if w := call(t, h, "POST", "/api/x", "", nil); w.Code != http.StatusPreconditionRequired {
+		t.Fatalf("after a failed change: status %d, want the question again: %s", w.Code, w.Body)
+	}
+	status = http.StatusOK
+	if w := remembered(t, h, "POST", "/api/x", ""); w.Code != status {
+		t.Fatalf("worked change: status %d: %s", w.Code, w.Body)
+	}
+	if w := call(t, h, "POST", "/api/x", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("after a worked change: status %d, want no question: %s", w.Code, w.Body)
+	}
+}
