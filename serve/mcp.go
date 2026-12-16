@@ -179,6 +179,8 @@ func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes str
 		}
 		if n := len(textFlags(found)); n > 1 {
 			return nil, fmt.Errorf("serve: the command %q has %d flags marked TextFlag; a tool takes one text", sc.name, n)
+		} else if n == 1 && found.Flag(textProperty) != nil {
+			return nil, fmt.Errorf("serve: the command %q has a flag named %s beside its flag marked TextFlag, whose text is the tool's input %s", sc.name, textProperty, textProperty)
 		}
 		tool := toolOf(a, sc, found, r.givenNames, r.remote, changes)
 		if !toolNames.MatchString(tool.Name) {
@@ -322,10 +324,11 @@ func inputOf(c *cobra.Command, given []string, remote bool) map[string]any {
 	c.NonInheritedFlags().VisitAll(add)
 	c.InheritedFlags().VisitAll(add)
 	if f := textOf(c, given); f != nil {
-		props[textProperty] = map[string]any{
-			"type":        "string",
-			"description": "the text to read, in place of a file: the command reads it on standard input, as --" + f.Name + " - does; not with " + f.Name,
+		about := "the text to read, in place of a file: the command reads it on standard input, as --" + f.Name + " - does"
+		if takes(f, given, remote) {
+			about += "; not with " + f.Name
 		}
+		props[textProperty] = map[string]any{"type": "string", "description": about}
 	}
 	if words := strings.Fields(c.Use); len(words) > 1 {
 		props[argsProperty] = map[string]any{
@@ -414,7 +417,8 @@ func ReadsFlag(f *pflag.Flag) {
 }
 
 // TextFlag marks f as a flag that reads a file, or - for standard input, such as -f: the tool takes the text itself as its input text, on both doors, and runs the command with f set to - and the text on standard input.
-// It reads only, as ReadsFlag: over standard input and output the tool takes f too, and a call giving both text and f is refused with ReasonWrongArgs. A command has one such flag at most.
+// The flag itself only reads, as ReadsFlag; whether the tool changes data stays its route's, so a TextFlag on a writing route, such as apply -f, gives a changing tool that runs with --yes.
+// Over standard input and output the tool takes f too, and a call giving both text and f is refused with ReasonWrongArgs. A command has one such flag at most, and no flag named text beside it.
 func TextFlag(f *pflag.Flag) {
 	if f == nil {
 		panic("serve: TextFlag of a flag that is not there")

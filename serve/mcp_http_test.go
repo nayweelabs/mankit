@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/serve"
@@ -145,7 +146,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,heard_show" {
+	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_load,greeting_remove,greeting_set,greeting_show,greeting_slow,heard_show" {
 		t.Fatalf("tools %s", got)
 	}
 	res, env := callTool(t, s, "greeting_show", nil)
@@ -163,7 +164,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 	if err := os.WriteFile(hearOff(), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow" {
+	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_check,greeting_export,greeting_fail,greeting_load,greeting_remove,greeting_set,greeting_show,greeting_slow" {
 		t.Fatalf("tools after hear went off %s", got)
 	}
 }
@@ -279,7 +280,7 @@ func TestMCPOverHTTPMarksTheChangingTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range list.Tools {
-		changing := tool.Name == "greeting_set" || tool.Name == "greeting_remove"
+		changing := tool.Name == "greeting_set" || tool.Name == "greeting_remove" || tool.Name == "greeting_load"
 		if tool.Annotations.ReadOnlyHint == changing {
 			t.Errorf("%s: ReadOnlyHint %v", tool.Name, tool.Annotations.ReadOnlyHint)
 		}
@@ -558,4 +559,55 @@ func inputSchemaOf(t *testing.T, s *mcp.ClientSession, name string) string {
 	}
 	t.Fatalf("no tool %s", name)
 	return ""
+}
+
+// A TextFlag on a writing route, as apply -f is, leaves its tool a changing one on both doors: marked so, run with --yes after the assistant's ask, and the text reaches the command.
+func TestMCPATextOnAWritingRouteStaysAChange(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	for door, s := range map[string]*mcp.ClientSession{"stdio": mcpSession(t), "/mcp": mcpRemote(t, addr, token)} {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		list, err := s.ListTools(ctx, nil)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range list.Tools {
+			if tool.Name == "greeting_load" && (tool.Annotations.ReadOnlyHint || !strings.Contains(tool.Description, "Changes data:")) {
+				t.Errorf("%s: load, a change, is read-only: %+v %q", door, tool.Annotations, tool.Description)
+			}
+		}
+		want := "loaded over " + door
+		res, env := callTool(t, s, "greeting_load", map[string]any{"text": want})
+		if res.IsError || env["data"].(map[string]any)["text"] != want {
+			t.Errorf("%s: load %v %v", door, res.IsError, env)
+		}
+		if b, err := os.ReadFile(greetingFile()); err != nil || string(b) != want {
+			t.Errorf("%s: file %q %v", door, b, err)
+		}
+	}
+}
+
+// A tool's text is its input text: a command with a flag named text beside its TextFlag is the app's wiring mistake, and mcp refuses to start.
+func TestMCPRefusesAFlagNamedTextBesideATextFlag(t *testing.T) {
+	machine(t)
+	list := features.New(nil, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }})
+	r := root(func(*cobra.Command) (serve.Site, error) {
+		return serve.Site{Name: "shop", Features: list, Routes: []serve.Route{
+			{Pattern: "POST /api/note/check", Command: "note check", Reads: true, Handler: func(http.ResponseWriter, *http.Request) {}},
+		}}, nil
+	})
+	check := &cobra.Command{Use: "check", Short: "Check a note", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return nil }}
+	check.Flags().String("from", "-", "the note to check, or - for standard input")
+	serve.TextFlag(check.Flags().Lookup("from"))
+	check.Flags().String("text", "", "a flag that takes the tool input's name")
+	note := &cobra.Command{Use: "note", Short: "Notes"}
+	note.AddCommand(check)
+	r.AddCommand(note)
+	r.SetIn(strings.NewReader(""))
+	r.SetOut(io.Discard)
+	r.SetArgs([]string{"mcp"})
+	if err := r.Execute(); err == nil || !strings.Contains(err.Error(), "a flag named text beside its flag marked TextFlag") {
+		t.Fatalf("mcp started with a flag named text beside a TextFlag: %v", err)
+	}
 }

@@ -94,6 +94,7 @@ func mcpSite() serve.Site {
 		{Pattern: "GET /api/greeting/export", Command: "greeting export", Handler: h},
 		{Pattern: "GET /api/greeting/slow", Command: "greeting slow", Handler: h},
 		{Pattern: "POST /api/greeting/check", Command: "greeting check", Reads: true, Handler: h},
+		{Pattern: "PUT /api/greeting", Command: "greeting load", Action: ask.Action{Type: ask.Edit}, Handler: h},
 		{Pattern: "GET /api/machine", Command: "machine show", Machine: true, Handler: h},
 		{Pattern: "POST /api/machine", Command: "machine set", Machine: true, Action: ask.Action{Type: ask.Settings}, Handler: h},
 	}}
@@ -220,7 +221,33 @@ func mcpRoot() *cobra.Command {
 		}
 		return nil
 	}
-	thing.AddCommand(show, set, remove, hide, fail, export, slow, check)
+	// load is a change that reads its greeting from --from, a file or - for standard input, as apply -f does: a TextFlag on a writing route.
+	load := &cobra.Command{Use: "load", Short: "Load the greeting from a text", Args: cobra.NoArgs}
+	var loadFrom string
+	load.Flags().StringVar(&loadFrom, "from", "-", "the file to load the greeting from, or - for standard input")
+	serve.TextFlag(load.Flags().Lookup("from"))
+	ask.Flag(load)
+	loadOut := app.Printer(load)
+	load.RunE = func(cmd *cobra.Command, _ []string) error {
+		if _, err := ask.Change(cmd, ask.Action{Type: ask.Edit, What: "load the greeting"}, ask.YesNo); err != nil {
+			return err
+		}
+		var b []byte
+		var err error
+		if loadFrom == "-" {
+			b, err = io.ReadAll(cmd.InOrStdin())
+		} else {
+			b, err = os.ReadFile(loadFrom)
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(file(), b, 0o600); err != nil {
+			return err
+		}
+		return loadOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: string(b)}, func(w io.Writer) { fmt.Fprintln(w, string(b)) })
+	}
+	thing.AddCommand(show, set, remove, hide, fail, export, slow, check, load)
 	machine := &cobra.Command{Use: "machine", Short: "The machine itself"}
 	machineSet := &cobra.Command{Use: "set", Short: "Change the machine", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
 	ask.Flag(machineSet)
@@ -309,7 +336,7 @@ func TestMCPListsTheServedCommandsAsTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
+	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_load,greeting_remove,greeting_set,greeting_show,greeting_slow,machine_set,machine_show" {
 		t.Fatalf("tools %s", got)
 	}
 	show, set, remove := tools["greeting_show"], tools["greeting_set"], tools["greeting_remove"]
