@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,20 +130,65 @@ func TestAnOldFileOrATrialKeyIsUnreadable(t *testing.T) {
 	}
 }
 
-// A license signed before mankit v5, in the released form elderlygate/mankit/license/v2, is read as before: an issued license is never rewritten.
-func TestALicenseOfTheReleasedFormIsReadForGood(t *testing.T) {
+// oldPayload is a license payload of the forms before license/v4 (mankit/v3 license-payload): each product a list of feature ids.
+const oldPayload = `{"id":"acme-2026","kind":"license","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
+
+// A license signed before license/v4, in naywee/mankit/license/v3 or the released elderlygate/mankit/license/v2, is read as before and opens the features it names: an issued license is never rewritten.
+func TestALicenseOfAnOlderFormIsReadForGood(t *testing.T) {
 	k, release, _ := signer(t)
-	raw := edit(t, sign(t, k, license), func(f map[string]any) { f["apiVersion"] = "elderlygate/mankit/license/v2" })
-	if err := contracts.Validate("mankit/v3/license-file.schema.json", raw); err != nil {
-		t.Fatalf("not a license/v2 file: %v\n%s", err, raw)
+	events := features.Feature{ID: "events", Tier: features.Enterprise}
+	for form, schema := range map[string]string{licenses.FileAPIVersion: "mankit/v4/license-file.schema.json", "elderlygate/mankit/license/v2": "mankit/v3/license-file.schema.json"} {
+		raw := signAs(t, k, form, oldPayload)
+		if err := contracts.Validate(schema, raw); err != nil {
+			t.Fatalf("not a %s file: %v\n%s", form, err, raw)
+		}
+		got, err := licenses.Verify(raw, release)
+		if err != nil || got.ID != license.ID || !got.Opens("designer", events) || len(got.Tiers) != 0 || !got.Until.Equal(license.Until) {
+			t.Fatalf("a %s file = %+v, %v", form, got, err)
+		}
+		other := edit(t, raw, func(f map[string]any) { f["apiVersion"] = "naywee/mankit/license/v9" })
+		if _, err := licenses.Verify(other, release); reason(err) != licenses.ReasonUnreadable {
+			t.Fatalf("a license of a form mankit does not know: err = %v, want unreadable", err)
+		}
 	}
-	got, err := licenses.Verify(raw, release)
-	if err != nil || got.ID != license.ID || !got.Names("designer", "events") || !got.Until.Equal(license.Until) {
-		t.Fatalf("a license/v2 file = %+v, %v", got, err)
+}
+
+// tiered is a license/v4 license naming acme-app's tier, and an extra feature when extra is given (ADR-L2).
+func tiered(tier features.Tier, extra ...string) licenses.License {
+	l := licenses.License{ID: "acme-tier", Kind: licenses.KindLicense, For: "Ada Lovelace", Tiers: map[string]features.Tier{"acme-app": tier}, Issued: day("2026-12-01"), Until: day("2027-12-01"), KeyID: "test-2026"}
+	if len(extra) > 0 {
+		l.Products = map[string][]string{"acme-app": extra}
 	}
-	other := edit(t, raw, func(f map[string]any) { f["apiVersion"] = "naywee/mankit/license/v9" })
-	if _, err := licenses.Verify(other, release); reason(err) != licenses.ReasonUnreadable {
-		t.Fatalf("a license of a form mankit does not know: err = %v, want unreadable", err)
+	return l
+}
+
+// A tier opens every lockable feature of its tier and below in its product, and nothing in another; a feature named beside it opens too, and a free one needs no license (ADR-L2).
+func TestATierOpensEveryFeatureAtOrBelowIt(t *testing.T) {
+	k, release, _ := signer(t)
+	free := features.Feature{ID: "edit"}
+	export := features.Feature{ID: "export", Tier: features.Pro}
+	sync := features.Feature{ID: "sync", Tier: features.Enterprise}
+	for _, tc := range []struct {
+		name  string
+		l     licenses.License
+		opens map[string][]features.Feature // by product, the features it opens; the rest of edit, export and sync it does not
+	}{
+		{"tier enterprise", tiered(features.Enterprise), map[string][]features.Feature{"acme-app": {export, sync}}},
+		{"tier pro", tiered(features.Pro), map[string][]features.Feature{"acme-app": {export}}},
+		{"tier pro and sync", tiered(features.Pro, "sync"), map[string][]features.Feature{"acme-app": {export, sync}}},
+	} {
+		got, err := licenses.Verify(sign(t, k, tc.l), release)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		for _, product := range []string{"acme-app", "other-app"} {
+			for _, f := range []features.Feature{free, export, sync} {
+				want := slices.ContainsFunc(tc.opens[product], func(o features.Feature) bool { return o.ID == f.ID })
+				if got.Opens(product, f) != want {
+					t.Errorf("%s: Opens(%s, %s) = %t, want %t", tc.name, product, f.ID, !want, want)
+				}
+			}
+		}
 	}
 }
 
@@ -260,6 +306,18 @@ func TestCheckRefusesExactlyWhatSignRefuses(t *testing.T) {
 		{"a product naming no feature", lic(func(l *licenses.License) { l.Products = map[string][]string{"designer": {}} }), false},
 		{"a product naming an empty feature", lic(func(l *licenses.License) { l.Products = map[string][]string{"designer": {"events", ""}} }), false},
 		{"a product naming a feature twice", lic(func(l *licenses.License) { l.Products = map[string][]string{"designer": {"events", "events"}} }), false},
+		{"a product naming a tier", tiered(features.Enterprise), true},
+		{"a product naming a tier and a feature", tiered(features.Pro, "sync"), true},
+		{"a product naming the tier free", tiered(features.Free), false},
+		{"a product naming a tier there is not", tiered("gold"), false},
+		{"a product naming neither a tier nor a feature", tiered(""), false},
+		{"a tier and a feature list with none", lic(func(l *licenses.License) {
+			l.Tiers = map[string]features.Tier{"designer": features.Pro}
+			l.Products["designer"] = []string{}
+		}), false},
+		{"lines of a product named by its tier", lic(func(l *licenses.License) {
+			l.Until, l.Tiers, l.Lines = time.Time{}, map[string]features.Tier{"kanban": features.Pro}, map[string][]int{"designer": {1}, "kanban": {2}}
+		}), true},
 		{"a license with neither until nor lines", lic(func(l *licenses.License) { l.Until = time.Time{} }), false},
 		{"a license with both until and lines", lic(func(l *licenses.License) { l.Lines = map[string][]int{"designer": {1}} }), false},
 		{"lines of another product", lic(func(l *licenses.License) { l.Until, l.Lines = time.Time{}, map[string][]int{"kanban": {1}} }), false},
@@ -298,19 +356,19 @@ func TestAKeyThatIsNoEd25519KeyIsAnErrorNotAPanic(t *testing.T) {
 	}
 }
 
-// A signed file meets contracts mankit/v4 license-file and its payload mankit/v3 license-payload, the home of what each field means.
+// A signed file meets contracts mankit/v5 license-file and its payload mankit/v5 license-payload, the home of what each field means.
 func TestASignedFileMeetsItsSchema(t *testing.T) {
 	k, _, _ := signer(t)
-	for _, l := range []licenses.License{license, perpetual} {
+	for _, l := range []licenses.License{license, perpetual, tiered(features.Pro, "sync")} {
 		raw := sign(t, k, l)
-		if err := contracts.Validate("mankit/v4/license-file.schema.json", raw); err != nil {
+		if err := contracts.Validate("mankit/v5/license-file.schema.json", raw); err != nil {
 			t.Fatalf("%s file: %v\n%s", l.ID, err, raw)
 		}
 		var f struct{ Spec struct{ Payload []byte } }
 		if err := json.Unmarshal(raw, &f); err != nil {
 			t.Fatal(err)
 		}
-		if err := contracts.Validate("mankit/v3/license-payload.schema.json", f.Spec.Payload); err != nil {
+		if err := contracts.Validate("mankit/v5/license-payload.schema.json", f.Spec.Payload); err != nil {
 			t.Fatalf("%s payload: %v\n%s", l.ID, err, f.Spec.Payload)
 		}
 	}
