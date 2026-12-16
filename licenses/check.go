@@ -717,9 +717,9 @@ const (
 	FromNone    From = "none"
 )
 
-// From is where ft is unlocked from now, and the last day it stays open: the active license while it runs and names it, until its last day and zero when it never ends; else the running trial, until its last day; else none. A free feature is from none: it needs no license (ADR-L2).
+// From is where ft is unlocked from now, and the last day it stays open: the active license while it runs and names it, until its last day and zero when it never ends; else the running trial, until its last day; else none. A free feature is from none: it needs no license (ADR-L2); the trial opens every lockable one, pro or enterprise (ADR-L9).
 func (f Found) From(ft features.Feature) (From, time.Time) {
-	if !ft.Enterprise() {
+	if !ft.Lockable() {
 		return FromNone, time.Time{}
 	}
 	if a := f.Active(); a != nil && a.Running() && a.Names(f.product, ft.ID) {
@@ -731,10 +731,10 @@ func (f Found) From(ft features.Feature) (From, time.Time) {
 	return FromNone, time.Time{}
 }
 
-// Has reports whether f may run as far as licenses go: a free feature always, an enterprise one while the active license or the trial opens it.
+// Has reports whether f may run as far as licenses go: a free feature always, a lockable one (pro or enterprise) while the active license or the trial opens it.
 func (f Found) Has(ft features.Feature) bool {
 	from, _ := f.From(ft)
-	return !ft.Enterprise() || from != FromNone
+	return !ft.Lockable() || from != FromNone
 }
 
 // Closer closes every feature of all, the app's features with mankit's own (features.WithBuiltIn), that neither the active license nor the trial opens; the list keeps it from a free one (ADR-L2, L3, L9).
