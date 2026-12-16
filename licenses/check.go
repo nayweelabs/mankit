@@ -360,7 +360,7 @@ func (c *Checker) trial() (*TrialRun, error) {
 	return t, nil
 }
 
-// Check is the license raw holds as Add would keep it, in the org's licenses folder or the app's own, or the Problem why not: what add shows before it asks. Only a license of FileAPIVersion that names this app is kept.
+// Check is the license raw holds as Add would keep it, in the org's licenses folder or the app's own, or the Problem why not: what add shows before it asks. Only a license Verify reads that names this app is kept.
 func (c *Checker) Check(raw []byte, org bool) (Taken, error) {
 	pl := placeOf(org)
 	l, err := Verify(raw, c.c.Trust)
@@ -666,9 +666,9 @@ func (c *Checker) dir(pl Place) (string, error) {
 	return home.Product(c.c.ID)
 }
 
-// names reports whether the license names the product id, in its products or its lines.
+// names reports whether the license names the product id, by its features, its tier or its lines.
 func (l License) names(product string) bool {
-	_, ok := l.Products[product]
+	_, ok := l.opened()[product]
 	_, line := l.Lines[product]
 	return ok || line
 }
@@ -717,12 +717,12 @@ const (
 	FromNone    From = "none"
 )
 
-// From is where ft is unlocked from now, and the last day it stays open: the active license while it runs and names it, until its last day and zero when it never ends; else the running trial, until its last day; else none. A free feature is from none: it needs no license (ADR-L2); the trial opens every lockable one, pro or enterprise (ADR-L9).
+// From is where ft is unlocked from now, and the last day it stays open: the active license while it runs and opens it (License.Opens), until its last day and zero when it never ends; else the running trial, until its last day; else none. A free feature is from none: it needs no license (ADR-L2); the trial opens every lockable one, pro or enterprise (ADR-L9).
 func (f Found) From(ft features.Feature) (From, time.Time) {
 	if !ft.Lockable() {
 		return FromNone, time.Time{}
 	}
-	if a := f.Active(); a != nil && a.Running() && a.Names(f.product, ft.ID) {
+	if a := f.Active(); a != nil && a.Running() && a.Opens(f.product, ft) {
 		return FromLicense, a.LastDay
 	}
 	if f.Trial != nil && !f.Trial.Ended {
