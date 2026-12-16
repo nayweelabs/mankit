@@ -446,8 +446,9 @@ link carries never reaches it; it is not kept (`no-store`) and sends no
 referrer. `serve.WriteError` gives it too.
 
 Each of `App.Contracts` is a `serve.Contract`, oldest first, the last the
-default; its doc comment says how its Org names its answers and which
-envelope it is answered in. A
+default; its doc comment says how its Org names its answers, which
+envelope it is answered in and which mankit set its mankit answers meet
+(`Mankit`). A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader

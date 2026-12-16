@@ -115,24 +115,24 @@ type RefusedRow struct {
 	Reason string `json:"reason" yaml:"reason"`
 }
 
-// Counts is how many features there are of each tier, on and locked; Pro is answered on envelope/v3 only (mankit/v5 license-show).
+// Counts is how many features there are of each tier, on and locked; Pro is answered only in the mankit set that has it, as Show.ForMankit says.
 type Counts struct {
 	Free       int `json:"free" yaml:"free"`
 	Pro        int `json:"pro" yaml:"pro"`
 	Enterprise int `json:"enterprise" yaml:"enterprise"`
 	On         int `json:"on" yaml:"on"`
 	Locked     int `json:"locked" yaml:"locked"`
-	released   bool
+	noPro      bool
 }
 
-// MarshalJSON writes pro only outside the released forms, as mankit/v3 license-show has no pro.
+// MarshalJSON writes pro unless the answer's mankit set has none (Show.Released, Show.ForMankit).
 func (c Counts) MarshalJSON() ([]byte, error) {
 	type counts Counts
 	out := struct {
 		counts
 		Pro *int `json:"pro,omitempty"`
 	}{counts: counts(c)}
-	if !c.released {
+	if !c.noPro {
 		out.Pro = &c.Pro
 	}
 	return json.Marshal(out)
@@ -162,7 +162,13 @@ func (s Show) Released() any {
 	for i := range s.Features {
 		s.Features[i].Variable = ""
 	}
-	s.Counts.released = true
+	s.Counts.noPro = true
+	return s
+}
+
+// ForMankit is s as the mankit set (serve's Contract.Mankit) answers it: the count of pro features in mankit/v5 only, as the sets before it have no pro (serve's inMankit).
+func (s Show) ForMankit(set string) any {
+	s.Counts.noPro = s.Counts.noPro || set != "v5"
 	return s
 }
 

@@ -85,7 +85,7 @@ type State struct {
 	On      bool    `json:"on" yaml:"on"`
 	By      string  `json:"by,omitempty" yaml:"by,omitempty"`
 	Missing []Value `json:"missing,omitempty" yaml:"missing,omitempty"`
-	// Variable is the variable that holds the feature off when By is Env (the closer's Variable); answered on envelope/v3 only (mankit/v4 defs featureState), so a writer hands a StateList, never the bare slice.
+	// Variable is the variable that holds the feature off when By is Env (the closer's Variable); answered on envelope/v3 only, in every mankit set there (serve's Contract.Mankit), so a writer hands a StateList, never the bare slice.
 	Variable string `json:"variable,omitempty" yaml:"variable,omitempty"`
 }
 

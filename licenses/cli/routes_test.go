@@ -415,14 +415,15 @@ func TestHTTPUnaskedAddIsRefusedWhenTheFileIsAcceptedMeanwhile(t *testing.T) {
 	question(t, call(t, h, http.MethodPost, cli.ListPath, raw))
 }
 
-// On envelope/v3 license show names the variable of a feature off by env (mankit/v5 license-show); the released contract answers mankit/v3's, without it.
+// On envelope/v3 license show names the variable of a feature off by env (mankit/v4 license-show, and mankit/v5's for a contract that declares it); the released contract answers mankit/v3's, without it.
 func TestHTTPShowOnEnvelopeV3NamesTheVariable(t *testing.T) {
 	t.Setenv("NW_DESIGNER_FEATURE_EDIT_OFF", "true")
 	w := newWorld(t, "2026-12-07")
-	w.app.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}
+	w.app.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v5"}}
 	h := w.server()
 	for _, c := range []struct{ contract, schema, variable string }{
-		{"v2", "mankit/v5/license-show.schema.json", "NW_DESIGNER_FEATURE_EDIT_OFF"},
+		{"v3", "mankit/v5/license-show.schema.json", "NW_DESIGNER_FEATURE_EDIT_OFF"},
+		{"v2", "mankit/v4/license-show.schema.json", "NW_DESIGNER_FEATURE_EDIT_OFF"},
 		{"v1", "mankit/v3/license-show.schema.json", ""},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)

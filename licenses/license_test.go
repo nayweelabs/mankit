@@ -347,7 +347,7 @@ func TestShowReleasedLeavesOutEachVariable(t *testing.T) {
 	}
 }
 
-// license show of an app with a pro feature counts it and meets mankit/v5 license-show on envelope/v3; the released forms leave the count out, as mankit/v3 has no pro.
+// license show of an app with a pro feature counts it and meets mankit/v5 license-show on a contract that declares it; mankit/v4 and the released forms leave the count out, as they have no pro.
 func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 	org(t)
 	_, release, _ := signer(t)
@@ -360,13 +360,18 @@ func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 	if s.Counts != (licenses.Counts{Free: 1, Pro: 1, Enterprise: 2, On: 1, Locked: 3}) {
 		t.Fatalf("counts = %+v", s.Counts)
 	}
-	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}}
-	var out bytes.Buffer
-	if err := serve.Encode(&out, app.Answer("", "v2", licenses.ShowKind, s)); err != nil {
-		t.Fatal(err)
-	}
-	if err := contracts.Validate("mankit/v5/license-show.schema.json", out.Bytes()); err != nil {
-		t.Fatalf("not a mankit/v5 LicenseShow: %v\n%s", err, out.Bytes())
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	for contract, schema := range map[string]string{"v3": "mankit/v5/license-show.schema.json", "v2": "mankit/v4/license-show.schema.json"} {
+		var out bytes.Buffer
+		if err := serve.Encode(&out, app.Answer("", contract, licenses.ShowKind, s)); err != nil {
+			t.Fatal(err)
+		}
+		if err := contracts.Validate(schema, out.Bytes()); err != nil {
+			t.Fatalf("contract %s: not %s: %v\n%s", contract, schema, err, out.Bytes())
+		}
+		if contract == "v2" && strings.Contains(out.String(), `"pro":`) {
+			t.Fatalf("contract %s answers pro: %s", contract, out.Bytes())
+		}
 	}
 	released, err := json.Marshal(s.Released())
 	if err != nil {
