@@ -515,3 +515,23 @@ func TestHTTPListOnEnvelopeV3NamesTheVariable(t *testing.T) {
 		}
 	}
 }
+
+// On envelope/v3 the list of an app with a pro feature meets mankit/v5 feature-list, the pro feature locked by the license.
+func TestHTTPListWithAProFeatureMeetsMankitV5(t *testing.T) {
+	w := newWorld(t)
+	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}}}
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"export"}, nil }}
+	h := w.serverOf(features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, license), nil, nil)
+	rec := call(t, h, http.MethodGet, cli.Path)
+	if err := contracts.Validate("mankit/v5/feature-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a mankit/v5 FeatureList: %v\n%s", err, rec.Body)
+	}
+	var e struct{ Data []features.State }
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Data[1].ID != "export" || e.Data[1].Tier != features.Pro || e.Data[1].On || e.Data[1].By != features.License {
+		t.Fatalf("data = %+v", e.Data)
+	}
+}
