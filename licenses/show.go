@@ -115,12 +115,38 @@ type RefusedRow struct {
 	Reason string `json:"reason" yaml:"reason"`
 }
 
-// Counts is how many features there are of each tier, on and locked.
+// Counts is how many features there are of each tier, on and locked; Pro is answered only in the mankit set that has it, as Show.ForMankit says.
 type Counts struct {
 	Free       int `json:"free" yaml:"free"`
+	Pro        int `json:"pro" yaml:"pro"`
 	Enterprise int `json:"enterprise" yaml:"enterprise"`
 	On         int `json:"on" yaml:"on"`
 	Locked     int `json:"locked" yaml:"locked"`
+	noPro      bool
+}
+
+// MarshalJSON writes pro unless the answer's mankit set has none (Show.Released, Show.ForMankit).
+func (c Counts) MarshalJSON() ([]byte, error) {
+	type counts Counts
+	out := struct {
+		counts
+		Pro *int `json:"pro,omitempty"`
+	}{counts: counts(c)}
+	if !c.noPro {
+		out.Pro = &c.Pro
+	}
+	return json.Marshal(out)
+}
+
+// MarshalYAML writes the counts as MarshalJSON does, so -o yaml and any YAML encoder leave pro out alike.
+func (c Counts) MarshalYAML() (any, error) {
+	raw, err := c.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	err = json.Unmarshal(raw, &out)
+	return out, err
 }
 
 // FeatureRow is one feature in its feature state, its tier always written, and where it is unlocked from.
@@ -130,12 +156,19 @@ type FeatureRow struct {
 	Until          string `json:"until,omitempty" yaml:"until,omitempty"`
 }
 
-// Released is s without each feature's Variable, as mankit/v3 license-show holds it (serve's inReleased).
+// Released is s without each feature's Variable and the count of pro features, as mankit/v3 license-show holds it (serve's inReleased).
 func (s Show) Released() any {
 	s.Features = slices.Clone(s.Features)
 	for i := range s.Features {
 		s.Features[i].Variable = ""
 	}
+	s.Counts.noPro = true
+	return s
+}
+
+// ForMankit is s as the mankit set (serve's Contract.Mankit) answers it: the count of pro features in mankit/v5 only, as the sets before it have no pro (serve's inMankit).
+func (s Show) ForMankit(set string) any {
+	s.Counts.noPro = s.Counts.noPro || set != "v5"
 	return s
 }
 
@@ -167,9 +200,12 @@ func (c *Checker) Show(list *features.List) (Show, error) {
 		}
 	}
 	for _, s := range states {
-		if s.Tier = s.TierOrFree(); s.Enterprise() {
+		switch s.Tier = s.TierOrFree(); s.Tier {
+		case features.Enterprise:
 			out.Counts.Enterprise++
-		} else {
+		case features.Pro:
+			out.Counts.Pro++
+		default:
 			out.Counts.Free++
 		}
 		if s.On {

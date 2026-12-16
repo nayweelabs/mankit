@@ -35,17 +35,24 @@ func Checker(a serve.App, trust licenses.Trust) (*licenses.Checker, error) {
 func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "license",
-		Short: "The licenses and the trial that open this app's enterprise features",
-		Long: "A license names whom it is for and the enterprise features it opens. Org licenses are shared by every app; an app keeps its own too.\n" +
+		Short: "The licenses and the trial that open this app's pro and enterprise features",
+		Long: "A license names whom it is for and the pro and enterprise features it opens. Org licenses are shared by every app; an app keeps its own too.\n" +
 			"One license is active in each app: the one chosen here, else the newest. The trial is a rule built into the app.\n" +
 			"`license show` shows the license state, the active license, the trial and every feature with where it is unlocked from; `license show <id>` shows one license;\n" +
 			"`license list` lists every license, marks the active one, and every file refused with why;\n" +
 			"`license add <file> [--org]` keeps a license and makes it active here, `license use <id>` makes one active here, `license remove <id>` takes one away.",
 	}
+	// ready checks a command's flags and refuses a list a cannot answer (serve's CheckFeatures), before the command reads or changes anything.
+	ready := func(out serve.Printer) error {
+		if err := out.Check(); err != nil {
+			return err
+		}
+		return a.CheckFeatures(list)
+	}
 	show := &cobra.Command{Use: "show [<id>]", Short: "Show the license state, the active license, the trial and where each feature is unlocked from, or the license id", Args: cobra.MaximumNArgs(1)}
 	showOut := a.Printer(show)
 	show.RunE = func(cc *cobra.Command, args []string) error {
-		if err := showOut.Check(); err != nil {
+		if err := ready(showOut); err != nil {
 			return err
 		}
 		if len(args) == 1 {
@@ -56,7 +63,7 @@ func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func
 	ls := &cobra.Command{Use: "list", Short: "List every license, the active one marked, and every file refused with why", Args: cobra.NoArgs}
 	lsOut := a.Printer(ls)
 	ls.RunE = func(cc *cobra.Command, _ []string) error {
-		if err := lsOut.Check(); err != nil {
+		if err := ready(lsOut); err != nil {
 			return err
 		}
 		return listing(cc, lsOut, c)
@@ -70,7 +77,7 @@ func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func
 	addOut := a.Printer(add)
 	ask.Flag(add)
 	add.RunE = func(cc *cobra.Command, args []string) error {
-		if err := addOut.Check(); err != nil {
+		if err := ready(addOut); err != nil {
 			return err
 		}
 		org, _ := cc.Flags().GetBool("org")
@@ -98,7 +105,7 @@ func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func
 	useOut := a.Printer(use)
 	ask.Flag(use)
 	use.RunE = func(cc *cobra.Command, args []string) error {
-		if err := useOut.Check(); err != nil {
+		if err := ready(useOut); err != nil {
 			return err
 		}
 		action, err := using(c, args[0])
@@ -121,7 +128,7 @@ func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func
 	removeOut := a.Printer(remove)
 	ask.Flag(remove)
 	remove.RunE = func(cc *cobra.Command, args []string) error {
-		if err := removeOut.Check(); err != nil {
+		if err := ready(removeOut); err != nil {
 			return err
 		}
 		shown, action, err := removing(c, args[0])

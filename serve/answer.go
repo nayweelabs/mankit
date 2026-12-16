@@ -34,11 +34,13 @@ type App struct {
 // Envelope is "v1" (ran, error/v1 items), "v2" (source, problem/v1) or "v3" (source, problem/v2, with version/v2 and question/v2); empty is "v1", so a plain {Version: "v1", Org: "elderlygate"} stays on today's envelope.
 // A contract an app has released keeps its shape (CT-RULE-1), so an app moves to a newer envelope with its next contract version.
 // A new envelope is a new Envelope value, never a new field.
-// Handler, Commands and a Printer refuse an App whose contracts break this: an envelope serve does not write, a version given twice, no Org, an envelope going back, or, for an app contracts knows, an answer form contracts apiversion/v2 does not list; Encode refuses an answer whose apiVersion is not <org>/<app>/<family>/v<n>.
+// Handler, Commands and a Printer refuse an App whose contracts break this: an envelope serve does not write, a mankit set its envelope has not, a version given twice, no Org, an envelope going back, or, for an app contracts knows, an answer form contracts apiversion/v2 does not list; Encode refuses an answer whose apiVersion is not <org>/<app>/<family>/v<n>.
 type Contract struct {
 	Version  string
 	Org      string
 	Envelope string
+	// Mankit is the mankit set the contract's mankit answers (FeatureList, LicenseShow) meet, "v4" or "v5" on envelope/v3, the contract's to say as a released one keeps its shape (CT-RULE-1); empty is its envelope's released set (mankitSets).
+	Mankit string
 }
 
 // contractVersion is the form of a contract version (contracts envelope ran.contract).
@@ -75,6 +77,18 @@ var appForms = sync.OnceValues(func() (map[string][]string, error) {
 
 // envelopes are the envelopes serve writes, oldest first; each has its branch in Envelope.MarshalJSON, and a test fails when one has none.
 var envelopes = []string{"v1", "v2", "v3"}
+
+// mankitSets are the mankit sets serve answers in on each envelope, the released set first, which an empty Contract.Mankit answers:
+// mankit/v1 on envelope/v1, mankit/v3 (or mankit/v2 where v3 has none) on envelope/v2, mankit/v4 or mankit/v5 (or mankit/v4 where v5 has none) on envelope/v3.
+var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v5"}}
+
+// mankit is c's mankit set, its envelope's released one when it names none.
+func (c Contract) mankit() string {
+	if sets, ok := mankitSets[c.envelope()]; ok && c.Mankit == "" {
+		return sets[0]
+	}
+	return c.Mankit
+}
 
 // envelope is c's envelope, "v1" when it names none.
 func (c Contract) envelope() string {
@@ -162,7 +176,7 @@ func (a App) form(contract string) string {
 	return a.Contracts[i].envelope()
 }
 
-// inForms is data holding mankit's own files, such as a server list's records, that gives a copy with each file's apiVersion mapped by f; an answer shows them in the forms its envelope's mankit schemas name: mankit/v4's on envelope/v3, the released ones before it.
+// inForms is data holding mankit's own files, such as a server list's records, that gives a copy with each file's apiVersion mapped by f; an answer shows them in the naywee forms on envelope/v3, the released ones before it (every mankit set of an envelope names the same forms: Contract.Mankit).
 type inForms interface {
 	WithForms(f func(apiVersion string) string) any
 }
@@ -172,6 +186,20 @@ type inReleased interface {
 	Released() any
 }
 
+// inMankit is data with a field only some mankit sets have, such as license show's count of pro features, that gives its copy in the set its contract answers (Contract.Mankit).
+type inMankit interface {
+	ForMankit(set string) any
+}
+
+// mankit is the mankit set contract is answered in, as its Contract names it; any other contract, as for form, is answered in v1's.
+func (a App) mankit(contract string) string {
+	i := slices.IndexFunc(a.Contracts, func(c Contract) bool { return c.Version == contract })
+	if i < 0 {
+		return "v1"
+	}
+	return a.Contracts[i].mankit()
+}
+
 // Answer is a good answer of kind about the thing name (empty is the app's ID), in contract.
 func (a App) Answer(name, contract, kind string, data any) Envelope {
 	if name == "" {
@@ -179,6 +207,9 @@ func (a App) Answer(name, contract, kind string, data any) Envelope {
 	}
 	if d, ok := data.(inReleased); ok && a.form(contract) != "v3" {
 		data = d.Released()
+	}
+	if d, ok := data.(inMankit); ok {
+		data = d.ForMankit(a.mankit(contract))
 	}
 	if files, ok := data.(inForms); ok {
 		mapped := forms.Released
@@ -392,6 +423,8 @@ func (a App) check() error {
 			return fmt.Errorf("serve: contract %s answers as %s, which contracts apiversion/v2 does not list; it lists %s", c.Version, a.APIVersion(c.Version), strings.Join(listed, ", "))
 		case at < 0:
 			return fmt.Errorf("serve: contract %s names the envelope %q, which serve does not write; it writes %v", c.Version, c.Envelope, envelopes)
+		case !slices.Contains(mankitSets[c.envelope()], c.mankit()):
+			return fmt.Errorf("serve: contract %s names the mankit set %q, which serve does not answer on envelope %s; it answers %v there", c.Version, c.Mankit, c.envelope(), mankitSets[c.envelope()])
 		case seen[c.Version]:
 			return fmt.Errorf("serve: contract %s is given twice", c.Version)
 		// A reader moving to a newer contract never meets an older envelope, so the envelopes only go forward.

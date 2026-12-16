@@ -197,6 +197,31 @@ func TestMCPOpensByTheTrialOrALicenseNamingIt(t *testing.T) {
 	}
 }
 
+// A pro feature is locked with no license and opened by the trial, as an enterprise one is (ADR-L2, L9).
+func TestAProFeatureIsLockedWithoutALicenseAndOpenedByTheTrial(t *testing.T) {
+	org(t)
+	_, release, _ := signer(t)
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	open := func(today string) []string {
+		c := checkerOf(t, "acme-app", release, today, 1)
+		return on(t, features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(tiered)))
+	}
+	if got := open("2026-11-19"); !slices.Equal(got, []string{"edit"}) {
+		t.Fatalf("on with no license and no trial = %v", got)
+	}
+	put(t, appPath(t, "acme-app", "trial"), noteOn("acme-app", "2026-11-15"))
+	if got := open("2026-11-19"); !slices.Equal(got, []string{"edit", "export", "sync", features.MCP.ID}) {
+		t.Fatalf("on while the trial runs = %v", got)
+	}
+	f, err := checkerOf(t, "acme-app", release, "2026-11-19", 1).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from, _ := f.From(tiered[1]); from != licenses.FromTrial || !f.Has(tiered[1]) {
+		t.Fatalf("export from %q", from)
+	}
+}
+
 // A license that names lines opens only in a build of one of them (ADR-L10), and stays the active one in another.
 func TestALicenseThatNamesLinesOpensThoseLinesOnly(t *testing.T) {
 	org(t)

@@ -28,8 +28,8 @@ three, instead of being made three times.
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
 | `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server token renew`, `mcp` (see [Serve](#serve)) |
-| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
-| `licenses` | What unlocks an app's enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
+| `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
+| `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
@@ -446,8 +446,9 @@ link carries never reaches it; it is not kept (`no-store`) and sends no
 referrer. `serve.WriteError` gives it too.
 
 Each of `App.Contracts` is a `serve.Contract`, oldest first, the last the
-default; its doc comment says how its Org names its answers and which
-envelope it is answered in. A
+default; its doc comment says how its Org names its answers, which
+envelope it is answered in and which mankit set its mankit answers meet
+(`Mankit`). A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader
@@ -611,9 +612,10 @@ broken, err := list.Broken() // for the start log
 ```
 
 A feature is on or off by its own switch, never because a value is set. It
-starts on unless it says `StartsOff`; an enterprise feature starts on whatever
-`StartsOff` says, as the license keeps it off while locked and the trial or a
-license opens it at once (ADR-E9). A feature that starts off is on only
+starts on unless it says `StartsOff`; a lockable feature
+(`Feature.Lockable()`: pro or enterprise) starts on whatever `StartsOff` says,
+as the license keeps it off while locked and the trial or a license opens it
+at once (ADR-E9). A feature that starts off is on only
 while the owner's on is kept, so a list holding one needs `Store.On`, and its
 `Keep(id, false)` keeps the id there as well as taking it out of `Off`;
 `Keep(id, true)` takes it out of `On`. `State.By` names the strongest of what
@@ -622,13 +624,15 @@ closer of a machine's off variables. A closer only closes: switching a feature b
 never opens what another closer closed. A list with a feature that needs values
 needs `WithLookup`, and one with a feature that starts off needs `Store.On`;
 `Attach` refuses a list without them, so a wrong wiring shows at start.
-Each feature has a `Tier`, `features.Free` (the zero value) or
-`features.Enterprise`, answered as `tier` (contracts mankit/v1
-`featureState.tier` says what each means); `Feature.TierOrFree()` names an
-empty tier free, so no app restates it. Only an enterprise feature can be
-locked (ADR-L2): a closer `By: features.License` never closes a free one. A
-tier the list does not know is a wrong wiring too. `events.Feature` is
-enterprise (ADR-E9).
+Each feature has a `Tier`, `features.Free` (the zero value), `features.Pro`
+or `features.Enterprise`, answered as `tier`; their order and what each opens
+are contracts mankit/v5 `license-payload`'s `tier`, and `Tier.AtLeast` follows
+it. `Feature.TierOrFree()` names an empty tier free, so no app restates it.
+Only a lockable feature can be locked (ADR-L2, L9): a closer
+`By: features.License` never closes a free one. A tier the list does not know
+is a wrong wiring too, and so is a pro feature while a contract of the app
+answers a mankit set before v5 (`serve.App.CheckFeatures`, `Contract.Mankit`).
+`events.Feature` is enterprise (ADR-E9).
 `WithLookup` and `Attach` come before serving; the store's funcs, the lookup
 and the closers are called on every request and must be safe for concurrent
 use.
@@ -692,12 +696,14 @@ the `-dev` folders. A dev build keeps its config and data in
 
 ## Licenses
 
-An enterprise feature (`features.Enterprise`) is locked until a license or the
-trial opens it. `licenses` checks them for every app; nw-license signs them.
+A lockable feature (`Feature.Lockable()`, see [Features](#features)) is locked
+until a license or the trial opens it. `licenses` checks them for every app; nw-license signs them.
 What a license is, that an app holds many with one active, and that the trial
 is a rule and not a license are the constitution's ADR-L1 to L10 (L8 and L9
-above all); what each field means is contracts mankit/v3 `license-payload`,
-`license-show` and `trial-started`, and mankit/v4 `license-file`.
+above all); what each field means is contracts mankit/v5 `license-payload`,
+whose `tier` orders the tiers (see [Features](#features)), and mankit/v3's for
+the `…/license/v3` and `…/license/v2` files `Verify` reads, which name no tier;
+mankit/v3 `license-show` and `trial-started`, and mankit/v4 `license-file`.
 
 ```go
 trust, err := licenses.Trusted() // the org's keys for this build
