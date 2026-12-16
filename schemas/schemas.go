@@ -221,7 +221,8 @@ func (s set) show(command, kind string) (string, any, error) {
 			return "", nil, problem.Fail(problem.TypeNotFound, "", "this app gives no command's schema")
 		}
 		schema, ok := s.commands(command)
-		if !ok {
+		// An empty schema is no answer: a CommandSchema holds at least one key.
+		if !ok || len(schema) == 0 {
 			return "", nil, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("no command %q has a schema here", command))
 		}
 		return CommandSchemaKind, schema, nil
