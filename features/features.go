@@ -9,41 +9,59 @@ import (
 )
 
 // Feature is one part of an app that can be switched off, what it covers, the values it needs, whether it starts off and its tier.
-// An enterprise feature starts on whatever StartsOff says: the license keeps it off while locked, and the trial or a license opens it at once (ADR-E9).
+// A lockable feature (pro or enterprise) starts on whatever StartsOff says: the license keeps it off while locked, and the trial or a license opens it at once (ADR-E9).
 type Feature struct {
 	ID        string  `json:"id" yaml:"id"`
 	Title     string  `json:"title" yaml:"title"`
 	Covers    string  `json:"covers" yaml:"covers"`
 	Needs     []Value `json:"needs,omitempty" yaml:"needs,omitempty"`
-	StartsOff bool    `json:"startsOff,omitempty" yaml:"startsOff,omitempty"` // read only for a free feature
+	StartsOff bool    `json:"startsOff,omitempty" yaml:"startsOff,omitempty"` // read only for a feature that is not Lockable
 	Tier      Tier    `json:"tier,omitempty" yaml:"tier,omitempty"`
 }
 
-// Tier says whether a license can lock a feature; contracts mankit/v1 featureState.tier says what each means (ADR-L2).
+// Tier says whether a license can lock a feature; contracts mankit/v5 license-payload's tier says their order and what each opens (ADR-L2).
 type Tier string
 
 // The tiers; the zero value is Free, left out of an answer as contracts allows.
 const (
 	Free       Tier = "free"
+	Pro        Tier = "pro"
 	Enterprise Tier = "enterprise"
 )
 
-// Enterprise reports whether the feature's tier is enterprise, the only tier a license can lock.
-func (f Feature) Enterprise() bool { return f.Tier == Enterprise }
+// tiers is every tier, lowest first: the order contracts mankit/v5 license-payload's tier names.
+var tiers = []Tier{Free, Pro, Enterprise}
 
-// startsOff is whether the feature waits off for the owner's on, the one home of "an enterprise feature never starts off".
-func (f Feature) startsOff() bool { return f.StartsOff && !f.Enterprise() }
-
-// WaitsForOn reports whether the feature is off until the owner's on is kept, for a Store that keeps it in On rather than Off: StartsOff, never for an enterprise feature.
-func (f Feature) WaitsForOn() bool { return f.startsOff() }
-
-// TierOrFree is the feature's tier as an answer names it, the one home of "an empty tier is free".
-func (f Feature) TierOrFree() Tier {
-	if f.Tier == "" {
+// orFree is t as an answer names it, the one home of "an empty tier is free".
+func (t Tier) orFree() Tier {
+	if t == "" {
 		return Free
 	}
-	return f.Tier
+	return t
 }
+
+// known reports whether t is one of the tiers, empty being free.
+func (t Tier) known() bool { return slices.Contains(tiers, t.orFree()) }
+
+// AtLeast reports whether t stands at or above o in the order free < pro < enterprise, empty being free; a tier not in the order is at least none.
+func (t Tier) AtLeast(o Tier) bool {
+	return t.known() && o.known() && slices.Index(tiers, t.orFree()) >= slices.Index(tiers, o.orFree())
+}
+
+// Lockable reports whether a license or the trial can lock the feature: its tier is pro or above (ADR-L2, L9).
+func (f Feature) Lockable() bool { return f.Tier.AtLeast(Pro) }
+
+// Enterprise reports whether the feature's tier is enterprise; whether a license can lock it is Lockable's.
+func (f Feature) Enterprise() bool { return f.Tier == Enterprise }
+
+// startsOff is whether the feature waits off for the owner's on, the one home of "a lockable feature never starts off".
+func (f Feature) startsOff() bool { return f.StartsOff && !f.Lockable() }
+
+// WaitsForOn reports whether the feature is off until the owner's on is kept, for a Store that keeps it in On rather than Off: StartsOff, never for a lockable feature.
+func (f Feature) WaitsForOn() bool { return f.startsOff() }
+
+// TierOrFree is the feature's tier as an answer names it, empty being free.
+func (f Feature) TierOrFree() Tier { return f.Tier.orFree() }
 
 // MCP is mankit's own feature in every app: `<app> mcp`, the MCP door, an enterprise feature open only while a license or the trial names it (ADR-S24, ADR-E9).
 // No app names it: New, EnvOff and a license's closer add it to the app's features with WithBuiltIn.
@@ -67,7 +85,7 @@ type State struct {
 	On      bool    `json:"on" yaml:"on"`
 	By      string  `json:"by,omitempty" yaml:"by,omitempty"`
 	Missing []Value `json:"missing,omitempty" yaml:"missing,omitempty"`
-	// Variable is the variable that holds the feature off when By is Env (the closer's Variable); answered on envelope/v3 only (mankit/v4 defs featureState), so a writer hands a StateList, never the bare slice.
+	// Variable is the variable that holds the feature off when By is Env (the closer's Variable); answered on envelope/v3 only, in every mankit set there (serve's Contract.Mankit), so a writer hands a StateList, never the bare slice.
 	Variable string `json:"variable,omitempty" yaml:"variable,omitempty"`
 }
 
@@ -92,7 +110,7 @@ const Switch = "switch"
 // Default is what keeps off a feature that starts off and that the owner has not switched on.
 const Default = "default"
 
-// License is the closer that keeps locked an enterprise feature no valid license opens; it never closes a free feature (ADR-L2).
+// License is the closer that keeps locked a lockable feature (pro or enterprise) no valid license or trial opens; it never closes a free feature (ADR-L2).
 const License = "license"
 
 // Env is the closer EnvOff makes: this machine switched the feature off with its variable, whatever the license or config says (ADR-E9).
@@ -228,8 +246,12 @@ func (l *List) wired() error {
 			}
 			return fmt.Errorf("features: %s is in the list twice", f.ID)
 		}
-		if f.Tier != "" && f.Tier != Free && f.Tier != Enterprise {
-			return fmt.Errorf("features: %s has the tier %q; the tiers are %s and %s", f.ID, f.Tier, Free, Enterprise)
+		if !f.Tier.known() {
+			names := make([]string, len(tiers))
+			for i, t := range tiers {
+				names[i] = string(t)
+			}
+			return fmt.Errorf("features: %s has the tier %q; the tiers are %s and %s", f.ID, f.Tier, strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
 		}
 		if len(f.Needs) > 0 && l.lookup == nil {
 			return fmt.Errorf("features: %s needs values, and the list has no lookup (WithLookup)", f.ID)
@@ -242,7 +264,7 @@ func (l *List) wired() error {
 }
 
 // States is every feature in the list's order, off by the strongest of what closes it, else on, and broken when it misses a value.
-// The order is G-STACK-19's, strongest first: a lock (License, which closes enterprise features only, or a closer with Lock), this machine's variable (Env),
+// The order is G-STACK-19's, strongest first: a lock (License, which closes lockable features only, or a closer with Lock), this machine's variable (Env),
 // the owner's switch in the config (Switch), the feature's start (Default); any other closer, such as public mode, after those. Among locks the license is named first, as LockedBy names it; other closers of one rank in the order handed in.
 func (l *List) States() ([]State, error) {
 	if err := l.wired(); err != nil {
@@ -308,10 +330,10 @@ func rank(by string) int {
 	return 4
 }
 
-// closes reports whether the closer c may close the feature f: a closer by License closes enterprise features only, any other closer closes any.
-func closes(c Closer, f Feature) bool { return c.By != License || f.Enterprise() }
+// closes reports whether the closer c may close the feature f: a closer by License closes lockable features only, any other closer closes any.
+func closes(c Closer, f Feature) bool { return c.By != License || f.Lockable() }
 
-// Locked reports whether a lock keeps the feature id closed whatever the owner switches: a closer by License closes it (id is enterprise) or another lock does, whatever the order of the closers;
+// Locked reports whether a lock keeps the feature id closed whatever the owner switches: a closer by License closes it (id is lockable) or another lock does, whatever the order of the closers;
 // a door refuses to switch on what stays locked before it asks.
 func (l *List) Locked(id string) (bool, error) {
 	by, err := l.LockedBy(id)
@@ -417,6 +439,11 @@ func (l *List) IDs() []string {
 		ids[i] = f.ID
 	}
 	return ids
+}
+
+// Features is a copy of every feature in the list, in its order, as wired: it reads no store and no closer, for a check of the wiring such as each feature's Tier.
+func (l *List) Features() []Feature {
+	return slices.Clone(l.all)
 }
 
 // On reports whether the feature id is on now, for a part of the app that asks before each use; on but broken, it is not, and the error is NeedsValues.
