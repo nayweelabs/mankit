@@ -1,4 +1,4 @@
-// Package licenses is what unlocks an app's enterprise features: Ed25519-signed license files, checked offline (ADR-L1) against the keys the app's build trusts (ADR-L5, L6), one active per app (ADR-L8), and the trial, a rule with no signature (ADR-L9); nw-license signs with Sign, every app checks with a Checker.
+// Package licenses is what unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline (ADR-L1) against the keys the app's build trusts (ADR-L5, L6), one active per app (ADR-L8), and the trial, a rule with no signature (ADR-L9); nw-license signs with Sign, every app checks with a Checker.
 package licenses
 
 import (
@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -32,12 +33,14 @@ const (
 	ReasonIDMismatch   = "id_mismatch"
 )
 
-// License is what a license file says, all of it signed; contracts mankit/v3 license-payload says what each field means, license-file the file around it.
+// License is what a license file says, all of it signed; contracts mankit/v5 license-payload says what each field means, license-file the file around it.
+// What it opens per product is Products, the feature ids it names, and Tiers, the tier it names, either or both (ADR-L2, L8); a license/v3 or v2 file names no tier.
 type License struct {
 	ID       string
 	Kind     Kind
 	For      string
 	Products map[string][]string
+	Tiers    map[string]features.Tier
 	Lines    map[string][]int
 	Issued   time.Time
 	Until    time.Time // zero when the payload has none
@@ -61,6 +64,38 @@ func (l License) Days() int {
 
 // Names reports whether the license names the feature id of the product id.
 func (l License) Names(product, id string) bool { return slices.Contains(l.Products[product], id) }
+
+// Opens reports whether the license opens the feature f of the product id: it names f, or f is lockable and the product's tier is at or above f's, the tier taken from the app's feature list (ADR-L2).
+func (l License) Opens(product string, f features.Feature) bool {
+	return l.Names(product, f.ID) || f.Lockable() && l.Tiers[product].AtLeast(f.Tier)
+}
+
+// Product is what a license opens in one product, as a license/v4 file signs it and a license row on mankit/v5 shows it (contracts mankit/v5 license-payload product).
+type Product struct {
+	Tier     features.Tier `json:"tier,omitempty" yaml:"tier,omitempty"`
+	Features []string      `json:"features,omitempty" yaml:"features,omitempty"`
+}
+
+// String is what p opens as a table shows it: its tier, then its features, joined by " + ", as "pro + export".
+func (p Product) String() string {
+	words := slices.Clone(p.Features)
+	if p.Tier != "" {
+		words = append([]string{string(p.Tier)}, words...)
+	}
+	return strings.Join(words, " + ")
+}
+
+// opened is what the license opens per product it names, the one home of joining Products and Tiers.
+func (l License) opened() map[string]Product {
+	out := map[string]Product{}
+	for product, ids := range l.Products {
+		out[product] = Product{Tier: l.Tiers[product], Features: ids}
+	}
+	for product, tier := range l.Tiers {
+		out[product] = Product{Tier: tier, Features: l.Products[product]}
+	}
+	return out
+}
 
 // Signer signs message with the key id, as nw-license's signer does; the private key never leaves it.
 type Signer interface {
@@ -92,7 +127,7 @@ func (t Trust) check() error {
 	return nil
 }
 
-// file is a license file on disk (contracts mankit/v4 license-file).
+// file is a license file on disk (contracts mankit/v5 license-file, and mankit/v4 for the forms before it).
 type file struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -105,32 +140,74 @@ type file struct {
 	} `json:"spec"`
 }
 
-// The license file's form and kind (ADR-S15, contracts apiversion/v2 forms.yaml): Sign writes FileAPIVersion; Verify reads it and the released form before it (forms.ReleasedLicense).
+// The license file's forms and kind (ADR-S15, contracts apiversion/v2 forms.yaml): Sign writes FileForm; Verify reads it, FileAPIVersion, the form Sign wrote before it, and the released form before that (forms.ReleasedLicense).
 const (
-	FileAPIVersion = forms.License
+	FileForm = forms.License
+	// FileAPIVersion is the license file's form before FileForm.
+	//
+	// Deprecated: it is the earlier form license/v3 that Verify still reads; use FileForm for what Sign writes.
+	FileAPIVersion = forms.PreviousLicense
 	FileKind       = "License"
 )
 
-// payload is what is signed.
+// payload is what is signed; each product is a Product in a FileForm file (mankit/v5 license-payload) and a list of feature ids in an older one (mankit/v3 license-payload).
 type payload struct {
-	ID       string              `json:"id"`
-	Kind     Kind                `json:"kind"`
-	For      string              `json:"for"`
-	Products map[string][]string `json:"products,omitempty"`
-	Lines    map[string][]int    `json:"lines,omitempty"`
-	Issued   string              `json:"issued"`
-	Until    string              `json:"until,omitempty"`
-	KeyID    string              `json:"keyId"`
+	ID       string                     `json:"id"`
+	Kind     Kind                       `json:"kind"`
+	For      string                     `json:"for"`
+	Products map[string]json.RawMessage `json:"products,omitempty"`
+	Lines    map[string][]int           `json:"lines,omitempty"`
+	Issued   string                     `json:"issued"`
+	Until    string                     `json:"until,omitempty"`
+	KeyID    string                     `json:"keyId"`
+}
+
+// open reads the products of p, a payload of a file in apiVersion, into the feature ids and the tiers they name; an entry that names neither stays in products, empty, so Check refuses it.
+func (p payload) open(apiVersion string) (products map[string][]string, tiers map[string]features.Tier, err error) {
+	for product, raw := range p.Products {
+		var o Product
+		if apiVersion == FileForm {
+			err = decode(raw, &o, false)
+		} else {
+			err = decode(raw, &o.Features, false)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if o.Tier != "" {
+			tiers = add(tiers, product, o.Tier)
+		}
+		if o.Features != nil || o.Tier == "" {
+			products = add(products, product, o.Features)
+		}
+	}
+	return products, tiers, nil
+}
+
+// add is m with v at k, made when m is nil.
+func add[V any](m map[string]V, k string, v V) map[string]V {
+	if m == nil {
+		m = map[string]V{}
+	}
+	m[k] = v
+	return m
 }
 
 const day = "2006-01-02"
 
-// Sign is the license file of l in FileAPIVersion, signed by s with the key l.KeyID; a license Check refuses is refused before anything is signed.
+// Sign is the license file of l in FileForm, signed by s with the key l.KeyID; a license Check refuses is refused before anything is signed.
 func Sign(l License, s Signer) ([]byte, error) {
 	if err := l.Check(); err != nil {
 		return nil, err
 	}
-	p := payload{ID: l.ID, Kind: l.Kind, For: l.For, Products: l.Products, Lines: l.Lines, Issued: l.Issued.UTC().Format(day), KeyID: l.KeyID}
+	p := payload{ID: l.ID, Kind: l.Kind, For: l.For, Products: map[string]json.RawMessage{}, Lines: l.Lines, Issued: l.Issued.UTC().Format(day), KeyID: l.KeyID}
+	for product, o := range l.opened() {
+		raw, err := json.Marshal(o)
+		if err != nil {
+			return nil, err
+		}
+		p.Products[product] = raw
+	}
 	if !l.Until.IsZero() {
 		p.Until = l.Until.UTC().Format(day)
 	}
@@ -145,7 +222,7 @@ func Sign(l License, s Signer) ([]byte, error) {
 	if len(sig) != ed25519.SignatureSize {
 		return nil, fmt.Errorf("licenses: the key %s gave no Ed25519 signature", l.KeyID)
 	}
-	f := file{APIVersion: FileAPIVersion, Kind: FileKind}
+	f := file{APIVersion: FileForm, Kind: FileKind}
 	f.Metadata.ID, f.Spec.Payload, f.Spec.Signature = l.ID, body, sig
 	out, err := json.MarshalIndent(f, "", "  ")
 	return append(out, '\n'), err
@@ -169,12 +246,18 @@ func Verify(raw []byte, t Trust) (License, error) {
 	if err := decode(raw, &head, false); err == nil && head.APIVersion == forms.RefusedLicense {
 		return License{}, refused(ReasonUnreadable, fmt.Sprintf("it is a license of the old form %s, which mankit v5 no longer reads; ask for a new license file", forms.RefusedLicense))
 	}
-	if err := decode(raw, &head, true); err != nil || !forms.Reads(FileAPIVersion, head.APIVersion) || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
+	if err := decode(raw, &head, true); err != nil || !forms.Reads(FileForm, head.APIVersion) || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
 		return License{}, refused(ReasonUnreadable, "it is not a license file")
 	}
 	f.Metadata.ID = head.Metadata.ID
 	var p payload
-	if err := decode(f.Spec.Payload, &p, false); err != nil {
+	var products map[string][]string
+	var tiers map[string]features.Tier
+	err := decode(f.Spec.Payload, &p, false)
+	if err == nil {
+		products, tiers, err = p.open(head.APIVersion)
+	}
+	if err != nil {
 		return License{}, refused(ReasonUnreadable, "its license cannot be read")
 	}
 	key, err := t.key(p.KeyID)
@@ -196,7 +279,7 @@ func Verify(raw []byte, t Trust) (License, error) {
 	if ierr != nil || uerr != nil {
 		return License{}, refused(ReasonUnreadable, "its days are not dates")
 	}
-	l := License{ID: p.ID, Kind: p.Kind, For: p.For, Products: p.Products, Lines: p.Lines, Issued: issued, Until: until, KeyID: p.KeyID}
+	l := License{ID: p.ID, Kind: p.Kind, For: p.For, Products: products, Tiers: tiers, Lines: p.Lines, Issued: issued, Until: until, KeyID: p.KeyID}
 	if err := l.Check(); err != nil {
 		return License{}, refused(ReasonUnreadable, err.Error())
 	}
@@ -221,7 +304,7 @@ func (t Trust) key(id string) (ed25519.PublicKey, error) {
 // ErrNotTaken is the code of every error Check gives: the license says something no app takes.
 var ErrNotTaken = errors.New("licenses: no app takes this license")
 
-// Check refuses, with ErrNotTaken, a license Sign would not write: anything contracts mankit/v3 license-payload refuses, any kind but KindLicense, or a license whose lines name other products than its products (ADR-L10); it needs no signer, so a tool checks a license before it reads a key.
+// Check refuses, with ErrNotTaken, a license Sign would not write: anything contracts mankit/v5 license-payload refuses, any kind but KindLicense, or a license whose lines name other products than its products (ADR-L10); it needs no signer, so a tool checks a license before it reads a key.
 func (l License) Check() error {
 	if l.Kind != KindLicense {
 		return fmt.Errorf("%w: the kind %q is not %s", ErrNotTaken, l.Kind, KindLicense)
@@ -232,17 +315,18 @@ func (l License) Check() error {
 	if err := checkLines(l.Lines); err != nil {
 		return err
 	}
+	opened := l.opened()
 	switch {
-	case len(l.Products) == 0:
+	case len(opened) == 0:
 		return fmt.Errorf("%w: a license names its products", ErrNotTaken)
 	case l.Until.IsZero() == (len(l.Lines) == 0):
 		return fmt.Errorf("%w: a license runs until a day or names the lines it opens, one of the two (ADR-L10)", ErrNotTaken)
 	}
-	if err := checkFeatures(l.Products); err != nil {
+	if err := checkProducts(opened, l.Products); err != nil {
 		return err
 	}
 	for product := range l.Lines {
-		if _, ok := l.Products[product]; !ok || len(l.Lines) != len(l.Products) {
+		if _, ok := opened[product]; !ok || len(l.Lines) != len(opened) {
 			return fmt.Errorf("%w: its lines name other products than its products (ADR-L10)", ErrNotTaken)
 		}
 	}
@@ -264,11 +348,20 @@ func (l License) checkCommon() error {
 	return nil
 }
 
-// checkFeatures refuses a product without an id, or one that names no feature, an empty one or one twice.
-func checkFeatures(products map[string][]string) error {
-	for product, ids := range products {
-		if product == "" || len(ids) == 0 || slices.Contains(ids, "") || len(slices.Compact(slices.Sorted(slices.Values(ids)))) != len(ids) {
-			return fmt.Errorf("%w: the product %q names no feature, an empty one or one twice", ErrNotTaken, product)
+// checkProducts refuses a product without an id, one that names no tier and no feature, one with a tier that is not pro or enterprise (a license never names free), and one whose features, when it names them (a key of products), are none, an empty one or one twice.
+func checkProducts(opened map[string]Product, products map[string][]string) error {
+	for product, o := range opened {
+		_, named := products[product]
+		ids := o.Features
+		switch {
+		case product == "":
+			return fmt.Errorf("%w: a product has no id", ErrNotTaken)
+		case o.Tier == "" && !named:
+			return fmt.Errorf("%w: the product %q names no tier or feature", ErrNotTaken, product)
+		case o.Tier != "" && !o.Tier.AtLeast(features.Pro):
+			return fmt.Errorf("%w: the product %q names the tier %q, not pro or enterprise", ErrNotTaken, product, o.Tier)
+		case named && (len(ids) == 0 || slices.Contains(ids, "") || len(slices.Compact(slices.Sorted(slices.Values(ids)))) != len(ids)):
+			return fmt.Errorf("%w: the product %q names an empty feature list, an empty feature or one twice", ErrNotTaken, product)
 		}
 	}
 	return nil

@@ -418,12 +418,53 @@ func TestALicenseLocksEnterpriseFeaturesOnly(t *testing.T) {
 }
 
 func TestATierTheListDoesNotKnowIsRefused(t *testing.T) {
-	l := features.New([]features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", Tier: "pro"}}, memory())
-	if _, err := l.States(); err == nil {
-		t.Fatal("states of a list with an unknown tier")
+	l := features.New([]features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", Tier: "gold"}}, memory())
+	if _, err := l.States(); err == nil || err.Error() != `features: sync has the tier "gold"; the tiers are free, pro and enterprise` {
+		t.Fatalf("states of a list with an unknown tier: err = %v", err)
 	}
 	if err := l.Attach("sync", struct{}{}); err == nil {
 		t.Fatal("attached to a list with an unknown tier")
+	}
+}
+
+// The tiers stand in the order free < pro < enterprise, an empty tier being free, and a tier outside the order is at least none (ADR-L2).
+func TestTheTiersAreOrderedFreeProEnterprise(t *testing.T) {
+	for _, c := range []struct {
+		t, o features.Tier
+		want bool
+	}{
+		{features.Free, features.Free, true}, {"", features.Free, true}, {features.Free, features.Pro, false},
+		{features.Pro, features.Free, true}, {features.Pro, features.Pro, true}, {features.Pro, features.Enterprise, false},
+		{features.Enterprise, features.Pro, true}, {features.Enterprise, "", true}, {"gold", features.Free, false}, {features.Enterprise, "gold", false},
+	} {
+		if got := c.t.AtLeast(c.o); got != c.want {
+			t.Errorf("%q.AtLeast(%q) = %v, want %v", c.t, c.o, got, c.want)
+		}
+	}
+}
+
+// A list with a pro feature is taken and answers its tier; a license locks the pro feature as it locks an enterprise one, never a free one (ADR-L2).
+func TestALicenseLocksAProFeature(t *testing.T) {
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"edit", "export", "sync"}, nil }}
+	l := features.New(tiered, memory(), license)
+	got := states(t, l)
+	if !got[0].On || got[1].On || got[1].By != features.License || got[1].Tier != features.Pro || got[2].On {
+		t.Fatalf("states = %+v, want edit on, export and sync locked by license", got)
+	}
+	if locked, err := l.Locked("export"); err != nil || !locked {
+		t.Fatalf("export locked = %v, %v", locked, err)
+	}
+	if !tiered[1].Lockable() || !tiered[2].Lockable() || tiered[0].Lockable() {
+		t.Fatal("lockable is not pro or enterprise")
+	}
+}
+
+// A pro feature never starts off, as an enterprise one: it needs no store that keeps on, and starts on once unlocked (ADR-E9).
+func TestAProFeatureThatSaysStartsOffNeedsNoStoreOn(t *testing.T) {
+	got := states(t, features.New([]features.Feature{{ID: "export", Title: "Export", Covers: "files", StartsOff: true, Tier: features.Pro}}, memory()))
+	if !got[0].On || got[0].StartsOff {
+		t.Fatalf("states = %+v, want export on", got)
 	}
 }
 
