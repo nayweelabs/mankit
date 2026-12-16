@@ -361,7 +361,7 @@ func checkProducts(opened map[string]Product, products map[string][]string) erro
 		case o.Tier != "" && !o.Tier.AtLeast(features.Pro):
 			return fmt.Errorf("%w: the product %q names the tier %q, not pro or enterprise", ErrNotTaken, product, o.Tier)
 		case named && (len(ids) == 0 || slices.Contains(ids, "") || len(slices.Compact(slices.Sorted(slices.Values(ids)))) != len(ids)):
-			return fmt.Errorf("%w: the product %q names no tier or feature, an empty feature or one twice", ErrNotTaken, product)
+			return fmt.Errorf("%w: the product %q names an empty feature list, an empty feature or one twice", ErrNotTaken, product)
 		}
 	}
 	return nil
