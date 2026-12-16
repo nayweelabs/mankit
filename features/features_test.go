@@ -418,9 +418,9 @@ func TestALicenseLocksEnterpriseFeaturesOnly(t *testing.T) {
 }
 
 func TestATierTheListDoesNotKnowIsRefused(t *testing.T) {
-	l := features.New([]features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", Tier: "pro"}}, memory())
-	if _, err := l.States(); err == nil {
-		t.Fatal("states of a list with an unknown tier")
+	l := features.New([]features.Feature{{ID: "sync", Title: "Sync", Covers: "copies", Tier: "gold"}}, memory())
+	if _, err := l.States(); err == nil || err.Error() != `features: sync has the tier "gold"; the tiers are free, pro and enterprise` {
+		t.Fatalf("states of a list with an unknown tier: err = %v", err)
 	}
 	if err := l.Attach("sync", struct{}{}); err == nil {
 		t.Fatal("attached to a list with an unknown tier")
