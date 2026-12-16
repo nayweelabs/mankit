@@ -247,7 +247,11 @@ func (l *List) wired() error {
 			return fmt.Errorf("features: %s is in the list twice", f.ID)
 		}
 		if !f.Tier.known() {
-			return fmt.Errorf("features: %s has the tier %q; the tiers are %s, %s and %s", f.ID, f.Tier, Free, Pro, Enterprise)
+			names := make([]string, len(tiers))
+			for i, t := range tiers {
+				names[i] = string(t)
+			}
+			return fmt.Errorf("features: %s has the tier %q; the tiers are %s and %s", f.ID, f.Tier, strings.Join(names[:len(names)-1], ", "), names[len(names)-1])
 		}
 		if len(f.Needs) > 0 && l.lookup == nil {
 			return fmt.Errorf("features: %s needs values, and the list has no lookup (WithLookup)", f.ID)
