@@ -600,6 +600,13 @@ func TestTheConfigIsCheckedAsTheDoorWritesIt(t *testing.T) {
 	if got := checkText(t, h, bare, "Config"); len(got.Problems) != 0 {
 		t.Fatalf("a good bare config has problems: %+v", got.Problems)
 	}
+	// The command answers the config as the route does, asked by the kind Config alone.
+	if cli := runJSON[schemas.Schema](t, "", schemaAnswer, "show", "--kind", "Config").Data; cli.APIVersion != shown.APIVersion || cli.Schema != shown.Schema {
+		t.Errorf("the command shows the config as %s %q, the route %s %q", cli.APIVersion, cli.Schema, shown.APIVersion, shown.Schema)
+	}
+	if cli := runJSON[schemas.Check](t, bare, checkAnswer, "check", "--kind", "Config").Data; cli.Kind != "Config" || len(cli.Problems) != 0 {
+		t.Errorf("the command checks a good bare config as %+v", cli)
+	}
 	if err := door.Write(ctx, []byte(bare), settings.AnyVersion); err != nil {
 		t.Fatalf("the write refused a text the check found good: %v", err)
 	}
