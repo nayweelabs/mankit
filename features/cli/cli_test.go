@@ -516,10 +516,10 @@ func TestHTTPListOnEnvelopeV3NamesTheVariable(t *testing.T) {
 	}
 }
 
-// On envelope/v3 the list of an app with a pro feature meets mankit/v5 feature-list, the pro feature locked by the license.
+// On a contract that declares mankit/v5 the list of an app with a pro feature meets mankit/v5 feature-list, the pro feature locked by the license.
 func TestHTTPListWithAProFeatureMeetsMankitV5(t *testing.T) {
 	w := newWorld(t)
-	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}}}
+	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
 	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
 	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"export"}, nil }}
 	h := w.serverOf(features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, license), nil, nil)
@@ -533,5 +533,35 @@ func TestHTTPListWithAProFeatureMeetsMankitV5(t *testing.T) {
 	}
 	if e.Data[1].ID != "export" || e.Data[1].Tier != features.Pro || e.Data[1].On || e.Data[1].By != features.License {
 		t.Fatalf("data = %+v", e.Data)
+	}
+}
+
+// An app whose contract answers mankit/v4 cannot list a pro feature, as mankit/v4's FeatureList has no pro tier: feature list, a switch and serve refuse it, naming the feature and the contract; declaring Mankit v5 takes it.
+func TestAProFeatureNeedsEveryContractOnMankitV5(t *testing.T) {
+	newWorld(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
+	list := features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }})
+	says := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "the feature export is pro") && strings.Contains(err.Error(), "contract v1 answers mankit/v4")
+	}
+	for _, words := range [][]string{{"list"}, {"disable", "export", "--yes"}} {
+		root := &cobra.Command{Use: "acme-app", SilenceUsage: true, SilenceErrors: true}
+		root.AddCommand(cli.Command(app, list, func(*cobra.Command, ask.Action) error { return nil }))
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(append([]string{"feature"}, words...))
+		if err := root.Execute(); !says(err) {
+			t.Fatalf("feature %v: got %v", words, err)
+		}
+	}
+	if _, err := app.Handler(serve.Site{Features: list}, nil); !says(err) {
+		t.Fatalf("serve: got %v", err)
+	}
+	app.Contracts[0].Mankit = "v5"
+	if err := app.CheckFeatures(list); err != nil {
+		t.Fatal(err)
 	}
 }

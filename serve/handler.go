@@ -183,6 +183,9 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 		}
 		writeEnvelope(w, http.StatusOK, e)
 	})
+	if err := a.CheckFeatures(site.Features); err != nil {
+		return nil, err
+	}
 	parts, err := attached(site.Features)
 	if err != nil {
 		return nil, err
@@ -481,6 +484,30 @@ func (a App) Closed(list *features.List, id, result string) error {
 	if off {
 		name := a.FeatureOffVariable(id)
 		return problem.Fail(problem.TypeRefused, features.ReasonEnvOff, fmt.Sprintf("the feature %s is off on this machine, as %s=%s says, so %s; unset %s and start again", id, name, features.OffValue, result, name))
+	}
+	return nil
+}
+
+// CheckFeatures refuses list when it holds a pro feature and a contract of the app answers a mankit set before v5, whose FeatureList and LicenseShow have no pro tier,
+// so an app cannot break a released contract by adding a pro feature (CT-RULE-1): it lists one once each contract it answers declares Mankit v5.
+// Handler checks the Site's list before it serves, and the things feature and license check theirs before they answer; a nil list holds nothing.
+func (a App) CheckFeatures(list *features.List) error {
+	if list == nil {
+		return nil
+	}
+	states, err := list.States()
+	if err != nil {
+		return err
+	}
+	for _, s := range states {
+		if s.Tier != features.Pro {
+			continue
+		}
+		for _, c := range a.Contracts {
+			if set := c.mankit(); set != "v5" {
+				return fmt.Errorf("serve: the feature %s is %s, and contract %s answers mankit/%s, whose feature list has no %s tier; a contract that answers a %s feature declares Mankit: \"v5\", which a released contract cannot, so it comes with the app's next contract version (CT-RULE-1)", s.ID, features.Pro, c.Version, set, features.Pro, features.Pro)
+			}
+		}
 	}
 	return nil
 }
