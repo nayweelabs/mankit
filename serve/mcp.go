@@ -28,6 +28,9 @@ import (
 // argsProperty is the tool input that holds a command's words after its flags, as its Use line names them.
 const argsProperty = "args"
 
+// textProperty is the tool input that holds the text a command reads through its flag marked TextFlag, given to it on standard input.
+const textProperty = "text"
+
 // notTool are the flags a tool never takes: mcp gives -o json and the contract itself, --yes follows the person's yes in the assistant app, and help prints no answer.
 var notTool = []string{outputFlag, contractFlag, "yes", "help"}
 
@@ -174,6 +177,9 @@ func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes str
 				continue
 			}
 		}
+		if n := len(textFlags(found)); n > 1 {
+			return nil, fmt.Errorf("serve: the command %q has %d flags marked TextFlag; a tool takes one text", sc.name, n)
+		}
 		tool := toolOf(a, sc, found, r.givenNames, r.remote, changes)
 		if !toolNames.MatchString(tool.Name) {
 			return nil, fmt.Errorf("serve: the command %q gives the tool name %q, which assistant apps do not take: letters, digits, _ and -, at most 64", sc.name, tool.Name)
@@ -301,7 +307,7 @@ func toolOf(a App, sc servedCommand, c *cobra.Command, given []string, remote bo
 	return &mcp.Tool{Name: toolName(sc.name), Title: ann.Title, Description: desc, InputSchema: inputOf(c, given, remote), Annotations: ann}
 }
 
-// inputOf is the JSON Schema of c's tool input: one property per flag c takes but those given to mcp, and args for its words when its Use line names any.
+// inputOf is the JSON Schema of c's tool input: one property per flag c takes but those given to mcp, text for its flag marked TextFlag, and args for its words when its Use line names any.
 // cobra's Args checks are functions, so how many words it takes is not in the schema: the command's own usage mistake answers a wrong count.
 func inputOf(c *cobra.Command, given []string, remote bool) map[string]any {
 	props := map[string]any{}
@@ -315,6 +321,12 @@ func inputOf(c *cobra.Command, given []string, remote bool) map[string]any {
 	}
 	c.NonInheritedFlags().VisitAll(add)
 	c.InheritedFlags().VisitAll(add)
+	if f := textOf(c, given); f != nil {
+		props[textProperty] = map[string]any{
+			"type":        "string",
+			"description": "the text to read, in place of a file: the command reads it on standard input, as --" + f.Name + " - does; not with " + f.Name,
+		}
+	}
 	if words := strings.Fields(c.Use); len(words) > 1 {
 		props[argsProperty] = map[string]any{
 			"type":        "array",
@@ -367,11 +379,12 @@ func takes(f *pflag.Flag, given []string, remote bool) bool {
 }
 
 // remoteAnnotation marks a flag the HTTP route of its command takes too, so /mcp gives it to a tool; writesAnnotation marks a flag that makes its command write beyond its answer, such as a file;
-// readsAnnotation marks a flag of the CLI alone that only reads, such as a file to read.
+// readsAnnotation marks a flag of the CLI alone that only reads, such as a file to read; textAnnotation marks one that reads a file or - for standard input, for which a tool takes a text.
 const (
 	remoteAnnotation = "mankit-remote"
 	writesAnnotation = "mankit-writes"
 	readsAnnotation  = "mankit-reads"
+	textAnnotation   = "mankit-text"
 )
 
 // RemoteFlag marks f as a flag the HTTP route of its command takes too: /mcp gives it to the tool, which otherwise takes no flag, as the HTTP door takes nothing the route does not (ADR-S24).
@@ -398,6 +411,39 @@ func ReadsFlag(f *pflag.Flag) {
 		panic("serve: ReadsFlag of a flag that is not there")
 	}
 	annotate(f, readsAnnotation)
+}
+
+// TextFlag marks f as a flag that reads a file, or - for standard input, such as -f: the tool takes the text itself as its input text, on both doors, and runs the command with f set to - and the text on standard input.
+// It reads only, as ReadsFlag: over standard input and output the tool takes f too, and a call giving both text and f is refused with ReasonWrongArgs. A command has one such flag at most.
+func TextFlag(f *pflag.Flag) {
+	if f == nil {
+		panic("serve: TextFlag of a flag that is not there")
+	}
+	annotate(f, readsAnnotation)
+	annotate(f, textAnnotation)
+}
+
+// textFlags are c's flags marked TextFlag, inherited or its own, but hidden ones.
+func textFlags(c *cobra.Command) []*pflag.Flag {
+	var out []*pflag.Flag
+	visit := func(f *pflag.Flag) {
+		if !f.Hidden && f.Annotations[textAnnotation] != nil {
+			out = append(out, f)
+		}
+	}
+	c.NonInheritedFlags().VisitAll(visit)
+	c.InheritedFlags().VisitAll(visit)
+	return out
+}
+
+// textOf is the flag a tool of c takes a text for, nil when it has none or mcp was given that flag itself, which then always wins.
+func textOf(c *cobra.Command, given []string) *pflag.Flag {
+	for _, f := range textFlags(c) {
+		if !slices.Contains(given, f.Name) {
+			return f
+		}
+	}
+	return nil
 }
 
 func annotate(f *pflag.Flag, key string) {
@@ -466,7 +512,7 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 				return r.failed(problem.Fail(problem.TypeFailed, ReasonBusy, "too many tool calls are running; try again in a moment")), nil
 			}
 		}
-		flags, args, err := wordsOf(c, req.Params.Arguments, r.givenNames, r.remote)
+		flags, args, stdin, err := wordsOf(c, req.Params.Arguments, r.givenNames, r.remote)
 		if err != nil {
 			return r.failed(err), nil
 		}
@@ -482,7 +528,7 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 		}
 		var stdout, stderr bytes.Buffer
 		run := exec.CommandContext(ctx, r.exe, argv...)
-		run.Stdout, run.Stderr = &stdout, &stderr
+		run.Stdin, run.Stdout, run.Stderr = stdin, &stdout, &stderr
 		run.WaitDelay = waitDelay
 		runErr := run.Run()
 		answer := bytes.TrimSpace(stdout.Bytes())
@@ -541,29 +587,44 @@ func (r runner) failed(err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, StructuredContent: structured, IsError: true}
 }
 
-// wordsOf is a tool call's input as c's flags, each as --name=value, one per value of a list, and its words; a flag given to mcp itself is refused, so it always wins.
-func wordsOf(c *cobra.Command, raw json.RawMessage, given []string, remote bool) (flags, args []string, err error) {
+// wordsOf is a tool call's input as c's flags, each as --name=value, one per value of a list, its words, and the standard input its text gives, nil without one; a flag given to mcp itself is refused, so it always wins.
+func wordsOf(c *cobra.Command, raw json.RawMessage, given []string, remote bool) (flags, args []string, stdin io.Reader, err error) {
 	in := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(raw)) > 0 && string(bytes.TrimSpace(raw)) != "null" {
 		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, nil, problem.Fail(problem.TypeRefused, "", "the tool's input is not an object: "+err.Error())
+			return nil, nil, nil, problem.Fail(problem.TypeRefused, "", "the tool's input is not an object: "+err.Error())
+		}
+	}
+	text := textOf(c, given)
+	if _, hasText := in[textProperty]; hasText && text != nil {
+		if _, both := in[text.Name]; both {
+			return nil, nil, nil, problem.Fail(problem.TypeRefused, ReasonWrongArgs, fmt.Sprintf("give %s or %s, not both", textProperty, text.Name))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(in)) {
 		value := in[name]
-		if name == argsProperty {
+		switch {
+		case name == argsProperty:
 			if err := json.Unmarshal(value, &args); err != nil {
-				return nil, nil, problem.Fail(problem.TypeRefused, "", "args is a list of words: "+err.Error())
+				return nil, nil, nil, problem.Fail(problem.TypeRefused, "", "args is a list of words: "+err.Error())
 			}
 			// Over /mcp a word that opens with a dash is refused, so none passes for a flag the tool does not take.
 			if i := slices.IndexFunc(args, func(w string) bool { return strings.HasPrefix(w, "-") }); remote && i >= 0 {
-				return nil, nil, problem.Fail(problem.TypeRefused, "", c.CommandPath()+" takes no word that opens with a dash here")
+				return nil, nil, nil, problem.Fail(problem.TypeRefused, "", c.CommandPath()+" takes no word that opens with a dash here")
 			}
+			continue
+		case name == textProperty && text != nil:
+			var s string
+			if err := json.Unmarshal(value, &s); err != nil {
+				return nil, nil, nil, problem.Fail(problem.TypeRefused, "", "text is a string: "+err.Error())
+			}
+			flags = append(flags, "--"+text.Name+"=-")
+			stdin = strings.NewReader(s)
 			continue
 		}
 		f := c.Flag(name)
 		if f == nil || !takes(f, given, remote) {
-			return nil, nil, problem.Fail(problem.TypeRefused, "", fmt.Sprintf("%s takes no %s here", c.CommandPath(), name))
+			return nil, nil, nil, problem.Fail(problem.TypeRefused, "", fmt.Sprintf("%s takes no %s here", c.CommandPath(), name))
 		}
 		var list []json.RawMessage
 		if json.Unmarshal(value, &list) != nil {
@@ -573,7 +634,7 @@ func wordsOf(c *cobra.Command, raw json.RawMessage, given []string, remote bool)
 			flags = append(flags, "--"+name+"="+plain(one))
 		}
 	}
-	return flags, args, nil
+	return flags, args, stdin, nil
 }
 
 // plain is a JSON value as a word: a string without its quotes, anything else as written.

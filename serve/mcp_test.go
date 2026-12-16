@@ -194,18 +194,28 @@ func mcpRoot() *cobra.Command {
 		}
 		return slowOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "slow"}, func(w io.Writer) { fmt.Fprintln(w, "slow") })
 	}
-	// check is a POST that only reads: its tool changes nothing on either door, and --from, a file it reads, keeps it so over standard input and output.
+	// check is a POST that only reads: its tool changes nothing on either door, and --from, a file it reads or - for standard input, keeps it so; its answer is the greeting it read.
 	check := &cobra.Command{Use: "check", Short: "Check a greeting", Args: cobra.NoArgs}
 	var from string
-	check.Flags().StringVar(&from, "from", "", "the file whose greeting to check")
-	serve.ReadsFlag(check.Flags().Lookup("from"))
+	check.Flags().StringVar(&from, "from", "-", "the file whose greeting to check, or - for standard input")
+	serve.TextFlag(check.Flags().Lookup("from"))
 	checkOut := app.Printer(check)
 	check.RunE = func(cmd *cobra.Command, _ []string) error {
-		if err := checkOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: "checked"}, func(w io.Writer) { fmt.Fprintln(w, "checked") }); err != nil {
+		var b []byte
+		var err error
+		if from == "-" {
+			b, err = io.ReadAll(cmd.InOrStdin())
+		} else {
+			b, err = os.ReadFile(from)
+		}
+		if err != nil {
+			return err
+		}
+		if err := checkOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: string(b)}, func(w io.Writer) { fmt.Fprintln(w, string(b)) }); err != nil {
 			return err
 		}
 		// A greeting found bad is in the answer already, so the check only exits 1, as schema check does.
-		if b, err := os.ReadFile(from); err == nil && string(b) == "bad" {
+		if string(b) == "bad" {
 			return helpout.Printed{Err: problem.Fail(problem.TypeRefused, "", "a bad greeting")}
 		}
 		return nil
