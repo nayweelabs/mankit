@@ -449,3 +449,48 @@ func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 		t.Fatalf("released = %s, want counts without pro", released)
 	}
 }
+
+// license list, show <id> and show name what a license opens per product, its tier among it, on a contract on mankit/v5; a contract on mankit/v4 answers as before, without it.
+func TestTheLicenseRowsNameTheTierOnMankitV5(t *testing.T) {
+	org(t)
+	k, release, _ := signer(t)
+	put(t, appFile(t, "acme-app", "acme-tier"), sign(t, k, tiered(features.Enterprise, "export")))
+	c := checkerOf(t, "acme-app", release, "2026-12-02", 1)
+	tiers := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	s, err := c.Show(features.New(tiers, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(tiers)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := c.License("acme-tier")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v2", Org: "naywee", Envelope: "v3"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	for _, contract := range []string{"v2", "v3"} {
+		set := map[string]string{"v2": "mankit/v4/", "v3": "mankit/v5/"}[contract]
+		for _, tc := range []struct {
+			kind, schema string
+			data         any
+		}{{licenses.ShowKind, "license-show", s}, {licenses.ListKind, "license-list", l}, {licenses.LicenseKind, "license", one}} {
+			var out bytes.Buffer
+			if err := serve.Encode(&out, app.Answer("", contract, tc.kind, tc.data)); err != nil {
+				t.Fatal(err)
+			}
+			if err := contracts.Validate(set+tc.schema+".schema.json", out.Bytes()); err != nil {
+				t.Fatalf("contract %s %s: %v\n%s", contract, tc.kind, err, out.Bytes())
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, out.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			named := strings.Contains(compact.String(), `"products":{"acme-app":{"tier":"enterprise","features":["export"]}}`)
+			if named != (contract == "v3") {
+				t.Fatalf("contract %s %s names the products: %t\n%s", contract, tc.kind, named, out.Bytes())
+			}
+		}
+	}
+}
