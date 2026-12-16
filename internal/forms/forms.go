@@ -15,9 +15,10 @@ const (
 	ReleasedTrial  = home.ReleasedForms + "/mankit/trial/v1"
 )
 
-// The license file's form, the released form read beside it for good, never rewritten (contracts mankit/v4 license-file says why), and the form before that, refused with the way out (licenses Verify).
+// The license file's form, the two forms read beside it for good, never rewritten (contracts mankit/v5 license-file says why), and the form before them, refused with the way out (licenses Verify).
 const (
-	License         = "naywee/mankit/license/v3"
+	License         = "naywee/mankit/license/v4"
+	PreviousLicense = "naywee/mankit/license/v3"
 	ReleasedLicense = home.ReleasedForms + "/mankit/license/v2"
 	RefusedLicense  = home.ReleasedForms + "/mankit/license/v1"
 )
@@ -28,19 +29,19 @@ const (
 	Mark  = ReleasedStore
 )
 
-// next is each released form's naywee form, a private file's or the license's; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form.
+// next is each released form's naywee form, a private file's; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form; signed is each form a license file was signed in before License, read as License as a signed file is never rewritten.
 var (
-	next   = map[string]string{ReleasedServer: Server, ReleasedStore: Store, ReleasedTrial: Trial, ReleasedLicense: License}
+	next   = map[string]string{ReleasedServer: Server, ReleasedStore: Store, ReleasedTrial: Trial}
 	shared = map[string]string{"naywee/mankit/queue/v2": Queue, Store: Mark}
+	signed = map[string]string{PreviousLicense: License, ReleasedLicense: License}
 )
 
-// Reads is whether a reader of form takes a file in apiVersion: form itself, the released form it replaces, or for a shared file the naywee form an unreleased build wrote.
+// Reads is whether a reader of form takes a file in apiVersion: form itself, the released form it replaces, for a shared file the naywee form an unreleased build wrote, or for a license a form it was signed in before.
 func Reads(form, apiVersion string) bool {
-	return apiVersion == form || next[apiVersion] == form || shared[apiVersion] == form
+	return apiVersion == form || next[apiVersion] == form || shared[apiVersion] == form || signed[apiVersion] == form
 }
 
 // Released is the released form form replaces; form itself when it replaces none.
-// The license form is mapped here too (next), though no answer holds a license file.
 func Released(form string) string {
 	for old, n := range next {
 		if n == form {
@@ -51,7 +52,6 @@ func Released(form string) string {
 }
 
 // Next is the naywee form of a released private form; form itself when it is none.
-// The license form is mapped here too (next), though no answer holds a license file.
 func Next(form string) string {
 	if n, ok := next[form]; ok {
 		return n
