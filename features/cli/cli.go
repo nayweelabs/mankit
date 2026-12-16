@@ -18,7 +18,7 @@ import (
 // ListKind is the kind of the `<app> feature list` answer, which enable and disable answer too; contracts mankit/v3 feature-list says what it holds.
 const ListKind = "FeatureList"
 
-// Command is the thing feature of app a, printed through serve's Printer so every app answers alike: list is the app's features, and enable and disable ask with confirm before they switch one.
+// Command is the thing feature of app a, printed through serve's Printer so every app answers alike: list is the app's features, and enable and disable ask with confirm before they switch one; each refuses a list a cannot answer (serve's CheckFeatures).
 func Command(a serve.App, list *features.List, confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "feature",
@@ -34,6 +34,9 @@ func Command(a serve.App, list *features.List, confirm func(*cobra.Command, ask.
 		if err := lsOut.Check(); err != nil {
 			return err
 		}
+		if err := a.CheckFeatures(list); err != nil {
+			return err
+		}
 		return answer(cc, lsOut, list)
 	}
 	cmd.AddCommand(ls, switchCmd(a, list, confirm, true), switchCmd(a, list, confirm, false))
@@ -47,6 +50,9 @@ func switchCmd(a serve.App, list *features.List, confirm func(*cobra.Command, as
 	ask.Flag(c)
 	c.RunE = func(cc *cobra.Command, args []string) error {
 		if err := out.Check(); err != nil {
+			return err
+		}
+		if err := a.CheckFeatures(list); err != nil {
 			return err
 		}
 		action, err := switching(a, list, args[0], on)
