@@ -441,6 +441,11 @@ func (l *List) IDs() []string {
 	return ids
 }
 
+// Features is a copy of every feature in the list, in its order, as wired: it reads no store and no closer, for a check of the wiring such as each feature's Tier.
+func (l *List) Features() []Feature {
+	return slices.Clone(l.all)
+}
+
 // On reports whether the feature id is on now, for a part of the app that asks before each use; on but broken, it is not, and the error is NeedsValues.
 func (l *List) On(id string) (bool, error) {
 	if err := l.Known(id); err != nil {
