@@ -395,6 +395,10 @@ contract or server commands. The app gives its routes; serve adds the rest.
 output, built from the same commands; `<app> mcp --help` says how to use it.
 `serve` gives the same door at `/mcp`, behind its token, for a remote assistant:
 `<app> mcp --help` has the steps.
+A flag that reads a file or `-` for standard input, such as `apply -f`, marked
+`serve.TextFlag`, gives its tool a `text` input on both doors: the command
+reads it on standard input, as `-f -` does. A call giving `text` and the flag
+together is refused with `wrong_args`. `schema check -f` is marked so.
 
 ```go
 app := serve.App{ID: "designer", Command: "e-designer", Version: version, Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}, Addr: "127.0.0.1:7480"}

@@ -3,6 +3,7 @@ package serve_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/serve"
@@ -144,7 +146,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow,heard_show" {
+	if got := strings.Join(names, ","); got != "greeting_check,greeting_export,greeting_fail,greeting_load,greeting_remove,greeting_set,greeting_show,greeting_slow,heard_show" {
 		t.Fatalf("tools %s", got)
 	}
 	res, env := callTool(t, s, "greeting_show", nil)
@@ -162,7 +164,7 @@ func TestMCPOverHTTPCallsAReadAndAChange(t *testing.T) {
 	if err := os.WriteFile(hearOff(), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_check,greeting_export,greeting_fail,greeting_remove,greeting_set,greeting_show,greeting_slow" {
+	if got := strings.Join(toolNamesOf(t, s), ","); got != "greeting_check,greeting_export,greeting_fail,greeting_load,greeting_remove,greeting_set,greeting_show,greeting_slow" {
 		t.Fatalf("tools after hear went off %s", got)
 	}
 }
@@ -278,7 +280,7 @@ func TestMCPOverHTTPMarksTheChangingTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range list.Tools {
-		changing := tool.Name == "greeting_set" || tool.Name == "greeting_remove"
+		changing := tool.Name == "greeting_set" || tool.Name == "greeting_remove" || tool.Name == "greeting_load"
 		if tool.Annotations.ReadOnlyHint == changing {
 			t.Errorf("%s: ReadOnlyHint %v", tool.Name, tool.Annotations.ReadOnlyHint)
 		}
@@ -486,5 +488,126 @@ func TestMCPReadOnlyNeedsEveryFlagMarked(t *testing.T) {
 	}
 	if a := annotations(mcpRemote(t, addr, token), "greeting_slow"); !a.ReadOnlyHint {
 		t.Errorf("/mcp: a GET tool that takes no flag is not read-only: %+v", a)
+	}
+}
+
+// A flag marked TextFlag gives its tool a text on both doors: the command reads it on standard input, as -f - does, so a text reaches it over /mcp, where the flag that names a file does not.
+func TestMCPGivesATextToAFlagMarkedTextFlag(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	for door, s := range map[string]*mcp.ClientSession{"stdio": mcpSession(t), "/mcp": mcpRemote(t, addr, token)} {
+		schema := inputSchemaOf(t, s, "greeting_check")
+		if !strings.Contains(schema, `"text":{"description":"the text to read`) || !strings.Contains(schema, `"type":"string"`) {
+			t.Errorf("%s: check takes no text: %s", door, schema)
+		}
+		if takesFrom := strings.Contains(schema, `"from":`); takesFrom != (door == "stdio") {
+			t.Errorf("%s: check takes from %v: %s", door, takesFrom, schema)
+		}
+		res, env := callTool(t, s, "greeting_check", map[string]any{"text": "hi there\nsecond line"})
+		if res.IsError || env["data"].(map[string]any)["text"] != "hi there\nsecond line" {
+			t.Errorf("%s: check of a text %v %v", door, res.IsError, env)
+		}
+	}
+}
+
+// A text and the flag it stands in for are one input: a call giving both is refused as wrong_args on both doors, and runs nothing.
+func TestMCPRefusesATextWithItsFlag(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	from := filepath.Join(t.TempDir(), "greeting")
+	if err := os.WriteFile(from, []byte("bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for door, s := range map[string]*mcp.ClientSession{"stdio": mcpSession(t), "/mcp": mcpRemote(t, addr, token)} {
+		res, env := callTool(t, s, "greeting_check", map[string]any{"text": "hi", "from": from})
+		errs, _ := env["errors"].([]any)
+		if !res.IsError || len(errs) != 1 || errs[0].(map[string]any)["code"] != serve.ReasonWrongArgs {
+			t.Errorf("%s: text and from %v %v", door, res.IsError, env)
+		}
+	}
+}
+
+// A command with no flag marked TextFlag is as it was: its tool takes no text, and a call giving one is refused.
+func TestMCPGivesNoTextToAnUnmarkedCommand(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	for door, s := range map[string]*mcp.ClientSession{"stdio": mcpSession(t), "/mcp": mcpRemote(t, addr, token)} {
+		if schema := inputSchemaOf(t, s, "greeting_show"); strings.Contains(schema, `"text"`) {
+			t.Errorf("%s: show takes a text: %s", door, schema)
+		}
+		res, env := callTool(t, s, "greeting_show", map[string]any{"text": "hi"})
+		if !res.IsError || !strings.Contains(fmt.Sprint(env["errors"]), "takes no text here") {
+			t.Errorf("%s: show with a text %v %v", door, res.IsError, env)
+		}
+	}
+}
+
+// inputSchemaOf is the input schema of the tool name, as JSON.
+func inputSchemaOf(t *testing.T, s *mcp.ClientSession, name string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, err := s.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if tool.Name == name {
+			b, _ := json.Marshal(tool.InputSchema)
+			return string(b)
+		}
+	}
+	t.Fatalf("no tool %s", name)
+	return ""
+}
+
+// A TextFlag on a writing route, as apply -f is, leaves its tool a changing one on both doors: marked so, run with --yes after the assistant's ask, and the text reaches the command.
+func TestMCPATextOnAWritingRouteStaysAChange(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	for door, s := range map[string]*mcp.ClientSession{"stdio": mcpSession(t), "/mcp": mcpRemote(t, addr, token)} {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		list, err := s.ListTools(ctx, nil)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range list.Tools {
+			if tool.Name == "greeting_load" && (tool.Annotations.ReadOnlyHint || !strings.Contains(tool.Description, "Changes data:")) {
+				t.Errorf("%s: load, a change, is read-only: %+v %q", door, tool.Annotations, tool.Description)
+			}
+		}
+		want := "loaded over " + door
+		res, env := callTool(t, s, "greeting_load", map[string]any{"text": want})
+		if res.IsError || env["data"].(map[string]any)["text"] != want {
+			t.Errorf("%s: load %v %v", door, res.IsError, env)
+		}
+		if b, err := os.ReadFile(greetingFile()); err != nil || string(b) != want {
+			t.Errorf("%s: file %q %v", door, b, err)
+		}
+	}
+}
+
+// A tool's text is its input text: a command with a flag named text beside its TextFlag is the app's wiring mistake, and mcp refuses to start.
+func TestMCPRefusesAFlagNamedTextBesideATextFlag(t *testing.T) {
+	machine(t)
+	list := features.New(nil, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }})
+	r := root(func(*cobra.Command) (serve.Site, error) {
+		return serve.Site{Name: "shop", Features: list, Routes: []serve.Route{
+			{Pattern: "POST /api/note/check", Command: "note check", Reads: true, Handler: func(http.ResponseWriter, *http.Request) {}},
+		}}, nil
+	})
+	check := &cobra.Command{Use: "check", Short: "Check a note", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return nil }}
+	check.Flags().String("from", "-", "the note to check, or - for standard input")
+	serve.TextFlag(check.Flags().Lookup("from"))
+	check.Flags().String("text", "", "a flag that takes the tool input's name")
+	note := &cobra.Command{Use: "note", Short: "Notes"}
+	note.AddCommand(check)
+	r.AddCommand(note)
+	r.SetIn(strings.NewReader(""))
+	r.SetOut(io.Discard)
+	r.SetArgs([]string{"mcp"})
+	if err := r.Execute(); err == nil || !strings.Contains(err.Error(), "a flag named text beside its flag marked TextFlag") {
+		t.Fatalf("mcp started with a flag named text beside a TextFlag: %v", err)
 	}
 }

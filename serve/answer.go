@@ -118,8 +118,9 @@ const (
 	ReasonConfigUnreadable = "config_unreadable"
 	ReasonCoreNeedsValues  = "core_needs_values"
 	ReasonTooLarge         = "too_large"
-	ReasonCLIOnly          = "cli_only" // the route's command is CLI only on this machine (Route.Command, CLIOnlyVariable)
-	ReasonBusy             = "busy"     // /mcp runs as many tool calls as it takes at once, and this one is past them
+	ReasonCLIOnly          = "cli_only"   // the route's command is CLI only on this machine (Route.Command, CLIOnlyVariable)
+	ReasonBusy             = "busy"       // /mcp runs as many tool calls as it takes at once, and this one is past them
+	ReasonWrongArgs        = "wrong_args" // a call gives two inputs that exclude each other, such as a tool's text and the flag it reads in place of
 	// servers --check: no server is listed, or one listed does not answer.
 	ReasonNoneListed   = "none_listed"
 	ReasonNotAnswering = "not_answering"
