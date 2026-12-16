@@ -46,7 +46,7 @@ var (
 	config     = schemas.Document{APIVersion: "naywee/atlas/config/v1", Kind: "Config"}
 )
 
-var files = schemas.Files{
+var files = schemas.Documents{
 	licenseNew: {Schema: "mankit/v4/license-file.schema.json", Default: true},
 	licenseOld: {Schema: "mankit/v3/license-file.schema.json"},
 	meta:       {Schema: "mankit/v3/app-config.schema.json#/$defs/metadata", Default: true},
@@ -115,13 +115,13 @@ func serverWith(t *testing.T, door settings.Door) http.Handler {
 }
 
 // serverOf is server with the schema routes of these files, these commands and door.
-func serverOf(t *testing.T, door settings.Door, these schemas.Files, cmds schemas.Commands) http.Handler {
+func serverOf(t *testing.T, door settings.Door, these schemas.Documents, cmds schemas.Commands) http.Handler {
 	t.Helper()
 	return serverFor(t, app, door, these, cmds)
 }
 
 // serverFor is serverOf of the app a.
-func serverFor(t *testing.T, a serve.App, door settings.Door, these schemas.Files, cmds schemas.Commands) http.Handler {
+func serverFor(t *testing.T, a serve.App, door settings.Door, these schemas.Documents, cmds schemas.Commands) http.Handler {
 	t.Helper()
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
@@ -132,7 +132,7 @@ func serverFor(t *testing.T, a serve.App, door settings.Door, these schemas.File
 	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	routes, err := schemas.Routes(a, door, these, cmds)
+	routes, err := schemas.DocumentRoutes(a, door, these, cmds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func checkText(t *testing.T, h http.Handler, text, kind string) schemas.Check {
 func run(t *testing.T, stdin string, words ...string) (string, error) {
 	t.Helper()
 	root := &cobra.Command{Use: app.Command, SilenceUsage: true, SilenceErrors: true}
-	cmd, err := schemas.Command(app, configDoor(t), files, commands)
+	cmd, err := schemas.DocumentCommand(app, configDoor(t), files, commands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestShowByKindAnswersTheDocumentsSchema(t *testing.T) {
 	} {
 		route := answer[schemas.Schema](t, call(t, h, http.MethodGet, query(schemas.Path, "kind", asked), ""), http.StatusOK, schemaAnswer)
 		cli := runJSON[schemas.Schema](t, "", schemaAnswer, "show", "--kind", asked)
-		if route.Kind != schemas.SchemaKind || !reflect.DeepEqual(route.Data, cli.Data) {
+		if route.Kind != schemas.DocumentSchemaKind || !reflect.DeepEqual(route.Data, cli.Data) {
 			t.Fatalf("%s: the route %s %+v, the command %+v", asked, route.Kind, route.Data.Schema, cli.Data.Schema)
 		}
 		got := route.Data
@@ -281,7 +281,7 @@ func TestShowByCommandAsksTheApp(t *testing.T) {
 	route := answer[map[string]any](t, call(t, h, http.MethodGet, query(schemas.Path, "command", "note move"), ""), http.StatusOK, envelopeSchema)
 	cli := runJSON[map[string]any](t, "", envelopeSchema, "show", "--command", "note move")
 	want, _ := commands("note move")
-	if route.Kind != schemas.CommandKind || cli.Kind != schemas.CommandKind || !reflect.DeepEqual(route.Data, want) || !reflect.DeepEqual(cli.Data, want) {
+	if route.Kind != schemas.CommandSchemaKind || cli.Kind != schemas.CommandSchemaKind || !reflect.DeepEqual(route.Data, want) || !reflect.DeepEqual(cli.Data, want) {
 		t.Fatalf("the route %s %v, the command %s %v, want %v", route.Kind, route.Data, cli.Kind, cli.Data, want)
 	}
 	out, err := run(t, "", "show", "--command", "note move")
@@ -338,7 +338,7 @@ func TestAnUnknownDocumentListsTheKnownOnes(t *testing.T) {
 	if len(e.Errors) != 1 || !strings.HasSuffix(e.Errors[0].Detail, known) {
 		t.Errorf("a header naming an unknown version: %+v", e.Errors)
 	}
-	none := answer[any](t, call(t, serverOf(t, settings.Door{}, schemas.Files{}, nil), http.MethodGet, query(schemas.Path, "kind", "Note"), ""), http.StatusNotFound, envelopeSchema)
+	none := answer[any](t, call(t, serverOf(t, settings.Door{}, schemas.Documents{}, nil), http.MethodGet, query(schemas.Path, "kind", "Note"), ""), http.StatusNotFound, envelopeSchema)
 	if len(none.Errors) != 1 || !strings.HasSuffix(none.Errors[0].Detail, "no document has one here") {
 		t.Errorf("an app with no documents: %+v", none.Errors)
 	}
@@ -391,8 +391,47 @@ func TestCheckReadsTheDocumentFromTheHeader(t *testing.T) {
 			t.Errorf("%s: %+v, the route %+v", name, e.Data, viaRoute)
 		}
 	}
-	if _, err := run(t, "", "check", "-f", filepath.Join(t.TempDir(), "none.yaml")); err == nil {
-		t.Error("check of a file that is not there worked")
+	_, err := run(t, "", "check", "-f", filepath.Join(t.TempDir(), "none.yaml"))
+	isProblem(t, err, problem.TypeNotFound, "")
+}
+
+// The header is the first document's top, read past comments, a directive and a leading ---, from a text that is YAML and from one that is not yet; a later document's header never counts.
+func TestTheHeaderIsTheFirstDocuments(t *testing.T) {
+	h := server(t)
+	old := license(licenseOld.APIVersion)
+	broken := old + "  extra: [\n"
+	for name, text := range map[string]string{
+		"comments":             "# a license\n\n" + old,
+		"---":                  "---\n" + old,
+		"comments and ---":     "# a license\n---\n" + old,
+		"directive":            "%YAML 1.2\n---\n" + old,
+		"broken after ---":     "# a license\n---\n" + broken,
+		"broken, a second doc": broken + "---\n" + license(licenseNew.APIVersion),
+	} {
+		got := checkText(t, h, text, "")
+		cli := runJSON[schemas.Check](t, text, checkAnswer, "check")
+		if got.APIVersion != licenseOld.APIVersion || got.Kind != "License" || !reflect.DeepEqual(cli.Data, got) {
+			t.Errorf("%s: the route %s:%s, the command %s:%s, want %s", name, got.APIVersion, got.Kind, cli.Data.APIVersion, cli.Data.Kind, licenseOld)
+		}
+	}
+}
+
+// An empty text, such as a tool call that gave none and so reads an empty standard input, is refused as empty at both doors, with a kind or without; never "no problems".
+func TestAnEmptyTextIsRefused(t *testing.T) {
+	h := server(t)
+	for _, text := range []string{"", " \n\t\n"} {
+		for _, kind := range []string{"", "Meta", "Config"} {
+			e := answer[any](t, checkCall(t, h, text, kind), http.StatusBadRequest, envelopeSchema)
+			if len(e.Errors) != 1 || e.Errors[0].Type != problem.TypeRefused || e.Errors[0].Reason != schemas.ReasonEmpty {
+				t.Errorf("%q, kind %q: errors %+v, want one refused empty", text, kind, e.Errors)
+			}
+			words := []string{"check"}
+			if kind != "" {
+				words = append(words, "--kind", kind)
+			}
+			_, err := run(t, text, words...)
+			isProblem(t, err, problem.TypeRefused, schemas.ReasonEmpty)
+		}
 	}
 }
 
@@ -407,13 +446,15 @@ func TestABrokenTextIsCheckedAsItsHeaderSays(t *testing.T) {
 // A text without a header needs the kind, and is checked as it; asked without one it is refused as no_header at both doors.
 func TestAHeaderlessTextNeedsTheKind(t *testing.T) {
 	h := server(t)
-	for name, text := range map[string]string{"bare": "id: Bad\n", "empty": "", "comment only": "# nothing yet\n", "not YAML": "id: [\n"} {
+	for name, text := range map[string]string{"bare": "id: Bad\n", "comment only": "# nothing yet\n", "not YAML": "id: [\n"} {
 		e := answer[any](t, checkCall(t, h, text, ""), http.StatusBadRequest, envelopeSchema)
-		if len(e.Errors) != 1 || e.Errors[0].Type != problem.TypeRefused || e.Errors[0].Reason != schemas.ReasonNoHeader {
-			t.Errorf("%s: errors %+v, want one refused no_header", name, e.Errors)
+		if len(e.Errors) != 1 || e.Errors[0].Type != problem.TypeRefused || e.Errors[0].Reason != schemas.ReasonNoHeader || !strings.HasSuffix(e.Errors[0].Detail, known) {
+			t.Errorf("%s: errors %+v, want one refused no_header listing the known documents", name, e.Errors)
 		}
 		_, err := run(t, text, "check")
-		isProblem(t, err, problem.TypeRefused, schemas.ReasonNoHeader)
+		if p := isProblem(t, err, problem.TypeRefused, schemas.ReasonNoHeader); !strings.HasSuffix(p.Detail, known) {
+			t.Errorf("%s: the command's %q lists no known documents", name, p.Detail)
+		}
 	}
 	got := checkText(t, h, "id: Bad\n", "Meta")
 	if got.APIVersion != meta.APIVersion || len(got.Problems) != 1 || got.Problems[0].Line != 1 || got.Problems[0].Path != "/id" {
@@ -423,24 +464,27 @@ func TestAHeaderlessTextNeedsTheKind(t *testing.T) {
 	if !reflect.DeepEqual(cli.Data, got) {
 		t.Errorf("the command %+v, the route %+v", cli.Data, got)
 	}
-	for name, text := range map[string]string{"empty": "", "comment only": "# nothing yet\n"} {
-		if got := checkText(t, h, text, "Meta"); len(got.Problems) != 0 {
-			t.Errorf("%s: problems %+v", name, got.Problems)
-		}
+	if got := checkText(t, h, "# nothing yet\n", "Meta"); len(got.Problems) != 0 {
+		t.Errorf("a comment only: problems %+v", got.Problems)
 	}
 }
 
-// A kind asked that disagrees with the header, on the kind or on the apiVersion it names, is refused as header_mismatch at both doors; one that agrees is taken.
+// A kind asked that disagrees with the header, on the kind or on the apiVersion it names, a header with an apiVersion and no kind too, is refused as header_mismatch at both doors, listing the known documents; one that agrees is taken.
 func TestAKindThatDisagreesWithTheHeaderIsRefused(t *testing.T) {
 	h := server(t)
 	old := license(licenseOld.APIVersion)
-	for _, asked := range []string{"Meta", licenseNew.String()} {
-		e := answer[any](t, checkCall(t, h, old, asked), http.StatusBadRequest, envelopeSchema)
-		if len(e.Errors) != 1 || e.Errors[0].Type != problem.TypeRefused || e.Errors[0].Reason != schemas.ReasonHeaderMismatch {
-			t.Errorf("--kind %s: errors %+v, want one refused header_mismatch", asked, e.Errors)
+	noKind := strings.Replace(old, "kind: License\n", "", 1)
+	for text, asks := range map[string][]string{old: {"Meta", licenseNew.String()}, noKind: {licenseNew.String()}} {
+		for _, asked := range asks {
+			e := answer[any](t, checkCall(t, h, text, asked), http.StatusBadRequest, envelopeSchema)
+			if len(e.Errors) != 1 || e.Errors[0].Type != problem.TypeRefused || e.Errors[0].Reason != schemas.ReasonHeaderMismatch || !strings.HasSuffix(e.Errors[0].Detail, known) {
+				t.Errorf("--kind %s: errors %+v, want one refused header_mismatch listing the known documents", asked, e.Errors)
+			}
+			_, err := run(t, text, "check", "--kind", asked)
+			if p := isProblem(t, err, problem.TypeRefused, schemas.ReasonHeaderMismatch); !strings.HasSuffix(p.Detail, known) {
+				t.Errorf("--kind %s: the command's %q lists no known documents", asked, p.Detail)
+			}
 		}
-		_, err := run(t, old, "check", "--kind", asked)
-		isProblem(t, err, problem.TypeRefused, schemas.ReasonHeaderMismatch)
 	}
 	for _, asked := range []string{"License", licenseOld.String()} {
 		if got := checkText(t, h, old, asked); got.APIVersion != licenseOld.APIVersion || len(got.Problems) != 0 {
@@ -454,7 +498,7 @@ func TestCheckNeverAsks(t *testing.T) {
 	if got := checkText(t, server(t), good, ""); len(got.Problems) != 0 {
 		t.Fatalf("a good text has problems: %+v", got.Problems)
 	}
-	routes, err := schemas.Routes(app, configDoor(t), files, commands)
+	routes, err := schemas.DocumentRoutes(app, configDoor(t), files, commands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +603,7 @@ func TestCheckRefusesABadBody(t *testing.T) {
 // A document not in contracts' form, the kind Config in files, a kind with no default or two, or a path contracts cannot close over, the config door's too, is refused at start by both doors.
 func TestBadFilesAreRefused(t *testing.T) {
 	schema := "mankit/v3/app-config.schema.json"
-	for name, bad := range map[string]schemas.Files{
+	for name, bad := range map[string]schemas.Documents{
 		"bad apiVersion": {{APIVersion: "Atlas/note", Kind: "Note"}: {Schema: schema, Default: true}},
 		"bad kind":       {{APIVersion: "naywee/atlas/note/v1", Kind: "note"}: {Schema: schema, Default: true}},
 		"missing file":   {{APIVersion: "naywee/atlas/note/v1", Kind: "Note"}: {Schema: "mankit/v3/nothing.schema.json", Default: true}},
@@ -571,18 +615,18 @@ func TestBadFilesAreRefused(t *testing.T) {
 			{APIVersion: "naywee/atlas/note/v2", Kind: "Note"}: {Schema: schema, Default: true},
 		},
 	} {
-		if _, err := schemas.Routes(app, settings.Door{}, bad, nil); err == nil {
+		if _, err := schemas.DocumentRoutes(app, settings.Door{}, bad, nil); err == nil {
 			t.Errorf("%s: Routes took it", name)
 		}
-		if _, err := schemas.Command(app, settings.Door{}, bad, nil); err == nil {
+		if _, err := schemas.DocumentCommand(app, settings.Door{}, bad, nil); err == nil {
 			t.Errorf("%s: Command took it", name)
 		}
 	}
 	door := settings.Door{Schema: "mankit/v3/nothing.schema.json"}
-	if _, err := schemas.Routes(app, door, files, nil); err == nil {
+	if _, err := schemas.DocumentRoutes(app, door, files, nil); err == nil {
 		t.Error("Routes took a door whose schema is not there")
 	}
-	if _, err := schemas.Command(app, door, files, nil); err == nil {
+	if _, err := schemas.DocumentCommand(app, door, files, nil); err == nil {
 		t.Error("Command took a door whose schema is not there")
 	}
 }
@@ -647,7 +691,7 @@ func TestAKeyNotAllowedAndABadValueAreOneProblemEach(t *testing.T) {
 	designer.Contracts = []serve.Contract{{Version: "v3", Org: "naywee", Envelope: "v3"}}
 	path := filepath.Join(t.TempDir(), designer.ID, "config.yaml")
 	door := settings.Door{Path: func() string { return path }, Keys: settings.Keys(designer.ID), Schema: "designer/v3/app-config.schema.json"}
-	h := serverFor(t, designer, door, schemas.Files{}, nil)
+	h := serverFor(t, designer, door, schemas.Documents{}, nil)
 	head := "apiVersion: naywee/designer/config/v1\nkind: Config\nmetadata:\n  id: designer\nspec:\n  theme: nord\n"
 	for name, c := range map[string]struct {
 		text string
@@ -753,12 +797,12 @@ func TestTheCheckRefusesAnchorsWhereTheWriteDoes(t *testing.T) {
 // Each route names its command.
 func TestEachRouteNamesItsCommand(t *testing.T) {
 	root := &cobra.Command{Use: app.Command}
-	cmd, err := schemas.Command(app, configDoor(t), files, commands)
+	cmd, err := schemas.DocumentCommand(app, configDoor(t), files, commands)
 	if err != nil {
 		t.Fatal(err)
 	}
 	root.AddCommand(cmd)
-	routes, err := schemas.Routes(app, configDoor(t), files, commands)
+	routes, err := schemas.DocumentRoutes(app, configDoor(t), files, commands)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -769,7 +813,7 @@ func TestEachRouteNamesItsCommand(t *testing.T) {
 func TestCheckExitsOneOnAProblem(t *testing.T) {
 	for text, want := range map[string]int{good: 0, strings.Replace(good, "theme: nord", "theme: Nord", 1): 1} {
 		root := &cobra.Command{Use: app.Command}
-		cmd, err := schemas.Command(app, configDoor(t), files, commands)
+		cmd, err := schemas.DocumentCommand(app, configDoor(t), files, commands)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -782,3 +826,46 @@ func TestCheckExitsOneOnAProblem(t *testing.T) {
 		}
 	}
 }
+
+// The released Files, Routes and Command still run, onto the one code: a word w is the document naywee/w/v1 of the kind w in CamelCase, and the word config stays refused.
+func TestTheReleasedNamesRunTheDocumentCode(t *testing.T) {
+	door := configDoor(t)
+	old := schemas.Files{"atlas-meta": "mankit/v3/app-config.schema.json#/$defs/metadata"}
+	routes, err := schemas.Routes(door, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := schemas.Command(app, door, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &cobra.Command{Use: app.Command, SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(cmd)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"schema", "show", "--kind", "AtlasMeta", "-o", "json"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate(schemaAnswer, out.Bytes()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	var e envelope[schemas.Schema]
+	if err := json.Unmarshal(out.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Data.APIVersion != "naywee/atlas-meta/v1" || e.Data.Kind != "AtlasMeta" || e.Data.File != "" {
+		t.Errorf("the word atlas-meta answers as %+v", e.Data)
+	}
+	if got := len(routes); got != 2 {
+		t.Errorf("Routes gives %d routes, want the document routes", got)
+	}
+	for name, err := range map[string]error{"Routes": errOf(schemas.Routes(door, schemas.Files{schemas.Config: "mankit/v3/app-config.schema.json"})), "Command": errOf(schemas.Command(app, door, schemas.Files{schemas.Config: "mankit/v3/app-config.schema.json"}))} {
+		if err == nil {
+			t.Errorf("%s took the word config", name)
+		}
+	}
+}
+
+// errOf is the error of a constructor's answer.
+func errOf[T any](_ T, err error) error { return err }

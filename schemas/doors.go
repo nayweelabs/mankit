@@ -3,8 +3,10 @@ package schemas
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/helpout"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
@@ -30,13 +33,13 @@ type Body struct {
 	Text string `json:"text"`
 }
 
-// Routes are the thing schema on the app a's server, which an app adds to its Site's routes beside mounting Command with the same door, files and commands.
+// DocumentRoutes are the thing schema on the app a's server, which an app adds to its Site's routes beside mounting DocumentCommand with the same door, docs and commands.
 // GET Path?command=<command> answers what the command prints and GET Path?kind=[<apiVersion>:]<kind> a document's schema, as `schema show` does; POST CheckPath takes Body, and ?kind= for a text without a header, and answers DocumentCheck as `schema check` does.
 // The document is one kind query, the --kind flag's value as typed, so both doors read it with the same function and a link reads like the command.
 // Both only read: the check is a POST because a text is too long for an address, marked Reads, so it never asks and its tool changes nothing (G-STACK-13).
 // A document or path that is wrong is refused here, so the app does not start with it.
-func Routes(a serve.App, door settings.Door, files Files, commands Commands) ([]serve.Route, error) {
-	s, err := load(a.ID, door, files, commands)
+func DocumentRoutes(a serve.App, door settings.Door, docs Documents, commands Commands) ([]serve.Route, error) {
+	s, err := load(a.ID, door, docs, commands)
 	if err != nil {
 		return nil, err
 	}
@@ -60,10 +63,25 @@ func Routes(a serve.App, door settings.Door, files Files, commands Commands) ([]
 					serve.WriteError(w, r, serve.StatusOf(err), err)
 					return
 				}
-				serve.Write(w, r, http.StatusOK, CheckKind, answer)
+				serve.Write(w, r, http.StatusOK, DocumentCheckKind, answer)
 			},
 		},
 	}, nil
+}
+
+// Routes are DocumentRoutes of files, with the app's ID read from door's path.
+//
+// Deprecated: use DocumentRoutes, which names each document by apiVersion and kind and asks the app for its commands' schemas.
+func Routes(door settings.Door, files Files) ([]serve.Route, error) {
+	docs, err := documentsOf(files)
+	if err != nil {
+		return nil, err
+	}
+	id := ""
+	if door.Path != nil {
+		id = configdoc.IDOf(door.Path())
+	}
+	return DocumentRoutes(serve.App{ID: id}, door, docs, nil)
 }
 
 // checkBody is the check of the request's body as the document its header, or its kind query, names.
@@ -84,11 +102,11 @@ func checkBody(s set, r *http.Request) (Check, error) {
 // kindUsage is the help of --kind on both commands.
 const kindUsage = "a document kind, such as Config: alone the version this release writes, <apiVersion>:<kind> exactly that version"
 
-// Command is the thing schema of app a, printed through serve's Printer: `schema show --command <command>` or `--kind [<apiVersion>:]<kind>`, and `schema check [-f <file>|-] [--kind ...]` reading the document from the text's header; both only read, so neither asks.
+// DocumentCommand is the thing schema of app a, printed through serve's Printer: `schema show --command <command>` or `--kind [<apiVersion>:]<kind>`, and `schema check [-f <file>|-] [--kind ...]` reading the document from the text's header; both only read, so neither asks.
 // A check that finds problems answers them and fails as helpout.Printed, so the app exits 1.
-// A document or path that is wrong is refused here, as Routes refuses it.
-func Command(a serve.App, door settings.Door, files Files, commands Commands) (*cobra.Command, error) {
-	s, err := load(a.ID, door, files, commands)
+// A document or path that is wrong is refused here, as DocumentRoutes refuses it.
+func DocumentCommand(a serve.App, door settings.Door, docs Documents, commands Commands) (*cobra.Command, error) {
+	s, err := load(a.ID, door, docs, commands)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +176,7 @@ func Command(a serve.App, door settings.Door, files Files, commands Commands) (*
 		}
 		name := Document{answer.APIVersion, answer.Kind}.String()
 		w := c.OutOrStdout()
-		if err := checkOut.Print(w, "", CheckKind, answer, func(tw io.Writer) {
+		if err := checkOut.Print(w, "", DocumentCheckKind, answer, func(tw io.Writer) {
 			if len(answer.Problems) == 0 {
 				fmt.Fprintf(w, "%s: no problems\n", name)
 				return
@@ -177,10 +195,24 @@ func Command(a serve.App, door settings.Door, files Files, commands Commands) (*
 	return cmd, nil
 }
 
+// Command is DocumentCommand of files.
+//
+// Deprecated: use DocumentCommand, which names each document by apiVersion and kind and asks the app for its commands' schemas.
+func Command(a serve.App, door settings.Door, files Files) (*cobra.Command, error) {
+	docs, err := documentsOf(files)
+	if err != nil {
+		return nil, err
+	}
+	return DocumentCommand(a, door, docs, nil)
+}
+
 // readText is the file at path, or standard input for -.
 func readText(c *cobra.Command, path string) (string, error) {
 	if path != "-" {
 		b, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", problem.Fail(problem.TypeNotFound, "", "no file "+path)
+		}
 		return string(b), err
 	}
 	b, err := io.ReadAll(c.InOrStdin())
