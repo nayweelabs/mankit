@@ -156,8 +156,8 @@ func DocumentCommand(a serve.App, door settings.Door, docs Documents, commands C
 		Args:  cobra.NoArgs,
 	}
 	check.Flags().StringVarP(&filename, "filename", "f", "-", "the text to check: a file, or - for standard input")
-	// A file it only reads, so the tool over standard input and output stays read-only.
-	serve.ReadsFlag(check.Flags().Lookup("filename"))
+	// A file or standard input: a tool on either door takes the text itself; the route, a read, keeps the tool read-only.
+	serve.TextFlag(check.Flags().Lookup("filename"))
 	check.Flags().StringVar(&checkKind, "kind", "", kindUsage)
 	// The route's query, so a tool over /mcp takes it.
 	serve.RemoteFlag(check.Flags().Lookup("kind"))

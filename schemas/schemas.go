@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/internal/configcheck"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -49,8 +50,8 @@ const (
 
 // The reasons of a refused question, decided by code (G-STACK-15).
 const (
-	// ReasonWrongArgs is a show given both a command and a kind, or neither.
-	ReasonWrongArgs = "wrong_args"
+	// ReasonWrongArgs is a show given both a command and a kind, or neither; the word is serve's, which also refuses a check tool given both a text and its file.
+	ReasonWrongArgs = serve.ReasonWrongArgs
 	// ReasonEmpty is a check of an empty text, such as a tool call that gave none, which is never "no problems".
 	ReasonEmpty = "empty"
 	// ReasonNoHeader is a check of a text whose header names no kind, asked without a kind.
