@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -36,7 +38,7 @@ func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func
 	cmd := &cobra.Command{
 		Use:   "license",
 		Short: "The licenses and the trial that open this app's pro and enterprise features",
-		Long: "A license names whom it is for and the pro and enterprise features it opens. Org licenses are shared by every app; an app keeps its own too.\n" +
+		Long: "A license names whom it is for and, per product, a tier, features or both; contracts mankit/v5 license-payload says what each opens. Org licenses are shared by every app; an app keeps its own too.\n" +
 			"One license is active in each app: the one chosen here, else the newest. The trial is a rule built into the app.\n" +
 			"`license show` shows the license state, the active license, the trial and every feature with where it is unlocked from; `license show <id>` shows one license;\n" +
 			"`license list` lists every license, marks the active one, and every file refused with why;\n" +
@@ -314,18 +316,25 @@ func one(cc *cobra.Command, out serve.Printer, c *licenses.Checker, id string) e
 	})
 }
 
-// rows writes licenses as the one table every answer shows a license in, the active one starred.
+// rows writes licenses as the one table every answer shows a license in, the active one starred, each with what it opens per product.
 func rows(tw io.Writer, ls []licenses.ShownFile) {
-	fmt.Fprintln(tw, "ACTIVE\tID\tPLACE\tFOR\tISSUED\tUNTIL\tDAYS LEFT\tKEY")
+	fmt.Fprintln(tw, "ACTIVE\tID\tPLACE\tFOR\tISSUED\tUNTIL\tDAYS LEFT\tKEY\tOPENS")
 	for _, l := range ls {
-		active, until, left := "", "–", "–"
+		active, until, left, opens := "", "–", "–", "–"
 		if l.Active {
 			active = "*"
 		}
 		if l.Ends() != "" {
 			until, left = l.Ends(), strconv.Itoa(l.DaysLeft)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", active, l.ID, l.Place, l.For, l.Issued, until, left, l.KeyID)
+		if l.Products != nil {
+			var each []string
+			for _, product := range slices.Sorted(maps.Keys(*l.Products)) {
+				each = append(each, product+": "+(*l.Products)[product].String())
+			}
+			opens = strings.Join(each, "; ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", active, l.ID, l.Place, l.For, l.Issued, until, left, l.KeyID, opens)
 	}
 	fmt.Fprintln(tw)
 }

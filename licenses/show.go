@@ -12,13 +12,13 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 )
 
-// ShowKind is the kind of the `<app> license show` answer; contracts mankit/v3 license-show says what each field of Show means.
+// ShowKind is the kind of the `<app> license show` answer; contracts mankit/v3 license-show says what each field of Show means, and mankit/v5 license-list what its license's products are.
 const ShowKind = "LicenseShow"
 
-// ListKind is the kind of the `<app> license list` answer; contracts mankit/v3 license-list says what each field of List means.
+// ListKind is the kind of the `<app> license list` answer; contracts mankit/v3 license-list says what each field of List means, and mankit/v5 license-list what each license's products are.
 const ListKind = "LicenseList"
 
-// LicenseKind is the kind of the `<app> license show <id>` answer, one row of List.Licenses; contracts mankit/v3 license says what it holds.
+// LicenseKind is the kind of the `<app> license show <id>` answer, one row of List.Licenses; contracts mankit/v3 license says what it holds, and mankit/v5 license-list what its products are.
 const LicenseKind = "License"
 
 // The words of Show.State.
@@ -54,17 +54,38 @@ type Build struct {
 
 // ShownFile is one license taken.
 type ShownFile struct {
-	ID       string            `json:"id" yaml:"id"`
-	Place    Place             `json:"place" yaml:"place"`
-	For      string            `json:"for" yaml:"for"`
-	Lines    *map[string][]int `json:"lines,omitempty" yaml:"lines,omitempty"` // a pointer, so a row stays comparable
-	Issued   string            `json:"issued" yaml:"issued"`
-	Until    string            `json:"until,omitempty" yaml:"until,omitempty"`
-	DaysLeft int               `json:"daysLeft" yaml:"daysLeft"` // written only when Until has a day
-	Ended    bool              `json:"ended" yaml:"ended"`
-	KeyID    string            `json:"keyId" yaml:"keyId"`
-	Window   *Window           `json:"window,omitempty" yaml:"window,omitempty"`
-	Active   bool              `json:"active" yaml:"active"`
+	ID       string              `json:"id" yaml:"id"`
+	Place    Place               `json:"place" yaml:"place"`
+	For      string              `json:"for" yaml:"for"`
+	Products *map[string]Product `json:"products,omitempty" yaml:"products,omitempty"` // answered only in the mankit set that has it, as ForMankit says
+	Lines    *map[string][]int   `json:"lines,omitempty" yaml:"lines,omitempty"`       // a pointer, so a row stays comparable
+	Issued   string              `json:"issued" yaml:"issued"`
+	Until    string              `json:"until,omitempty" yaml:"until,omitempty"`
+	DaysLeft int                 `json:"daysLeft" yaml:"daysLeft"` // written only when Until has a day
+	Ended    bool                `json:"ended" yaml:"ended"`
+	KeyID    string              `json:"keyId" yaml:"keyId"`
+	Window   *Window             `json:"window,omitempty" yaml:"window,omitempty"`
+	Active   bool                `json:"active" yaml:"active"`
+}
+
+// ForMankit is r as the mankit set (serve's Contract.Mankit) answers it: what it opens per product in mankit/v5 only, as the sets before it have no products (serve's inMankit).
+func (r ShownFile) ForMankit(set string) any { return r.inSet(set) }
+
+// inSet is r without its products unless set is mankit/v5, the one home of which set has them.
+func (r ShownFile) inSet(set string) ShownFile {
+	if set != "v5" {
+		r.Products = nil
+	}
+	return r
+}
+
+// ForMankit is l as the mankit set answers it, each row as ShownFile.ForMankit says.
+func (l List) ForMankit(set string) any {
+	l.Licenses = slices.Clone(l.Licenses)
+	for i := range l.Licenses {
+		l.Licenses[i] = l.Licenses[i].inSet(set)
+	}
+	return l
 }
 
 // Ends is the last day DaysLeft counts to, the license's until; empty when there is none.
@@ -166,9 +187,13 @@ func (s Show) Released() any {
 	return s
 }
 
-// ForMankit is s as the mankit set (serve's Contract.Mankit) answers it: the count of pro features in mankit/v5 only, as the sets before it have no pro (serve's inMankit).
+// ForMankit is s as the mankit set (serve's Contract.Mankit) answers it: the count of pro features and the active license's products in mankit/v5 only, as the sets before it have neither (serve's inMankit).
 func (s Show) ForMankit(set string) any {
 	s.Counts.noPro = s.Counts.noPro || set != "v5"
+	if s.License != nil {
+		r := s.License.inSet(set)
+		s.License = &r
+	}
 	return s
 }
 
@@ -253,6 +278,9 @@ func (f Found) list() List {
 	out := List{Licenses: []ShownFile{}, Refused: []RefusedRow{}}
 	for _, t := range f.Taken {
 		row := ShownFile{ID: t.ID, Place: t.Place, For: t.For, Issued: t.Issued.Format(day), DaysLeft: t.DaysLeft, Ended: t.Ended, KeyID: t.KeyID, Active: t.Active}
+		if opened := t.opened(); len(opened) > 0 {
+			row.Products = &opened
+		}
 		if len(t.Lines) > 0 {
 			row.Lines = &t.Lines
 		}

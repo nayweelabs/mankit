@@ -104,11 +104,14 @@ func (w *world) note(on string) {
 }
 
 // old is a license file of the form v4 read for one release, holding body.
-func (w *world) old(body string) []byte {
+func (w *world) old(body string) []byte { return w.formed(oldAPIVersion, body) }
+
+// formed is a license file of the form apiVersion, holding body as it is signed.
+func (w *world) formed(apiVersion, body string) []byte {
 	var p struct{ ID string }
 	_ = json.Unmarshal([]byte(body), &p)
 	sig, _ := w.keys.Sign("test-2026", []byte(body))
-	raw, _ := json.Marshal(map[string]any{"apiVersion": oldAPIVersion, "kind": licenses.FileKind, "metadata": map[string]any{"id": p.ID}, "spec": map[string]any{"payload": []byte(body), "signature": sig}})
+	raw, _ := json.Marshal(map[string]any{"apiVersion": apiVersion, "kind": licenses.FileKind, "metadata": map[string]any{"id": p.ID}, "spec": map[string]any{"payload": []byte(body), "signature": sig}})
 	return raw
 }
 
@@ -671,6 +674,31 @@ func TestListShowAndShowIDGiveOneRow(t *testing.T) {
 	}
 	if table := w.mustRun("list"); !regexp.MustCompile(`(?m)^REFUSED +ID +REASON\n.*junk\.license +junk +`).MatchString(table) {
 		t.Fatalf("list table %q", table)
+	}
+}
+
+// The license table names what each license opens per product, its tier then its features, alike in list, show and show <id>; a license/v3 file names features only.
+func TestTheLicenseTableSaysWhatEachLicenseOpens(t *testing.T) {
+	w := newWorld(t, "2026-12-07")
+	w.putOrg(w.signed(licenses.License{ID: "acme-tier", Kind: licenses.KindLicense, For: "Acme Ltd", Tiers: map[string]features.Tier{"designer": features.Pro}, Issued: day("2026-12-01"), Until: day("2027-12-01"), KeyID: "test-2026"}))
+	w.putApp(w.signed(licenses.License{ID: "ada-tier", Kind: licenses.KindLicense, For: "Ada Lovelace", Tiers: map[string]features.Tier{"designer": features.Pro}, Products: map[string][]string{"designer": {"export"}, "kanban": {"sync"}}, Issued: day("2026-12-01"), Until: day("2027-12-01"), KeyID: "test-2026"}))
+	w.putApp(w.formed(licenses.FileAPIVersion, `{"id":"acme-old","kind":"license","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`))
+	w.choose("acme-tier")
+	list := w.mustRun("list")
+	if !regexp.MustCompile(`(?m)^ACTIVE +ID +PLACE +FOR +ISSUED +UNTIL +DAYS LEFT +KEY +OPENS$`).MatchString(list) {
+		t.Fatalf("no OPENS column:\n%s", list)
+	}
+	for id, opens := range map[string]string{"acme-tier": "designer: pro", "ada-tier": "designer: pro + export; kanban: sync", "acme-old": "designer: events"} {
+		row := regexp.MustCompile(`(?m)^.*\b` + id + ` .*test-2026 +` + regexp.QuoteMeta(opens) + `$`)
+		if !row.MatchString(list) {
+			t.Fatalf("list: %s does not open %q:\n%s", id, opens, list)
+		}
+		if one := w.mustRun("show", id); !row.MatchString(one) {
+			t.Fatalf("show %s: not %q:\n%s", id, opens, one)
+		}
+	}
+	if show := w.mustRun("show"); !regexp.MustCompile(`(?m)^\* +acme-tier .*test-2026 +designer: pro$`).MatchString(show) {
+		t.Fatalf("show:\n%s", show)
 	}
 }
 

@@ -222,6 +222,25 @@ func TestAProFeatureIsLockedWithoutALicenseAndOpenedByTheTrial(t *testing.T) {
 	}
 }
 
+// A license naming only a tier is the app's own and opens the features of that tier and below, as the app's list gives their tiers (ADR-L2, L8).
+func TestALicenseNamingATierOpensItsFeatures(t *testing.T) {
+	org(t)
+	k, release, _ := signer(t)
+	tiers := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	put(t, appFile(t, "acme-app", "acme-tier"), sign(t, k, tiered(features.Pro)))
+	c := checkerOf(t, "acme-app", release, "2026-12-02", 1)
+	if got := on(t, features.New(tiers, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(tiers))); !slices.Equal(got, []string{"edit", "export"}) {
+		t.Fatalf("on with tier pro = %v", got)
+	}
+	f, err := c.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from, _ := f.From(tiers[1]); from != licenses.FromLicense || len(f.Refused) != 0 {
+		t.Fatalf("export from %q, refused %+v", from, f.Refused)
+	}
+}
+
 // A license that names lines opens only in a build of one of them (ADR-L10), and stays the active one in another.
 func TestALicenseThatNamesLinesOpensThoseLinesOnly(t *testing.T) {
 	org(t)
