@@ -33,6 +33,7 @@ import (
 const (
 	schemaAnswer   = "mankit/v4/document-schema.schema.json"
 	checkAnswer    = "mankit/v4/document-check.schema.json"
+	commandAnswer  = "mankit/v4/command-schema.schema.json"
 	envelopeSchema = "envelope/v3/envelope.schema.json"
 )
 
@@ -278,8 +279,8 @@ func TestShowByKindAnswersTheDocumentsSchema(t *testing.T) {
 // What a command prints is the app's answer through its hook, at both doors alike; a command it does not have, or an app with no hook, is not_found.
 func TestShowByCommandAsksTheApp(t *testing.T) {
 	h := server(t)
-	route := answer[map[string]any](t, call(t, h, http.MethodGet, query(schemas.Path, "command", "note move"), ""), http.StatusOK, envelopeSchema)
-	cli := runJSON[map[string]any](t, "", envelopeSchema, "show", "--command", "note move")
+	route := answer[map[string]any](t, call(t, h, http.MethodGet, query(schemas.Path, "command", "note move"), ""), http.StatusOK, commandAnswer)
+	cli := runJSON[map[string]any](t, "", commandAnswer, "show", "--command", "note move")
 	want, _ := commands("note move")
 	if route.Kind != schemas.CommandSchemaKind || cli.Kind != schemas.CommandSchemaKind || !reflect.DeepEqual(route.Data, want) || !reflect.DeepEqual(cli.Data, want) {
 		t.Fatalf("the route %s %v, the command %s %v, want %v", route.Kind, route.Data, cli.Kind, cli.Data, want)
@@ -288,7 +289,8 @@ func TestShowByCommandAsksTheApp(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"title": "note move data"`) {
 		t.Errorf("the text form %q (%v), want the schema itself", out, err)
 	}
-	for name, h := range map[string]http.Handler{"unknown command": h, "no hook": serverOf(t, configDoor(t), files, nil)} {
+	empty := func(string) (map[string]any, bool) { return map[string]any{}, true }
+	for name, h := range map[string]http.Handler{"unknown command": h, "no hook": serverOf(t, configDoor(t), files, nil), "empty schema": serverOf(t, configDoor(t), files, empty)} {
 		e := answer[any](t, call(t, h, http.MethodGet, query(schemas.Path, "command", "note fly"), ""), http.StatusNotFound, envelopeSchema)
 		if len(e.Errors) != 1 || e.Errors[0].Type != problem.TypeNotFound {
 			t.Errorf("%s: errors %+v, want one not_found", name, e.Errors)
@@ -296,6 +298,15 @@ func TestShowByCommandAsksTheApp(t *testing.T) {
 	}
 	_, err = run(t, "", "show", "--command", "note fly")
 	isProblem(t, err, problem.TypeNotFound, "")
+	cmd, err := schemas.DocumentCommand(app, configDoor(t), files, empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &cobra.Command{Use: app.Command, SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(cmd)
+	root.SetOut(&bytes.Buffer{})
+	root.SetArgs([]string{"schema", "show", "--command", "note move", "-o", "json"})
+	isProblem(t, root.Execute(), problem.TypeNotFound, "")
 }
 
 // show takes exactly one of a command and a kind: both or neither is refused as wrong_args at both doors.
