@@ -12,13 +12,13 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 )
 
-// ShowKind is the kind of the `<app> license show` answer; contracts mankit/v3 license-show says what each field of Show means.
+// ShowKind is the kind of the `<app> license show` answer; contracts mankit/v3 license-show says what each field of Show means, and mankit/v5 license-list what its license's products are.
 const ShowKind = "LicenseShow"
 
-// ListKind is the kind of the `<app> license list` answer; contracts mankit/v3 license-list says what each field of List means.
+// ListKind is the kind of the `<app> license list` answer; contracts mankit/v3 license-list says what each field of List means, and mankit/v5 license-list what each license's products are.
 const ListKind = "LicenseList"
 
-// LicenseKind is the kind of the `<app> license show <id>` answer, one row of List.Licenses; contracts mankit/v3 license says what it holds.
+// LicenseKind is the kind of the `<app> license show <id>` answer, one row of List.Licenses; contracts mankit/v3 license says what it holds, and mankit/v5 license-list what its products are.
 const LicenseKind = "License"
 
 // The words of Show.State.
