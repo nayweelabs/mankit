@@ -700,10 +700,12 @@ A lockable feature (`Feature.Lockable()`, see [Features](#features)) is locked
 until a license or the trial opens it. `licenses` checks them for every app; nw-license signs them.
 What a license is, that an app holds many with one active, and that the trial
 is a rule and not a license are the constitution's ADR-L1 to L10 (L8 and L9
-above all); what each field means is contracts mankit/v5 `license-payload`,
+above all). A license names, per product, a tier, features or both; what each
+field means and what a tier opens is contracts mankit/v5 `license-payload`,
 whose `tier` orders the tiers (see [Features](#features)), and mankit/v3's for
 the `…/license/v3` and `…/license/v2` files `Verify` reads, which name no tier;
-mankit/v3 `license-show` and `trial-started`, and mankit/v4 `license-file`.
+mankit/v3 `license-show` and `trial-started`, and mankit/v5 `license-file`
+(`Sign` writes `licenses.FileForm`, `…/license/v4`).
 
 ```go
 trust, err := licenses.Trusted() // the org's keys for this build
@@ -736,9 +738,12 @@ through the store, named by their `metadata.id`; the move is said on
 detail naming `license add`. A file of the old form `…/license/v1` is refused,
 saying to ask for a new license file.
 
-- `licenses.License` is the one Go type of a license; `licenses.Sign(l,
-  signer)` writes a file, `licenses.Verify(raw, trust)` reads one, and
-  `License.Check` refuses what `Sign` refuses, without a signer.
+- `licenses.License` is the one Go type of a license, its `Products` the
+  feature ids and its `Tiers` the tier it names per product; `licenses.Sign(l,
+  signer)` writes a file, `licenses.Verify(raw, trust)` reads one,
+  `License.Check` refuses what `Sign` refuses, without a signer, and
+  `License.Opens(product, feature)` is whether it opens a feature, the
+  feature's tier taken from the app's list.
 - A file it cannot read or verify is refused with its file and a Problem
   reason (`licenses.Reason…`, meanings in contracts problem/v2), never taken
   for no license. A link is followed, as fleet puts the files in.
@@ -751,7 +756,8 @@ saying to ask for a new license file.
   and gives the active license. `Checker.List` is `license list`
   (`LicenseList`): every license and every refused file. `Checker.License(id)`
   is `license show <id>` (`License`), not_found for an id with no license. All
-  three take a license's row from one place.
+  three take a license's row from one place; it names the license's products
+  only on a contract on mankit/v5 (`serve.Contract.Mankit`).
 - `Checker.Add`, `Checker.Use` and `Checker.Removing`/`Remove` are `license
   add <file> [--org]`, `license use <id>` and `license remove <id>`.
 - `cli.Routes(c, list)` is the thing over HTTP: GET `cli.Path` is `license

@@ -36,7 +36,7 @@ func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func
 	cmd := &cobra.Command{
 		Use:   "license",
 		Short: "The licenses and the trial that open this app's pro and enterprise features",
-		Long: "A license names whom it is for and the pro and enterprise features it opens. Org licenses are shared by every app; an app keeps its own too.\n" +
+		Long: "A license names whom it is for and, per product, a tier, features or both; contracts mankit/v5 license-payload says what each opens. Org licenses are shared by every app; an app keeps its own too.\n" +
 			"One license is active in each app: the one chosen here, else the newest. The trial is a rule built into the app.\n" +
 			"`license show` shows the license state, the active license, the trial and every feature with where it is unlocked from; `license show <id>` shows one license;\n" +
 			"`license list` lists every license, marks the active one, and every file refused with why;\n" +
