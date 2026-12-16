@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/licenses"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 )
 
 // keys is a signer held in the test, as nw-license's would hold its keys.
@@ -343,5 +344,35 @@ func TestShowReleasedLeavesOutEachVariable(t *testing.T) {
 	released := s.Released().(licenses.Show)
 	if released.Features[0].Variable != "" || s.Features[0].Variable == "" {
 		t.Fatalf("released %+v, from %+v", released.Features, s.Features)
+	}
+}
+
+// license show of an app with a pro feature counts it and meets mankit/v5 license-show on envelope/v3; the released forms leave the count out, as mankit/v3 has no pro.
+func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
+	org(t)
+	_, release, _ := signer(t)
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	c := checkerOf(t, "acme-app", release, "2026-11-19", 1)
+	s, err := c.Show(features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(tiered)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Counts != (licenses.Counts{Free: 1, Pro: 1, Enterprise: 2, On: 1, Locked: 3}) {
+		t.Fatalf("counts = %+v", s.Counts)
+	}
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}}
+	var out bytes.Buffer
+	if err := serve.Encode(&out, app.Answer("", "v2", licenses.ShowKind, s)); err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate("mankit/v5/license-show.schema.json", out.Bytes()); err != nil {
+		t.Fatalf("not a mankit/v5 LicenseShow: %v\n%s", err, out.Bytes())
+	}
+	released, err := json.Marshal(s.Released())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(released), `"pro":`) || !strings.Contains(string(released), `"enterprise":2`) {
+		t.Fatalf("released = %s, want counts without pro", released)
 	}
 }
