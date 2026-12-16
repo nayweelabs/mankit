@@ -142,7 +142,10 @@ type file struct {
 
 // The license file's forms and kind (ADR-S15, contracts apiversion/v2 forms.yaml): Sign writes FileForm; Verify reads it, FileAPIVersion, the form Sign wrote before it, and the released form before that (forms.ReleasedLicense).
 const (
-	FileForm       = forms.License
+	FileForm = forms.License
+	// FileAPIVersion is the license file's form before FileForm.
+	//
+	// Deprecated: it is the earlier form license/v3 that Verify still reads; use FileForm for what Sign writes.
 	FileAPIVersion = forms.PreviousLicense
 	FileKind       = "License"
 )
