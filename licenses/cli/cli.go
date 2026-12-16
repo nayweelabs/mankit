@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -314,18 +316,25 @@ func one(cc *cobra.Command, out serve.Printer, c *licenses.Checker, id string) e
 	})
 }
 
-// rows writes licenses as the one table every answer shows a license in, the active one starred.
+// rows writes licenses as the one table every answer shows a license in, the active one starred, each with what it opens per product.
 func rows(tw io.Writer, ls []licenses.ShownFile) {
-	fmt.Fprintln(tw, "ACTIVE\tID\tPLACE\tFOR\tISSUED\tUNTIL\tDAYS LEFT\tKEY")
+	fmt.Fprintln(tw, "ACTIVE\tID\tPLACE\tFOR\tISSUED\tUNTIL\tDAYS LEFT\tKEY\tOPENS")
 	for _, l := range ls {
-		active, until, left := "", "–", "–"
+		active, until, left, opens := "", "–", "–", "–"
 		if l.Active {
 			active = "*"
 		}
 		if l.Ends() != "" {
 			until, left = l.Ends(), strconv.Itoa(l.DaysLeft)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", active, l.ID, l.Place, l.For, l.Issued, until, left, l.KeyID)
+		if l.Products != nil {
+			var each []string
+			for _, product := range slices.Sorted(maps.Keys(*l.Products)) {
+				each = append(each, product+": "+(*l.Products)[product].String())
+			}
+			opens = strings.Join(each, "; ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", active, l.ID, l.Place, l.For, l.Issued, until, left, l.KeyID, opens)
 	}
 	fmt.Fprintln(tw)
 }

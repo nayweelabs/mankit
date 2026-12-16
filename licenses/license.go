@@ -76,6 +76,15 @@ type Product struct {
 	Features []string      `json:"features,omitempty" yaml:"features,omitempty"`
 }
 
+// String is what p opens as a table shows it: its tier, then its features, joined by " + ", as "pro + export".
+func (p Product) String() string {
+	words := slices.Clone(p.Features)
+	if p.Tier != "" {
+		words = append([]string{string(p.Tier)}, words...)
+	}
+	return strings.Join(words, " + ")
+}
+
 // opened is what the license opens per product it names, the one home of joining Products and Tiers.
 func (l License) opened() map[string]Product {
 	out := map[string]Product{}
