@@ -32,7 +32,7 @@ three, instead of being made three times.
 | `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`). Every log record (`actor` and `actorsource`), every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
-| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
+| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve` to every signed-in caller; its feature, enterprise, gates only events going out (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: names holding token, key, secret, pass, auth, credential or license, credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
@@ -554,13 +554,15 @@ Server-Sent Events, read as `server logs` reads it. Each frame is one record
 scrubbed of secrets; a line that is no record, such as a crash's, is never sent. It sends
 the newest `?replay=<n>` records (500 without it) from `?since=` on, of
 `?level=` and above, then the replayed comment, then each new record; with
-`Last-Event-ID`, only the records after it. It is the feature `serve.Console`,
-pro (a pro or enterprise license, or the trial, opens it): an app adds it to
-its list, as it adds `events.Feature`, once its contract answers mankit/v5.
-The console reads `GET /api/events` too: the stream runs while the console is
-on though the feature events, events going out (enterprise), is off
-(`serve.AlsoServed`).
-`server logs` and `server events` need no console: they stay free of it.
+`Last-Event-ID`, only the records after it.
+
+Both streams are every signed-in caller's on every tier, the page's and
+`server logs`/`server events`' alike: reading one's own server is no feature.
+The feature `serve.Console`, pro (a pro or enterprise license, or the trial,
+opens it), gates only the page's console, which reads it from the feature list;
+an app adds it once its contract answers mankit/v5. The enterprise feature
+events gates only events going out to other systems (ADR-E9): its module is
+`serve.Ungated`, so its stream is served and fed whatever the feature says.
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
@@ -875,7 +877,7 @@ characters. ThingFor runs before an event is built, never under its lock.
 
 A change no route answers, such as a file another program changed, comes from
 `Config.Source`: a function the broker runs while at least one stream is open
-and stops, by its context, when the last one ends or the feature goes off, so
+and stops, by its context, when the last one ends, so
 an app looks for changes only while somebody listens. It gives each change it
 finds to `send` as an `events.Found` (type, thing, subject, data) and never
 writes to a stream itself: the broker checks the type against the catalog,
@@ -906,10 +908,12 @@ Source: func(ctx context.Context, send func(events.Found)) {
 },
 ```
 
-Events is an enterprise feature and starts off (ADR-E9): `GET /api/events`
-answers 404 until the owner switches it on. Taking events out is taking out
-`events.Feature` and the `Attach` call: the routes stay as they are, and
-`GET /api/events` answers 404.
+`events.Feature` is enterprise and gates only events going out of the app to
+other systems (ADR-E9). `GET /api/events` is every signed-in caller's on every
+tier, whatever the feature says: reading one's own server is no feature, so the
+module is `serve.Ungated` and serve serves its stream and tells it of every
+change. Taking events out is taking out `events.Feature` and the `Attach`
+call: the routes stay as they are, and `GET /api/events` answers 404.
 
 - `type` is `<product>.<thing>.<verb>`, the verb in the past. `Attach` refuses
   a type of another product and a cause not in the catalog
@@ -945,17 +949,16 @@ answers 404 until the owner switches it on. Taking events out is taking out
 - A client that missed events gets `<product>.stream.gapped`, subject
   `stream`, with data `{"lastKnown": "<id>", "oldestKept": "<id>"}` (contracts
   `mankit/v1`), and reloads its state. A stream gets it first when what came
-  after its `Last-Event-ID` is no longer kept: too old, from another server, or
-  from before the feature was off (`lastKnown` is empty when the id is not
+  after its `Last-Event-ID` is no longer kept: too old, or from another server
+  or run (`lastKnown` is empty when the id is not
   this server's, `oldestKept` left out when nothing is kept); coming back with
   the gap's id is no gap. An event that cannot be built after a change is said
   on stderr (its type and route, never its data) and the gapped event takes
   its place. Each app lists `<product>.stream.gapped` in its AsyncAPI file.
 - serve's guard stands in front of the stream: no stream without the token.
   The browser's `EventSource` sends the page's cookie.
-- With the feature off, `GET /api/events` answers 404 `not_found` and no event
-  is built or kept. Switching it off with `List.Set` ends open streams at once;
-  another closer, such as a license, ends them within a heartbeat.
+- The feature off, by the owner or a license, neither ends a stream nor stops
+  the events: the stream is fed as before.
 - Streams end when the client leaves or the server stops (`serve.Stopping`), so
   no stream holds the server open. An app that runs its own `http.Server`
   calls `serve.StopOnShutdown(srv)` once before serving.
