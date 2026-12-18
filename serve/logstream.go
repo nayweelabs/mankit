@@ -28,8 +28,8 @@ const ReasonBadLogFilter = "bad_log_filter"
 var logHeartbeat = 15 * time.Second
 
 // logStream is GET LogsPath, served while the feature Console is on: the log at path read as server logs reads it, each record scrubbed of secrets, as Server-Sent Events (contracts mankit/v5 log-record).
-// It sends the newest ?replay records (LogReplay without it) from ?since on, of ?level and above, each with its timestamp as its id, then the replayed comment, then each new record, across rotations;
-// with Last-Event-ID, only the records after it. A line that is no record, such as what a crash wrote, is never sent: only a record went through the redacting log.
+// It sends the newest ?replay records (LogReplay without it) from ?since on, of ?level and above, each with its place in the log as its id (logPos, <generation>:<offset>), then the replayed comment, then each new record, across rotations;
+// with Last-Event-ID, only the records after that place, exactly though the log rotated since, or every kept one when its file is rotated away. A line that is no record, such as what a crash wrote, is never sent: only a record went through the redacting log.
 // It ends when the client leaves, the server stops or the feature console is switched off.
 func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -52,42 +52,44 @@ func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 			}
 			replay = n
 		}
-		var after time.Time
-		if last := r.Header.Get("Last-Event-ID"); last != "" {
-			after, _ = time.Parse(time.RFC3339Nano, last)
-		}
-		frameOf := func(line []byte) []byte {
+		last := r.Header.Get("Last-Event-ID")
+		frameOf := func(line []byte, at logPos) []byte {
 			line = redact.JSON(line, true)
 			var rec logs.Record
 			if json.Unmarshal(line, &rec) != nil || rec.Timestamp == "" {
 				return nil
 			}
-			if at, err := time.Parse(time.RFC3339Nano, rec.Timestamp); err == nil && !after.IsZero() && !at.After(after) {
-				return nil
-			}
 			if _, ok := keep(line, true); !ok {
 				return nil
 			}
-			return []byte("id: " + rec.Timestamp + "\ndata: " + string(line) + "\n\n")
+			return []byte("id: " + at.String() + "\ndata: " + string(line) + "\n\n")
 		}
 
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-		// A nil frame marks where what the log held ends and new records begin.
-		frames := make(chan []byte, 256)
+		// A frame of no text marks a place: caught, where what the log held ends and new records begin; else Last-Event-ID's line, before which nothing is sent.
+		type logFrame struct {
+			text   []byte
+			caught bool
+		}
+		frames := make(chan logFrame, 256)
 		done := make(chan error, 1)
 		go func() {
-			send := func(f []byte) {
+			send := func(f logFrame) {
 				select {
 				case frames <- f:
 				case <-ctx.Done():
 				}
 			}
-			done <- readLog(ctx, path, true, func(line []byte) {
-				if f := frameOf(line); f != nil {
-					send(f)
+			done <- readLog(ctx, path, true, func(line []byte, at logPos) {
+				if last != "" && at.String() == last {
+					send(logFrame{})
+					return
 				}
-			}, func() { send(nil) })
+				if f := frameOf(line, at); f != nil {
+					send(logFrame{text: f})
+				}
+			}, func() { send(logFrame{caught: true}) })
 		}()
 
 		rc := http.NewResponseController(w)
@@ -109,13 +111,21 @@ func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 				return
 			case f := <-frames:
 				if caught {
-					if _, err := w.Write(f); err != nil || rc.Flush() != nil {
+					if f.text == nil {
+						continue
+					}
+					if _, err := w.Write(f.text); err != nil || rc.Flush() != nil {
 						return
 					}
 					continue
 				}
-				if f != nil {
-					history = append(history, f)
+				if !f.caught && f.text == nil {
+					// Last-Event-ID's line: the client has everything up to here.
+					history = nil
+					continue
+				}
+				if !f.caught {
+					history = append(history, f.text)
 					if len(history) > replay {
 						history = history[len(history)-replay:]
 					}

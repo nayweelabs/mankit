@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,7 +152,7 @@ crash said, is always printed.
 		ctx, stop := untilInterrupted(cmd)
 		defer stop()
 		w := cmd.OutOrStdout()
-		print := func(line []byte) {
+		print := func(line []byte, _ logPos) {
 			line = redact.JSON(line, true)
 			text, ok := keep(line, *out == "json")
 			if !ok {
@@ -229,9 +231,33 @@ func logLine(r logs.Record) string {
 	return b.String()
 }
 
-// readLog gives each line of the log at path to print: the files rotated from it, oldest first, then the file itself; following, each new line until ctx ends,
+// logPos is where a line ends in the log, for a reader that comes back to it: its file's generation, the first 12 hex digits of the sha256 of the file's first line,
+// which a rotation's rename keeps and a new file changes, and the byte offset just past the line in that file. Written <generation>:<offset>.
+type logPos struct {
+	gen string
+	off int64
+}
+
+func (p logPos) String() string { return p.gen + ":" + strconv.FormatInt(p.off, 10) }
+
+// lineCounter gives the position of each line of one file, read from its start.
+type lineCounter logPos
+
+func (c *lineCounter) next(line []byte, ended bool) logPos {
+	if c.gen == "" {
+		sum := sha256.Sum256(line)
+		c.gen = hex.EncodeToString(sum[:6])
+	}
+	c.off += int64(len(line))
+	if ended {
+		c.off++
+	}
+	return logPos(*c)
+}
+
+// readLog gives each line of the log at path to print, with where it ends: the files rotated from it, oldest first, then the file itself; following, each new line until ctx ends,
 // reading the rest of a file the server rotated away before taking up the new one, so no line is lost. caught, when given, is called once what the log held is read, before the first new line.
-func readLog(ctx context.Context, path string, follow bool, print func([]byte), caught func()) error {
+func readLog(ctx context.Context, path string, follow bool, print func([]byte, logPos), caught func()) error {
 	files := logs.Files(path)
 	for _, p := range files {
 		if p == path {
@@ -288,12 +314,12 @@ func readLog(ctx context.Context, path string, follow bool, print func([]byte), 
 		}
 		t.flush()
 		t.close()
-		t.f = next
+		t.f, t.at = next, lineCounter{}
 	}
 }
 
 // readWhole gives each line of the file at path to print; a rotated file gone since it was listed is skipped.
-func readWhole(path string, print func([]byte)) error {
+func readWhole(path string, print func([]byte, logPos)) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -304,8 +330,9 @@ func readWhole(path string, print func([]byte)) error {
 	defer f.Close()
 	s := bufio.NewScanner(f)
 	s.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	var at lineCounter
 	for s.Scan() {
-		print(s.Bytes())
+		print(s.Bytes(), at.next(s.Bytes(), true))
 	}
 	return s.Err()
 }
@@ -313,8 +340,9 @@ func readWhole(path string, print func([]byte)) error {
 // tail reads an open log file as it grows, giving each whole line to print and keeping a line not yet ended for the next read.
 type tail struct {
 	f       *os.File
+	at      lineCounter // where the file's lines end, read from its start
 	pending []byte
-	print   func([]byte)
+	print   func([]byte, logPos)
 }
 
 func (t *tail) read() error {
@@ -330,7 +358,7 @@ func (t *tail) read() error {
 			if i < 0 {
 				break
 			}
-			t.print(t.pending[:i])
+			t.print(t.pending[:i], t.at.next(t.pending[:i], true))
 			t.pending = t.pending[i+1:]
 		}
 		if errors.Is(err, io.EOF) || n == 0 {
@@ -345,7 +373,7 @@ func (t *tail) read() error {
 // flush gives a last line the file did not end, so nothing read is left unprinted.
 func (t *tail) flush() {
 	if len(t.pending) > 0 {
-		t.print(t.pending)
+		t.print(t.pending, t.at.next(t.pending, false))
 		t.pending = nil
 	}
 }
