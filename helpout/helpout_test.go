@@ -67,6 +67,9 @@ Flags:
       --debug          say more
   -t, --theme string   the colours
 
+Environment:
+  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user
+
 More: https://github.com/example/demo
 `
 
@@ -86,6 +89,9 @@ Flags:
       --debug          say more
       --diagnose       also write a diagnostics report of this run, safe to share
   -t, --theme string   the colours
+
+Environment:
+  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user
 
 More: https://github.com/example/demo
 `

@@ -13,8 +13,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/diagnose"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // Info is what an app says about itself; the commands and flags come from cobra.
@@ -237,7 +239,7 @@ func isFlagError(err error) bool {
 	return false
 }
 
-// write prints c's layout: what, Start, Commands, Flags, More; an empty section is left out. A thing's first line is its own short line, and Start is root's alone.
+// write prints c's layout: what, Start, Commands, Flags, Environment (root's alone), More; an empty section is left out. A thing's first line is its own short line, and Start is root's alone.
 func write(w io.Writer, root, c *cobra.Command, info Info) {
 	what := info.What
 	if c != root {
@@ -284,8 +286,35 @@ func write(w io.Writer, root, c *cobra.Command, info Info) {
 	if lines := own.FlagUsages(); lines != "" {
 		fmt.Fprintf(w, "\nFlags:\n%s", lines)
 	}
+	if c == root {
+		writeEnvironment(w, root)
+	}
 	if info.More != "" {
 		fmt.Fprintf(w, "\nMore: %s\n", info.More)
+	}
+}
+
+// actorHelp is what NW_ACTOR does, as the help says it.
+const actorHelp = "who runs a command, such as an agent's name; otherwise the git user, otherwise the system user"
+
+// writeEnvironment prints the variables every command of the app reads: NW_ACTOR, then each setting's own, named from the keys the app gave diagnose.Use, which its settings are read by.
+func writeEnvironment(w io.Writer, root *cobra.Command) {
+	app := diagnose.Used()
+	id := app.IDOf(root)
+	rows := [][2]string{{actor.Variable, actorHelp}}
+	for _, k := range app.Keys {
+		// A read-only key is changed elsewhere, never by a variable.
+		if !k.ReadOnly {
+			rows = append(rows, [2]string{settings.Variable(id, k.Name), k.Help})
+		}
+	}
+	width := 0
+	for _, r := range rows {
+		width = max(width, len(r[0]))
+	}
+	fmt.Fprint(w, "\nEnvironment:\n")
+	for _, r := range rows {
+		fmt.Fprintf(w, "  %s   %s\n", runewidth.FillRight(r[0], width), r[1])
 	}
 }
 
