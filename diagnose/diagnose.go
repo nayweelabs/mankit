@@ -97,6 +97,13 @@ func HideSecrets(cmd *cobra.Command) {
 	secret := slices.DeleteFunc(slices.Clone(a.Keys), func(k settings.Key) bool { return !k.Secret })
 	// A config file that cannot be read holds no secret to keep; the command says so itself when it reads it.
 	_, hidden, _ := settingsOf(cmd, a.IDOf(cmd.Root()), secret)
+	// settingsOf shows a secret's flag Hidden, so its values, each item of a repeatable one too, are read from the flag.
+	for _, k := range secret {
+		if f := cmd.Flags().Lookup(strings.ReplaceAll(k.Name, ".", "-")); f != nil && f.Changed {
+			hidden.Add(f.Value.String())
+			hidden.Add(items(f)...)
+		}
+	}
 	if cmd.Annotations[secretArgs] != "" {
 		hidden.Add(cmd.Flags().Args()...)
 	}
