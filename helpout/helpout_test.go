@@ -146,7 +146,8 @@ func TestLeavesOutWhatIsEmpty(t *testing.T) {
 	root.CompletionOptions.DisableDefaultCmd = true
 	Apply(root, Info{})
 	out, _, _ := run(root, "help")
-	if want := "bare\n\nCommands:\n  go     Go\n  help   Help about any command\n"; out != want {
+	// Environment is never empty: NW_ACTOR is read by every app.
+	if want := "bare\n\nCommands:\n  go     Go\n  help   Help about any command\n\nEnvironment:\n  NW_ACTOR   " + actorHelp + "\n"; out != want {
 		t.Errorf("got:\n%q\nwant:\n%q", out, want)
 	}
 }
