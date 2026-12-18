@@ -406,7 +406,7 @@ func TestShowReleasedLeavesOutEachVariable(t *testing.T) {
 }
 
 // license show of an app with a pro feature counts it and meets mankit/v5 license-show on a contract that declares it; an app without one meets mankit/v4 with no count,
-// as v4 has no pro (an app with a pro feature and a v4 contract is refused by CheckFeatures); the released forms leave the count out.
+// as v4 has no pro (an app with a pro feature answers its v4 contract without it, TestAnOlderContractShowsNoProFeature); the released forms leave the count out.
 func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 	org(t)
 	_, release, _ := signer(t)
@@ -447,6 +447,48 @@ func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 	}
 	if strings.Contains(string(released), `"pro":`) || !strings.Contains(string(released), `"enterprise":2`) {
 		t.Fatalf("released = %s, want counts without pro", released)
+	}
+}
+
+// An app with a pro feature answers license show in a contract on mankit/v4 without the pro feature, its counts without it too, meeting mankit/v4 license-show; its mankit/v5 contract shows it.
+func TestAnOlderContractShowsNoProFeature(t *testing.T) {
+	org(t)
+	_, release, _ := signer(t)
+	store := features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	c := checkerOf(t, "acme-app", release, "2026-11-19", 1)
+	s, err := c.Show(features.New(tiered, store, c.Closer(tiered)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v2", Org: "naywee", Envelope: "v3"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	for _, tc := range []struct {
+		contract, schema string
+		export           bool
+	}{{"v2", "mankit/v4/license-show.schema.json", false}, {"v3", "mankit/v5/license-show.schema.json", true}} {
+		var out bytes.Buffer
+		if err := serve.Encode(&out, app.Answer("", tc.contract, licenses.ShowKind, s)); err != nil {
+			t.Fatal(err)
+		}
+		if err := contracts.Validate(tc.schema, out.Bytes()); err != nil {
+			t.Fatalf("contract %s: not %s: %v\n%s", tc.contract, tc.schema, err, out.Bytes())
+		}
+		var e struct {
+			Data struct {
+				Counts   struct{ Locked int }
+				Features []struct{ ID string }
+			}
+		}
+		if err := json.Unmarshal(out.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(e.Data.Features, func(f struct{ ID string }) bool { return f.ID == "export" }); got != tc.export {
+			t.Fatalf("contract %s shows export: %v\n%s", tc.contract, got, out.Bytes())
+		}
+		// Export, sync and mankit's own mcp are locked with no license; a contract without export counts the two left.
+		if want := map[bool]int{true: 3, false: 2}[tc.export]; e.Data.Counts.Locked != want {
+			t.Fatalf("contract %s: locked %d, want %d\n%s", tc.contract, e.Data.Counts.Locked, want, out.Bytes())
+		}
 	}
 }
 

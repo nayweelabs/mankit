@@ -154,11 +154,12 @@ var writing = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.
 
 // Handler serves site behind the guard, with this machine's token read on every request, so server token renew counts at once.
 func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
-	return a.handler(site, hosts, nil)
+	return a.handler(site, hosts, nil, "")
 }
 
-// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands.
-func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler) (http.Handler, error) {
+// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands;
+// and the log stream of the log file at logPath, empty for a server that logs to its terminal: serve gives it, as only a detached server has a file.
+func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler, logPath string) (http.Handler, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
@@ -220,12 +221,17 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 			told = nil
 		}
 		h := a.cliOnly(m.Route, a.gate(site, m.Route, told, questions))
-		if m.feature != "" {
+		if m.feature != "" && !m.ungated {
 			h = a.feature(site.Features, m.feature, h)
 		}
 		if err := add(m.Route, h); err != nil {
 			return nil, err
 		}
+	}
+	// Reading the server's own log is no feature: every signed-in caller may, on every tier, as server logs reads the file.
+	logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(logPath)}
+	if err := add(logRoute, logRoute.Handler); err != nil {
+		return nil, err
 	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
 	for _, c := range a.served(all) {
@@ -355,8 +361,15 @@ func (a App) choose(name string, next http.Handler) http.Handler {
 }
 
 type part struct {
-	id   string
-	part Part
+	id      string
+	part    Part
+	ungated bool // its routes are served and it is told of every change whatever its feature (Ungated)
+}
+
+// Ungated is a Part whose routes only read the server itself, such as events' stream: they are served to every signed-in caller and it is told of every change, whatever its feature says,
+// as reading one's own server is no feature. Its feature gates only what it sends out of the app (ADR-E9).
+type Ungated interface {
+	Ungated()
 }
 
 // attached is every module on the list that serve can use; a module serve cannot use is refused, so a wrong wiring shows at start.
@@ -370,7 +383,8 @@ func attached(list *features.List) ([]part, error) {
 		if !ok {
 			return nil, fmt.Errorf("serve: the module of feature %s is not a serve.Part", p.ID)
 		}
-		out = append(out, part{id: p.ID, part: sp})
+		_, ungated := sp.(Ungated)
+		out = append(out, part{id: p.ID, part: sp, ungated: ungated})
 	}
 	return out, nil
 }
@@ -379,6 +393,7 @@ func attached(list *features.List) ([]part, error) {
 type mounted struct {
 	Route
 	feature string
+	ungated bool // served whatever its feature (Ungated)
 }
 
 // mount is every route of site: its own, then each module's, Mounted once.
@@ -393,7 +408,7 @@ func mount(site Site, parts []part) ([]mounted, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			all = append(all, mounted{Route: rt, feature: p.id})
+			all = append(all, mounted{Route: rt, feature: p.id, ungated: p.ungated})
 		}
 	}
 	return all, nil
@@ -488,22 +503,20 @@ func (a App) Closed(list *features.List, id, result string) error {
 	return nil
 }
 
-// CheckFeatures refuses list when it holds a pro feature and a contract of the app answers a mankit set before v5, whose FeatureList and LicenseShow have no pro tier,
-// so an app cannot break a released contract by adding a pro feature (CT-RULE-1): it lists one once each contract it answers declares Mankit v5.
+// CheckFeatures refuses list when it holds a pro feature and no contract of the app answers mankit/v5, the one set whose FeatureList and LicenseShow have a pro tier.
+// A contract on a set before v5 answers both without the pro features (features.StateList and licenses.Show ForMankit), so a released contract keeps its shape (CT-RULE-1); the license still gates the feature whatever contract a reader asks for.
 // Handler checks the Site's list before it serves, and the things feature and license check theirs before they answer; a nil list holds nothing.
 // It reads only the wiring (List.Features), never the store or a closer, so a store that cannot be read still fails per request, not here.
 func (a App) CheckFeatures(list *features.List) error {
 	if list == nil {
 		return nil
 	}
+	if slices.ContainsFunc(a.Contracts, func(c Contract) bool { return c.mankit() == "v5" }) {
+		return nil
+	}
 	for _, f := range list.Features() {
-		if f.Tier != features.Pro {
-			continue
-		}
-		for _, c := range a.Contracts {
-			if set := c.mankit(); set != "v5" {
-				return fmt.Errorf("serve: the feature %s is %s, and contract %s answers mankit/%s, whose feature list has no %s tier; a contract that answers a %s feature declares Mankit: \"v5\", which a released contract cannot, so it comes with the app's next contract version (CT-RULE-1)", f.ID, features.Pro, c.Version, set, features.Pro, features.Pro)
-			}
+		if f.Tier == features.Pro {
+			return fmt.Errorf("serve: the feature %s is %s, and no contract of the app answers mankit/v5, the one feature list with a %s tier; an older contract answers without it, so a contract that declares Mankit: \"v5\" comes with the app's next contract version (CT-RULE-1)", f.ID, features.Pro, features.Pro)
 		}
 	}
 	return nil
@@ -587,7 +600,7 @@ func told(h http.HandlerFunc, rt Route, list *features.List, parts []part, log i
 			fmt.Fprintf(log, "%s %s: the features cannot be read, so every module missed this change: %v\n", r.Method, r.URL.Path, err)
 		}
 		for _, p := range parts {
-			if i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == p.id }); i >= 0 && states[i].On && !states[i].Broken() {
+			if i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == p.id }); p.ungated || i >= 0 && states[i].On && !states[i].Broken() {
 				p.part.Changed(*c)
 			} else {
 				p.part.Skipped(*c)

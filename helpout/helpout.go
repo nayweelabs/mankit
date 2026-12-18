@@ -13,7 +13,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/diagnose"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // Info is what an app says about itself; the commands and flags come from cobra.
@@ -67,8 +70,19 @@ type Printed struct{ Err error }
 func (p Printed) Error() string { return p.Err.Error() }
 func (p Printed) Unwrap() error { return p.Err }
 
-// Execute runs root: 0 when it went well, 2 after printing a usage mistake and its usage to stderr, 3 and the error for an ask refusal, 1 and no error for a failure already Printed, 1 and the run-time error untouched otherwise.
+// Execute runs root: 0 when it went well, 2 after printing a usage mistake and its usage to stderr, 3 and the error for an ask refusal, 1 and no error for a failure already Printed, 1 and the run-time error otherwise.
+// Every command takes --diagnose (diagnose.Flag): the run also writes a report and names its path on stderr, at the end.
+// In human output a run-time error ends with diagnose.Hint, or with the report's path when one was written; it still wraps the error, so errors.Is and errors.As find it. With -o json or yaml it is untouched.
 func Execute(ctx context.Context, root *cobra.Command) (code int, err error) {
+	diagnose.AddFlag(root)
+	run := diagnose.Begin()
+	defer run.End()
+	cmd, code, err, ran := runRoot(ctx, root)
+	return diagnosed(run, cmd, code, err, ran)
+}
+
+// runRoot is Execute's run of root, before the report: the command found, the code and error as Execute gives them, and the error the command ran into.
+func runRoot(ctx context.Context, root *cobra.Command) (_ *cobra.Command, code int, err, ran error) {
 	root.SilenceErrors, root.SilenceUsage = true, true
 	root.InitDefaultHelpCmd()
 	info, _ := applied.Load(root)
@@ -80,24 +94,68 @@ func Execute(ctx context.Context, root *cobra.Command) (code int, err error) {
 		rejectUnknownTopics(root, help)
 	}
 	cmd, err := root.ExecuteContextC(ctx)
+	if cmd == nil {
+		cmd = root
+	}
 	var m *mistake
 	switch {
 	case err == nil:
-		return 0, nil
+		return cmd, 0, nil, nil
 	case errors.As(err, &m):
 		cmd = m.cmd
 	case errors.Is(err, ask.ErrRefused):
-		return 3, err
+		return cmd, 3, err, err
 	case errors.As(err, new(Printed)):
-		return 1, nil
+		return cmd, 1, nil, err
 	case cmd != root || !root.TraverseChildren || !isFlagError(err):
-		return 1, err
+		return cmd, 1, err, err
 	}
 	w := cmd.ErrOrStderr()
 	fmt.Fprintln(w, "error:", err)
 	fmt.Fprint(w, cmd.UsageString())
-	return 2, nil
+	return cmd, 2, nil, err
 }
+
+// diagnosed writes run's report when cmd was given --diagnose, and ends a human run-time error with the hint or the report's path.
+func diagnosed(run *diagnose.Run, cmd *cobra.Command, code int, err, ran error) (int, error) {
+	human := !machine(cmd)
+	if !diagnose.Asked(cmd) {
+		if code == 1 && err != nil && human {
+			err = hinted{err, diagnose.Hint}
+		}
+		return code, err
+	}
+	line := "diagnostics report: "
+	path, werr := run.Write(cmd, code, ran)
+	if werr != nil {
+		line = "diagnostics report not written: "
+		path = werr.Error()
+	}
+	// After the error, as the app prints it after Execute returns; else last on stderr now.
+	if err != nil && human {
+		return code, hinted{err, line + path}
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), line+path)
+	return code, err
+}
+
+// machine says whether cmd answers in JSON or YAML (-o), where an error is never changed.
+func machine(cmd *cobra.Command) bool {
+	f := cmd.Flags().Lookup("output")
+	if f == nil {
+		f = cmd.Flags().ShorthandLookup("o")
+	}
+	return f != nil && (f.Value.String() == "json" || f.Value.String() == "yaml")
+}
+
+// hinted is a run-time error with one more line for the person reading it; errors.Is and errors.As see the error it holds.
+type hinted struct {
+	err  error
+	line string
+}
+
+func (h hinted) Error() string { return h.err.Error() + "\n" + h.line }
+func (h hinted) Unwrap() error { return h.err }
 
 // wrapArgs makes every command's Args error a usage mistake; a command with verbs takes no other word unless its Args says so.
 // A command with verbs and no Run gets one that shows its help, so its PersistentPreRun hooks now run first.
@@ -110,13 +168,17 @@ func wrapArgs(c *cobra.Command) {
 			c.RunE = func(c *cobra.Command, _ []string) error { return c.Help() }
 		}
 	}
-	if check := c.Args; check != nil {
-		c.Args = func(cmd *cobra.Command, args []string) error {
-			if err := check(cmd, args); err != nil {
-				return &mistake{cmd, err}
-			}
+	// Every command's, as cobra checks the arguments once they and the flags are parsed, before the command runs: its secrets are kept out of the logs from then on.
+	check := c.Args
+	c.Args = func(cmd *cobra.Command, args []string) error {
+		diagnose.HideSecrets(cmd)
+		if check == nil {
 			return nil
 		}
+		if err := check(cmd, args); err != nil {
+			return &mistake{cmd, err}
+		}
+		return nil
 	}
 	for _, sub := range c.Commands() {
 		wrapArgs(sub)
@@ -181,7 +243,7 @@ func isFlagError(err error) bool {
 	return false
 }
 
-// write prints c's layout: what, Start, Commands, Flags, More; an empty section is left out. A thing's first line is its own short line, and Start is root's alone.
+// write prints c's layout: what, Start, Commands, Flags, Environment (root's alone), More; an empty section is left out. A thing's first line is its own short line, and Start is root's alone.
 func write(w io.Writer, root, c *cobra.Command, info Info) {
 	what := info.What
 	if c != root {
@@ -214,15 +276,47 @@ func write(w io.Writer, root, c *cobra.Command, info Info) {
 	}
 	own := pflag.NewFlagSet(c.Name(), pflag.ContinueOnError)
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
-		if f.Name != "help" {
+		switch {
+		case f.Name == "help":
+		case f.Name == diagnose.Flag && c == root:
+			// Hidden from every verb's help, named once here.
+			shown := *f
+			shown.Hidden = false
+			own.AddFlag(&shown)
+		default:
 			own.AddFlag(f)
 		}
 	})
 	if lines := own.FlagUsages(); lines != "" {
 		fmt.Fprintf(w, "\nFlags:\n%s", lines)
 	}
+	if c == root {
+		writeEnvironment(w, root)
+	}
 	if info.More != "" {
 		fmt.Fprintf(w, "\nMore: %s\n", info.More)
+	}
+}
+
+// actorHelp is what NW_ACTOR does, as the help says it.
+const actorHelp = "who runs a command, such as an agent's name; otherwise the git user, otherwise the system user"
+
+// writeEnvironment prints the variables every command of the app reads: NW_ACTOR, then the own variable (settings.Variable) of each writable setting the app reads through settings.Load (Key.Loaded), from the keys it gave diagnose.Use; only names and what they do, never a value.
+func writeEnvironment(w io.Writer, root *cobra.Command) {
+	a := diagnose.Used()
+	rows := [][2]string{{actor.Variable, actorHelp}}
+	for _, k := range a.Keys {
+		if !k.ReadOnly && k.Loaded {
+			rows = append(rows, [2]string{settings.Variable(a.IDOf(root), k.Name), k.Help})
+		}
+	}
+	width := 0
+	for _, r := range rows {
+		width = max(width, runewidth.StringWidth(r[0]))
+	}
+	fmt.Fprint(w, "\nEnvironment:\n")
+	for _, r := range rows {
+		fmt.Fprintln(w, strings.TrimRight("  "+runewidth.FillRight(r[0], width)+"   "+r[1], " "))
 	}
 }
 

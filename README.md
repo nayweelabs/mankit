@@ -19,19 +19,22 @@ three, instead of being made three times.
 | `confirm` | Asking before acting: `y` or `enter` says yes, any other key cancels |
 | `list` | The left-hand list: the highlighted row wraps to show its whole text, with scrolling and mouse clicks that account for it |
 | `split` | The border between the list and the pane: `[` widens the pane, `]` the list, `=` resets, or drag the border; the list keeps its width when the window grows, saved in `<app folder>/split` |
-| `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own. `settings/cli` adds `<app> config list` and `<app> config set <key> <value>` |
+| `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own, each read flag first, then `NW_<APP>_<KEY>` (`settings.Variable`), then the file, then the default (G-STACK-19), by one reader (`settings.LoadFor`) that `theme.Resolve` uses too; an app key the app reads only through `settings.Load` says so (`Key.Loaded`), and only those, with mankit's colours, are named in the help. `settings/cli` adds `<app> config list`, which says where each value came from, and `<app> config set <key> <value>` |
 | `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a line with the selection filled in, run without a shell (each value one argument) unless the command says `shell: true`. In `shell: true` commands values arrive as data in the environment, as `"${NW_MANKIT_V_name}"` (prefix `usercmd.ValuePrefix`; the old `MANKIT_V_name`, `usercmd.EnvPrefix`, now deprecated, is set too for one release); don't hand them to `eval`, `sh -c` or arithmetic. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. The file's form, mankit's keys and a command's fields are contracts mankit/v3 app-config |
-| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository |
+| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, its flags (`--diagnose` among them), the environment variables that work (`NW_ACTOR`, and each writable setting's `NW_<APP>_<KEY>`, by name only), the repository |
+| `diagnose` | `--diagnose` on every command, added by `helpout.Execute`: the command runs as usual and also writes a report, the document `DiagnosticsReport` (contracts mankit/v5 diagnostics-report, the one home of its fields), safe to share (no file contents, tokens, license keys or a URL's user and password; home as `~`), to `diagnostics/` in the app's data folder, the last 10 kept and this user's alone, naming its path on stderr, also on failure. In human output a failing command's error ends with "run again with --diagnose to make a report"; with `-o json` nothing changes. An app says who it is with `diagnose.Use(diagnose.App{ID, Version, Keys, Project})`, times its work with `end := diagnose.Step(name)` and `end(err)`, adds what only it knows, a JSON object written under its product id beside the form it names, with `diagnose.Facts(form, func() any)`, and marks a command's arguments secret, such as a license key, with `diagnose.SecretArgs(cmd)` |
 | `build` | Whether the running binary is a release or a dev build: `build.Released()`, set only by the release tag stamped at build, and the product line it is sold as: `build.Line()` (see [Release or dev build](#release-or-dev-build)) |
 | `envname` | For a renamed environment variable: `envname.Lookup(newName, oldName)` reads the new name, else the old one with a one-line notice on stderr (G-STACK-20); new wins when both are set. A product uses it for one release, then drops the old name |
 | `home` | Where the org's apps keep their files: the org's config and data folders and a folder per product, `<product id>-dev` in a dev build; it names paths and writes nothing |
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
-| `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server token renew`, `mcp` (see [Serve](#serve)) |
+| `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server logs`, `server events`, `server token renew`, `mcp` (see [Serve](#serve)) |
+| `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`); a tool call over `/mcp` with that header runs its command with `NW_ACTOR` set to it (`env`). Every log record (`actor` and `actorsource`), every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
-| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
+| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve` to every signed-in caller; its feature, enterprise, gates only events going out (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
+| `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: names holding token, key, secret, pass, auth, credential or license, credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
@@ -526,7 +529,44 @@ running server's output may be its log), `serve --detach`, `server link` and
 `server token renew`; never into a server's log.
 
 A server logs records (see [Logs](#logs)): to stdout in the foreground, and
-detached to `<logs folder>/<folder>/<address>.log`, which its record names.
+detached to `<logs folder>/<folder>/<address>.log`, which its record names and
+`server list` shows.
+
+Two commands watch a running server from another terminal. Without an
+address each reads the only server running, and with several it names them
+and reads none; Ctrl+C stops only the watching, never the server.
+
+- `server logs [addr] [--follow] [--since 10m] [--level warn]` prints a
+  detached server's log, the rotated files first, and with `--follow` each new
+  line across rotations; `-o json` gives each record as written.
+- `server events [addr] [--follow] [--actor <name>] [--type <type>]` reads
+  `GET /api/events` with the machine's token, as `server link` signs in
+  (without `--follow` it stops at the replayed comment, or after 2 seconds
+  with no line, for an older server): the
+  events the server keeps, then with `--follow` each new one, one line each
+  (time, actor, type, subject); `-o json` gives each CloudEvent as sent.
+
+The page reads the same two, for its console (Events and Logs): `GET
+/api/events?replay=<n>`, and `GET /api/logs`, a detached server's own log as
+Server-Sent Events, read as `server logs` reads it. Each frame is one record
+(contracts mankit/v5 `log-record`) with its place in the log as its id
+(`<generation>:<offset>`, so a page resumes exactly across a rotation),
+scrubbed of secrets; a line that is no record, such as a crash's, is never sent. It sends
+the newest `?replay=<n>` records (500 without it, at most 2000) from
+`?since=` on, of `?level=` and above, then the replayed comment, then each new
+record; with `Last-Event-ID`, every record after it, uncapped; when no kept
+file holds that place, first a WARN record of the server's own
+(`serve.LogGapBody`, `lastKnown` the place, no id), then the newest `?replay`.
+At most 64 log streams are open at once; one more gets 503 `refused`, reason
+`too_many_streams`.
+
+Both streams are every signed-in caller's on every tier, the page's and
+`server logs`/`server events`' alike: reading one's own server is no feature.
+The feature `serve.Console`, pro (a pro or enterprise license, or the trial,
+opens it), gates only the page's console, which reads it from the feature list;
+an app adds it once its contract answers mankit/v5. The enterprise feature
+events gates only events going out to other systems (ADR-E9): its module is
+`serve.Ungated`, so its stream is served and fed whatever the feature says.
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
@@ -582,6 +622,22 @@ decides by its type and reason as a reader of an answer does.
 - `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB with
   the five before it kept as `<name>.1` (the newest) to `<name>.5` (G-STACK-8).
   Logs are the one thing an app writes outside the store (ADR-S22).
+- Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
+  process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
+  no record waits for git.
+- No record holds a secret (`redact`): every logger `logs.New` makes, the
+  telemetry feature's handler too, writes an attribute named like a secret or a
+  credential header as `[redacted]`, and takes out of the message and every
+  value the server's token, the license key in `NW_LICENSE_KEY`, the values of
+  the app's `Secret` settings and the arguments `SecretArgs` marks
+  (`helpout.Execute` keeps them), every credential header's value and bearer
+  token, and a URL's user and password. A value is handed on as its scrubbed
+  JSON, and a secret known later is still taken out of what `With` gave. An
+  event's data is scrubbed the same way before it is sent and kept. A detached
+  server's stdout and stderr reach its log a line at a time, scrubbed, and
+  `server logs` scrubs a crash's report as it reads it.
+- `logs.Files(path)` is a log and the files rotated from it, oldest first, for a
+  reader of the whole log (`server logs`).
 - `logs.Writer(logger, level)` logs each line written to it, for what reports
   through a writer, such as `serve.Site.Log`.
 - `logs.Telemetry` is the telemetry feature for the app's list (ADR-E5, E9):
@@ -634,8 +690,11 @@ are contracts mankit/v5 `license-payload`'s `tier`, and `Tier.AtLeast` follows
 it. `Feature.TierOrFree()` names an empty tier free, so no app restates it.
 Only a lockable feature can be locked (ADR-L2, L9): a closer
 `By: features.License` never closes a free one. A tier the list does not know
-is a wrong wiring too, and so is a pro feature while a contract of the app
-answers a mankit set before v5 (`serve.App.CheckFeatures`, `Contract.Mankit`).
+is a wrong wiring too, and so is a pro feature while no contract of the app
+answers mankit/v5 (`serve.App.CheckFeatures`, `Contract.Mankit`). A contract on
+a set before v5 answers `feature list` and `license show` without the pro
+features, their counts too, as those sets have no pro tier; the license gates
+the feature whatever contract a reader asks for.
 `events.Feature` is enterprise (ADR-E9).
 `WithLookup` and `Attach` come before serving; the store's funcs, the lookup
 and the closers are called on every request and must be safe for concurrent
@@ -825,7 +884,7 @@ characters. ThingFor runs before an event is built, never under its lock.
 
 A change no route answers, such as a file another program changed, comes from
 `Config.Source`: a function the broker runs while at least one stream is open
-and stops, by its context, when the last one ends or the feature goes off, so
+and stops, by its context, when the last one ends, so
 an app looks for changes only while somebody listens. It gives each change it
 finds to `send` as an `events.Found` (type, thing, subject, data) and never
 writes to a stream itself: the broker checks the type against the catalog,
@@ -856,10 +915,12 @@ Source: func(ctx context.Context, send func(events.Found)) {
 },
 ```
 
-Events is an enterprise feature and starts off (ADR-E9): `GET /api/events`
-answers 404 until the owner switches it on. Taking events out is taking out
-`events.Feature` and the `Attach` call: the routes stay as they are, and
-`GET /api/events` answers 404.
+`events.Feature` is enterprise and gates only events going out of the app to
+other systems (ADR-E9). `GET /api/events` is every signed-in caller's on every
+tier, whatever the feature says: reading one's own server is no feature, so the
+module is `serve.Ungated` and serve serves its stream and tells it of every
+change. Taking events out is taking out `events.Feature` and the `Attach`
+call: the routes stay as they are, and `GET /api/events` answers 404.
 
 - `type` is `<product>.<thing>.<verb>`, the verb in the past. `Attach` refuses
   a type of another product and a cause not in the catalog
@@ -867,28 +928,44 @@ answers 404 until the owner switches it on. Taking events out is taking out
   not exist or does not change the thing its type names. The subject is the
   route's `Changes.ID`; `Cause.Data` shapes the event's data from the answer's,
   and without it the data is the answer's.
+- With `Config.Actor`, every event names who made the change it reports, as
+  contracts `event/v2` says, in `actor` and `actorsource` (`env`, `git`, `os`
+  or `header`): a route's event the actor of its request, the `NW-Actor`
+  header of a request past the token guard, else who runs the server; a
+  `Source`'s event `Found.Actor`, which the app reads from the store's
+  change log (`Scope.WhoLeft`), and no actor at all when it names none, such
+  as an edit made outside the store (event/v2 lets the pair be left out);
+  the server's own events, the gapped one, who runs the server (`NW_ACTOR`, else git's `user.name`, else the system's
+  user; `actor.Who()`). Without it the event is `event/v1`, which takes no
+  field beyond its own: an app turns it on once its own contract's events are
+  on `event/v2`. Its gapped event is then contracts `mankit/v5`'s.
 - Every event carries `traceparent`: the request's `traceparent` and
   `tracestate` headers, or a new trace when there is none or it is not valid.
 - `GET /api/events` is `text/event-stream`: `id:` is the event's id and `data:`
   the event. An idle stream gets a `: heartbeat` comment. A stream that comes
   back with `Last-Event-ID` gets the events after that one, from the last
-  `Keep` kept in memory. At most `Streams` (64) are open at once; one more
+  `Keep` kept in memory. A new stream gets only new events, unless it asks with
+  `?replay=<n>` (`events.Replay`) for the newest n kept ones first (at most
+  `Keep`; `Last-Event-ID` wins over it; anything but a count of 0 or more is 400
+  `refused`, reason `bad_replay`). Once what it replays is sent, every stream
+  gets the comment `: replayed` (`events.Replayed`), so a reader that wants only
+  what is kept knows where it ends. A server with a `Source` keeps nothing while
+  nobody listens. At most `Streams` (64) are open at once; one more
   gets 503 `refused`, reason `too_many_streams`. A stream that cannot keep up is ended and comes
   back with `Last-Event-ID`.
 - A client that missed events gets `<product>.stream.gapped`, subject
   `stream`, with data `{"lastKnown": "<id>", "oldestKept": "<id>"}` (contracts
   `mankit/v1`), and reloads its state. A stream gets it first when what came
-  after its `Last-Event-ID` is no longer kept: too old, from another server, or
-  from before the feature was off (`lastKnown` is empty when the id is not
+  after its `Last-Event-ID` is no longer kept: too old, or from another server
+  or run (`lastKnown` is empty when the id is not
   this server's, `oldestKept` left out when nothing is kept); coming back with
   the gap's id is no gap. An event that cannot be built after a change is said
   on stderr (its type and route, never its data) and the gapped event takes
   its place. Each app lists `<product>.stream.gapped` in its AsyncAPI file.
 - serve's guard stands in front of the stream: no stream without the token.
   The browser's `EventSource` sends the page's cookie.
-- With the feature off, `GET /api/events` answers 404 `not_found` and no event
-  is built or kept. Switching it off with `List.Set` ends open streams at once;
-  another closer, such as a license, ends them within a heartbeat.
+- The feature off, by the owner or a license, neither ends a stream nor stops
+  the events: the stream is fed as before.
 - Streams end when the client leaves or the server stops (`serve.Stopping`), so
   no stream holds the server open. An app that runs its own `http.Server`
   calls `serve.StopOnShutdown(srv)` once before serving.
@@ -1040,6 +1117,22 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   then the writes, the read-back, the journal removed, the marks last. The
   shapes and their lifetime are contracts `mankit/v1` `store-journal`,
   `store-journal-change` and `store-unfinished`.
+- Who makes each change is kept in the `.queue/` of every turn it holds,
+  added before the change is written and taken out again when it is not
+  made, so a reader that sees the new bytes always finds their writer: `.changes.json`
+  (contracts `mankit/v5` `store-changes`), the last 32 changes, each with its
+  actor, time and the sum of what it leaves at each key, worked out from the
+  change's own bytes (empty where it takes the key away). The actor is the one `ctx` carries (`actor.With`, as serve
+  puts a signed-in request's `NW-Actor` header there), else who runs the
+  process (`actor.Who()`). `s.WhoLeft(thing, key, sum)` is who made the newest
+  change that left exactly `sum` at `key` (an `Item.Sum` as the reader finds
+  it, empty for a key that is gone), so a server's events `Source` names who
+  made a change it did not make itself, such as a file a CLI wrote
+  (`events.Found.Actor`). Two writers close together, even of one key, are
+  never taken for each other; bytes no kept change left, a writer outside
+  the store's, name nobody, and the event names no actor. The file
+  sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
+  a project git tracks.
 - Putting a change back removes the core's temporary files, named
   `.<file>.~disk-<random>`, beside each file it puts back and inside each
   folder it takes away.

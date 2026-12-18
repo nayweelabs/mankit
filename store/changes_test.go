@@ -1,0 +1,221 @@
+package store_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	contracts "go.naywee.com/contracts/v2"
+
+	"go.naywee.com/mankit/v5/actor"
+	"go.naywee.com/mankit/v5/store"
+)
+
+// Who made each change is kept in every turn it held, with what it left at each key, so a server names the writer of a change it did not make itself.
+
+// putAs puts body at key, a key under shop, in shop's turn, as who.
+func putAs(t *testing.T, s *store.Scope, who actor.Actor, key store.Key, body string) {
+	t.Helper()
+	c := ctx
+	if who.Name != "" {
+		c = actor.With(ctx, who)
+	}
+	if err := s.Change(c, "shop", "write "+string(key), func(tx store.Tx) error {
+		return tx.Put(key, []byte(body), store.Anything())
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var (
+	carol = actor.Actor{Name: "carol", Source: actor.FromHeader}
+	dave  = actor.Actor{Name: "dave", Source: actor.FromEnv}
+)
+
+func changesFile(dir string) string {
+	return filepath.Join(lines(filepath.Join(dir, "served"))("shop"), ".queue", ".changes.json")
+}
+
+func TestAChangeLeavesWhoMadeItInEachTurnItHeld(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	putAs(t, s, carol, "shop/order-1.yml", "total: 3\n")
+	for _, thing := range []store.Key{"", "shop"} {
+		if who, ok, err := s.WhoLeft(thing, "shop/order-1.yml", store.SumOf([]byte("total: 3\n"))); err != nil || !ok || who != carol {
+			t.Fatalf("turn %q: %+v, %v, %v", thing, who, ok, err)
+		}
+	}
+	raw, err := os.ReadFile(changesFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate("mankit/v5/store-changes.schema.json", raw); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+}
+
+func TestWithoutAnActorInTheContextTheChangeIsTheProcesss(t *testing.T) {
+	s := served(t, fresh(t))
+	putAs(t, s, actor.Actor{}, "shop/order-1.yml", "total: 3\n")
+	if who, ok, err := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 3\n"))); err != nil || !ok || who != actor.Who() {
+		t.Fatalf("%+v, %v, %v; want %+v", who, ok, err, actor.Who())
+	}
+}
+
+// Two writers of one key close together: each is matched by the bytes it left, so neither is taken for the other.
+func TestTwoWritersOfOneKeyAreToldApartByWhatTheyLeft(t *testing.T) {
+	s := served(t, fresh(t))
+	putAs(t, s, carol, "shop/order-1.yml", "total: 3\n")
+	putAs(t, s, dave, "shop/order-1.yml", "total: 4\n")
+	for body, want := range map[string]actor.Actor{"total: 3\n": carol, "total: 4\n": dave} {
+		if who, ok, err := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte(body))); err != nil || !ok || who != want {
+			t.Fatalf("%q: %+v, %v, %v; want %+v", body, who, ok, err, want)
+		}
+	}
+	if _, ok, _ := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 5\n"))); ok {
+		t.Fatal("bytes no change left are named")
+	}
+}
+
+func TestTheSameBytesTwiceAreTheNewerWriters(t *testing.T) {
+	s := served(t, fresh(t))
+	putAs(t, s, carol, "shop/order-1.yml", "total: 3\n")
+	putAs(t, s, dave, "shop/order-1.yml", "total: 3\n")
+	if who, _, _ := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 3\n"))); who != dave {
+		t.Fatalf("%+v, want dave", who)
+	}
+}
+
+func TestAKeyTakenAwayIsMatchedByAnEmptySum(t *testing.T) {
+	s := served(t, fresh(t))
+	putAs(t, s, carol, "shop/order-1.yml", "total: 3\n")
+	if err := s.Change(actor.With(ctx, dave), "shop", "remove the order", func(tx store.Tx) error {
+		return tx.Remove("shop/order-1.yml", store.Anything())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if who, ok, err := s.WhoLeft("shop", "shop/order-1.yml", ""); err != nil || !ok || who != dave {
+		t.Fatalf("%+v, %v, %v; want dave", who, ok, err)
+	}
+}
+
+func TestTheLogKeepsTheLast32Changes(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	for i := range 33 {
+		putAs(t, s, dave, "shop/order-1.yml", fmt.Sprintf("total: %d\n", i))
+	}
+	raw, err := os.ReadFile(changesFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Spec struct{ Changes []json.RawMessage }
+	}
+	if err := json.Unmarshal(raw, &f); err != nil || len(f.Spec.Changes) != 32 {
+		t.Fatalf("%d changes kept, %v", len(f.Spec.Changes), err)
+	}
+	if _, ok, _ := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 0\n"))); ok {
+		t.Fatal("the oldest change was not dropped")
+	}
+	if _, ok, _ := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 32\n"))); !ok {
+		t.Fatal("the newest change is not kept")
+	}
+}
+
+func TestNoChangeYetNamesNobody(t *testing.T) {
+	s := served(t, fresh(t))
+	if _, ok, err := s.WhoLeft("shop", "shop/order-1.yml", ""); ok || err != nil {
+		t.Fatalf("%v, %v", ok, err)
+	}
+}
+
+// A turn folder inside a project git tracks, as a design's .designer/ is: the change log never shows in git status, as the queue's own .gitignore holds it.
+func TestTheChangeLogNeverShowsInGitStatus(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := fresh(t)
+	s := served(t, dir)
+	// The served folder is the project, so the data folder the test keeps beside it is not in it.
+	project := filepath.Join(dir, "served")
+	gitIn := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", project}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	gitIn("init", "-q")
+	putAs(t, s, carol, "shop/order-1.yml", "total: 3\n")
+	if _, err := os.Stat(changesFile(dir)); err != nil {
+		t.Fatalf("no change log: %v", err)
+	}
+	if status := strings.TrimSpace(gitIn("status", "--porcelain", "--untracked-files=all")); status != "?? shop/order-1.yml" {
+		t.Fatalf("git status shows more than the order:\n%s", status)
+	}
+}
+
+// Who makes a change is written before the change, so a reader that sees the new bytes always finds their writer.
+func TestAReaderThatSeesAChangeAlwaysFindsWhoMadeIt(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	putAs(t, s, dave, "shop/order-1.yml", "total: 0\n")
+	path := filepath.Join(dir, "served", "shop", "order-1.yml")
+	stop := make(chan struct{})
+	missed := make(chan string, 1)
+	go func() {
+		defer close(missed)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			if _, ok, err := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf(body)); err == nil && !ok {
+				missed <- string(body)
+				return
+			}
+		}
+	}()
+	for i := 1; i <= 20; i++ {
+		putAs(t, s, dave, "shop/order-1.yml", fmt.Sprintf("total: %d\n", i))
+	}
+	close(stop)
+	if body, ok := <-missed; ok {
+		t.Fatalf("a reader saw %q with nobody named for it", body)
+	}
+}
+
+// A change that is not made leaves no name behind.
+func TestAChangeThatFailsLeavesNoName(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	putAs(t, s, dave, "shop/order-0.yml", "total: 0\n")
+	err := s.Change(actor.With(ctx, carol), "shop", "add an order", func(tx store.Tx) error {
+		if err := tx.Put("shop/order-1.yml", []byte("total: 3\n"), store.Absent()); err != nil {
+			return err
+		}
+		// Another writer, outside the store, puts the file there first, so the change is refused at commit.
+		return os.WriteFile(filepath.Join(dir, "served", "shop", "order-1.yml"), []byte("by hand\n"), 0o600)
+	})
+	if err == nil {
+		t.Fatal("the change was made over another writer's file")
+	}
+	if _, ok, _ := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 3\n"))); ok {
+		t.Fatal("the change that was not made still names carol")
+	}
+	if who, ok, _ := s.WhoLeft("shop", "shop/order-0.yml", store.SumOf([]byte("total: 0\n"))); !ok || who != dave {
+		t.Fatalf("the change before it lost its name: %+v, %v", who, ok)
+	}
+}

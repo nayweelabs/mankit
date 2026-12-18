@@ -187,9 +187,26 @@ func (s Show) Released() any {
 	return s
 }
 
-// ForMankit is s as the mankit set (serve's Contract.Mankit) answers it: the count of pro features and the active license's products in mankit/v5 only, as the sets before it have neither (serve's inMankit).
+// ForMankit is s as the mankit set (serve's Contract.Mankit) answers it: the pro features, their count and the active license's products in mankit/v5 only, as the sets before it have none;
+// a pro feature left out is taken out of the on and locked counts too, so the counts add up to the rows (serve's inMankit).
 func (s Show) ForMankit(set string) any {
 	s.Counts.noPro = s.Counts.noPro || set != "v5"
+	if set != "v5" {
+		kept := make([]FeatureRow, 0, len(s.Features))
+		for _, row := range s.Features {
+			if row.Tier != features.Pro {
+				kept = append(kept, row)
+				continue
+			}
+			if row.On {
+				s.Counts.On--
+			}
+			if row.By == features.License {
+				s.Counts.Locked--
+			}
+		}
+		s.Features = kept
+	}
 	if s.License != nil {
 		r := s.License.inSet(set)
 		s.License = &r

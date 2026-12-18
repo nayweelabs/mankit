@@ -709,7 +709,7 @@ func TestAKeyNotAllowedAndABadValueAreOneProblemEach(t *testing.T) {
 		want schemas.Problem
 	}{
 		"unknown key": {head + "  colour: red\n", schemas.Problem{Line: 7, Path: "/spec/colour", Detail: "key not allowed here"}},
-		"bad value":   {head + "  background: purple\n", schemas.Problem{Line: 7, Path: "/spec/background", Detail: "value must be one of 'auto', 'dark', 'light'"}},
+		"bad value":   {head + "  background: purple\n", schemas.Problem{Line: 7, Path: "/spec/background", Detail: "'purple' is not allowed for background ('auto', 'dark', 'light')"}},
 	} {
 		if got := checkText(t, h, c.text, ""); len(got.Problems) != 1 || got.Problems[0] != c.want {
 			t.Errorf("%s: problems %+v, want %+v", name, got.Problems, c.want)

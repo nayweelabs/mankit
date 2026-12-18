@@ -23,10 +23,11 @@ const (
 	RefusedLicense  = home.ReleasedForms + "/mankit/license/v1"
 )
 
-// The forms of the shared signal files: the queue's ticket and marker, and the store's unfinished mark.
+// The forms of the shared signal files: the queue's ticket and marker, the store's unfinished mark, and who made the last changes in a turn.
 const (
-	Queue = home.ReleasedForms + "/mankit/queue/v1"
-	Mark  = ReleasedStore
+	Queue   = home.ReleasedForms + "/mankit/queue/v1"
+	Mark    = ReleasedStore
+	Changes = "naywee/mankit/changes/v1"
 )
 
 // next is each released form's naywee form, a private file's; shared is each naywee form an unreleased build wrote for a shared file, read as the shared form; signed is each form a license file was signed in before License, read as License as a signed file is never rewritten.

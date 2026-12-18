@@ -11,16 +11,17 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/themenames"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // Config is the colour part of an app's config.yaml:
 //
 //	theme: nord          # default, nord, gruvbox, solarized, high-contrast, mono
 //	background: auto     # auto, dark or light: which variant of the theme
-type Config struct {
-	Theme      string `yaml:"theme"`
-	Background string `yaml:"background"`
-}
+//
+// Its fields, Theme and Background, and their yaml names are declared once in themenames.Colours (internal), whose shape Config is.
+type Config themenames.Colours
 
 // configPath is <config dir>/<app>/config.yaml.
 func configPath(app string) (string, error) { return home.Config(app, "") }
@@ -86,27 +87,31 @@ func Pick(name, background string) (Choice, error) {
 var darkTerminal = lipgloss.HasDarkBackground
 
 // Resolve picks an app's theme: --theme when given, else mono under
-// NO_COLOR, else theme and background from the app's config.yaml, else
-// default. flag is the --theme value, set whether it was given.
+// NO_COLOR, else theme and background as settings reads them, the variable
+// NW_<APP>_THEME before the app's config.yaml, else default. flag is the
+// --theme value, set whether it was given.
 func Resolve(app, flag string, set bool) (Choice, error) {
 	path, _ := configPath(app) // "" without a config dir
-	return ResolveIn(path, flag, set)
+	return resolve(app, path, flag, set)
 }
 
-// ResolveIn is Resolve with the config.yaml at path; "" reads none.
+// ResolveIn is Resolve with the config.yaml at path, the app its folder names; "" reads no file.
 func ResolveIn(path, flag string, set bool) (Choice, error) {
-	var cfg Config
-	if path != "" {
-		var err error
-		if cfg, err = LoadConfig(path); err != nil {
-			return Choice{}, err
-		}
+	return resolve(configdoc.IDOf(path), path, flag, set)
+}
+
+// resolve is Resolve for the app id with the config.yaml at path, read by settings, the one reader of a setting.
+func resolve(id, path, flag string, set bool) (Choice, error) {
+	rows, err := settings.LoadFor(id, path, []settings.Key{{Name: "theme"}, {Name: "background"}})
+	if err != nil {
+		return Choice{}, err
 	}
+	name, background := rows[0].Value, rows[1].Value
 	switch {
 	case set:
-		return Pick(flag, cfg.Background)
+		return Pick(flag, background)
 	case os.Getenv("NO_COLOR") != "":
 		return Pick("mono", "")
 	}
-	return Pick(cfg.Theme, cfg.Background)
+	return Pick(name, background)
 }

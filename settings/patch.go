@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/theme"
+	"go.naywee.com/mankit/v5/internal/themenames"
 )
 
 // errByHand is the end of every refusal to patch a value in place.
@@ -296,7 +296,8 @@ func verify(old, out []byte, key, value string) error {
 	if !reflect.DeepEqual(before, after) && len(before)+len(after) > 0 {
 		return fmt.Errorf("the change would alter other keys; %s", errByHand)
 	}
-	var c theme.Config
+	// The colour keys as theme reads them, so a change that would break them is refused.
+	var c themenames.Colours
 	if err := configdoc.Decode(out, &c); err != nil {
 		return fmt.Errorf("the change would break the colours (%v); %s", err, errByHand)
 	}
