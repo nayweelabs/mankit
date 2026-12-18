@@ -26,7 +26,7 @@ import (
 	"go.naywee.com/mankit/v5/store"
 )
 
-// Redacted stands in for every value the report leaves out.
+// Redacted stands in for a value the report leaves out of its text: a secret flag's value or argument in the command line, and a redacted value wherever else it shows.
 const Redacted = "[redacted]"
 
 // Folder is the folder in the app's data folder that holds its reports.
