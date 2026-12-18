@@ -148,12 +148,23 @@ func String(s string) string {
 	known.mu.RLock()
 	s = known.v.Text(s)
 	known.mu.RUnlock()
-	s, _ = WithoutUser(s)
-	if c := Credential(s); len(c) > 1 {
-		s = strings.Replace(s, c[1], Redacted, 1)
+	// Go's regexps read a long text slowly, such as an event's large data, so each runs only where it may match.
+	if strings.Contains(s, "://") {
+		s, _ = WithoutUser(s)
+	}
+	if authValue.MatchString(s[:min(len(s), maxHeaderName)]) {
+		if c := Credential(s); len(c) > 1 {
+			s = strings.Replace(s, c[1], Redacted, 1)
+		}
+	}
+	if !strings.Contains(strings.ToLower(s), "bearer") {
+		return s
 	}
 	return bearerIn.ReplaceAllString(s, "$1 "+Redacted)
 }
+
+// maxHeaderName is longer than any credential header's name and its colon, so whether a text starts like one is read from its start alone.
+const maxHeaderName = 256
 
 // JSON is raw with String applied to every string in it, the keys of objects left as they are; byKey also hides the whole value of a key that is secret (Key).
 // raw comes back as it is when nothing in it is secret, and when it is no JSON.
