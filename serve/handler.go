@@ -154,11 +154,12 @@ var writing = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.
 
 // Handler serves site behind the guard, with this machine's token read on every request, so server token renew counts at once.
 func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
-	return a.handler(site, hosts, nil)
+	return a.handler(site, hosts, nil, "")
 }
 
-// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands.
-func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler) (http.Handler, error) {
+// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands;
+// and the log stream of the log file at logPath, empty for a server that logs to its terminal: serve gives it, as only a detached server has a file.
+func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler, logPath string) (http.Handler, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
@@ -220,12 +221,17 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 			told = nil
 		}
 		h := a.cliOnly(m.Route, a.gate(site, m.Route, told, questions))
-		if m.feature != "" {
+		if m.feature != "" && !m.ungated {
 			h = a.feature(site.Features, m.feature, h)
 		}
 		if err := add(m.Route, h); err != nil {
 			return nil, err
 		}
+	}
+	// Reading the server's own log is no feature: every signed-in caller may, on every tier, as server logs reads the file.
+	logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(logPath)}
+	if err := add(logRoute, logRoute.Handler); err != nil {
+		return nil, err
 	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
 	for _, c := range a.served(all) {
@@ -355,8 +361,15 @@ func (a App) choose(name string, next http.Handler) http.Handler {
 }
 
 type part struct {
-	id   string
-	part Part
+	id      string
+	part    Part
+	ungated bool // its routes are served and it is told of every change whatever its feature (Ungated)
+}
+
+// Ungated is a Part whose routes only read the server itself, such as events' stream: they are served to every signed-in caller and it is told of every change, whatever its feature says,
+// as reading one's own server is no feature. Its feature gates only what it sends out of the app (ADR-E9).
+type Ungated interface {
+	Ungated()
 }
 
 // attached is every module on the list that serve can use; a module serve cannot use is refused, so a wrong wiring shows at start.
@@ -370,7 +383,8 @@ func attached(list *features.List) ([]part, error) {
 		if !ok {
 			return nil, fmt.Errorf("serve: the module of feature %s is not a serve.Part", p.ID)
 		}
-		out = append(out, part{id: p.ID, part: sp})
+		_, ungated := sp.(Ungated)
+		out = append(out, part{id: p.ID, part: sp, ungated: ungated})
 	}
 	return out, nil
 }
@@ -379,6 +393,7 @@ func attached(list *features.List) ([]part, error) {
 type mounted struct {
 	Route
 	feature string
+	ungated bool // served whatever its feature (Ungated)
 }
 
 // mount is every route of site: its own, then each module's, Mounted once.
@@ -393,7 +408,7 @@ func mount(site Site, parts []part) ([]mounted, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			all = append(all, mounted{Route: rt, feature: p.id})
+			all = append(all, mounted{Route: rt, feature: p.id, ungated: p.ungated})
 		}
 	}
 	return all, nil
@@ -587,7 +602,7 @@ func told(h http.HandlerFunc, rt Route, list *features.List, parts []part, log i
 			fmt.Fprintf(log, "%s %s: the features cannot be read, so every module missed this change: %v\n", r.Method, r.URL.Path, err)
 		}
 		for _, p := range parts {
-			if i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == p.id }); i >= 0 && states[i].On && !states[i].Broken() {
+			if i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == p.id }); p.ungated || i >= 0 && states[i].On && !states[i].Broken() {
 				p.part.Changed(*c)
 			} else {
 				p.part.Skipped(*c)

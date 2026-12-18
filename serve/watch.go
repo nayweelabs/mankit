@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,8 +30,17 @@ import (
 // EventsPath is where an app's live events are served, one stream per server (ADR-E3); events serves it, server events reads it.
 const EventsPath = "/api/events"
 
-// EventsReplayed is the comment a stream sends once the kept events it replays are sent, so server events without --follow knows where the history ends.
+// EventsReplayed is the comment a stream sends once the kept events it replays are sent, so server events without --follow knows where the history ends; the log stream sends it too.
 const EventsReplayed = "replayed"
+
+// LogsPath is where a detached server streams its own log to the page, the feature console (Console).
+const LogsPath = "/api/logs"
+
+// ReasonBadReplay is the reason a stream is refused with when ?replay is not a whole number of 0 or more, the events' and the log's.
+const ReasonBadReplay = "bad_replay"
+
+// ReasonTooManyStreams is the reason a stream is refused with while the server keeps its most streams, the events' and the log's.
+const ReasonTooManyStreams = "too_many_streams"
 
 // followEvery is how often a followed log is looked at again for new lines and a rotation.
 const followEvery = 250 * time.Millisecond
@@ -144,7 +155,7 @@ crash said, is always printed.
 		ctx, stop := untilInterrupted(cmd)
 		defer stop()
 		w := cmd.OutOrStdout()
-		print := func(line []byte) {
+		print := func(line []byte, _ logPos) {
 			line = redact.JSON(line, true)
 			text, ok := keep(line, *out == "json")
 			if !ok {
@@ -156,7 +167,7 @@ crash said, is always printed.
 			}
 			fmt.Fprintln(w, text)
 		}
-		return readLog(ctx, rec.Spec.Log, follow, print)
+		return readLog(ctx, rec.Spec.Log, follow, print, nil)
 	}
 	return c
 }
@@ -223,9 +234,37 @@ func logLine(r logs.Record) string {
 	return b.String()
 }
 
-// readLog gives each line of the log at path to print: the files rotated from it, oldest first, then the file itself; following, each new line until ctx ends,
-// reading the rest of a file the server rotated away before taking up the new one, so no line is lost.
-func readLog(ctx context.Context, path string, follow bool, print func([]byte)) error {
+// logPos is where a line ends in the log, for a reader that comes back to it: its file's generation, the first 12 hex digits of the sha256 of the file's first record,
+// which a rotation's rename keeps and a new file changes, and the byte offset just past the line in that file. Written <generation>:<offset>.
+// The first record, not the first line: a line that is no record, such as a crash's or a banner, may be the same in two files, a record holds its time to the nanosecond. Lines before it have no generation, and none is sent.
+type logPos struct {
+	gen string
+	off int64
+}
+
+func (p logPos) String() string { return p.gen + ":" + strconv.FormatInt(p.off, 10) }
+
+// lineCounter gives the position of each line of one file, read from its start.
+type lineCounter logPos
+
+func (c *lineCounter) next(line []byte, ended bool) logPos {
+	if c.gen == "" {
+		var r logs.Record
+		if json.Unmarshal(line, &r) == nil && r.Timestamp != "" {
+			sum := sha256.Sum256(line)
+			c.gen = hex.EncodeToString(sum[:6])
+		}
+	}
+	c.off += int64(len(line))
+	if ended {
+		c.off++
+	}
+	return logPos(*c)
+}
+
+// readLog gives each line of the log at path to print, with where it ends: the files rotated from it, oldest first, then the file itself; following, each new line until ctx ends,
+// reading the rest of a file the server rotated away before taking up the new one, so no line is lost. caught, when given, is called once what the log held is read, before the first new line.
+func readLog(ctx context.Context, path string, follow bool, print func([]byte, logPos), caught func()) error {
 	files := logs.Files(path)
 	for _, p := range files {
 		if p == path {
@@ -245,6 +284,9 @@ func readLog(ctx context.Context, path string, follow bool, print func([]byte)) 
 	if err := t.read(); err != nil || !follow {
 		t.flush()
 		return err
+	}
+	if caught != nil {
+		caught()
 	}
 	tick := time.NewTicker(followEvery)
 	defer tick.Stop()
@@ -279,12 +321,12 @@ func readLog(ctx context.Context, path string, follow bool, print func([]byte)) 
 		}
 		t.flush()
 		t.close()
-		t.f = next
+		t.f, t.at = next, lineCounter{}
 	}
 }
 
 // readWhole gives each line of the file at path to print; a rotated file gone since it was listed is skipped.
-func readWhole(path string, print func([]byte)) error {
+func readWhole(path string, print func([]byte, logPos)) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -295,8 +337,9 @@ func readWhole(path string, print func([]byte)) error {
 	defer f.Close()
 	s := bufio.NewScanner(f)
 	s.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	var at lineCounter
 	for s.Scan() {
-		print(s.Bytes())
+		print(s.Bytes(), at.next(s.Bytes(), true))
 	}
 	return s.Err()
 }
@@ -304,8 +347,9 @@ func readWhole(path string, print func([]byte)) error {
 // tail reads an open log file as it grows, giving each whole line to print and keeping a line not yet ended for the next read.
 type tail struct {
 	f       *os.File
+	at      lineCounter // where the file's lines end, read from its start
 	pending []byte
-	print   func([]byte)
+	print   func([]byte, logPos)
 }
 
 func (t *tail) read() error {
@@ -321,7 +365,7 @@ func (t *tail) read() error {
 			if i < 0 {
 				break
 			}
-			t.print(t.pending[:i])
+			t.print(t.pending[:i], t.at.next(t.pending[:i], true))
 			t.pending = t.pending[i+1:]
 		}
 		if errors.Is(err, io.EOF) || n == 0 {
@@ -336,7 +380,7 @@ func (t *tail) read() error {
 // flush gives a last line the file did not end, so nothing read is left unprinted.
 func (t *tail) flush() {
 	if len(t.pending) > 0 {
-		t.print(t.pending)
+		t.print(t.pending, t.at.next(t.pending, false))
 		t.pending = nil
 	}
 }
@@ -371,8 +415,8 @@ It prints the events the server still keeps, then, with --follow, every new one
 as it happens, until Ctrl+C, which stops only the watching: the server runs on.
 
 Without addr, it reads the only server running; with several running, it names
-them and reads none. Live events are an enterprise feature: a server where the
-feature events is off or locked says so, and nothing is printed.
+them and reads none. Reading a server's own events is free on every tier; an
+app that sends no events says so, and nothing is printed.
 
 Each event is one line: when, who (the actor: NW_ACTOR, else the git user, else
 the system's user), what happened (its type) and what it is about (its
@@ -516,9 +560,9 @@ func refusedStream(resp *http.Response) error {
 	if json.Unmarshal(body, &env) == nil && len(env.Errors) > 0 {
 		p = env.Errors[0]
 	}
-	// The stream is not there while the feature is off, closed by a license, or not in the app at all.
+	// The stream is not there when the app sends no events, or the server is an older mankit's with the feature off.
 	if resp.StatusCode == http.StatusNotFound {
-		p.Type, p.Detail = problem.TypeNotFound, "live events are off on this server (the feature events): "+p.Detail
+		p.Type, p.Detail = problem.TypeNotFound, "this server sends no live events: "+p.Detail
 	}
 	return problem.Fail(p.Type, p.Reason, p.Detail)
 }
