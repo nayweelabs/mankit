@@ -1,6 +1,7 @@
 package actor
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -42,5 +43,25 @@ func TestALongNameIsCutOnARune(t *testing.T) {
 func TestWhoIsTheSameOnEveryCall(t *testing.T) {
 	if a, b := Who(), Who(); a != b || a.Name == "" {
 		t.Fatalf("got %+v then %+v", a, b)
+	}
+}
+
+func TestAHeaderNamesTheActorOfARequest(t *testing.T) {
+	if _, ok := Header("  "); ok {
+		t.Fatal("a blank header names an actor")
+	}
+	got, ok := Header(" carol ")
+	if !ok || got != (Actor{Name: "carol", Source: FromHeader}) {
+		t.Fatalf("got %+v, %v", got, ok)
+	}
+}
+
+func TestTheContextsActorWinsOverTheProcesss(t *testing.T) {
+	carol := Actor{Name: "carol", Source: FromHeader}
+	if got := Of(With(context.Background(), carol)); got != carol {
+		t.Fatalf("got %+v", got)
+	}
+	if got := Of(context.Background()); got != Who() {
+		t.Fatalf("without one, got %+v, want %+v", got, Who())
 	}
 }

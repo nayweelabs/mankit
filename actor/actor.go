@@ -1,6 +1,7 @@
-// Package actor is who runs this process, the one name every event and log record carries (G-STACK-20):
+// Package actor is who does a thing, the one name every change, event and log record carries (G-STACK-20):
 // NW_ACTOR when the shell sets it (an agent sets its name once), else the git user (user.name), else the user the system knows.
-// It is read once per process, so a long-running server names the same actor on everything it sends.
+// Who is read once per process, so a long-running server names the same actor on everything it sends;
+// a request a server serves for someone else carries that one's name in its context (With, Of), from the NW-Actor header.
 package actor
 
 import (
@@ -24,7 +25,12 @@ const (
 	FromEnv = "env"
 	FromGit = "git"
 	FromOS  = "os"
+	// FromHeader is a name a signed-in request gave in the NW-Actor header.
+	FromHeader = "header"
 )
+
+// HeaderName is the request header a client names its actor in; a server takes it only from a request that passed its token guard.
+const HeaderName = "NW-Actor"
 
 // maxName is the longest name an event takes (contracts event/v2), so a long NW_ACTOR or git name is cut, not refused.
 const maxName = 128
@@ -68,6 +74,31 @@ func cut(name string) string {
 }
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
+
+// Header is the actor a request names in its NW-Actor header, cut as a name is; false when it names none.
+func Header(value string) (Actor, bool) {
+	if strings.TrimSpace(value) == "" {
+		return Actor{}, false
+	}
+	return Actor{Name: cut(value), Source: FromHeader}, true
+}
+
+type ctxKey struct{}
+
+// With is ctx carrying who, so a change made in it is that actor's, not the process's.
+func With(ctx context.Context, who Actor) context.Context {
+	return context.WithValue(ctx, ctxKey{}, who)
+}
+
+// Of is the actor ctx carries, else who runs this process.
+func Of(ctx context.Context) Actor {
+	if ctx != nil {
+		if who, ok := ctx.Value(ctxKey{}).(Actor); ok {
+			return who
+		}
+	}
+	return Who()
+}
 
 // gitUser is git's user.name as seen from the working folder, empty when git is missing or names none.
 func gitUser() string {
