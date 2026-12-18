@@ -300,12 +300,44 @@ func TestServerEventsFollowsUntilInterruptedAndTheServerRunsOn(t *testing.T) {
 	change(t, addr)
 }
 
-func TestServerEventsSaysWhenLiveEventsAreOff(t *testing.T) {
+func TestServerEventsSaysWhenTheAppSendsNoEvents(t *testing.T) {
 	dir := machine(t)
 	answeringAt(t, dir, nil)
 	out, err := run(t, "server", "events")
-	if err == nil || !strings.Contains(err.Error(), "live events are off") {
+	if err == nil || !strings.Contains(err.Error(), "sends no live events") {
 		t.Fatalf("got %v\n%s", err, out)
+	}
+}
+
+// Reading one's own server is no feature: a free server, the feature events locked and the console too, answers server events and the log stream (server logs reads the file).
+func TestAFreeServerAnswersServerEventsAndTheLogStream(t *testing.T) {
+	dir := machine(t)
+	list := features.New([]features.Feature{events.Feature}, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }},
+		features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{events.Feature.ID}, nil }})
+	if err := events.Attach(list, events.Config{Product: "designer", Thing: "shop", Catalog: []string{"designer.greeting.changed"},
+		Causes: map[string]events.Cause{"POST /api/greeting": {Type: "designer.greeting.changed"}}, Actor: true, Heartbeat: 50 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := list.On(events.Feature.ID); on {
+		t.Fatal("the feature events is open on a free server")
+	}
+	addr := answeringAt(t, dir, list)
+	change(t, addr)
+	out, err := run(t, "server", "events")
+	if err != nil || !strings.Contains(out, "designer.greeting.changed") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// A foreground server has no file, so the log stream says so rather than that a feature is off.
+	req, _ := http.NewRequest(http.MethodGet, "http://"+addr+serve.LogsPath, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "only a detached server") {
+		t.Fatalf("status %d: %s", resp.StatusCode, body)
 	}
 }
 

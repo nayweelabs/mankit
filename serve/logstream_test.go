@@ -116,8 +116,10 @@ func replayed(t *testing.T, addr, query string, header map[string]string) (ids, 
 
 func TestTheLogStreamSendsEachRecordByTheContractRotatedFilesFirst(t *testing.T) {
 	at := time.Now().Add(-time.Minute)
-	addr, path := logServer(t, consoleList(false), true, logRecord(at.Add(time.Second), "serving", "INFO", 9))
-	if err := os.WriteFile(path+".1", []byte(logRecord(at, "an older line", "INFO", 9)+"\n"), 0o600); err != nil {
+	// Both files open on the same line that is no record, as a crash or a banner may, so the generation comes from each file's first record.
+	const banner = "starting the server"
+	addr, path := logServer(t, consoleList(false), true, banner, logRecord(at.Add(time.Second), "serving", "INFO", 9))
+	if err := os.WriteFile(path+".1", []byte(banner+"\n"+logRecord(at, "an older line", "INFO", 9)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ids, data := replayed(t, addr, "", nil)
@@ -132,7 +134,7 @@ func TestTheLogStreamSendsEachRecordByTheContractRotatedFilesFirst(t *testing.T)
 			t.Fatalf("id %q, want <generation>:<offset>", ids[i])
 		}
 	}
-	// Each file is its own generation, so two places never collide.
+	// Each file is its own generation though both open on one line, so two places never collide.
 	if strings.Split(ids[0], ":")[0] == strings.Split(ids[1], ":")[0] {
 		t.Fatalf("ids %q name one generation for two files", ids)
 	}
@@ -223,16 +225,20 @@ func TestTheLogStreamRefusesAFilterItDoesNotTake(t *testing.T) {
 	}
 }
 
-func TestThereIsNoLogStreamWithoutAFileTheConsoleOnOrTheConsoleInTheList(t *testing.T) {
+func TestTheLogStreamIsEveryCallersOnEveryTierAndNeedsAFile(t *testing.T) {
 	foreground, _ := logServer(t, consoleList(false), false)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if resp := logStream(t, ctx, foreground, "", nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("foreground: status %d, want 404", resp.StatusCode)
+	}
+	// The console gates the page alone: with it off, or not in the list at all, the stream is still the caller's.
 	off, _ := logServer(t, consoleList(true), true, logRecord(time.Now(), "serving", "INFO", 9))
-	none, _ := logServer(t, features.New(nil, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}), true)
-	for name, addr := range map[string]string{"foreground": foreground, "console off": off, "no console": none} {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if resp := logStream(t, ctx, addr, "", nil); resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s: status %d, want 404", name, resp.StatusCode)
+	none, _ := logServer(t, features.New(nil, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}), true, logRecord(time.Now(), "serving", "INFO", 9))
+	for name, addr := range map[string]string{"console off": off, "no console": none} {
+		if _, data := replayed(t, addr, "", nil); len(data) != 1 {
+			t.Errorf("%s: sends %q, want the record", name, data)
 		}
-		cancel()
 	}
 }
 
@@ -242,51 +248,34 @@ func envJSON(e serve.Envelope) string {
 	return string(raw)
 }
 
-// The console's Events tab reads GET /api/events while the console is on, though the feature events, events going out, is off.
-func TestTheEventsStreamRunsForTheConsoleWithEventsOff(t *testing.T) {
-	for name, off := range map[string][]string{"console on": {events.Feature.ID}, "both off": {events.Feature.ID, serve.Console.ID}} {
-		t.Run(name, func(t *testing.T) {
-			list := features.New([]features.Feature{events.Feature, serve.Console}, features.Store{
-				Off:  func() ([]string, error) { return off, nil },
-				Keep: func(string, bool) error { return nil },
-				On:   func() ([]string, error) { return nil, nil },
-			})
-			if err := events.Attach(list, events.Config{Product: "designer", Thing: "shop", Catalog: []string{"designer.greeting.changed"},
-				Causes: map[string]events.Cause{"POST /api/greeting": {Type: "designer.greeting.changed"}}, Actor: true, Heartbeat: 50 * time.Millisecond}); err != nil {
-				t.Fatal(err)
-			}
-			writeToken(t, machine(t), token)
-			s := site(nil)
-			s.Features = list
-			for i := range s.Routes {
-				if s.Routes[i].Pattern == "POST /api/greeting" {
-					s.Routes[i].Changes = serve.Change{Thing: "greeting", ID: func(any) string { return "hello" }}
-				}
-			}
-			h, err := consoleApp.Handler(s, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			srv := httptest.NewServer(h)
-			t.Cleanup(srv.Close)
-			addr := srv.Listener.Addr().String()
-			if len(off) == 2 {
-				req, _ := http.NewRequest(http.MethodGet, "http://"+addr+events.Path, nil)
-				req.Header.Set("Authorization", "Bearer "+token)
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				resp.Body.Close()
-				if resp.StatusCode != http.StatusNotFound {
-					t.Fatalf("with both off the stream answers %d, want 404", resp.StatusCode)
-				}
-				return
-			}
-			change(t, addr)
-			if body := streamed(t, addr, "?replay=5"); !strings.Contains(body, "designer.greeting.changed") {
-				t.Fatalf("want the change in the console's stream:\n%s", body)
-			}
-		})
+// The console's Events tab, and server events, read GET /api/events whatever the features say: the feature events gates only what goes out.
+func TestTheEventsStreamRunsWithEventsAndTheConsoleOff(t *testing.T) {
+	list := features.New([]features.Feature{events.Feature, serve.Console}, features.Store{
+		Off:  func() ([]string, error) { return []string{events.Feature.ID, serve.Console.ID}, nil },
+		Keep: func(string, bool) error { return nil },
+		On:   func() ([]string, error) { return nil, nil },
+	})
+	if err := events.Attach(list, events.Config{Product: "designer", Thing: "shop", Catalog: []string{"designer.greeting.changed"},
+		Causes: map[string]events.Cause{"POST /api/greeting": {Type: "designer.greeting.changed"}}, Actor: true, Heartbeat: 50 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	writeToken(t, machine(t), token)
+	s := site(nil)
+	s.Features = list
+	for i := range s.Routes {
+		if s.Routes[i].Pattern == "POST /api/greeting" {
+			s.Routes[i].Changes = serve.Change{Thing: "greeting", ID: func(any) string { return "hello" }}
+		}
+	}
+	h, err := consoleApp.Handler(s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	addr := srv.Listener.Addr().String()
+	change(t, addr)
+	if body := streamed(t, addr, "?replay=5"); !strings.Contains(body, "designer.greeting.changed") {
+		t.Fatalf("want the change in the stream:\n%s", body)
 	}
 }

@@ -774,16 +774,14 @@ func TestTheGuardRefusesAStreamWithoutTheToken(t *testing.T) {
 	refusal(t, resp, http.StatusUnauthorized, problem.TypeRefused, serve.ReasonToken)
 }
 
-func TestSwitchesThatCannotBeReadAreSaid(t *testing.T) {
+// Reading one's own server is no feature (serve.Ungated): the stream reads no switch.
+func TestSwitchesThatCannotBeReadStillServeTheStream(t *testing.T) {
 	s := serving(t, true)
 	s.sw.failing(errors.New("config.yaml: cannot read"))
-	resp, cancel := s.do(t, http.MethodGet, events.Path, map[string]string{"Authorization": "Bearer " + token})
-	defer cancel()
-	defer resp.Body.Close()
-	refusal(t, resp, http.StatusInternalServerError, problem.TypeFailed, serve.ReasonConfigUnreadable)
+	s.open(t, "")
 }
 
-// The feature off
+// The feature: events going out (ADR-E9); it never gates the stream
 
 func TestTheFeatureStartsOnUntilTheOwnerSwitchesItOff(t *testing.T) {
 	sw := &switches{}
@@ -802,81 +800,28 @@ func TestTheFeatureStartsOnUntilTheOwnerSwitchesItOff(t *testing.T) {
 	}
 }
 
-func TestTheFeatureOffServesNoStream(t *testing.T) {
+func TestTheFeatureOffStillServesAndFeedsTheStream(t *testing.T) {
 	s := serving(t, true)
 	if err := s.list.Set(events.Feature.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	resp, cancel := s.do(t, http.MethodGet, events.Path, map[string]string{"Authorization": "Bearer " + token})
-	defer cancel()
-	defer resp.Body.Close()
-	refusal(t, resp, http.StatusNotFound, problem.TypeNotFound, "")
-}
-
-func TestTheFeatureOffKeepsNothingAndAStreamThatComesBackGetsAGap(t *testing.T) {
-	s := serving(t, true)
-	live := s.open(t, "")
+	st := s.open(t, "")
 	s.add(t, "item-1")
-	first := live.ids(t, 1)[0]
-	if err := s.list.Set(events.Feature.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	s.add(t, "item-2")
-	if err := s.list.Set(events.Feature.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	s.add(t, "item-3")
-	st := s.open(t, first)
-	gap, _ := st.next(t)
-	var data events.Gap
-	if err := json.Unmarshal(gap.Data, &data); err != nil {
-		t.Fatal(err)
-	}
-	e, _ := st.next(t)
-	if gap.Type != "shop."+events.Gapped || gap.Subject != "stream" || data != (events.Gap{OldestKept: e.ID}) {
-		t.Fatalf("gap %+v", gap)
-	}
-	if e.Subject != "item-3" {
-		t.Fatalf("event %+v, want only item-3: something was kept while off", e)
+	if e, _ := st.next(t); e.Subject != "item-1" {
+		t.Fatalf("event %+v, want item-1", e)
 	}
 }
 
-func TestAChangeMissedWhileAnotherCloserHeldTheFeatureGivesAGap(t *testing.T) {
-	s := serving(t, true)
-	live := s.open(t, "")
-	s.add(t, "item-1")
-	first := live.ids(t, 1)[0]
-	keepOff := s.sw.store().Keep
-	if err := keepOff(events.Feature.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	s.add(t, "item-2")
-	if err := keepOff(events.Feature.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	st := s.open(t, first)
-	if gap, _ := st.next(t); gap.Type != "shop."+events.Gapped {
-		t.Fatalf("event %+v, want the gap: item-2 went by unseen", gap)
-	}
-}
-
-func TestAnotherCloserEndsAnOpenStreamWithinAFewHeartbeats(t *testing.T) {
+func TestSwitchingTheFeatureOffOrALicenseClosingItLeavesAStreamOpen(t *testing.T) {
 	s := serving(t, true)
 	st := s.open(t, "")
+	if err := s.list.Set(events.Feature.ID, false); err != nil {
+		t.Fatal(err)
+	}
 	s.sw.licensed(false)
-	if !st.ended(t) {
-		t.Fatal("the stream sent an event after the license closed the feature")
-	}
-}
-
-func TestSwitchingTheFeatureOffEndsAnOpenStreamAtOnce(t *testing.T) {
-	s := serving(t, true, func(c *events.Config) { c.Heartbeat = time.Hour })
-	st := s.open(t, "")
-	if err := s.list.Set(events.Feature.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	if !st.ended(t) {
-		t.Fatal("the stream sent an event after the feature was switched off")
+	s.add(t, "item-1")
+	if e, _ := st.next(t); e.Subject != "item-1" {
+		t.Fatalf("event %+v, want item-1 on the stream still open", e)
 	}
 }
 
@@ -1305,15 +1250,18 @@ func TestASendFromAStoppedRunIsDropped(t *testing.T) {
 }
 
 // Switching the feature off stops the Source.
-func TestSwitchingTheFeatureOffStopsTheSource(t *testing.T) {
+func TestSwitchingTheFeatureOffLeavesTheSourceRunning(t *testing.T) {
 	src := newSending()
 	s := serving(t, true, func(c *events.Config) { c.Source = src.source; c.Heartbeat = time.Hour })
-	s.open(t, "")
-	src.next(t)
+	st := s.open(t, "")
+	send := src.next(t)
 	if err := s.list.Set(events.Feature.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	src.stopped(t)
+	send(added("item-1"))
+	if e, _ := st.next(t); e.Subject != "item-1" {
+		t.Fatalf("event %+v, want the source's item-1", e)
+	}
 }
 
 // A Source that panics is said once and its run ends; the next stream starts it again.
