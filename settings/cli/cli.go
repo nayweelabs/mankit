@@ -4,7 +4,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -88,16 +87,38 @@ type List struct {
 	Rows []settings.Row `json:"rows" yaml:"rows"`
 }
 
-// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: each row's source in mankit/v5 only, as the sets before it have none (serve's inMankit).
+// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list), the sets before it as List is (serve's inMankit).
 func (l List) ForMankit(set string) any {
-	if set == "v5" {
+	if set != "v5" {
 		return l
 	}
-	l.Rows = slices.Clone(l.Rows)
-	for i := range l.Rows {
-		l.Rows[i].Source = ""
+	out := listV5{File: l.File, Rows: make([]rowV5, len(l.Rows))}
+	for i, r := range l.Rows {
+		out.Rows[i] = rowV5{Key: r.Key, Redacted: r.Redacted, Set: r.Set, Source: r.Source, Default: r.Default, Values: r.Values, ReadOnly: r.ReadOnly, Help: r.Help}
+		if !r.Redacted {
+			out.Rows[i].Value = &l.Rows[i].Value
+		}
 	}
-	return l
+	return out
+}
+
+// listV5 is List as mankit/v5 answers it.
+type listV5 struct {
+	File string  `json:"file" yaml:"file"`
+	Rows []rowV5 `json:"rows" yaml:"rows"`
+}
+
+// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it.
+type rowV5 struct {
+	Key      string   `json:"key" yaml:"key"`
+	Value    *string  `json:"value,omitempty" yaml:"value,omitempty"`
+	Redacted bool     `json:"redacted" yaml:"redacted"`
+	Set      bool     `json:"set" yaml:"set"`
+	Source   string   `json:"source" yaml:"source"`
+	Default  string   `json:"default" yaml:"default"`
+	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
+	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
+	Help     string   `json:"help" yaml:"help"`
 }
 
 // listConfig is `config list`; short is the -o shorthand, "" for none.

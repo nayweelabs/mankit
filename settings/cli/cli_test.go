@@ -170,17 +170,41 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	if strings.Contains(out, invented) {
 		t.Fatalf("the secret's value shows:\n%s", out)
 	}
-	var answer struct{ Data cli.List }
+	var answer struct {
+		Data struct {
+			Rows []struct {
+				Key, Source string
+				Value       *string
+				Redacted    bool
+				Set         bool
+			}
+		}
+	}
 	if err := json.Unmarshal([]byte(out), &answer); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"}, "sync-token": {settings.Hidden, "environment"}}
+	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"}}
 	for _, r := range answer.Data.Rows {
-		if w := want[r.Key]; r.Value != w[0] || r.Source != w[1] {
+		if r.Key == "sync-token" {
+			if !r.Redacted || r.Value != nil || r.Source != "environment" {
+				t.Errorf("sync-token = %+v, want redacted from the environment", r)
+			}
+			continue
+		}
+		if w := want[r.Key]; r.Redacted || r.Value == nil || *r.Value != w[0] || r.Source != w[1] {
 			t.Errorf("%s = %+v, want %v", r.Key, r, w)
 		}
 	}
 	if !answer.Data.Rows[0].Set {
 		t.Errorf("theme: the file still sets it: %+v", answer.Data.Rows[0])
+	}
+
+	// A contract on a mankit set before v5 answers as it did: no source, a secret shown as <hidden>.
+	older := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
+	r := &cobra.Command{Use: "nw-acme-app"}
+	cli.AddTo(r, older, keys, func() string { return path })
+	out, _ = run(t, r, "config", "list", "-o", "json")
+	if err := contracts.Validate("mankit/v3/config-list.schema.json", []byte(out)); err != nil || !strings.Contains(out, settings.Hidden) || strings.Contains(out, invented) {
+		t.Fatalf("not the released ConfigList: %v\n%s", err, out)
 	}
 }

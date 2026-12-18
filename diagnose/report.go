@@ -431,10 +431,10 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 		return out, hidden, err
 	}
 	// The sources are config list's, from the same Load and Flags, so the two always agree.
-	for i, row := range settings.Flags(rows, keys, cmd.Flags()) {
+	for _, row := range settings.Flags(rows, keys, cmd.Flags()) {
 		value := row.Value
 		s := Setting{Key: row.Key, Source: row.Source}
-		if keys[i].Secret || secretName.MatchString(row.Key) {
+		if row.Redacted || secretName.MatchString(row.Key) {
 			s.Redacted = true
 			// Load shows a secret Hidden; its own values, the file's and the variable's, are taken out of every other field too (a flag's by commandLine).
 			if value != settings.Hidden {

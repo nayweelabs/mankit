@@ -35,10 +35,12 @@ type Key struct {
 
 // Row is a key as config.yaml has it now.
 type Row struct {
-	Key      string   `json:"key" yaml:"key"`
-	Value    string   `json:"value" yaml:"value"`
-	Set      bool     `json:"set" yaml:"set"`                           // in the file, whichever source is in use
-	Source   string   `json:"source,omitempty" yaml:"source,omitempty"` // where Value came from, one of the Source words
+	Key   string `json:"key" yaml:"key"`
+	Value string `json:"value" yaml:"value"`
+	Set   bool   `json:"set" yaml:"set"` // in the file, whichever source is in use
+	// Source and Redacted are answered only in the mankit set that has them (settings/cli's List.ForMankit), so a released answer keeps its shape.
+	Source   string   `json:"-" yaml:"-"` // where Value came from, one of the Source words
+	Redacted bool     `json:"-" yaml:"-"` // the key is secret: Value is Hidden when anything sets it
 	Default  string   `json:"default" yaml:"default"`
 	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
 	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
@@ -119,7 +121,7 @@ func Load(path string, keys []Key) ([]Row, error) {
 	id := configdoc.IDOf(path)
 	rows := make([]Row, 0, len(keys))
 	for _, k := range keys {
-		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
+		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Redacted: k.Secret, Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
 		v := value(doc, k.Name)
 		empty := v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
 		switch {

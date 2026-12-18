@@ -119,7 +119,7 @@ func TestTheFlagBeatsTheVariable(t *testing.T) {
 	}
 }
 
-// A secret's value from a variable or a flag is shown Hidden, never itself.
+// A secret's value from a variable or a flag is shown Hidden, never itself, and its row says it is redacted.
 func TestASecretFromAVariableOrAFlagIsHidden(t *testing.T) {
 	const invented = "tok-invented-env-0001"
 	path := acmeFile(t, "")
@@ -128,7 +128,7 @@ func TestASecretFromAVariableOrAFlagIsHidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := rowOf(t, rows, "sync-token"); r.Value != settings.Hidden || r.Source != settings.SourceEnvironment {
+	if r := rowOf(t, rows, "sync-token"); r.Value != settings.Hidden || !r.Redacted || r.Source != settings.SourceEnvironment {
 		t.Errorf("sync-token = %+v, want hidden from the environment", r)
 	}
 	flags := pflag.NewFlagSet("acme-app", pflag.ContinueOnError)
