@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"go.naywee.com/mankit/v5/runner"
 )
@@ -75,9 +76,9 @@ func cut(name string) string {
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
-// Header is the actor a request names in its NW-Actor header, cut as a name is; false when it names none.
+// Header is the actor a request names in its NW-Actor header, cut as a name is; false when it names none, or a name with a control character, which no log line or event may carry.
 func Header(value string) (Actor, bool) {
-	if strings.TrimSpace(value) == "" {
+	if strings.TrimSpace(value) == "" || strings.ContainsFunc(value, unicode.IsControl) {
 		return Actor{}, false
 	}
 	return Actor{Name: cut(value), Source: FromHeader}, true
