@@ -300,8 +300,40 @@ func paths(id string, a App) Paths {
 	return p
 }
 
-// authValue is a value that carries a credential whatever its flag is named: an Authorization header, a header named like X-Api-Token, Api-Key or Client-Secret, or a bearer token.
-var authValue = regexp.MustCompile(`(?i)^\s*(([a-z0-9-]*-)?(authorization|token|key|secret)\s*:|bearer\s)`)
+// authValue is a value that carries a credential whatever its flag is named: an Authorization or Cookie header, a header named like X-Api-Token, apikey, Client-Secret or Set-Cookie, or a bearer token.
+var authValue = regexp.MustCompile(`(?i)^\s*([a-z0-9-]*(authorization|token|key|secret|cookie)\s*:|bearer\s)`)
+
+// credential is v when it carries a credential (authValue), with its token part alone, the text after the colon or after Bearer, so an error that quotes only the token is scrubbed too; nil when it carries none.
+func credential(v string) []string {
+	if !authValue.MatchString(v) {
+		return nil
+	}
+	out := []string{v}
+	rest := v
+	if _, after, ok := strings.Cut(v, ":"); ok {
+		rest = strings.TrimSpace(after)
+		out = append(out, rest)
+	}
+	if token, ok := strings.CutPrefix(strings.TrimSpace(rest), "Bearer "); ok {
+		out = append(out, strings.TrimSpace(token))
+	} else if token, ok := strings.CutPrefix(strings.TrimSpace(rest), "bearer "); ok {
+		out = append(out, strings.TrimSpace(token))
+	}
+	return out
+}
+
+// credentials are the credentials (credential) in f's value, each item of a repeatable flag such as -H looked at on its own.
+func credentials(f *pflag.Flag) []string {
+	items := []string{f.Value.String()}
+	if sv, ok := f.Value.(pflag.SliceValue); ok {
+		items = sv.GetSlice()
+	}
+	var out []string
+	for _, item := range items {
+		out = append(out, credential(item)...)
+	}
+	return out
+}
 
 // commandLine is the command as it was parsed, with the value of every flag named like a secret or naming a secret setting, every value that carries a credential, every argument the command marks secret and every URL's user and password left out, and the values it left out.
 func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
@@ -315,11 +347,16 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 	var hidden secrets
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		v := f.Value.String()
+		creds := credentials(f)
 		switch {
-		case secretFlag[f.Name]:
+		case secretFlag[f.Name], secretName.MatchString(f.Name):
 			hidden.add(v)
-		case secretName.MatchString(f.Name), authValue.MatchString(v):
+		case len(creds) > 0:
+			// The whole flag goes, as a repeatable one prints every item in one value.
 			hidden.add(v)
+			for _, c := range creds {
+				hidden.add(c)
+			}
 		default:
 			v, taken := withoutUser(v)
 			for _, t := range taken {
@@ -340,7 +377,9 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 		case secret:
 			hidden.add(arg)
 		case authValue.MatchString(arg):
-			hidden.add(arg)
+			for _, c := range credential(arg) {
+				hidden.add(c)
+			}
 		default:
 			arg, taken := withoutUser(arg)
 			for _, t := range taken {
