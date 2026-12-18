@@ -78,3 +78,30 @@ func TestResolveOrder(t *testing.T) {
 		t.Fatal("broken config accepted")
 	}
 }
+
+// G-STACK-19: NW_<APP>_THEME and NW_<APP>_BACKGROUND change the colours shop, an invented app, resolves, over its config.yaml; --theme and NO_COLOR keep their place above them.
+func TestTheVariablesChangeTheColours(t *testing.T) {
+	darkTerminal = func() bool { return true }
+	defer func() { darkTerminal = lipgloss.HasDarkBackground }()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NO_COLOR", "")
+	path, _ := configPath("shop")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte("theme: gruvbox\nbackground: dark\n"), 0o644)
+	t.Setenv("NW_SHOP_THEME", "nord")
+	t.Setenv("NW_SHOP_BACKGROUND", "light")
+	if ch, err := Resolve("shop", "", false); err != nil || ch.Base.Name != "nord" || ch.Colors != Nord.Light {
+		t.Fatalf("the variables: %s %v", ch.Base.Name, err)
+	}
+	if ch, err := ResolveIn(path, "", false); err != nil || ch.Base.Name != "nord" {
+		t.Fatalf("the variables, by path: %s %v", ch.Base.Name, err)
+	}
+	if ch, _ := Resolve("shop", "solarized", true); ch.Base.Name != "solarized" || ch.Colors != Solarized.Light {
+		t.Fatalf("--theme wins, the background still the variable's: %s", ch.Base.Name)
+	}
+	t.Setenv("NO_COLOR", "1")
+	if ch, _ := Resolve("shop", "", false); !ch.Mono {
+		t.Fatal("NO_COLOR beats the variable")
+	}
+}
