@@ -4,11 +4,14 @@
 package diagnose
 
 import (
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -70,6 +73,22 @@ func SecretArgs(c *cobra.Command) {
 		c.Annotations = map[string]string{}
 	}
 	c.Annotations[secretArgs] = "true"
+}
+
+// HideSecrets keeps every secret cmd was given out of every log record and event from now on (redact.Keep): the values of secret flags and settings, credentials, a URL's user and password, and the arguments SecretArgs marks.
+// helpout.Execute calls it once cmd's flags and arguments are parsed, before it runs.
+func HideSecrets(cmd *cobra.Command) {
+	a, _ := current()
+	id := a.ID
+	if id == "" {
+		id = strings.TrimPrefix(cmd.Root().Name(), "nw-")
+	}
+	_, hidden := commandLine(cmd, a.Keys)
+	// A config file that cannot be read holds no secret to keep; the command says so itself when it reads it.
+	_, fromSettings, _ := settingsOf(cmd, id, a.Keys)
+	hidden.Add(fromSettings.List()...)
+	// A secret bool flag's value is a word every log holds.
+	redact.Keep(slices.DeleteFunc(hidden.List(), func(v string) bool { return v == "true" || v == "false" })...)
 }
 
 // Step marks the start of a step of the running command; calling what it returns ends the step with its error, nil when it worked.

@@ -1,0 +1,200 @@
+// Package redact is the one list of rules that keeps secrets out of what mankit writes: the --diagnose report, every log record and every event.
+// A name holding token, key, secret, pass, auth, credential or license marks its value secret; a credential header or a bearer token is one whatever it is called;
+// so are a URL's user and password; and a value known to be secret (Keep), such as the server's token, a license key or a secret setting, is taken out of any text that holds it.
+package redact
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// Redacted stands in for a value left out.
+const Redacted = "[redacted]"
+
+// secretName is a flag, variable, setting or attribute name whose value is never written.
+var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
+
+// Name says whether name marks its value secret: it holds token, key, secret, pass, auth, credential or license.
+func Name(name string) bool { return secretName.MatchString(name) }
+
+// Key says whether a log attribute named name is never written: a secret Name, or a credential header's, such as Cookie, the last of its dotted parts.
+func Key(name string) bool {
+	last := name[strings.LastIndex(name, ".")+1:]
+	return Name(name) || authValue.MatchString(last+":")
+}
+
+// SafeVariable says whether an NW_ variable's value is written as it is: only NW_ACTOR and the _DEBUG, _THEME and _BACKGROUND ones whose name is no secret.
+func SafeVariable(name string) bool {
+	if Name(name) {
+		return false
+	}
+	return name == "NW_ACTOR" || strings.HasSuffix(name, "_DEBUG") || strings.HasSuffix(name, "_THEME") || strings.HasSuffix(name, "_BACKGROUND")
+}
+
+// urlUser is the user and password of a URL, after its scheme.
+var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@\s]+)@`)
+
+// WithoutUser is s with the user and password of every URL in it taken out, and what it took out.
+func WithoutUser(s string) (string, []string) {
+	var taken []string
+	for _, m := range urlUser.FindAllStringSubmatch(s, -1) {
+		taken = append(taken, m[2])
+	}
+	return urlUser.ReplaceAllString(s, "$1"), taken
+}
+
+// authValue is a value that carries a credential whatever it is named: an Authorization or Cookie header, a header named like X-Api-Token, apikey, Client-Secret or Set-Cookie, or a bearer token.
+var authValue = regexp.MustCompile(`(?i)^\s*([a-z0-9-]*(authorization|token|key|secret|cookie)\s*:|bearer\s)`)
+
+// bearer is a bearer token, the word in any case.
+var bearer = regexp.MustCompile(`(?i)^\s*bearer\s+(\S+)`)
+
+// Credential is v when it carries a credential, with its token part alone, the text after the colon or after Bearer, so an error that quotes only the token is scrubbed too; nil when it carries none.
+func Credential(v string) []string {
+	if !authValue.MatchString(v) {
+		return nil
+	}
+	out := []string{v}
+	rest := v
+	if _, after, ok := strings.Cut(v, ":"); ok {
+		rest = strings.TrimSpace(after)
+		out = append(out, rest)
+	}
+	if m := bearer.FindStringSubmatch(rest); m != nil {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// minSecret is the shortest value taken out of the middle of other text: a shorter one would match ordinary words, so it is taken out only where a text is it whole.
+const minSecret = 4
+
+// Values are values known to be secret, taken out of every text Text is given.
+type Values struct {
+	list []string // longest first, so a value inside another is not taken out of it first
+	// Short is how a text is also written before values are looked for, such as the home folder as ~; each value is then looked for as Short writes it too. Nil leaves both as they are.
+	Short func(string) string
+}
+
+// Add keeps each value not already kept; an empty one is no secret.
+func (v *Values) Add(values ...string) {
+	for _, s := range values {
+		if s == "" || slices.Contains(v.list, s) {
+			continue
+		}
+		i, _ := slices.BinarySearchFunc(v.list, s, func(a, b string) int { return len(b) - len(a) })
+		v.list = slices.Insert(v.list, i, s)
+	}
+}
+
+// List is every value kept.
+func (v Values) List() []string { return slices.Clone(v.list) }
+
+// Text is s with every value kept written as Redacted.
+func (v Values) Text(s string) string {
+	short := v.Short
+	if short == nil {
+		short = func(s string) string { return s }
+	}
+	// Short first, so a value that holds a path does not hide the paths around it.
+	s = short(s)
+	for _, val := range v.list {
+		if len(val) < minSecret {
+			if s == val || s == short(val) {
+				return Redacted
+			}
+			continue
+		}
+		s = strings.ReplaceAll(s, val, Redacted)
+		if sv := short(val); sv != val && len(sv) >= minSecret {
+			s = strings.ReplaceAll(s, sv, Redacted)
+		}
+	}
+	return s
+}
+
+// known is every value this process knows to be secret, for the logs and the events.
+var known struct {
+	mu sync.RWMutex
+	v  Values
+}
+
+// Keep makes each value known to be secret, so String takes it out of every log record and event from now on: the server's token as it is read, a secret setting's value, a secret argument.
+func Keep(values ...string) {
+	known.mu.Lock()
+	defer known.mu.Unlock()
+	known.v.Add(values...)
+}
+
+// Environment keeps the value of every NW_ variable whose name marks it secret, such as NW_LICENSE_KEY.
+func Environment() {
+	for _, kv := range os.Environ() {
+		if name, value, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "NW_") && Name(name) {
+			Keep(value)
+		}
+	}
+}
+
+// bearerIn is a bearer token anywhere in a text, up to a space, quote or separator.
+var bearerIn = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s"',;]+`)
+
+// String is s with every known value (Keep), a URL's user and password, the token of a text that is a credential header, and every bearer token written as Redacted: what a log record or an event may hold.
+func String(s string) string {
+	known.mu.RLock()
+	s = known.v.Text(s)
+	known.mu.RUnlock()
+	s, _ = WithoutUser(s)
+	if c := Credential(s); len(c) > 1 {
+		s = strings.Replace(s, c[1], Redacted, 1)
+	}
+	return bearerIn.ReplaceAllString(s, "$1 "+Redacted)
+}
+
+// JSON is raw with String applied to every string in it, the keys of objects left as they are; byKey also hides the whole value of a key that is secret (Key).
+// raw comes back as it is when nothing in it is secret, and when it is no JSON.
+func JSON(raw []byte, byKey bool) []byte {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var tree any
+	if dec.Decode(&tree) != nil {
+		return raw
+	}
+	changed := false
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch v := v.(type) {
+		case string:
+			if s := String(v); s != v {
+				changed = true
+				return s
+			}
+		case []any:
+			for i := range v {
+				v[i] = walk(v[i])
+			}
+		case map[string]any:
+			for k := range v {
+				if byKey && Key(k) {
+					v[k], changed = Redacted, true
+					continue
+				}
+				v[k] = walk(v[k])
+			}
+		}
+		return v
+	}
+	tree = walk(tree)
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(tree)
+	if err != nil {
+		return raw
+	}
+	return out
+}

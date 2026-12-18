@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"go.naywee.com/mankit/v5/diagnose"
 	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/internal/testhome"
+	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -491,5 +493,52 @@ func TestEachItemOfARepeatedSecretFlagIsTakenOutOfOtherText(t *testing.T) {
 	rep, both := read(t, reportPath(t, r))
 	if bytes.Contains(both, []byte(first)) || bytes.Contains(both, []byte(second)) || !strings.Contains(rep.Spec.Command.Line, "--api-token="+diagnose.Redacted) {
 		t.Errorf("command %q\n%s", rep.Spec.Command.Line, both)
+	}
+}
+
+// What a run is given as a secret never reaches a log record: a secret setting from the config file, a secret flag, an argument SecretArgs marks and a license key in the environment.
+func TestNoSecretTheRunWasGivenReachesALogRecord(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	secrets := map[string]string{
+		"a secret setting":  "lamps-log-dsn-0030",
+		"a license key":     "LIC-INVENTED-LOG-0031",
+		"a secret argument": "LIC-INVENTED-ARG-0032",
+		"a secret flag":     "tok-invented-log-0033",
+		"a bearer token":    "tok-invented-log-0034",
+	}
+	path := settings.Path("lantern", "")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("dsn: "+secrets["a secret setting"]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NW_LICENSE_KEY", secrets["a license key"])
+	var logged bytes.Buffer
+	root := lantern()
+	enrol := &cobra.Command{Use: "enrol <key>", Short: "Enrol a lamp", Args: cobra.ExactArgs(1)}
+	token := enrol.Flags().String("token", "", "a token")
+	enrol.RunE = func(_ *cobra.Command, args []string) error {
+		logs.New(&logged, "lantern", "1.4.0").Info("enrolled "+args[0]+" from "+secrets["a secret setting"]+" under "+os.Getenv("NW_LICENSE_KEY")+" with "+*token,
+			"header", "Authorization: Bearer "+secrets["a bearer token"])
+		return nil
+	}
+	diagnose.SecretArgs(enrol)
+	lamp, _, _ := root.Find([]string{"lamp"})
+	lamp.AddCommand(enrol)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"lamp", "enrol", secrets["a secret argument"], "--token", secrets["a secret flag"]})
+	if code, err := helpout.Execute(context.Background(), root); code != 0 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	for what, s := range secrets {
+		if strings.Contains(logged.String(), s) {
+			t.Errorf("%s is in the log:\n%s", what, logged.String())
+		}
+	}
+	if !strings.Contains(logged.String(), "enrolled "+diagnose.Redacted+" from "+diagnose.Redacted) {
+		t.Errorf("the record says what happened without the secrets:\n%s", logged.String())
 	}
 }
