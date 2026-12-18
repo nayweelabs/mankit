@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/diagnose"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/licenses"
 	"go.naywee.com/mankit/v5/problem"
@@ -76,6 +77,8 @@ func Command(a serve.App, c *licenses.Checker, list *features.List, confirm func
 		Args:  cobra.ExactArgs(1),
 	}
 	add.Flags().Bool("org", false, "keep it in the org's licenses, shared by every app it names")
+	// A license file's path may name who it is for; a report never shows it.
+	diagnose.SecretArgs(add)
 	addOut := a.Printer(add)
 	ask.Flag(add)
 	add.RunE = func(cc *cobra.Command, args []string) error {
