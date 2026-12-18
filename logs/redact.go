@@ -12,30 +12,61 @@ import (
 )
 
 // redacting hands every record to next without a secret: an attribute whose key is secret is written as redact.Redacted, and the message and every value as redact.String leaves them.
-type redacting struct{ next slog.Handler }
+// The attributes and groups a logger is given (With, WithGroup) are kept here and handed on with each record, so a secret known only later (redact.Keep) is taken out of them too.
+type redacting struct {
+	next  slog.Handler
+	bound []bound
+}
+
+// bound is what a logger was given, in order: attributes, or a group when group is set.
+type bound struct {
+	attrs []slog.Attr
+	group string
+}
 
 func (h redacting) Enabled(ctx context.Context, l slog.Level) bool { return h.next.Enabled(ctx, l) }
 
 func (h redacting) Handle(ctx context.Context, r slog.Record) error {
+	next := h.next
+	for _, b := range h.bound {
+		if b.group != "" {
+			next = next.WithGroup(b.group)
+			continue
+		}
+		next = next.WithAttrs(hiddenAll(b.attrs))
+	}
 	out := slog.NewRecord(r.Time, r.Level, redact.String(r.Message), r.PC)
 	r.Attrs(func(a slog.Attr) bool {
 		out.AddAttrs(hidden(a))
 		return true
 	})
-	return h.next.Handle(ctx, out)
+	return next.Handle(ctx, out)
 }
 
 func (h redacting) WithAttrs(as []slog.Attr) slog.Handler {
+	if len(as) == 0 {
+		return h
+	}
+	return redacting{h.next, append(h.bound[:len(h.bound):len(h.bound)], bound{attrs: as})}
+}
+
+func (h redacting) WithGroup(name string) slog.Handler {
+	if name == "" {
+		return h
+	}
+	return redacting{h.next, append(h.bound[:len(h.bound):len(h.bound)], bound{group: name})}
+}
+
+func hiddenAll(as []slog.Attr) []slog.Attr {
 	out := make([]slog.Attr, len(as))
 	for i, a := range as {
 		out[i] = hidden(a)
 	}
-	return redacting{h.next.WithAttrs(out)}
+	return out
 }
 
-func (h redacting) WithGroup(name string) slog.Handler { return redacting{h.next.WithGroup(name)} }
-
 // hidden is a without a secret: its whole value when its key is secret, else what redact.String leaves of each text in it; a Problem stays a Problem, so its shape is logged.
+// Any other value is handed on as its JSON, scrubbed, never as itself: a handler such as the telemetry feature's prints a value its own way, fields JSON leaves out and raw bytes too.
 func hidden(a slog.Attr) slog.Attr {
 	v := a.Value.Resolve()
 	if v.Kind() != slog.KindGroup && redact.Key(a.Key) {
@@ -45,32 +76,33 @@ func hidden(a slog.Attr) slog.Attr {
 	case slog.KindString:
 		return slog.String(a.Key, redact.String(v.String()))
 	case slog.KindGroup:
-		group := v.Group()
-		out := make([]slog.Attr, len(group))
-		for i, g := range group {
-			out[i] = hidden(g)
-		}
-		return slog.Attr{Key: a.Key, Value: slog.GroupValue(out...)}
+		return slog.Attr{Key: a.Key, Value: slog.GroupValue(hiddenAll(v.Group())...)}
 	case slog.KindAny:
-		if err, ok := v.Any().(error); ok {
+		var raw []byte
+		switch x := v.Any().(type) {
+		case error:
 			var p *problem.Problem
-			if errors.As(err, &p) {
+			if errors.As(x, &p) {
 				c := *p
 				c.Title, c.Detail = redact.String(c.Title), redact.String(c.Detail)
 				return slog.Any(a.Key, &c)
 			}
-			return slog.String(a.Key, redact.String(err.Error()))
-		}
-		raw, err := json.Marshal(v.Any())
-		if err != nil {
-			return slog.String(a.Key, redact.String(fmt.Sprint(v.Any())))
-		}
-		clean := redact.JSON(raw, true)
-		if string(clean) == string(raw) {
-			return slog.Attr{Key: a.Key, Value: v}
+			return slog.String(a.Key, redact.String(x.Error()))
+		case json.RawMessage:
+			raw = x
+		case []byte:
+			return slog.String(a.Key, redact.String(string(x)))
+		default:
+			var err error
+			if raw, err = json.Marshal(x); err != nil {
+				// Only its type, as its text could hold anything.
+				return slog.String(a.Key, fmt.Sprintf("(a %T that is no JSON)", x))
+			}
 		}
 		var tree any
-		_ = json.Unmarshal(clean, &tree)
+		if json.Unmarshal(redact.JSON(raw, true), &tree) != nil {
+			return slog.String(a.Key, redact.String(string(raw)))
+		}
 		return slog.Any(a.Key, tree)
 	}
 	return slog.Attr{Key: a.Key, Value: v}

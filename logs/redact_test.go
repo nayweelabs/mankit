@@ -60,3 +60,62 @@ func TestARecordWithNoSecretIsAsItWas(t *testing.T) {
 		t.Errorf("attributes %v", attrs)
 	}
 }
+
+// login is an invented app's value an app might log whole: JSON leaves its password out, but a handler that prints it its own way would not.
+type login struct {
+	User     string `json:"user"`
+	Password string `json:"-"`
+	session  string
+}
+
+// What a handler gets of a value is its scrubbed JSON, never the value: a field JSON leaves out, an unexported one and raw bytes holding a secret reach no handler.
+func TestAValueReachesNoHandlerAsItself(t *testing.T) {
+	token := "tok-invented-bytes-0080"
+	redact.Keep(token)
+	var b, sent bytes.Buffer
+	logs.New(&b, "shop", "1.0.0", slog.NewTextHandler(&sent, nil)).Info("signed in",
+		"login", login{User: "ann", Password: "pw-invented-0081", session: "ses-invented-0082"},
+		"raw", []byte("Authorization: Bearer "+token))
+	for _, out := range []string{b.String(), sent.String()} {
+		for _, s := range []string{token, "pw-invented-0081", "ses-invented-0082"} {
+			if strings.Contains(out, s) {
+				t.Errorf("%s is in the record:\n%s", s, out)
+			}
+		}
+	}
+	if !strings.Contains(sent.String(), "ann") {
+		t.Errorf("what is no secret stays:\n%s", sent.String())
+	}
+}
+
+// A secret known only after a logger was given it (With) is still taken out of what it was given.
+func TestASecretKnownLaterIsTakenOutOfWhatALoggerWasGiven(t *testing.T) {
+	late := "tok-invented-late-0083"
+	var b, sent bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0", slog.NewJSONHandler(&sent, nil)).With("note", "opened with "+late).WithGroup("http")
+	redact.Keep(late)
+	l.Info("served", "status", 200)
+	for _, out := range []string{b.String(), sent.String()} {
+		if strings.Contains(out, late) || !strings.Contains(out, "opened with [redacted]") {
+			t.Errorf("want the note without the late secret:\n%s", out)
+		}
+	}
+	if attrs := records(t, &b)[0]["attributes"].(map[string]any); attrs["http.status"] != float64(200) {
+		t.Errorf("the group still holds what comes after it: %v", attrs)
+	}
+}
+
+// A credential header in the middle of a text loses its value, and the text after it stays.
+func TestAHeaderInTheMiddleOfATextLosesItsValue(t *testing.T) {
+	var b bytes.Buffer
+	logs.New(&b, "shop", "1.0.0").Warn("the request had Authorization: Basic YW5uOnB3LWludmVudGVk and X-Api-Key: key-invented-0084 and Cookie: sid=ses-invented-0085; theme=dark then failed")
+	body := records(t, &b)[0]["body"].(string)
+	for _, s := range []string{"YW5uOnB3LWludmVudGVk", "key-invented-0084", "ses-invented-0085"} {
+		if strings.Contains(body, s) {
+			t.Errorf("%s is in %q", s, body)
+		}
+	}
+	if !strings.HasSuffix(body, " then failed") || !strings.Contains(body, "X-Api-Key: [redacted]") {
+		t.Errorf("body %q", body)
+	}
+}
