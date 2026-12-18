@@ -39,6 +39,9 @@ const LogsPath = "/api/logs"
 // ReasonBadReplay is the reason a stream is refused with when ?replay is not a whole number of 0 or more, the events' and the log's.
 const ReasonBadReplay = "bad_replay"
 
+// ReasonTooManyStreams is the reason a stream is refused with while the server keeps its most streams, the events' and the log's.
+const ReasonTooManyStreams = "too_many_streams"
+
 // followEvery is how often a followed log is looked at again for new lines and a rotation.
 const followEvery = 250 * time.Millisecond
 

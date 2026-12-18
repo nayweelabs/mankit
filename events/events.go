@@ -26,9 +26,9 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 )
 
-// Feature is the events feature for the app's list: events going out of the app to other systems (ADR-E9), an enterprise feature that starts on once the trial or a license unlocks it.
-// It never gates GET /api/events: reading one's own server is every signed-in caller's on every tier (serve.Ungated), so the stream is served and fed whatever the feature says.
-var Feature = features.Feature{ID: "events", Title: "Live events", Covers: "GET /api/events, the live stream of what changed", Tier: features.Enterprise}
+// Feature is the events feature for the app's list: events going out of the app to other systems (ADR-E9), not built yet, an enterprise feature that starts on once the trial or a license unlocks it.
+// Its Covers says so, as the feature list shows it. It never gates GET /api/events: reading one's own server is every signed-in caller's on every tier (serve.Ungated), so the stream is served and fed whatever the feature says.
+var Feature = features.Feature{ID: "events", Title: "Live events", Covers: "outbound events (not built yet); reading a server's own events is free", Tier: features.Enterprise}
 
 // Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1),
 // and with Config.Actor, who caused it (contracts event/v2).
@@ -58,7 +58,7 @@ type Gap struct {
 }
 
 // ReasonTooManyStreams is the reason events refuses a stream with, type refused: the request is not taken while the server keeps its most streams; a program decides by type and reason, never by the detail.
-const ReasonTooManyStreams = "too_many_streams"
+const ReasonTooManyStreams = serve.ReasonTooManyStreams
 
 // ErrNotInCatalog is an event type the app did not declare; a program tells it by errors.Is, never by the message.
 var ErrNotInCatalog = errors.New("not in the app's event catalog")
