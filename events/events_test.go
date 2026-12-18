@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -27,6 +28,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store"
 )
 
 var app = serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
@@ -514,6 +516,60 @@ func TestWithActorEveryEventNamesWhoRunsTheServer(t *testing.T) {
 		if who := actor.Who(); got.Actor != who.Name || got.ActorSource != who.Source {
 			t.Fatalf("event %+v, want actor %+v", got, who)
 		}
+	}
+}
+
+// A change a signed-in request names an actor for is that actor's, with source header.
+func TestARequestsNWActorHeaderNamesTheEventsActor(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	s.change(t, http.MethodPost, "/api/items/item-1", map[string]string{actor.HeaderName: "carol"})
+	if e, _ := live.next(t); e.Actor != "carol" || e.ActorSource != actor.FromHeader {
+		t.Fatalf("event %+v, want carol from the header", e)
+	}
+}
+
+// A file another process wrote as alice, found by a server run as bob, is alice's: the Source reads who made it from the store.
+func TestAChangeAnotherProcessMadeNamesThatProcesssActor(t *testing.T) {
+	if who := actor.Who(); who.Name != serverActor {
+		t.Fatalf("the server runs as %+v, want %s", who, serverActor)
+	}
+	dir := t.TempDir()
+	scope, err := store.Served(store.App{ID: "shop", Version: "1.0.0", Log: io.Discard}, dir, func(store.Key) string { return dir })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { scope.Close() })
+	watch := func(ctx context.Context, send func(events.Found)) {
+		seen, _ := scope.Revision()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			now, err := scope.Revision()
+			if err != nil || now == seen {
+				continue
+			}
+			seen = now
+			if last, ok, err := scope.LastChange(""); err == nil && ok {
+				send(events.Found{Type: "shop.item.added", Subject: string(last.Keys[0]), Actor: last.Actor})
+			}
+		}
+	}
+	s := serving(t, true, withActor, func(c *events.Config) { c.Source = watch })
+	live := s.open(t, "")
+	// Given time to take its first look, so the write is a change it sees.
+	time.Sleep(100 * time.Millisecond)
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), "NW_ACTOR=alice", writeIn+"="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the other process: %v\n%s", err, out)
+	}
+	e, _ := live.next(t)
+	if e.Actor != "alice" || e.ActorSource != actor.FromEnv || e.Subject != "order-1.yml" {
+		t.Fatalf("event %+v, want alice's order-1.yml", e)
 	}
 }
 
