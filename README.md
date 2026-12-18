@@ -34,6 +34,7 @@ three, instead of being made three times.
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
+| `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: names holding token, key, secret, pass, auth, credential or license, credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`), such as the server's token, a license key, a secret setting or a secret argument |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
@@ -602,6 +603,14 @@ decides by its type and reason as a reader of an answer does.
 - Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
   process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
   no record waits for git.
+- No record holds a secret (`redact`): every logger `logs.New` makes, the
+  telemetry feature's handler too, writes an attribute named like a secret or a
+  credential header as `[redacted]`, and takes out of the message and every
+  value the server's token, `NW_` variables named like a secret such as
+  `NW_LICENSE_KEY`, the secret settings, flags and arguments the command was
+  given (`helpout.Execute` keeps them), credential headers, bearer tokens and a
+  URL's user and password. An event's data is scrubbed the same way before it
+  is sent and kept, and `server logs` scrubs a line a crash wrote.
 - `logs.Files(path)` is a log and the files rotated from it, oldest first, for a
   reader of the whole log (`server logs`).
 - `logs.Writer(logger, level)` logs each line written to it, for what reports
