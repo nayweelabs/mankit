@@ -74,6 +74,7 @@ func SecretArgs(c *cobra.Command) {
 
 // Step marks the start of a step of the running command; calling what it returns ends the step with its error, nil when it worked.
 // Outside a run it costs nothing, so a command calls it whether --diagnose was given or not.
+// Step is for a CLI run: there is one run at a time, so steps a server takes while it answers requests side by side land in whichever run is newest.
 func Step(name string) (end func(err error)) {
 	mu.Lock()
 	r := run

@@ -26,12 +26,17 @@ func TestMain(m *testing.M) {
 	diagnose.Use(diagnose.App{
 		ID:      "lantern",
 		Version: "1.4.0",
-		Keys:    settings.Keys("lantern", settings.Key{Name: "colour", Default: "amber"}, settings.Key{Name: "api-token", Secret: true}),
+		Keys:    settings.Keys("lantern", settings.Key{Name: "colour", Default: "amber"}, settings.Key{Name: "api-token", Secret: true}, settings.Key{Name: "dsn", Secret: true}),
 		Project: func() string { return "/srv/lantern-project" },
 	})
-	diagnose.Facts("naywee/lantern/diagnose-facts/v1", func() any { return map[string]int{"lamps": 3} })
+	diagnose.Facts(lanternForm, lanternFacts)
 	testhome.Run(m)
 }
+
+// lanternForm and lanternFacts are lantern's facts.
+const lanternForm = "naywee/lantern/diagnose-facts/v1"
+
+func lanternFacts() any { return map[string]int{"lamps": 3} }
 
 // lantern is nw-lantern: `lamp light` marks two steps, and with --fail it fails with a problem whose detail holds its --token, its arguments and a path in the home folder; `lamp register <key>` takes a secret argument.
 func lantern() *cobra.Command {
@@ -44,6 +49,8 @@ func lantern() *cobra.Command {
 	light.Flags().String("client-secret", "", "a secret")
 	light.Flags().String("auth", "", "an auth header")
 	light.Flags().String("credential", "", "a credential")
+	light.Flags().String("dsn", "", "where the lamps are kept, a secret setting")
+	light.Flags().String("header", "", "a header to send")
 	light.Flags().String("colour", "", "the colour")
 	light.Flags().StringP("output", "o", "table", "output format")
 	light.RunE = func(_ *cobra.Command, args []string) error {
@@ -51,7 +58,7 @@ func lantern() *cobra.Command {
 		diagnose.Step("glow")(errors.New("dim"))
 		if *fail {
 			home, _ := os.UserHomeDir()
-			return problem.Fail(problem.TypeFailed, "bulb", "lamp broke at "+filepath.Join(home, "lamps")+" with "+*token+" "+strings.Join(args, " "))
+			return problem.Fail(problem.TypeFailed, "bulb", "lamp broke at "+filepath.Join(home, "lamps")+" with "+*token+" "+strings.Join(args, " ")+" dsn "+os.Getenv("NW_LANTERN_DSN"))
 		}
 		return nil
 	}
@@ -343,4 +350,61 @@ func TestTheRootHelpNamesTheFlag(t *testing.T) {
 
 func TestAStepOutsideARunDoesNothing(t *testing.T) {
 	diagnose.Step("alone")(errors.New("nobody records it"))
+}
+
+func TestASecretSettingsFlagIsRedactedByItsKey(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dsn := "lamps-invented-dsn-0011"
+	rep, both := read(t, reportPath(t, run(t, "lamp", "light", "--dsn", dsn, "--diagnose")))
+	if bytes.Contains(both, []byte(dsn)) || !strings.Contains(rep.Spec.Command.Line, "--dsn="+diagnose.Redacted) {
+		t.Errorf("the secret setting's flag shows: %q", rep.Spec.Command.Line)
+	}
+	for _, s := range rep.Spec.Settings {
+		if s.Key == "dsn" && (!s.Redacted || s.Value != nil || s.Source != diagnose.SourceFlag) {
+			t.Errorf("dsn: %+v", s)
+		}
+	}
+}
+
+func TestShortSecretsAreTakenOutOfOtherFields(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	// A secret setting's value from the environment, shorter than a name-matched value needs; it is taken out whatever its length.
+	t.Setenv("NW_LANTERN_DSN", "Zq7")
+	_, both := read(t, reportPath(t, run(t, "lamp", "light", "--fail", "--token", "Tk4x9", "--diagnose")))
+	for _, s := range []string{"Zq7", "Tk4x9"} {
+		if bytes.Contains(both, []byte(s)) {
+			t.Errorf("%s is in the report:\n%s", s, both)
+		}
+	}
+	r := run(t, "lamp", "register", "K9x", "--diagnose")
+	if _, both := read(t, reportPath(t, r)); bytes.Contains(both, []byte("K9x")) {
+		t.Errorf("a short secret argument is in the report:\n%s", both)
+	}
+}
+
+func TestACredentialValueIsRedactedWhateverItsFlag(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	header, bearer := "Authorization: Bearer tok-invented-hdr-0012", "Bearer tok-invented-arg-0013"
+	rep, both := read(t, reportPath(t, run(t, "lamp", "light", "--header", header, bearer, "--diagnose")))
+	if bytes.Contains(both, []byte("tok-invented")) || rep.Spec.Command.Line != "nw-lantern lamp light --diagnose --header="+diagnose.Redacted+" "+diagnose.Redacted {
+		t.Errorf("command %q\n%s", rep.Spec.Command.Line, both)
+	}
+}
+
+func TestFactsThatCannotBeWrittenAreLeftOut(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	diagnose.Facts(lanternForm, func() any { return make(chan int) })
+	t.Cleanup(func() { diagnose.Facts(lanternForm, lanternFacts) })
+	r := run(t, "lamp", "light", "--diagnose")
+	if r.code != 0 {
+		t.Fatalf("code %d, err %v", r.code, r.err)
+	}
+	rep, _ := read(t, reportPath(t, r))
+	said := false
+	for _, l := range rep.Spec.LeftOut {
+		said = said || strings.HasPrefix(l, "the app's facts")
+	}
+	if len(rep.Spec.Facts) != 0 || !said {
+		t.Errorf("facts %+v, left out %q", rep.Spec.Facts, rep.Spec.LeftOut)
+	}
 }

@@ -191,7 +191,7 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 		id = strings.TrimPrefix(root.Name(), "nw-")
 	}
 	env, version := environmentOf(root, a)
-	line, hidden := commandLine(cmd)
+	line, hidden := commandLine(cmd, a.Keys)
 	spec := Spec{
 		Environment: env,
 		Command:     Command{Program: root.Name(), Line: line, Start: r.start.UTC(), End: end.UTC(), Millis: end.Sub(r.start).Milliseconds()},
@@ -206,28 +206,32 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	if spec.Steps == nil {
 		spec.Steps = []StepTime{}
 	}
-	var unread error
-	spec.Settings, unread = settingsOf(cmd, id, a.Keys)
+	set, fromSettings, unread := settingsOf(cmd, id, a.Keys)
+	spec.Settings = set
 	if unread != nil {
 		spec.LeftOut = append(spec.LeftOut, "the settings, as config.yaml could not be read: "+unread.Error())
 	}
-	vars, more := variables()
-	spec.Variables, hidden = vars, append(hidden, more...)
-	if hook.f != nil {
-		f, ferr := factsOf(hook)
-		if ferr != nil {
-			return "", ferr
+	vars, fromVariables := variables()
+	spec.Variables = vars
+	for _, more := range []secrets{fromSettings, fromVariables} {
+		for _, v := range more.values {
+			hidden.add(v, more.always[v])
 		}
-		spec.Facts[id] = f
+	}
+	if hook.f != nil {
+		if f, ferr := factsOf(hook); ferr != nil {
+			spec.LeftOut = append(spec.LeftOut, "the app's facts, as they could not be written: "+ferr.Error())
+		} else {
+			spec.Facts[id] = f
+		}
 	}
 	base := fileName(end, cmd)
 	rep := Report{APIVersion: APIVersion, Kind: Kind, Metadata: Metadata{ID: base, Time: end.UTC(), Tool: id, Version: version}, Spec: spec}
-	body, jerr := json.MarshalIndent(rep, "", "  ")
+	body, jerr := scrub(rep, hidden)
 	if jerr != nil {
 		return "", jerr
 	}
-	body = scrub(append(body, '\n'), hidden)
-	summary := scrub([]byte(summaryOf(rep)), hidden)
+	summary := []byte(hidden.text(summaryOf(rep)))
 	return save(id, version, base, body, summary)
 }
 
@@ -299,35 +303,56 @@ func paths(id string, a App) Paths {
 	return p
 }
 
-// commandLine is the command as it was parsed, with the value of every flag named like a secret, every argument the command marks secret and every URL's user and password left out, and the values it left out.
-func commandLine(cmd *cobra.Command) (string, []string) {
+// authValue is a value that carries a credential whatever its flag is named, such as an Authorization header or a bearer token.
+var authValue = regexp.MustCompile(`(?i)^\s*(authorization\s*:|bearer\s)`)
+
+// commandLine is the command as it was parsed, with the value of every flag named like a secret or naming a secret setting, every value that carries a credential, every argument the command marks secret and every URL's user and password left out, and the values it left out.
+func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
+	secretFlag := map[string]bool{}
+	for _, k := range keys {
+		if k.Secret {
+			secretFlag[strings.ReplaceAll(k.Name, ".", "-")] = true
+		}
+	}
 	words := []string{cmd.CommandPath()}
-	var hidden []string
+	var hidden secrets
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		if secretName.MatchString(f.Name) {
-			hidden = append(hidden, f.Value.String())
-			words = append(words, "--"+f.Name+"="+Redacted)
+		v := f.Value.String()
+		switch {
+		case secretFlag[f.Name]:
+			hidden.add(v, true)
+		case secretName.MatchString(f.Name), authValue.MatchString(v):
+			hidden.add(v, false)
+		default:
+			v, taken := withoutUser(v)
+			for _, t := range taken {
+				hidden.add(t, false)
+			}
+			if f.Value.Type() == "bool" && v == "true" {
+				words = append(words, "--"+f.Name)
+			} else {
+				words = append(words, "--"+f.Name+"="+v)
+			}
 			return
 		}
-		v, taken := withoutUser(f.Value.String())
-		hidden = append(hidden, taken...)
-		switch {
-		case f.Value.Type() == "bool" && v == "true":
-			words = append(words, "--"+f.Name)
-		default:
-			words = append(words, "--"+f.Name+"="+v)
-		}
+		words = append(words, "--"+f.Name+"="+Redacted)
 	})
 	secret := cmd.Annotations[secretArgs] != ""
 	for _, arg := range cmd.Flags().Args() {
-		if secret {
-			hidden = append(hidden, arg)
-			words = append(words, Redacted)
+		switch {
+		case secret:
+			hidden.add(arg, true)
+		case authValue.MatchString(arg):
+			hidden.add(arg, false)
+		default:
+			arg, taken := withoutUser(arg)
+			for _, t := range taken {
+				hidden.add(t, false)
+			}
+			words = append(words, arg)
 			continue
 		}
-		arg, taken := withoutUser(arg)
-		hidden = append(hidden, taken...)
-		words = append(words, arg)
+		words = append(words, Redacted)
 	}
 	return strings.Join(words, " "), hidden
 }
@@ -348,15 +373,16 @@ func factsOf(h factsHook) (map[string]any, error) {
 	return out, nil
 }
 
-// settingsOf is every key of the app with its value and source; a secret's value is never written.
-func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, error) {
+// settingsOf is every key of the app with its value and source, and the values it left out; a secret's value is never written.
+func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, secrets, error) {
 	out := []Setting{}
+	var hidden secrets
 	if len(keys) == 0 {
-		return out, nil
+		return out, hidden, nil
 	}
 	rows, err := settings.Load(settings.Path(id, ""), keys)
 	if err != nil {
-		return out, err
+		return out, hidden, err
 	}
 	prefix := "NW_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_"
 	for i, row := range rows {
@@ -376,25 +402,29 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 		}
 		if keys[i].Secret || secretName.MatchString(row.Key) {
 			s.Redacted = true
+			// The file's secret is never read here (Load shows it Hidden); a flag's or variable's is, and is taken out of every other field too.
+			if value != settings.Hidden {
+				hidden.add(value, keys[i].Secret)
+			}
 		} else {
 			s.Value = &value
 		}
 		out = append(out, s)
 	}
-	return out, nil
+	return out, hidden, nil
 }
 
 // variables is every NW_ variable, its value redacted unless the name is safe, and the values it redacted.
-func variables() ([]Variable, []string) {
+func variables() ([]Variable, secrets) {
 	out := []Variable{}
-	var hidden []string
+	var hidden secrets
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
 		if !strings.HasPrefix(name, "NW_") {
 			continue
 		}
 		if !safeVariable(name) {
-			hidden = append(hidden, value)
+			hidden.add(value, false)
 			out = append(out, Variable{Name: name, Redacted: true})
 			continue
 		}
@@ -404,28 +434,85 @@ func variables() ([]Variable, []string) {
 	return out, hidden
 }
 
-// scrub takes every redacted value out of body wherever else it shows, such as inside an error, and writes the home folder as ~.
-func scrub(body []byte, hidden []string) []byte {
-	// Home first, so a hidden value that holds a path does not hide the paths around it; each hidden value is then looked for as home made it.
-	short := func(b []byte) []byte { return b }
-	if h, err := os.UserHomeDir(); err == nil && len(h) > 1 {
-		short = func(b []byte) []byte { return bytes.ReplaceAll(b, []byte(filepath.Clean(h)), []byte("~")) }
+// secrets are the values the report left out, to be taken out of every other field too, such as an error that quotes them.
+type secrets struct {
+	values []string
+	always map[string]bool // from a secret setting or argument: taken out whatever its length
+}
+
+// add keeps v; always says it comes from a secret setting or argument.
+func (h *secrets) add(v string, always bool) {
+	if v == "" {
+		return
 	}
-	body = short(body)
-	for _, v := range hidden {
-		// A short value would match ordinary text; only a value long enough to be a secret is searched for.
-		if len(v) < 8 {
+	h.values = append(h.values, v)
+	if always {
+		if h.always == nil {
+			h.always = map[string]bool{}
+		}
+		h.always[v] = true
+	}
+}
+
+// minSecret is the shortest value taken out of other fields unless it is always: shorter ones would match ordinary text.
+const minSecret = 4
+
+// text is s with the home folder written as ~ and every left-out value as [redacted].
+func (h secrets) text(s string) string {
+	short := func(s string) string { return s }
+	if home, err := os.UserHomeDir(); err == nil && len(home) > 1 {
+		short = func(s string) string { return strings.ReplaceAll(s, filepath.Clean(home), "~") }
+	}
+	// Home first, so a value that holds a path does not hide the paths around it; each value is then looked for as home made it too.
+	s = short(s)
+	vals := slices.Clone(h.values)
+	// Longest first, so a value inside another is not taken out of it first.
+	slices.SortFunc(vals, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range vals {
+		if v == "" || len(v) < minSecret && !h.always[v] {
 			continue
 		}
-		quoted, _ := json.Marshal(v)
-		for _, form := range [][]byte{[]byte(v), bytes.Trim(quoted, `"`)} {
-			body = bytes.ReplaceAll(body, form, []byte(Redacted))
-			if s := short(form); len(s) >= 8 {
-				body = bytes.ReplaceAll(body, s, []byte(Redacted))
-			}
+		s = strings.ReplaceAll(s, v, Redacted)
+		if sv := short(v); sv != v && (len(sv) >= minSecret || h.always[v]) {
+			s = strings.ReplaceAll(s, sv, Redacted)
 		}
 	}
-	return body
+	return s
+}
+
+// scrub is the report with h.text applied to every string in it, the keys of objects left as they are, so the JSON stays whole whatever a value holds.
+func scrub(rep Report, h secrets) ([]byte, error) {
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var tree any
+	if err := dec.Decode(&tree); err != nil {
+		return nil, err
+	}
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch v := v.(type) {
+		case string:
+			return h.text(v)
+		case []any:
+			for i := range v {
+				v[i] = walk(v[i])
+			}
+		case map[string]any:
+			for k := range v {
+				v[k] = walk(v[k])
+			}
+		}
+		return v
+	}
+	body, err := json.MarshalIndent(walk(tree), "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
 }
 
 // summaryOf is the short .txt beside the report.
