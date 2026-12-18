@@ -11,6 +11,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/themenames"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -18,10 +19,7 @@ import (
 //
 //	theme: nord          # default, nord, gruvbox, solarized, high-contrast, mono
 //	background: auto     # auto, dark or light: which variant of the theme
-type Config struct {
-	Theme      string `yaml:"theme"`
-	Background string `yaml:"background"`
-}
+type Config themenames.Colours
 
 // configPath is <config dir>/<app>/config.yaml.
 func configPath(app string) (string, error) { return home.Config(app, "") }
