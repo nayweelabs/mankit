@@ -552,9 +552,13 @@ Server-Sent Events, read as `server logs` reads it. Each frame is one record
 (contracts mankit/v5 `log-record`) with its place in the log as its id
 (`<generation>:<offset>`, so a page resumes exactly across a rotation),
 scrubbed of secrets; a line that is no record, such as a crash's, is never sent. It sends
-the newest `?replay=<n>` records (500 without it) from `?since=` on, of
-`?level=` and above, then the replayed comment, then each new record; with
-`Last-Event-ID`, only the records after it.
+the newest `?replay=<n>` records (500 without it, at most 2000) from
+`?since=` on, of `?level=` and above, then the replayed comment, then each new
+record; with `Last-Event-ID`, every record after it, uncapped; when no kept
+file holds that place, first a WARN record of the server's own
+(`serve.LogGapBody`, `lastKnown` the place, no id), then the newest `?replay`.
+At most 64 log streams are open at once; one more gets 503 `refused`, reason
+`too_many_streams`.
 
 Both streams are every signed-in caller's on every tier, the page's and
 `server logs`/`server events`' alike: reading one's own server is no feature.
