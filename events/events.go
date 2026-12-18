@@ -77,7 +77,8 @@ type Config struct {
 	Keep      int           // how many events are kept for Last-Event-ID; zero is 256
 	Streams   int           // how many streams may be open at once; zero is 64
 	// Actor stamps every event with who made the change it reports (G-STACK-20), as contracts event/v2 says: a route's, the actor of its request
-	// (the NW-Actor header of a signed-in request, else who runs the server); a Source's, Found.Actor, read from the store's change log (store.Scope.WhoLeft); any other, who runs the server.
+	// (the NW-Actor header of a signed-in request, else who runs the server, which made it); a Source's, Found.Actor, read from the store's change log (store.Scope.WhoLeft),
+	// and none when the Source names none, such as an edit made outside the store; the server's own events, the gapped one, who runs the server.
 	// Off sends event/v1, for an app whose contract's events still name it, as event/v1 takes no field beyond its own.
 	Actor bool
 }
@@ -100,7 +101,7 @@ type Found struct {
 	Thing   string // the thing it is about, the source's second part, such as a project; empty is Config.Thing
 	Subject string // the id of the thing that changed
 	Data    any    // the event's data
-	// Actor is who made the change, such as store.Scope.WhoLeft's for the key and what the Source found there; empty is who runs the server.
+	// Actor is who made the change, such as store.Scope.WhoLeft's for the key and what the Source found there; empty names nobody, and the event has no actor.
 	Actor actor.Actor
 }
 
@@ -218,7 +219,7 @@ func (b *broker) Changed(a serve.Answered) {
 	}
 	// Before publish takes the lock, so a slow or failing ThingFor never runs under it.
 	source := b.sourceOf(a.Request)
-	who := actor.Actor{}
+	who := b.actor
 	if a.Request != nil {
 		who = actor.Of(a.Request.Context())
 	}
@@ -258,7 +259,7 @@ func (b *broker) publishLocked(r *http.Request, source, typ, subject string, dat
 	if len(b.kept) > 0 {
 		gap.LastKnown = b.kept[len(b.kept)-1].id
 	}
-	text, err := b.event(r, source, id, b.cfg.Product+"."+Gapped, "stream", gap, actor.Actor{})
+	text, err := b.event(r, source, id, b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
 	if err != nil {
 		return err
 	}
@@ -283,7 +284,7 @@ func (b *broker) keep(f frame) {
 	}
 }
 
-// event is one event from source as a stream frame, its data without a secret (redact.JSON), naming who made it, or who runs the server when who is empty, with Config.Actor.
+// event is one event from source as a stream frame, its data without a secret (redact.JSON), naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
 func (b *broker) event(r *http.Request, source, id, typ, subject string, data any, who actor.Actor) ([]byte, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -292,9 +293,6 @@ func (b *broker) event(r *http.Request, source, id, typ, subject string, data an
 	// Scrubbed before it is kept, so neither a stream nor a replay ever sends a secret the data quotes.
 	raw = redact.JSON(raw, false)
 	tp, ts := trace(r)
-	if who.Name == "" {
-		who = b.actor
-	}
 	if !b.cfg.Actor {
 		who = actor.Actor{}
 	}
@@ -405,7 +403,7 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 		}
 		mark := make([]byte, 4)
 		_, _ = rand.Read(mark)
-		text, err := b.event(r, source, fmt.Sprintf("%s-%d-gap-%s", b.run, oldest-1, hex.EncodeToString(mark)), b.cfg.Product+"."+Gapped, "stream", gap, actor.Actor{})
+		text, err := b.event(r, source, fmt.Sprintf("%s-%d-gap-%s", b.run, oldest-1, hex.EncodeToString(mark)), b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -572,16 +572,17 @@ func TestTwoQuickWritersOfOneFileEachNameTheirOwn(t *testing.T) {
 	}
 }
 
-// A file a writer outside the store left names nobody the store kept: the event names who runs the server.
-func TestAFileNoStoreChangeLeftIsTheServersActor(t *testing.T) {
+// A file a writer outside the store left names nobody the store kept: the event has no actor, not even the server's.
+func TestAnOutsideEditHasNoActor(t *testing.T) {
 	dir, live := watchedFolder(t)
 	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
 	live.next(t)
 	if err := os.WriteFile(filepath.Join(dir, "order-1.yml"), []byte("edited by hand\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := live.next(t); e.Actor != serverActor {
-		t.Fatalf("event %+v, want %s", e, serverActor)
+	e, data := live.next(t)
+	if e.Actor != "" || e.ActorSource != "" || strings.Contains(string(data), `"actor`) {
+		t.Fatalf("event %s names an actor", data)
 	}
 }
 

@@ -67,6 +67,9 @@ Flags:
       --debug          say more
   -t, --theme string   the colours
 
+Environment:
+  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user
+
 More: https://github.com/example/demo
 `
 
@@ -86,6 +89,9 @@ Flags:
       --debug          say more
       --diagnose       also write a diagnostics report of this run, safe to share
   -t, --theme string   the colours
+
+Environment:
+  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user
 
 More: https://github.com/example/demo
 `
@@ -140,7 +146,8 @@ func TestLeavesOutWhatIsEmpty(t *testing.T) {
 	root.CompletionOptions.DisableDefaultCmd = true
 	Apply(root, Info{})
 	out, _, _ := run(root, "help")
-	if want := "bare\n\nCommands:\n  go     Go\n  help   Help about any command\n"; out != want {
+	// Environment is never empty: NW_ACTOR is read by every app.
+	if want := "bare\n\nCommands:\n  go     Go\n  help   Help about any command\n\nEnvironment:\n  NW_ACTOR   " + actorHelp + "\n"; out != want {
 		t.Errorf("got:\n%q\nwant:\n%q", out, want)
 	}
 }

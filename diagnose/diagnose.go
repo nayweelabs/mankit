@@ -49,6 +49,14 @@ func Use(a App) {
 	app = a
 }
 
+// IDOf is the app's product ID: ID, else the name of the app's root command without nw-.
+func (a App) IDOf(root *cobra.Command) string {
+	if a.ID != "" {
+		return a.ID
+	}
+	return strings.TrimPrefix(root.Name(), "nw-")
+}
+
 // factsHook is the app's facts and their form.
 type factsHook struct {
 	form string
@@ -79,13 +87,9 @@ func SecretArgs(c *cobra.Command) {
 // helpout.Execute calls it once cmd's flags and arguments are parsed, before it runs.
 func HideSecrets(cmd *cobra.Command) {
 	a, _ := current()
-	id := a.ID
-	if id == "" {
-		id = strings.TrimPrefix(cmd.Root().Name(), "nw-")
-	}
 	_, hidden := commandLine(cmd, a.Keys)
 	// A config file that cannot be read holds no secret to keep; the command says so itself when it reads it.
-	_, fromSettings, _ := settingsOf(cmd, id, a.Keys)
+	_, fromSettings, _ := settingsOf(cmd, a.IDOf(cmd.Root()), a.Keys)
 	hidden.Add(fromSettings.List()...)
 	// A secret bool flag's value is a word every log holds.
 	redact.Keep(slices.DeleteFunc(hidden.List(), func(v string) bool { return v == "true" || v == "false" })...)

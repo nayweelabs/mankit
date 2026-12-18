@@ -21,7 +21,7 @@ three, instead of being made three times.
 | `split` | The border between the list and the pane: `[` widens the pane, `]` the list, `=` resets, or drag the border; the list keeps its width when the window grows, saved in `<app folder>/split` |
 | `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own. `settings/cli` adds `<app> config list` and `<app> config set <key> <value>` |
 | `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a line with the selection filled in, run without a shell (each value one argument) unless the command says `shell: true`. In `shell: true` commands values arrive as data in the environment, as `"${NW_MANKIT_V_name}"` (prefix `usercmd.ValuePrefix`; the old `MANKIT_V_name`, `usercmd.EnvPrefix`, now deprecated, is set too for one release); don't hand them to `eval`, `sh -c` or arithmetic. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. The file's form, mankit's keys and a command's fields are contracts mankit/v3 app-config |
-| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, the repository |
+| `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, its flags (`--diagnose` among them), the environment variables that work (`NW_ACTOR`), the repository |
 | `diagnose` | `--diagnose` on every command, added by `helpout.Execute`: the command runs as usual and also writes a report, the document `DiagnosticsReport` (contracts mankit/v5 diagnostics-report, the one home of its fields), safe to share (no file contents, tokens, license keys or a URL's user and password; home as `~`), to `diagnostics/` in the app's data folder, the last 10 kept and this user's alone, naming its path on stderr, also on failure. In human output a failing command's error ends with "run again with --diagnose to make a report"; with `-o json` nothing changes. An app says who it is with `diagnose.Use(diagnose.App{ID, Version, Keys, Project})`, times its work with `end := diagnose.Step(name)` and `end(err)`, adds what only it knows, a JSON object written under its product id beside the form it names, with `diagnose.Facts(form, func() any)`, and marks a command's arguments secret, such as a license key, with `diagnose.SecretArgs(cmd)` |
 | `build` | Whether the running binary is a release or a dev build: `build.Released()`, set only by the release tag stamped at build, and the product line it is sold as: `build.Line()` (see [Release or dev build](#release-or-dev-build)) |
 | `envname` | For a renamed environment variable: `envname.Lookup(newName, oldName)` reads the new name, else the old one with a one-line notice on stderr (G-STACK-20); new wins when both are set. A product uses it for one release, then drops the old name |
@@ -902,9 +902,10 @@ answers 404 until the owner switches it on. Taking events out is taking out
   contracts `event/v2` says, in `actor` and `actorsource` (`env`, `git`, `os`
   or `header`): a route's event the actor of its request, the `NW-Actor`
   header of a request past the token guard, else who runs the server; a
-  `Source`'s event `Found.Actor`, which the app reads from the store's last
-  change log (`Scope.WhoLeft`); the gapped event, and a `Found` without one,
-  who runs the server (`NW_ACTOR`, else git's `user.name`, else the system's
+  `Source`'s event `Found.Actor`, which the app reads from the store's
+  change log (`Scope.WhoLeft`), and no actor at all when it names none, such
+  as an edit made outside the store (event/v2 lets the pair be left out);
+  the server's own events, the gapped one, who runs the server (`NW_ACTOR`, else git's `user.name`, else the system's
   user; `actor.Who()`). Without it the event is `event/v1`, which takes no
   field beyond its own: an app turns it on once its own contract's events are
   on `event/v2`. Its gapped event is then contracts `mankit/v5`'s.
@@ -1087,11 +1088,12 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   then the writes, the read-back, the journal removed, the marks last. The
   shapes and their lifetime are contracts `mankit/v1` `store-journal`,
   `store-journal-change` and `store-unfinished`.
-- Who made each change is kept in the `.queue/` of every turn it held, added
-  once it is made and before the turns are given up: `.changes.json`
+- Who makes each change is kept in the `.queue/` of every turn it holds,
+  added before the change is written and taken out again when it is not
+  made, so a reader that sees the new bytes always finds their writer: `.changes.json`
   (contracts `mankit/v5` `store-changes`), the last 32 changes, each with its
-  actor, time and the sum of what it left at each key (empty where it took
-  the key away). The actor is the one `ctx` carries (`actor.With`, as serve
+  actor, time and the sum of what it leaves at each key, worked out from the
+  change's own bytes (empty where it takes the key away). The actor is the one `ctx` carries (`actor.With`, as serve
   puts a signed-in request's `NW-Actor` header there), else who runs the
   process (`actor.Who()`). `s.WhoLeft(thing, key, sum)` is who made the newest
   change that left exactly `sum` at `key` (an `Item.Sum` as the reader finds
@@ -1099,7 +1101,7 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   made a change it did not make itself, such as a file a CLI wrote
   (`events.Found.Actor`). Two writers close together, even of one key, are
   never taken for each other; bytes no kept change left, a writer outside
-  the store's, name nobody, and the event names who runs the server. The file
+  the store's, name nobody, and the event names no actor. The file
   sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
   a project git tracks.
 - Putting a change back removes the core's temporary files, named

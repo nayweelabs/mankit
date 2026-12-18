@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/diagnose"
 )
@@ -241,7 +242,7 @@ func isFlagError(err error) bool {
 	return false
 }
 
-// write prints c's layout: what, Start, Commands, Flags, More; an empty section is left out. A thing's first line is its own short line, and Start is root's alone.
+// write prints c's layout: what, Start, Commands, Flags, Environment (root's alone), More; an empty section is left out. A thing's first line is its own short line, and Start is root's alone.
 func write(w io.Writer, root, c *cobra.Command, info Info) {
 	what := info.What
 	if c != root {
@@ -288,9 +289,21 @@ func write(w io.Writer, root, c *cobra.Command, info Info) {
 	if lines := own.FlagUsages(); lines != "" {
 		fmt.Fprintf(w, "\nFlags:\n%s", lines)
 	}
+	if c == root {
+		writeEnvironment(w)
+	}
 	if info.More != "" {
 		fmt.Fprintf(w, "\nMore: %s\n", info.More)
 	}
+}
+
+// actorHelp is what NW_ACTOR does, as the help says it.
+const actorHelp = "who runs a command, such as an agent's name; otherwise the git user, otherwise the system user"
+
+// writeEnvironment prints the variables every command of the app reads; only what works is named, so a setting's own variable (settings.Variable) joins once settings reads it.
+func writeEnvironment(w io.Writer) {
+	fmt.Fprint(w, "\nEnvironment:\n")
+	fmt.Fprintf(w, "  %s   %s\n", actor.Variable, actorHelp)
 }
 
 // child is c's command named name, nil when it has none.
