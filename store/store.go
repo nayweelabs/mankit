@@ -342,11 +342,13 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 			if len(tx.ops) == 0 {
 				return nil
 			}
+			// Written before the change, in its turns, so a reader that sees the change finds who made it; taken out again when the change is not made.
+			entry := s.entryFor(t, tx.ops)
+			s.addChange(t, entry)
 			if err := s.a.commit(t, tx.ops); err != nil {
+				s.dropChange(t, entry.ID)
 				return err
 			}
-			// Still in the turns, so the next change's record comes after this one.
-			s.recordChange(t, tx.ops)
 			return nil
 		}()
 		// Asked before the turns are given up, which forgets them.
