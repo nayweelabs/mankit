@@ -204,7 +204,7 @@ command a tool runs, and no tool can change them.`,
 			ln.Close()
 			return err
 		}
-		handler, err := a.handler(site, hosts, func(all []mounted) http.Handler { return a.mcpHTTP(cmd.Root(), all, r) })
+		handler, err := a.handler(site, hosts, func(all []mounted) http.Handler { return a.mcpHTTP(cmd.Root(), all, r) }, logPath)
 		if err != nil {
 			ln.Close()
 			return err
