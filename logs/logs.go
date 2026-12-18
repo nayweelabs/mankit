@@ -18,6 +18,7 @@ import (
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 )
 
 // Record is one log record in OpenTelemetry's log data model, the fields a local reader and an OTLP collector both know.
@@ -31,6 +32,7 @@ type Record struct {
 }
 
 // New is a logger writing records to w for the app id at version, at Info and above, each with the actor; more handlers, such as the telemetry feature's, get every record too.
+// No record holds a secret: every one goes through redacting, which takes out what the redact package says is secret, the NW_ variables that hold one among it.
 // A person at a terminal reads each record as one plain line, "<id>: <body>", with a Problem's detail after it; anything else, a pipe, a file or a container's log, gets the JSON lines.
 func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	var h slog.Handler = &handler{out: &out{w: w}, level: slog.LevelInfo, human: terminal(w),
@@ -38,6 +40,9 @@ func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	if len(more) > 0 {
 		h = fan(append([]slog.Handler{h}, more...))
 	}
+	// Outermost, so no handler, the telemetry feature's neither, gets a secret (redact).
+	redact.Environment()
+	h = redacting{h}
 	// Read here, as the logger is made at start, so the first record never waits for git.
 	return slog.New(h).With(ActorKey, actor.Who().Name)
 }
