@@ -546,6 +546,18 @@ and reads none; Ctrl+C stops only the watching, never the server.
   events the server keeps, then with `--follow` each new one, one line each
   (time, actor, type, subject); `-o json` gives each CloudEvent as sent.
 
+The page reads the same two, for its console (Events and Logs): `GET
+/api/events?replay=<n>`, and `GET /api/logs`, a detached server's own log as
+Server-Sent Events, read as `server logs` reads it. Each frame is one record
+(contracts mankit/v5 `log-record`) with its timestamp as its id, scrubbed of
+secrets; a line that is no record, such as a crash's, is never sent. It sends
+the newest `?replay=<n>` records (500 without it) from `?since=` on, of
+`?level=` and above, then the replayed comment, then each new record; with
+`Last-Event-ID`, only the records after it. It is the feature `serve.Console`,
+pro (a pro or enterprise license, or the trial, opens it): an app adds it to
+its list, as it adds `events.Feature`, once its contract answers mankit/v5.
+`server logs` and `server events` need no console: they stay free of it.
+
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
 
