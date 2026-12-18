@@ -28,7 +28,8 @@ three, instead of being made three times.
 | `home` | Where the org's apps keep their files: the org's config and data folders and a folder per product, `<product id>-dev` in a dev build; it names paths and writes nothing |
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
-| `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server token renew`, `mcp` (see [Serve](#serve)) |
+| `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server logs`, `server events`, `server token renew`, `mcp` (see [Serve](#serve)) |
+| `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`). Every log record, every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
@@ -527,7 +528,22 @@ running server's output may be its log), `serve --detach`, `server link` and
 `server token renew`; never into a server's log.
 
 A server logs records (see [Logs](#logs)): to stdout in the foreground, and
-detached to `<logs folder>/<folder>/<address>.log`, which its record names.
+detached to `<logs folder>/<folder>/<address>.log`, which its record names and
+`server list` shows.
+
+Two commands watch a running server from another terminal. Without an
+address each reads the only server running, and with several it names them
+and reads none; Ctrl+C stops only the watching, never the server.
+
+- `server logs [addr] [--follow] [--since 10m] [--level warn]` prints a
+  detached server's log, the rotated files first, and with `--follow` each new
+  line across rotations; `-o json` gives each record as written.
+- `server events [addr] [--follow] [--actor <name>] [--type <type>]` reads
+  `GET /api/events` with the machine's token, as `server link` signs in
+  (without `--follow` it stops at the replayed comment, or after 2 seconds
+  with no line, for an older server): the
+  events the server keeps, then with `--follow` each new one, one line each
+  (time, actor, type, subject); `-o json` gives each CloudEvent as sent.
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
@@ -583,6 +599,11 @@ decides by its type and reason as a reader of an answer does.
 - `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB with
   the five before it kept as `<name>.1` (the newest) to `<name>.5` (G-STACK-8).
   Logs are the one thing an app writes outside the store (ADR-S22).
+- Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
+  process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
+  no record waits for git.
+- `logs.Files(path)` is a log and the files rotated from it, oldest first, for a
+  reader of the whole log (`server logs`).
 - `logs.Writer(logger, level)` logs each line written to it, for what reports
   through a writer, such as `serve.Site.Log`.
 - `logs.Telemetry` is the telemetry feature for the app's list (ADR-E5, E9):
@@ -868,12 +889,28 @@ answers 404 until the owner switches it on. Taking events out is taking out
   not exist or does not change the thing its type names. The subject is the
   route's `Changes.ID`; `Cause.Data` shapes the event's data from the answer's,
   and without it the data is the answer's.
+- With `Config.Actor`, every event names who made the change it reports, as
+  contracts `event/v2` says, in `actor` and `actorsource` (`env`, `git`, `os`
+  or `header`): a route's event the actor of its request, the `NW-Actor`
+  header of a request past the token guard, else who runs the server; a
+  `Source`'s event `Found.Actor`, which the app reads from the store's last
+  change log (`Scope.WhoLeft`); the gapped event, and a `Found` without one,
+  who runs the server (`NW_ACTOR`, else git's `user.name`, else the system's
+  user; `actor.Who()`). Without it the event is `event/v1`, which takes no
+  field beyond its own: an app turns it on once its own contract's events are
+  on `event/v2`. Its gapped event is then contracts `mankit/v5`'s.
 - Every event carries `traceparent`: the request's `traceparent` and
   `tracestate` headers, or a new trace when there is none or it is not valid.
 - `GET /api/events` is `text/event-stream`: `id:` is the event's id and `data:`
   the event. An idle stream gets a `: heartbeat` comment. A stream that comes
   back with `Last-Event-ID` gets the events after that one, from the last
-  `Keep` kept in memory. At most `Streams` (64) are open at once; one more
+  `Keep` kept in memory. A new stream gets only new events, unless it asks with
+  `?replay=<n>` (`events.Replay`) for the newest n kept ones first (at most
+  `Keep`; `Last-Event-ID` wins over it; anything but a count of 0 or more is 400
+  `refused`, reason `bad_replay`). Once what it replays is sent, every stream
+  gets the comment `: replayed` (`events.Replayed`), so a reader that wants only
+  what is kept knows where it ends. A server with a `Source` keeps nothing while
+  nobody listens. At most `Streams` (64) are open at once; one more
   gets 503 `refused`, reason `too_many_streams`. A stream that cannot keep up is ended and comes
   back with `Last-Event-ID`.
 - A client that missed events gets `<product>.stream.gapped`, subject
@@ -1041,6 +1078,21 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   then the writes, the read-back, the journal removed, the marks last. The
   shapes and their lifetime are contracts `mankit/v1` `store-journal`,
   `store-journal-change` and `store-unfinished`.
+- Who made each change is kept in the `.queue/` of every turn it held, added
+  once it is made and before the turns are given up: `.changes.json`
+  (contracts `mankit/v5` `store-changes`), the last 32 changes, each with its
+  actor, time and the sum of what it left at each key (empty where it took
+  the key away). The actor is the one `ctx` carries (`actor.With`, as serve
+  puts a signed-in request's `NW-Actor` header there), else who runs the
+  process (`actor.Who()`). `s.WhoLeft(thing, key, sum)` is who made the newest
+  change that left exactly `sum` at `key` (an `Item.Sum` as the reader finds
+  it, empty for a key that is gone), so a server's events `Source` names who
+  made a change it did not make itself, such as a file a CLI wrote
+  (`events.Found.Actor`). Two writers close together, even of one key, are
+  never taken for each other; bytes no kept change left, a writer outside
+  the store's, name nobody, and the event names who runs the server. The file
+  sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
+  a project git tracks.
 - Putting a change back removes the core's temporary files, named
   `.<file>.~disk-<random>`, beside each file it puts back and inside each
   folder it takes away.

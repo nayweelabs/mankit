@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/problem"
 )
 
@@ -177,6 +178,10 @@ func (a App) guard(dir string, hosts []string, name string, next http.Handler) h
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		// Taken only here, past the token: a change made for this request is the actor it names, and a request without the token names nobody.
+		if who, ok := actor.Header(r.Header.Get(actor.HeaderName)); ok {
+			r = r.WithContext(actor.With(r.Context(), who))
+		}
 		next.ServeHTTP(w, r)
 	})
 }

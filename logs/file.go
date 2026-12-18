@@ -128,6 +128,22 @@ func (l *File) shift() error {
 	return os.Rename(l.path, l.path+".1")
 }
 
+// Files is the log at path and the files rotated from it that are there, oldest first and path last, for a reader of the whole log.
+func Files(path string) []string {
+	var out []string
+	for i := keep; i >= 1; i-- {
+		if p := fmt.Sprintf("%s.%d", path, i); exists(p) {
+			out = append(out, p)
+		}
+	}
+	return append(out, path)
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // Close closes the file.
 func (l *File) Close() error {
 	l.mu.Lock()

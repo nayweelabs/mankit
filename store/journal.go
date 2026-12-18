@@ -10,11 +10,10 @@ import (
 	"io/fs"
 	"math/big"
 	"os"
-	"os/user"
 	"regexp"
-	"strconv"
 	"time"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/internal/forms"
 )
 
@@ -120,13 +119,8 @@ func newID() string {
 	return fmt.Sprintf("%013d%07d", time.Now().UnixMilli(), n.Int64())
 }
 
-// userName is this user by the name the system knows them by, else by their number.
-func userName() string {
-	if u, err := user.Current(); err == nil && u.Username != "" {
-		return u.Username
-	}
-	return "uid " + strconv.Itoa(os.Getuid())
-}
+// userName is this user by the name the system knows them by, else by their number; actor holds the one lookup.
+func userName() string { return actor.OSUser() }
 
 func newMark(id, journal string, folder bool, keys []Key) mark {
 	var m mark

@@ -1,0 +1,512 @@
+package serve
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"os/signal"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"go.naywee.com/mankit/v5/logs"
+	"go.naywee.com/mankit/v5/problem"
+)
+
+// EventsPath is where an app's live events are served, one stream per server (ADR-E3); events serves it, server events reads it.
+const EventsPath = "/api/events"
+
+// EventsReplayed is the comment a stream sends once the kept events it replays are sent, so server events without --follow knows where the history ends.
+const EventsReplayed = "replayed"
+
+// followEvery is how often a followed log is looked at again for new lines and a rotation.
+const followEvery = 250 * time.Millisecond
+
+// replayIdle is how long server events without --follow waits for the next line before it takes the history as read, for a server that sends no replayed comment.
+const replayIdle = 2 * time.Second
+
+// levels are the --level words and the least severity number each keeps (OpenTelemetry's, as logs writes them).
+var levels = map[string]int{"debug": 5, "info": 9, "warn": 13, "error": 17}
+
+// watched is the server a watching command reads: the one target names, or, without one, the only server running; several are refused, naming each.
+func (a App) watched(dir string, args []string) (record, error) {
+	live, err := a.live(dir)
+	if err != nil {
+		return record{}, err
+	}
+	recs := make([]record, 0, len(live))
+	for _, s := range live {
+		recs = append(recs, s.Record)
+	}
+	if len(args) == 1 {
+		return a.find(recs, args[0])
+	}
+	switch len(recs) {
+	case 0:
+		return record{}, problem.Fail(problem.TypeNotFound, ReasonNoneListed, fmt.Sprintf("no server is running; `%s serve --detach` starts one", a.command()))
+	case 1:
+		return recs[0], nil
+	}
+	var addrs []string
+	for _, r := range recs {
+		addrs = append(addrs, r.Metadata.Addr)
+	}
+	return record{}, problem.Fail(problem.TypeRefused, "", fmt.Sprintf("%d servers are running (%s); give the address or the name of one", len(recs), strings.Join(addrs, ", ")))
+}
+
+// untilInterrupted is the command's context ended by Ctrl+C or SIGTERM, so a watching command stops itself and never the server it watches.
+func untilInterrupted(cmd *cobra.Command) (context.Context, context.CancelFunc) {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+}
+
+// streamOutput is a watching command's -o: lines a person reads, or each record as JSON, one a line.
+func streamOutput(c *cobra.Command, what string) *string {
+	var out string
+	c.Flags().StringVarP(&out, outputFlag, "o", "table", "output format: table, or json ("+what+")")
+	return &out
+}
+
+func checkStreamOutput(out string) error {
+	if out != "table" && out != "json" {
+		return fmt.Errorf("unknown output %q (want table or json)", out)
+	}
+	return nil
+}
+
+func (a App) logsCommand() *cobra.Command {
+	var (
+		follow bool
+		since  string
+		level  string
+	)
+	c := &cobra.Command{
+		Use:   "logs [addr|name]",
+		Short: "Print a detached server's log",
+		Long: `Print the log of a detached server (serve --detach), read from its file in the
+app's logs folder, the files rotated from it first, oldest first. ` + "`server list`" + `
+shows where each server's log is. A server in the foreground logs to its own
+terminal and has no file.
+
+Without addr, it reads the only server running; with several running, it names
+them and reads none.
+
+--follow keeps printing new lines as the server writes them, across its
+rotations, until Ctrl+C, which stops only the reading: the server runs on.
+--since keeps the records from a time on: a duration back from now, such as 10m,
+or a time such as 2026-12-18T09:00:00Z. --level keeps the records of a level
+and above: debug, info, warn or error. A line that is no record, such as what a
+crash said, is always printed.
+
+-o json prints each record as the server wrote it, one JSON object a line.`,
+		Args: cobra.MaximumNArgs(1),
+	}
+	out := streamOutput(c, "each record as written, one a line")
+	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines until Ctrl+C")
+	c.Flags().StringVar(&since, "since", "", "only records from this time on: a duration such as 10m, or an RFC 3339 time")
+	c.Flags().StringVar(&level, "level", "", "only records of this level and above: debug, info, warn or error")
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := checkStreamOutput(*out); err != nil {
+			return err
+		}
+		keep, err := logFilter(since, level, time.Now())
+		if err != nil {
+			return err
+		}
+		dir, err := a.serversDir()
+		if err != nil {
+			return err
+		}
+		rec, err := a.watched(dir, args)
+		if err != nil {
+			return err
+		}
+		if rec.Spec.Log == "" {
+			return problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("the server on %s runs in the foreground and logs to its own terminal; only a detached server has a log file", rec.Metadata.Addr))
+		}
+		ctx, stop := untilInterrupted(cmd)
+		defer stop()
+		w := cmd.OutOrStdout()
+		print := func(line []byte) {
+			if text, ok := keep(line, *out == "json"); ok {
+				fmt.Fprintln(w, text)
+			}
+		}
+		return readLog(ctx, rec.Spec.Log, follow, print)
+	}
+	return c
+}
+
+// logFilter is what server logs keeps of a line, and how it shows it: a record from since on, of level and above, as written (raw) or as a line a person reads.
+func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) (string, bool), error) {
+	var from time.Time
+	if since != "" {
+		if d, err := time.ParseDuration(since); err == nil {
+			from = now.Add(-d)
+		} else if t, err := time.Parse(time.RFC3339, since); err == nil {
+			from = t
+		} else {
+			return nil, fmt.Errorf("--since %q is neither a duration, such as 10m, nor an RFC 3339 time, such as 2026-12-18T09:00:00Z", since)
+		}
+	}
+	least := 0
+	if level != "" {
+		n, ok := levels[strings.ToLower(level)]
+		if !ok {
+			return nil, fmt.Errorf("--level %q is not one of debug, info, warn or error", level)
+		}
+		least = n
+	}
+	return func(line []byte, raw bool) (string, bool) {
+		var r logs.Record
+		if json.Unmarshal(line, &r) != nil || r.Timestamp == "" {
+			return string(line), true
+		}
+		if at, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil && at.Before(from) {
+			return "", false
+		}
+		if r.SeverityNumber < least {
+			return "", false
+		}
+		if raw {
+			return string(line), true
+		}
+		return logLine(r), true
+	}, nil
+}
+
+// logLine is a record as a person reads it: its time, level and body, then each attribute as key=value, by key.
+func logLine(r logs.Record) string {
+	at := r.Timestamp
+	if t, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil {
+		at = t.Local().Format("2006-01-02 15:04:05")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %-5s  %s", at, r.SeverityText, r.Body)
+	keys := make([]string, 0, len(r.Attributes))
+	for k := range r.Attributes {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v, ok := r.Attributes[k].(string)
+		if !ok {
+			raw, _ := json.Marshal(r.Attributes[k])
+			v = string(raw)
+		}
+		fmt.Fprintf(&b, "  %s=%s", k, v)
+	}
+	return b.String()
+}
+
+// readLog gives each line of the log at path to print: the files rotated from it, oldest first, then the file itself; following, each new line until ctx ends,
+// reading the rest of a file the server rotated away before taking up the new one, so no line is lost.
+func readLog(ctx context.Context, path string, follow bool, print func([]byte)) error {
+	files := logs.Files(path)
+	for _, p := range files {
+		if p == path {
+			break
+		}
+		if err := readWhole(p, print); err != nil {
+			return err
+		}
+	}
+	t := &tail{print: print}
+	f, err := os.Open(path)
+	if err != nil && !(follow && errors.Is(err, os.ErrNotExist)) {
+		return err
+	}
+	t.f = f
+	defer t.close()
+	if err := t.read(); err != nil || !follow {
+		t.flush()
+		return err
+	}
+	tick := time.NewTicker(followEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			t.flush()
+			return nil
+		case <-tick.C:
+		}
+		if err := t.read(); err != nil {
+			return err
+		}
+		now, err := os.Stat(path)
+		if err != nil {
+			// Between a rotation's rename and the new file, the path is missing for a moment.
+			continue
+		}
+		if t.f != nil {
+			if was, err := t.f.Stat(); err == nil && os.SameFile(was, now) {
+				continue
+			}
+		}
+		next, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		// What the server wrote to the old file after the last read and before it rotated is read now, from the file it moved away.
+		if err := t.read(); err != nil {
+			next.Close()
+			return err
+		}
+		t.flush()
+		t.close()
+		t.f = next
+	}
+}
+
+// readWhole gives each line of the file at path to print; a rotated file gone since it was listed is skipped.
+func readWhole(path string, print func([]byte)) error {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	for s.Scan() {
+		print(s.Bytes())
+	}
+	return s.Err()
+}
+
+// tail reads an open log file as it grows, giving each whole line to print and keeping a line not yet ended for the next read.
+type tail struct {
+	f       *os.File
+	pending []byte
+	print   func([]byte)
+}
+
+func (t *tail) read() error {
+	if t.f == nil {
+		return nil
+	}
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := t.f.Read(buf)
+		t.pending = append(t.pending, buf[:n]...)
+		for {
+			i := bytes.IndexByte(t.pending, '\n')
+			if i < 0 {
+				break
+			}
+			t.print(t.pending[:i])
+			t.pending = t.pending[i+1:]
+		}
+		if errors.Is(err, io.EOF) || n == 0 {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// flush gives a last line the file did not end, so nothing read is left unprinted.
+func (t *tail) flush() {
+	if len(t.pending) > 0 {
+		t.print(t.pending)
+		t.pending = nil
+	}
+}
+
+func (t *tail) close() {
+	if t.f != nil {
+		t.f.Close()
+		t.f = nil
+	}
+}
+
+// watchedEvent is what server events shows of an event (contracts event/v2); the event itself is the events package's.
+type watchedEvent struct {
+	Time    time.Time `json:"time"`
+	Type    string    `json:"type"`
+	Subject string    `json:"subject"`
+	Actor   string    `json:"actor"`
+}
+
+func (a App) eventsCommand() *cobra.Command {
+	var (
+		follow bool
+		actor  string
+		typ    string
+	)
+	c := &cobra.Command{
+		Use:   "events [addr|name]",
+		Short: "Print a running server's live events",
+		Long: `Print the live events of a running server, read from its stream
+(GET ` + EventsPath + `), signed in with this machine's token as ` + "`server link`" + ` is.
+It prints the events the server still keeps, then, with --follow, every new one
+as it happens, until Ctrl+C, which stops only the watching: the server runs on.
+
+Without addr, it reads the only server running; with several running, it names
+them and reads none. Live events are an enterprise feature: a server where the
+feature events is off or locked says so, and nothing is printed.
+
+Each event is one line: when, who (the actor: NW_ACTOR, else the git user, else
+the system's user), what happened (its type) and what it is about (its
+subject). An event is sent only for a change that was made, so each line is a
+change done; <product>.stream.gapped says events were missed.
+--actor keeps the events of one actor, --type those of one type, given whole
+(designer.board.changed) or without the product (board.changed).
+
+-o json prints each event as the server sent it, a CloudEvent (contracts
+event/v2), one a line.`,
+		Args: cobra.MaximumNArgs(1),
+	}
+	out := streamOutput(c, "each event as sent, one a line")
+	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new events until Ctrl+C")
+	c.Flags().StringVar(&actor, "actor", "", "only the events of this actor")
+	c.Flags().StringVar(&typ, "type", "", "only the events of this type, such as board.changed")
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := checkStreamOutput(*out); err != nil {
+			return err
+		}
+		dir, err := a.serversDir()
+		if err != nil {
+			return err
+		}
+		rec, err := a.watched(dir, args)
+		if err != nil {
+			return err
+		}
+		start, err := startOf(rec.Metadata.Addr, "")
+		if err != nil {
+			return err
+		}
+		token, err := a.readToken(dir)
+		if err != nil {
+			return err
+		}
+		ctx, stop := untilInterrupted(cmd)
+		defer stop()
+		w := cmd.OutOrStdout()
+		if *out == "table" {
+			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", "TIME", "ACTOR", "WHAT", "ON")
+		}
+		print := func(data []byte) {
+			var e watchedEvent
+			if json.Unmarshal(data, &e) != nil {
+				return
+			}
+			if actor != "" && e.Actor != actor || typ != "" && e.Type != typ && !strings.HasSuffix(e.Type, "."+typ) {
+				return
+			}
+			if *out == "json" {
+				fmt.Fprintln(w, string(data))
+				return
+			}
+			who := e.Actor
+			if who == "" {
+				who = "-"
+			}
+			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), who, e.Type, e.Subject)
+		}
+		err = readEvents(ctx, start+EventsPath+"?replay="+strconv.Itoa(math.MaxInt32), token, follow, print)
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	return c
+}
+
+// readEvents opens the stream at url with token and gives each event's data to print: the kept ones, then, following, each new one until ctx ends or the server stops.
+// Without follow it stops at the replayed comment, or once the stream is idle for replayIdle, as an older server never sends the comment.
+func readEvents(ctx context.Context, url, token string, follow bool, print func([]byte)) error {
+	var idle *time.Timer
+	if !follow {
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		idle = time.AfterFunc(replayIdle, stop)
+		defer idle.Stop()
+	}
+	err := streamEvents(ctx, url, token, follow, print, idle)
+	if idle != nil && ctx.Err() != nil {
+		// Stopped for being idle: the history is read.
+		return nil
+	}
+	return err
+}
+
+// streamEvents reads the stream at url, putting idle off with each line it reads.
+func streamEvents(ctx context.Context, url, token string, follow bool, print func([]byte), idle *time.Timer) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return refusedStream(resp)
+	}
+	r := bufio.NewReader(resp.Body)
+	var data []string
+	for {
+		line, err := r.ReadString('\n')
+		if idle != nil {
+			idle.Reset(replayIdle)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && follow {
+				return errors.New("the server ended the stream: it stopped, or live events were switched off")
+			}
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case line == "" && len(data) > 0:
+			print([]byte(strings.Join(data, "\n")))
+			data = nil
+		case line == ": "+EventsReplayed && !follow:
+			return nil
+		case strings.HasPrefix(line, "data:"):
+			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+		}
+	}
+}
+
+// refusedStream is why the server gave no stream: the Problem its answer carries, kept whole so a program decides by its type and reason.
+func refusedStream(resp *http.Response) error {
+	var env Envelope
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	p := problem.Problem{Type: problem.TypeFailed, Detail: "the server answered " + resp.Status + " with no stream"}
+	if json.Unmarshal(body, &env) == nil && len(env.Errors) > 0 {
+		p = env.Errors[0]
+	}
+	// The stream is not there while the feature is off, closed by a license, or not in the app at all.
+	if resp.StatusCode == http.StatusNotFound {
+		p.Type, p.Detail = problem.TypeNotFound, "live events are off on this server (the feature events): "+p.Detail
+	}
+	return problem.Fail(p.Type, p.Reason, p.Detail)
+}
