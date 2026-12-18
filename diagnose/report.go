@@ -21,6 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/build"
 	"go.naywee.com/mankit/v5/desktop"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configread"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
@@ -155,8 +156,8 @@ var leftOut = []string{
 	"the home folder, written as ~",
 }
 
-// secretName is a flag, variable or setting name whose value is never written.
-var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
+// secretName is a flag, variable or setting name whose value is never written; settings redacts its rows by the same rule.
+var secretName = configread.SecretName
 
 // urlUser is the user and password of a URL, after its scheme.
 var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@\s]+)@`)
@@ -422,7 +423,7 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	if len(keys) == 0 {
 		return out, hidden, nil
 	}
-	rows, err := settings.Load(settings.Path(id, ""), keys)
+	rows, err := settings.LoadFor(id, settings.Path(id, ""), keys)
 	if err != nil {
 		return out, hidden, err
 	}
@@ -434,7 +435,7 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	for _, row := range settings.Flags(rows, keys, cmd.Flags()) {
 		value := row.Value
 		s := Setting{Key: row.Key, Source: row.Source}
-		if row.Redacted || secretName.MatchString(row.Key) {
+		if row.Redacted {
 			s.Redacted = true
 			// Load shows a secret Hidden; its own values, the file's and the variable's, are taken out of every other field too (a flag's by commandLine).
 			if value != settings.Hidden {

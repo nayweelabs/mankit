@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"unicode"
@@ -17,42 +15,23 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/configread"
 	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/theme"
 )
 
-// Key is one setting of config.yaml.
-type Key struct {
-	Name     string
-	Default  string
-	Values   []string // the allowed values; empty is free text
-	Help     string
-	ReadOnly bool // shown, but changed elsewhere
-	Secret   bool // its value is shown Hidden, in `config list` and the config door alike
-	// Check, when set, refuses a value beyond Values, such as the queue's durations; Set, CheckText and every other writer of the key ask it.
-	Check func(k Key, value string) error
-}
+// Key is one setting of config.yaml (configread.Key).
+type Key = configread.Key
 
-// Row is a key as config.yaml has it now.
-type Row struct {
-	Key   string `json:"key" yaml:"key"`
-	Value string `json:"value" yaml:"value"`
-	Set   bool   `json:"set" yaml:"set"` // in the file, whichever source is in use
-	// Source and Redacted are answered only in the mankit set that has them (settings/cli's List.ForMankit), so a released answer keeps its shape.
-	Source   string   `json:"-" yaml:"-"` // where Value came from, one of the Source words
-	Redacted bool     `json:"-" yaml:"-"` // the key is secret: Value is Hidden when anything sets it
-	Default  string   `json:"default" yaml:"default"`
-	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
-	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
-	Help     string   `json:"help" yaml:"help"`
-}
+// Row is a key as config.yaml and its variable have it now (configread.Row).
+type Row = configread.Row
 
 // Where a row's value came from, strongest first as G-STACK-19 orders them; contracts mankit/v5 config-list says what each means.
 const (
-	SourceFlag        = "flag"
-	SourceEnvironment = "environment"
-	SourceFile        = "file"
-	SourceDefault     = "default"
+	SourceFlag        = configread.SourceFlag
+	SourceEnvironment = configread.SourceEnvironment
+	SourceFile        = configread.SourceFile
+	SourceDefault     = configread.SourceDefault
 )
 
 // ErrNoConfigDir is the error for a system with no config folder, where Path is "": nothing is read or written, and no answer names an empty file.
@@ -69,8 +48,8 @@ func Path(app, dir string) string {
 
 // Theme and Background are read-only templates of the colour keys; Keys hands out copies.
 var (
-	Theme      = Key{Name: "theme", Default: "default", Values: theme.Names(), Help: "the colours (--theme wins)"}
-	Background = Key{Name: "background", Default: "auto", Values: []string{"auto", "dark", "light"}, Help: "which variant of the theme"}
+	Theme      = Key{Name: "theme", Default: "default", Values: theme.Names(), Help: "the colours (--theme wins)", Loaded: true}
+	Background = Key{Name: "background", Default: "auto", Values: []string{"auto", "dark", "light"}, Help: "which variant of the theme", Loaded: true}
 )
 
 // Commands is the commands: block of the loaded file, shown as a count.
@@ -79,11 +58,8 @@ func Commands(app string) Key {
 }
 
 // Variable is the environment variable of the key name for the product id (G-STACK-20): NW_{PRODUCT}_{KEY}, both in capitals with '.' and '-' as '_',
-// such as NW_DESIGNER_THEME; the one place the name is made, for every reader of it and the help that lists it.
-func Variable(id, name string) string {
-	upper := strings.NewReplacer(".", "_", "-", "_")
-	return "NW_" + strings.ToUpper(upper.Replace(id)) + "_" + strings.ToUpper(upper.Replace(name))
-}
+// such as NW_DESIGNER_THEME; the one place the name is made (configread.Variable), for every reader of it and the help that lists it.
+func Variable(id, name string) string { return configread.Variable(id, name) }
 
 // Keys is mankit's keys, then the app's own, each with its own copy of Values.
 func Keys(app string, own ...Key) []Key {
@@ -112,40 +88,11 @@ func Find(keys []Key, name string) (Key, bool) {
 }
 
 // Load reads path into one row per key: a writable key's variable (Variable, of the app path's folder names) wins over the file, and the file over the default; a missing file is all defaults.
-// A flag is stronger still, which only the command knows: it gives the rows to Flags.
-func Load(path string, keys []Key) ([]Row, error) {
-	doc, err := read(path)
-	if err != nil {
-		return nil, err
-	}
-	id := configdoc.IDOf(path)
-	rows := make([]Row, 0, len(keys))
-	for _, k := range keys {
-		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Redacted: k.Secret, Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
-		v := value(doc, k.Name)
-		empty := v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
-		switch {
-		case k.ReadOnly:
-			r.Set = !empty
-			r.Value = fmt.Sprintf("%d %s", count(v), k.Name)
-		case empty:
-		case v.Kind != yaml.ScalarNode:
-			return nil, fmt.Errorf("%s: %s is not a single value", path, k.Name)
-		case k.Secret:
-			r.Value, r.Set = Hidden, true
-		default:
-			r.Value, r.Set = v.Value, true
-		}
-		if r.Set {
-			r.Source = SourceFile
-		}
-		if v := os.Getenv(Variable(id, k.Name)); id != "" && !k.ReadOnly && v != "" {
-			r.Value, r.Source = shown(k, v), SourceEnvironment
-		}
-		rows = append(rows, r)
-	}
-	return rows, nil
-}
+// A flag is stronger still, which only the command knows: it gives the rows to Flags. LoadFor names the app itself.
+func Load(path string, keys []Key) ([]Row, error) { return LoadFor(configdoc.IDOf(path), path, keys) }
+
+// LoadFor is Load for the app with product id, for a caller that knows it; id "" reads no variable.
+func LoadFor(id, path string, keys []Key) ([]Row, error) { return configread.Load(id, path, keys) }
 
 // Flags is rows with each writable key whose flag was given on the command line taking the flag's value, the strongest source; a key's flag is its name with '.' as '-', such as --theme.
 func Flags(rows []Row, keys []Key, flags *pflag.FlagSet) []Row {
@@ -153,18 +100,10 @@ func Flags(rows []Row, keys []Key, flags *pflag.FlagSet) []Row {
 	for i, r := range rows {
 		k, ok := Find(keys, r.Key)
 		if f := flags.Lookup(strings.ReplaceAll(r.Key, ".", "-")); ok && !k.ReadOnly && f != nil && f.Changed {
-			rows[i].Value, rows[i].Source = shown(k, f.Value.String()), SourceFlag
+			rows[i].Value, rows[i].Source = configread.Shown(k, f.Value.String()), SourceFlag
 		}
 	}
 	return rows
-}
-
-// shown is value as a row shows it: Hidden for a secret key.
-func shown(k Key, value string) string {
-	if k.Secret {
-		return Hidden
-	}
-	return value
 }
 
 // Secrets is the value path holds for each secret key, by key, for a reader that must keep them out of what it shows, such as the diagnostics report; a key the file does not set as a single value is left out.
@@ -262,73 +201,10 @@ func names(keys []Key) []string {
 	return out
 }
 
-// read is config.yaml as a node tree, nil for a missing file or one without keys.
-func read(path string) (*yaml.Node, error) {
-	if path == "" {
-		return nil, nil
-	}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if len(doc.Content) == 0 {
-		return nil, nil
-	}
-	if doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s: expected keys at the top", path)
-	}
-	return &doc, nil
-}
-
-// value is the node of key, nil when the file does not have it; confirm.<type> is <type> inside confirm:.
-func value(doc *yaml.Node, key string) *yaml.Node {
-	_, v := pair(doc, key)
-	return v
-}
-
-// pair is the key and value nodes of key in doc, in either form of the file (spec's in the Resource form), nil when the file does not have it; confirm.<type> is <type> inside confirm:, and every other key is a top-level one, dots and all.
-func pair(doc *yaml.Node, key string) (k, v *yaml.Node) {
-	if doc == nil {
-		return nil, nil
-	}
-	m := configdoc.Keys(doc.Content[0])
-	at := keyPath(key)
-	for _, section := range at[:len(at)-1] {
-		if m == nil {
-			return nil, nil
-		}
-		if m = configdoc.Lookup(m, section); m == nil || m.Kind != yaml.MappingNode {
-			return nil, nil
-		}
-	}
-	if m == nil {
-		return nil, nil
-	}
-	if i := configdoc.KeyAt(m, at[len(at)-1]); i >= 0 {
-		return m.Content[i], m.Content[i+1]
-	}
-	return nil, nil
-}
-
-// keyPath is where the key named name sits among the app's keys: a confirm.<type> in the confirm section, any other at the top.
-func keyPath(name string) []string {
-	if t, ok := strings.CutPrefix(name, ask.Section+"."); ok {
-		return []string{ask.Section, t}
-	}
-	return []string{name}
-}
-
-// count is the number of entries of a list node.
-func count(n *yaml.Node) int {
-	if n == nil || n.Kind != yaml.SequenceNode {
-		return 0
-	}
-	return len(n.Content)
-}
+// read, value, pair and keyPath are configread's, the one reader of the file.
+var (
+	read    = configread.Read
+	value   = configread.Value
+	pair    = configread.Pair
+	keyPath = configread.KeyPath
+)
