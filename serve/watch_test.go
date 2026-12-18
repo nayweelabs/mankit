@@ -198,7 +198,7 @@ func TestServerLogsPrintsNoSecret(t *testing.T) {
 				t.Errorf("%v prints %s:\n%s", args, s, out)
 			}
 		}
-		if !strings.Contains(out, "panic: the request had Authorization: Bearer [redacted]") || !strings.Contains(out, "https://shop.example") {
+		if !strings.Contains(out, "panic: the request had Authorization: [redacted] and the token [redacted]") || !strings.Contains(out, "https://shop.example") {
 			t.Errorf("%v: want each line without its secrets:\n%s", args, out)
 		}
 	}
