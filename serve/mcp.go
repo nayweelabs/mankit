@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -532,6 +533,12 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 		}
 		var stdout, stderr bytes.Buffer
 		run := exec.CommandContext(ctx, r.exe, argv...)
+		// A call over /mcp, past the guard, that names its actor in the NW-Actor header runs as that actor, so what the command changes names them, not who runs the server; the command reads it as NW_ACTOR, so its source is env.
+		if r.remote && req.Extra != nil {
+			if who, ok := actor.Header(req.Extra.Header.Get(actor.HeaderName)); ok {
+				run.Env = append(os.Environ(), actor.Variable+"="+who.Name)
+			}
+		}
 		run.Stdin, run.Stdout, run.Stderr = stdin, &stdout, &stderr
 		run.WaitDelay = waitDelay
 		runErr := run.Run()
