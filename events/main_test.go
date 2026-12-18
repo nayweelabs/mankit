@@ -12,6 +12,9 @@ import (
 // writeIn is the variable that makes this test binary another process writing a file into a served folder, as a CLI does, as whoever its NW_ACTOR names.
 const writeIn = "NW_MANKIT_TEST_EVENTS_WRITE_IN"
 
+// writeFile is the file that process writes.
+const writeFile = "NW_MANKIT_TEST_EVENTS_WRITE_FILE"
+
 // serverActor is who runs the servers of these tests, so an event that names another made its change elsewhere.
 const serverActor = "bob"
 
@@ -29,7 +32,7 @@ func writeAsAnotherProcess(dir string) int {
 	if err == nil {
 		defer s.Close()
 		err = s.Change(context.Background(), "", "add an order", func(tx store.Tx) error {
-			return tx.Put("order-1.yml", []byte("total: 3\n"), store.Anything())
+			return tx.Put(store.Key(os.Getenv(writeFile)), []byte("total: 3\n"), store.Anything())
 		})
 	}
 	if err != nil {

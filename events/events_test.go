@@ -534,6 +534,51 @@ func TestAChangeAnotherProcessMadeNamesThatProcesssActor(t *testing.T) {
 	if who := actor.Who(); who.Name != serverActor {
 		t.Fatalf("the server runs as %+v, want %s", who, serverActor)
 	}
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml")
+	e, _ := live.next(t)
+	if e.Actor != "alice" || e.ActorSource != actor.FromEnv || e.Subject != "order-1.yml" {
+		t.Fatalf("event %+v, want alice's order-1.yml", e)
+	}
+}
+
+// Two writers close together never swap names: an event takes the last change's actor only when that change wrote its file, at or after the file changed; else the server's.
+func TestTwoQuickWritersAreNeverTakenForEachOther(t *testing.T) {
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml")
+	writeAs(t, dir, "carol", "order-2.yml")
+	got := map[string]events.Event{}
+	for len(got) < 2 {
+		e, _ := live.next(t)
+		got[e.Subject] = e
+	}
+	if first := got["order-1.yml"]; first.Actor != "alice" && first.Actor != serverActor {
+		t.Fatalf("alice's file is named %+v", first)
+	}
+	if second := got["order-2.yml"]; second.Actor != "carol" || second.ActorSource != actor.FromEnv {
+		t.Fatalf("carol's file is named %+v", second)
+	}
+}
+
+// A request without the token is refused before its NW-Actor header is read, so it names nobody, and the next change is the server's.
+func TestTheNWActorHeaderOfARequestWithoutTheTokenIsIgnored(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	resp, cancel := s.do(t, http.MethodPost, "/api/items/item-1?confirm=yes", map[string]string{actor.HeaderName: "mallory"})
+	resp.Body.Close()
+	cancel()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("without the token: %d", resp.StatusCode)
+	}
+	s.add(t, "item-2")
+	if e, _ := live.next(t); e.Subject != "item-2" || e.Actor != serverActor {
+		t.Fatalf("event %+v, want item-2 by %s", e, serverActor)
+	}
+}
+
+// watchedFolder is a served folder whose server's Source sends an event for each file changed in it, naming who made it when the store's last change covers it.
+func watchedFolder(t *testing.T) (string, *stream) {
+	t.Helper()
 	dir := t.TempDir()
 	scope, err := store.Served(store.App{ID: "shop", Version: "1.0.0", Log: io.Discard}, dir, func(store.Key) string { return dir })
 	if err != nil {
@@ -541,35 +586,43 @@ func TestAChangeAnotherProcessMadeNamesThatProcesssActor(t *testing.T) {
 	}
 	t.Cleanup(func() { scope.Close() })
 	watch := func(ctx context.Context, send func(events.Found)) {
-		seen, _ := scope.Revision()
+		seen := map[string]time.Time{}
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(20 * time.Millisecond):
 			}
-			now, err := scope.Revision()
-			if err != nil || now == seen {
-				continue
-			}
-			seen = now
-			if last, ok, err := scope.LastChange(""); err == nil && ok {
-				send(events.Found{Type: "shop.item.added", Subject: string(last.Keys[0]), Actor: last.Actor})
+			entries, _ := os.ReadDir(dir)
+			for _, en := range entries {
+				info, err := en.Info()
+				// A file is reported once it has settled, so the writer has left who it is, as an app's watcher waits out a burst of writes.
+				if err != nil || en.IsDir() || strings.HasPrefix(en.Name(), ".") || info.ModTime().Equal(seen[en.Name()]) || time.Since(info.ModTime()) < 100*time.Millisecond {
+					continue
+				}
+				seen[en.Name()] = info.ModTime()
+				f := events.Found{Type: "shop.item.added", Subject: en.Name()}
+				if last, ok, err := scope.LastChange(""); err == nil && ok && last.Covers(store.Key(en.Name()), info.ModTime()) {
+					f.Actor = last.Actor
+				}
+				send(f)
 			}
 		}
 	}
 	s := serving(t, true, withActor, func(c *events.Config) { c.Source = watch })
 	live := s.open(t, "")
-	// Given time to take its first look, so the write is a change it sees.
+	// Given time to take its first look, so every write after is a change it sees.
 	time.Sleep(100 * time.Millisecond)
+	return dir, live
+}
+
+// writeAs is another process, run as name, writing file into dir through the store, as a CLI does.
+func writeAs(t *testing.T, dir, name, file string) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	cmd.Env = append(os.Environ(), "NW_ACTOR=alice", writeIn+"="+dir)
+	cmd.Env = append(os.Environ(), "NW_ACTOR="+name, writeIn+"="+dir, writeFile+"="+file)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("the other process: %v\n%s", err, out)
-	}
-	e, _ := live.next(t)
-	if e.Actor != "alice" || e.ActorSource != actor.FromEnv || e.Subject != "order-1.yml" {
-		t.Fatalf("event %+v, want alice's order-1.yml", e)
+		t.Fatalf("%s's process: %v\n%s", name, err, out)
 	}
 }
 
