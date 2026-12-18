@@ -89,24 +89,66 @@ func readChanges(path string) (changesFile, error) {
 	return f, nil
 }
 
-// recordChange adds the change of ops, as it now stands, to the file of every turn it holds, while it still holds them, so no two writers write a file at once.
-// The change is made already, so a file that cannot be written is said, never a failure of the change; one that cannot be read starts again.
-func (s *Scope) recordChange(t *turns, ops []op) {
+// entryFor is the change ops will make, as who makes it and what it will leave at each key, worked out from the ops' own bytes before anything is written:
+// a put leaves its body, a removal nothing, a move what was at its source (a folder's sum is empty).
+func (s *Scope) entryFor(t *turns, ops []op) changeEntry {
 	who := actor.Of(t.ctx)
 	e := changeEntry{ID: newID(), At: time.Now().UTC(), Actor: who.Name, ActorSource: who.Source, App: s.app.ID}
+	// What each key holds as the change stands, op by op; a key not here is what the disk holds.
+	staged := map[Key]*[]byte{}
+	bodyOf := func(k Key) *[]byte {
+		if b, ok := staged[k]; ok {
+			return b
+		}
+		if item, there, err := s.a.get(k); err == nil && there {
+			return &item.Body
+		}
+		return nil
+	}
 	for _, o := range ops {
+		switch o.kind {
+		case opPut:
+			body := o.body
+			staged[o.key] = &body
+		case opRemove:
+			staged[o.key] = nil
+		case opMove:
+			staged[o.key], staged[o.from] = bodyOf(o.from), nil
+		}
 		for _, k := range o.keys() {
-			if slices.ContainsFunc(e.Keys, func(c changeKey) bool { return c.Key == k }) {
-				continue
+			if !slices.ContainsFunc(e.Keys, func(c changeKey) bool { return c.Key == k }) {
+				e.Keys = append(e.Keys, changeKey{Key: k})
 			}
-			// What the change left, read back: a file's sum, or nothing where it took the key away or made a folder.
-			digest := ""
-			if item, there, err := s.a.get(k); err == nil && there {
-				digest = item.Sum
-			}
-			e.Keys = append(e.Keys, changeKey{Key: k, Digest: digest})
 		}
 	}
+	for i, c := range e.Keys {
+		if b := staged[c.Key]; b != nil {
+			e.Keys[i].Digest = SumOf(*b)
+		}
+	}
+	return e
+}
+
+// addChange adds e to the file of every turn the change holds, while it holds them, so no two writers write a file at once; the oldest past keptChanges go.
+// A file that cannot be written is said, never a failure of the change; one that cannot be read starts again.
+func (s *Scope) addChange(t *turns, e changeEntry) {
+	s.rewriteChanges(t, func(c []changeEntry) []changeEntry {
+		c = append(c, e)
+		if n := len(c); n > keptChanges {
+			c = slices.Clone(c[n-keptChanges:])
+		}
+		return c
+	})
+}
+
+// dropChange takes the change id out of the file of every turn it holds, as the change was not made.
+func (s *Scope) dropChange(t *turns, id string) {
+	s.rewriteChanges(t, func(c []changeEntry) []changeEntry {
+		return slices.DeleteFunc(c, func(e changeEntry) bool { return e.ID == id })
+	})
+}
+
+func (s *Scope) rewriteChanges(t *turns, edit func([]changeEntry) []changeEntry) {
 	for _, dir := range t.dirs() {
 		path := filepath.Join(dir, changesName)
 		f, err := readChanges(path)
@@ -114,9 +156,9 @@ func (s *Scope) recordChange(t *turns, ops []op) {
 			fmt.Fprintf(logOf(s.app), "store: %v; it starts again\n", err)
 		}
 		f.APIVersion, f.Kind = forms.Changes, ChangesKind
-		f.Spec.Changes = append(f.Spec.Changes, e)
-		if n := len(f.Spec.Changes); n > keptChanges {
-			f.Spec.Changes = slices.Clone(f.Spec.Changes[n-keptChanges:])
+		f.Spec.Changes = edit(f.Spec.Changes)
+		if f.Spec.Changes == nil {
+			f.Spec.Changes = []changeEntry{}
 		}
 		data, err := json.MarshalIndent(f, "", "  ")
 		if err == nil {
@@ -127,7 +169,7 @@ func (s *Scope) recordChange(t *turns, ops []op) {
 			}
 		}
 		if err != nil {
-			fmt.Fprintf(logOf(s.app), "store: the change was made, but who made it cannot be written in %s: %v\n", dir, err)
+			fmt.Fprintf(logOf(s.app), "store: who makes the change cannot be written in %s: %v\n", dir, err)
 		}
 	}
 }

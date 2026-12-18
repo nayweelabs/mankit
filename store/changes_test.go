@@ -161,3 +161,61 @@ func TestTheChangeLogNeverShowsInGitStatus(t *testing.T) {
 		t.Fatalf("git status shows more than the order:\n%s", status)
 	}
 }
+
+// Who makes a change is written before the change, so a reader that sees the new bytes always finds their writer.
+func TestAReaderThatSeesAChangeAlwaysFindsWhoMadeIt(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	putAs(t, s, dave, "shop/order-1.yml", "total: 0\n")
+	path := filepath.Join(dir, "served", "shop", "order-1.yml")
+	stop := make(chan struct{})
+	missed := make(chan string, 1)
+	go func() {
+		defer close(missed)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			if _, ok, err := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf(body)); err == nil && !ok {
+				missed <- string(body)
+				return
+			}
+		}
+	}()
+	for i := 1; i <= 20; i++ {
+		putAs(t, s, dave, "shop/order-1.yml", fmt.Sprintf("total: %d\n", i))
+	}
+	close(stop)
+	if body, ok := <-missed; ok {
+		t.Fatalf("a reader saw %q with nobody named for it", body)
+	}
+}
+
+// A change that is not made leaves no name behind.
+func TestAChangeThatFailsLeavesNoName(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	putAs(t, s, dave, "shop/order-0.yml", "total: 0\n")
+	err := s.Change(actor.With(ctx, carol), "shop", "add an order", func(tx store.Tx) error {
+		if err := tx.Put("shop/order-1.yml", []byte("total: 3\n"), store.Absent()); err != nil {
+			return err
+		}
+		// Another writer, outside the store, puts the file there first, so the change is refused at commit.
+		return os.WriteFile(filepath.Join(dir, "served", "shop", "order-1.yml"), []byte("by hand\n"), 0o600)
+	})
+	if err == nil {
+		t.Fatal("the change was made over another writer's file")
+	}
+	if _, ok, _ := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 3\n"))); ok {
+		t.Fatal("the change that was not made still names carol")
+	}
+	if who, ok, _ := s.WhoLeft("shop", "shop/order-0.yml", store.SumOf([]byte("total: 0\n"))); !ok || who != dave {
+		t.Fatalf("the change before it lost its name: %+v, %v", who, ok)
+	}
+}
