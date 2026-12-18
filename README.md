@@ -1084,7 +1084,12 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   request's `NW-Actor` header there), else who runs the process
   (`actor.Who()`). `s.LastChange(thing)` reads it, so a server's events
   `Source` names who made a change it did not make itself, such as a file a
-  CLI wrote (`events.Found.Actor`).
+  CLI wrote (`events.Found.Actor`), but only when `last.Covers(key, changed)`:
+  the change wrote that key and was made no earlier than the change the
+  reader found (a file's modification time). Two writers close together are
+  never taken for each other; without a match the event names who runs the
+  server. The file sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of
+  `git status` in a project git tracks.
 - Putting a change back removes the core's temporary files, named
   `.<file>.~disk-<random>`, beside each file it puts back and inside each
   folder it takes away.
