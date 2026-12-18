@@ -19,11 +19,20 @@ const Redacted = "[redacted]"
 // secretName is a flag, variable, setting or attribute name whose value is never written, the one home of the rule; settings hides its rows by it too.
 var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
 
-// harmless is the words that hold key and name no secret; only they are taken out before secretName looks, so any other key, such as signingKey or sshkey, still counts: hiding too much is safe, missing a secret is not.
+// harmless is the words that hold key and name no secret; a secret word counts unless it lies wholly inside one, so any other key, such as signingKey or sshkey, still counts: hiding too much is safe, missing a secret is not.
 var harmless = regexp.MustCompile(`(?i)hotkeys?|keymaps?|keyboards?|keystrokes?|keybindings?|monkeys?|turkeys?|donkeys?|keywords?`)
 
 // Name says whether name marks its value secret: it holds token, key, secret, pass, auth, credential or license, outside the harmless words.
-func Name(name string) bool { return secretName.MatchString(harmless.ReplaceAllString(name, " ")) }
+// Both are matched on name as it is, so a harmless word never eats a letter of the secret word after it, as keywordSecret's S.
+func Name(name string) bool {
+	spans := harmless.FindAllStringIndex(name, -1)
+	for _, m := range secretName.FindAllStringIndex(name, -1) {
+		if !slices.ContainsFunc(spans, func(h []int) bool { return h[0] <= m[0] && m[1] <= h[1] }) {
+			return true
+		}
+	}
+	return false
+}
 
 // Key says whether a log attribute named name is never written: a secret Name, or a credential header's, such as Cookie, the last of its dotted parts.
 func Key(name string) bool {

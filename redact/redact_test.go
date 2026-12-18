@@ -12,6 +12,7 @@ func TestNameMatchesKeyOnlyAsAWord(t *testing.T) {
 		"key": true, "api-key": true, "apikey": true, "apiKey": true, "API_KEY": true, "NW_LICENSE_KEY": true, "ssh_keys": true, "private-key": true,
 		"signingKey": true, "encryptionKey": true, "masterKey": true, "sshKey": true, "hmacKey": true, "clientKey": true, "sessionKey": true, "sshkey": true, "encryptionkey": true,
 		"sync-token": true, "client-secret": true, "password": true, "auth": true, "hotkey-token": true, "keymap_key": true,
+		"keywordSecret": true, "hotkeySecret": true, "keymapsecret": true, "monkeySecret": true, "keyboardSecret": true, "keywordsToken": true,
 		"hotkey": false, "hotkeys": false, "keymap": false, "keymaps": false, "keyboard": false, "keyboards": false, "keystroke": false, "keystrokes": false,
 		"keybinding": false, "keybindings": false, "monkey": false, "monkeys": false, "turkey": false, "donkey": false, "keyword": false, "keywords": false,
 		"theme": false, "listen.addr": false,
