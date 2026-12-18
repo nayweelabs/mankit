@@ -19,6 +19,8 @@ import (
 //
 //	theme: nord          # default, nord, gruvbox, solarized, high-contrast, mono
 //	background: auto     # auto, dark or light: which variant of the theme
+//
+// Its fields, Theme and Background, and their yaml names are declared once in themenames.Colours (internal), whose shape Config is.
 type Config themenames.Colours
 
 // configPath is <config dir>/<app>/config.yaml.
