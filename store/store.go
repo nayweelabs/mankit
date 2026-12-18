@@ -342,7 +342,12 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 			if len(tx.ops) == 0 {
 				return nil
 			}
-			return s.a.commit(t, tx.ops)
+			if err := s.a.commit(t, tx.ops); err != nil {
+				return err
+			}
+			// Still in the turns, so the next change's record comes after this one.
+			s.recordLastChange(t, tx.ops)
+			return nil
 		}()
 		// Asked before the turns are given up, which forgets them.
 		overran := t.over()
