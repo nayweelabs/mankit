@@ -12,9 +12,15 @@ import (
 	"go.naywee.com/mankit/v5/settings"
 )
 
-// An app's root help names the variables its commands read, and only those that work: NW_ACTOR; a setting's own variable is not named while settings does not read it.
+// An app's root help names the variables its commands read: NW_ACTOR, then the NW_<APP>_<KEY> of each writable setting read through settings.Load (mankit's colours, and an app key marked Loaded), with what it does;
+// a read-only key, and a key the app reads from the file itself, have none named, and a secret's is named, never its value.
 func TestTheRootHelpListsTheEnvironment(t *testing.T) {
-	diagnose.Use(diagnose.App{ID: "shop", Keys: settings.Keys("nw-shop", settings.Key{Name: "listen.addr", Default: "127.0.0.1:7480", Help: "where the shop serves"})})
+	const invented = "tok-invented-env-0001"
+	t.Setenv("NW_SHOP_SYNC_TOKEN", invented)
+	diagnose.Use(diagnose.App{ID: "shop", Keys: settings.Keys("nw-shop",
+		settings.Key{Name: "listen.addr", Default: "127.0.0.1:7480", Help: "where the shop serves", Loaded: true},
+		settings.Key{Name: "sync-token", Secret: true, Help: "the sync token", Loaded: true},
+		settings.Key{Name: "shelves", Help: "read by the shop from config.yaml itself"})})
 	t.Cleanup(func() { diagnose.Use(diagnose.App{}) })
 	root := &cobra.Command{Use: "nw-shop", Run: func(*cobra.Command, []string) {}}
 	root.AddCommand(&cobra.Command{Use: "open", Short: "Open the shop", Run: func(*cobra.Command, []string) {}})
@@ -32,11 +38,22 @@ func TestTheRootHelpListsTheEnvironment(t *testing.T) {
 		t.Fatalf("no Environment section:\n%s", help)
 	}
 	env := help[i:]
-	if !strings.Contains(env, "NW_ACTOR   who runs a command") || !strings.Contains(env, "otherwise the git user, otherwise the system user") {
+	if !strings.Contains(env, "otherwise the git user, otherwise the system user") {
 		t.Errorf("NW_ACTOR is not said:\n%s", help)
 	}
-	if strings.Contains(env, "NW_SHOP_") || strings.Contains(env, "NW_LICENSE_KEY") {
-		t.Errorf("a variable that is not read yet is named:\n%s", help)
+	for _, line := range []string{
+		"  NW_ACTOR              who runs a command",
+		"  NW_SHOP_THEME         the colours (--theme wins)",
+		"  NW_SHOP_BACKGROUND    which variant of the theme",
+		"  NW_SHOP_LISTEN_ADDR   where the shop serves",
+		"  NW_SHOP_SYNC_TOKEN    the sync token",
+	} {
+		if !strings.Contains(env, line) {
+			t.Errorf("%q is not in the help:\n%s", line, env)
+		}
+	}
+	if strings.Contains(env, "NW_SHOP_COMMANDS") || strings.Contains(env, "NW_SHOP_SHELVES") || strings.Contains(help, invented) {
+		t.Errorf("a read-only or not-loaded key's variable, or a secret's value, is in the help:\n%s", help)
 	}
 	if !strings.Contains(help, "--diagnose") {
 		t.Errorf("--diagnose is not among the flags:\n%s", help)

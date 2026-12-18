@@ -21,6 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/build"
 	"go.naywee.com/mankit/v5/desktop"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/secretname"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
@@ -120,12 +121,12 @@ type Paths struct {
 	Project string `json:"project,omitempty"`
 }
 
-// The sources of a setting's value, strongest first (G-STACK-19).
+// The sources of a setting's value, strongest first (G-STACK-19), as settings names them.
 const (
-	SourceFlag        = "flag"
-	SourceEnvironment = "environment"
-	SourceFile        = "file"
-	SourceDefault     = "default"
+	SourceFlag        = settings.SourceFlag
+	SourceEnvironment = settings.SourceEnvironment
+	SourceFile        = settings.SourceFile
+	SourceDefault     = settings.SourceDefault
 )
 
 // Setting is one setting's value and where it came from; Value is nil when it is redacted.
@@ -155,8 +156,8 @@ var leftOut = []string{
 	"the home folder, written as ~",
 }
 
-// secretName is a flag, variable or setting name whose value is never written.
-var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
+// secretName is a flag, variable or setting name whose value is never written; settings redacts its rows by the same rule.
+var secretName = secretname.Rule
 
 // urlUser is the user and password of a URL, after its scheme.
 var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@\s]+)@`)
@@ -422,7 +423,7 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	if len(keys) == 0 {
 		return out, hidden, nil
 	}
-	rows, err := settings.Load(settings.Path(id, ""), keys)
+	rows, err := settings.LoadFor(id, settings.Path(id, ""), keys)
 	if err != nil {
 		return out, hidden, err
 	}
@@ -430,28 +431,18 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	if err != nil {
 		return out, hidden, err
 	}
-	for i, row := range rows {
+	// The sources are config list's, from the same Load and Flags, so the two always agree.
+	for _, row := range settings.Flags(rows, keys, cmd.Flags()) {
 		value := row.Value
-		s := Setting{Key: row.Key, Source: SourceDefault}
-		flag := cmd.Flags().Lookup(strings.ReplaceAll(row.Key, ".", "-"))
-		variable := settings.Variable(id, row.Key)
-		if v, ok := os.LookupEnv(variable); ok {
-			value, s.Source = v, SourceEnvironment
-		}
-		switch {
-		case flag != nil && flag.Changed:
-			value, s.Source = flag.Value.String(), SourceFlag
-		case s.Source == SourceEnvironment:
-		case row.Set:
-			s.Source = SourceFile
-		}
-		if keys[i].Secret || secretName.MatchString(row.Key) {
+		s := Setting{Key: row.Key, Source: row.Source}
+		if row.Redacted {
 			s.Redacted = true
-			// Load shows the file's secret Hidden; its own value comes from Secrets, and is taken out of every other field too.
-			if value == settings.Hidden {
-				value = inFile[row.Key]
+			// Load shows a secret Hidden; its own values, the file's and the variable's, are taken out of every other field too (a flag's by commandLine).
+			if value != settings.Hidden {
+				hidden.add(value)
 			}
-			hidden.add(value)
+			hidden.add(inFile[row.Key])
+			hidden.add(os.Getenv(settings.Variable(id, row.Key)))
 		} else {
 			s.Value = &value
 		}

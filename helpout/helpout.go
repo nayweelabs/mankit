@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/diagnose"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // Info is what an app says about itself; the commands and flags come from cobra.
@@ -286,7 +287,7 @@ func write(w io.Writer, root, c *cobra.Command, info Info) {
 		fmt.Fprintf(w, "\nFlags:\n%s", lines)
 	}
 	if c == root {
-		writeEnvironment(w)
+		writeEnvironment(w, root)
 	}
 	if info.More != "" {
 		fmt.Fprintf(w, "\nMore: %s\n", info.More)
@@ -296,10 +297,23 @@ func write(w io.Writer, root, c *cobra.Command, info Info) {
 // actorHelp is what NW_ACTOR does, as the help says it.
 const actorHelp = "who runs a command, such as an agent's name; otherwise the git user, otherwise the system user"
 
-// writeEnvironment prints the variables every command of the app reads; only what works is named, so a setting's own variable (settings.Variable) joins once settings reads it.
-func writeEnvironment(w io.Writer) {
+// writeEnvironment prints the variables every command of the app reads: NW_ACTOR, then the own variable (settings.Variable) of each writable setting the app reads through settings.Load (Key.Loaded), from the keys it gave diagnose.Use; only names and what they do, never a value.
+func writeEnvironment(w io.Writer, root *cobra.Command) {
+	a := diagnose.Used()
+	rows := [][2]string{{actor.Variable, actorHelp}}
+	for _, k := range a.Keys {
+		if !k.ReadOnly && k.Loaded {
+			rows = append(rows, [2]string{settings.Variable(a.IDOf(root), k.Name), k.Help})
+		}
+	}
+	width := 0
+	for _, r := range rows {
+		width = max(width, runewidth.StringWidth(r[0]))
+	}
 	fmt.Fprint(w, "\nEnvironment:\n")
-	fmt.Fprintf(w, "  %s   %s\n", actor.Variable, actorHelp)
+	for _, r := range rows {
+		fmt.Fprintln(w, strings.TrimRight("  "+runewidth.FillRight(r[0], width)+"   "+r[1], " "))
+	}
 }
 
 // child is c's command named name, nil when it has none.

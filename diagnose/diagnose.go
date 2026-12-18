@@ -47,6 +47,12 @@ func Use(a App) {
 	app = a
 }
 
+// Used is the App the app gave Use, the one home of its ID and settings keys for every reader, such as the root help that names their variables.
+func Used() App {
+	a, _ := current()
+	return a
+}
+
 // IDOf is the app's product ID: ID, else the name of the app's root command without nw-.
 func (a App) IDOf(root *cobra.Command) string {
 	if a.ID != "" {
