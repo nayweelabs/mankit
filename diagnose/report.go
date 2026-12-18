@@ -128,11 +128,12 @@ const (
 	SourceDefault     = "default"
 )
 
-// Setting is one setting's value and where it came from.
+// Setting is one setting's value and where it came from; Value is nil when it is redacted.
 type Setting struct {
-	Key    string `json:"key"`
-	Value  string `json:"value"`
-	Source string `json:"source"`
+	Key      string  `json:"key"`
+	Value    *string `json:"value,omitempty"`
+	Source   string  `json:"source"`
+	Redacted bool    `json:"redacted"`
 }
 
 // Variable is one NW_ environment variable; Value is nil when it is redacted.
@@ -359,21 +360,24 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	}
 	prefix := "NW_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_"
 	for i, row := range rows {
-		s := Setting{Key: row.Key, Value: row.Value, Source: SourceDefault}
+		value := row.Value
+		s := Setting{Key: row.Key, Source: SourceDefault}
 		flag := cmd.Flags().Lookup(strings.ReplaceAll(row.Key, ".", "-"))
 		variable := prefix + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(row.Key))
 		if v, ok := os.LookupEnv(variable); ok {
-			s.Value, s.Source = v, SourceEnvironment
+			value, s.Source = v, SourceEnvironment
 		}
 		switch {
 		case flag != nil && flag.Changed:
-			s.Value, s.Source = flag.Value.String(), SourceFlag
+			value, s.Source = flag.Value.String(), SourceFlag
 		case s.Source == SourceEnvironment:
 		case row.Set:
 			s.Source = SourceFile
 		}
 		if keys[i].Secret || secretName.MatchString(row.Key) {
-			s.Value = Redacted
+			s.Redacted = true
+		} else {
+			s.Value = &value
 		}
 		out = append(out, s)
 	}

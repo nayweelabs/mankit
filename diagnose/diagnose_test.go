@@ -185,14 +185,16 @@ func TestSettingsShowWhereTheirValueCameFrom(t *testing.T) {
 	for _, s := range rep.Spec.Settings {
 		got[s.Key] = s
 	}
-	for key, want := range map[string]diagnose.Setting{
-		"colour":    {Key: "colour", Value: "teal", Source: diagnose.SourceFlag},
-		"theme":     {Key: "theme", Value: "nord", Source: diagnose.SourceEnvironment},
-		"api-token": {Key: "api-token", Value: diagnose.Redacted, Source: diagnose.SourceDefault},
+	for key, want := range map[string]struct{ value, source string }{
+		"colour": {"teal", diagnose.SourceFlag},
+		"theme":  {"nord", diagnose.SourceEnvironment},
 	} {
-		if got[key] != want {
-			t.Errorf("%s: %+v, want %+v", key, got[key], want)
+		if g := got[key]; g.Redacted || g.Value == nil || *g.Value != want.value || g.Source != want.source {
+			t.Errorf("%s: %+v, want %+v", key, g, want)
 		}
+	}
+	if g := got["api-token"]; !g.Redacted || g.Value != nil || g.Source != diagnose.SourceDefault {
+		t.Errorf("api-token: %+v, want redacted", g)
 	}
 }
 
