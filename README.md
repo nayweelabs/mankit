@@ -29,7 +29,7 @@ three, instead of being made three times.
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
 | `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server logs`, `server events`, `server token renew`, `mcp` (see [Serve](#serve)) |
-| `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`). Every log record, every store change (`.last-change.json`) and, with `events.Config.Actor`, every event carry it |
+| `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`). Every log record, every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
@@ -894,7 +894,7 @@ answers 404 until the owner switches it on. Taking events out is taking out
   or `header`): a route's event the actor of its request, the `NW-Actor`
   header of a request past the token guard, else who runs the server; a
   `Source`'s event `Found.Actor`, which the app reads from the store's last
-  change (`Scope.LastChange`); the gapped event, and a `Found` without one,
+  change log (`Scope.WhoLeft`); the gapped event, and a `Found` without one,
   who runs the server (`NW_ACTOR`, else git's `user.name`, else the system's
   user; `actor.Who()`). Without it the event is `event/v1`, which takes no
   field beyond its own: an app turns it on once its own contract's events are
@@ -1078,19 +1078,21 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   then the writes, the read-back, the journal removed, the marks last. The
   shapes and their lifetime are contracts `mankit/v1` `store-journal`,
   `store-journal-change` and `store-unfinished`.
-- Who made a change is left in the `.queue/` of every turn it held, once it is
-  made and before the turns are given up: `.last-change.json` (contracts
-  `mankit/v5` `store-last-change`), replaced whole by the next change. The
-  actor is the one `ctx` carries (`actor.With`, as serve puts a signed-in
-  request's `NW-Actor` header there), else who runs the process
-  (`actor.Who()`). `s.LastChange(thing)` reads it, so a server's events
-  `Source` names who made a change it did not make itself, such as a file a
-  CLI wrote (`events.Found.Actor`), but only when `last.Covers(key, changed)`:
-  the change wrote that key and was made no earlier than the change the
-  reader found (a file's modification time). Two writers close together are
-  never taken for each other; without a match the event names who runs the
-  server. The file sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of
-  `git status` in a project git tracks.
+- Who made each change is kept in the `.queue/` of every turn it held, added
+  once it is made and before the turns are given up: `.changes.json`
+  (contracts `mankit/v5` `store-changes`), the last 32 changes, each with its
+  actor, time and the sum of what it left at each key (empty where it took
+  the key away). The actor is the one `ctx` carries (`actor.With`, as serve
+  puts a signed-in request's `NW-Actor` header there), else who runs the
+  process (`actor.Who()`). `s.WhoLeft(thing, key, sum)` is who made the newest
+  change that left exactly `sum` at `key` (an `Item.Sum` as the reader finds
+  it, empty for a key that is gone), so a server's events `Source` names who
+  made a change it did not make itself, such as a file a CLI wrote
+  (`events.Found.Actor`). Two writers close together, even of one key, are
+  never taken for each other; bytes no kept change left, a writer outside
+  the store's, name nobody, and the event names who runs the server. The file
+  sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
+  a project git tracks.
 - Putting a change back removes the core's temporary files, named
   `.<file>.~disk-<random>`, beside each file it puts back and inside each
   folder it takes away.
