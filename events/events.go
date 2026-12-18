@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -28,7 +29,8 @@ import (
 // As an enterprise feature it starts on once the trial or a license unlocks it (ADR-E9).
 var Feature = features.Feature{ID: "events", Title: "Live events", Covers: "GET /api/events, the live stream of what changed", Tier: features.Enterprise}
 
-// Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1).
+// Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1),
+// and with Config.Actor, who caused it (contracts event/v2).
 type Event struct {
 	SpecVersion     string          `json:"specversion"`
 	ID              string          `json:"id"`
@@ -40,6 +42,8 @@ type Event struct {
 	Data            json.RawMessage `json:"data"`
 	TraceParent     string          `json:"traceparent"`
 	TraceState      string          `json:"tracestate,omitempty"`
+	Actor           string          `json:"actor,omitempty"`
+	ActorSource     string          `json:"actorsource,omitempty"`
 }
 
 // Gapped ends the type of the event a stream gets when it missed events: <product>.stream.gapped, subject stream (contracts mankit/v1).
@@ -71,6 +75,9 @@ type Config struct {
 	Heartbeat time.Duration // how often an idle stream gets a comment, and the feature is asked again; zero is 15s
 	Keep      int           // how many events are kept for Last-Event-ID; zero is 256
 	Streams   int           // how many streams may be open at once; zero is 64
+	// Actor stamps every event with who runs the server (actor.Who, G-STACK-20), as contracts event/v2 says;
+	// off sends event/v1, for an app whose contract's events still name it, as event/v1 takes no field beyond its own.
+	Actor bool
 }
 
 // Cause is the event a change route causes; the route's serve.Change gives the subject.
@@ -99,6 +106,7 @@ type broker struct {
 	list   *features.List
 	source string
 	log    io.Writer
+	actor  actor.Actor // who every event names; empty without Config.Actor
 
 	saidMu sync.Mutex
 	said   map[string]bool // the ThingFor answers already said in the log, so a bad one is said once
@@ -163,6 +171,9 @@ func Attach(list *features.List, cfg Config) error {
 		cfg.Streams = 64
 	}
 	b := &broker{cfg: cfg, list: list, source: "/" + cfg.Product + "/" + cfg.Thing, log: os.Stderr, run: newRun(), subs: map[chan []byte]struct{}{}}
+	if cfg.Actor {
+		b.actor = actor.Who()
+	}
 	if err := list.Attach(Feature.ID, b); err != nil {
 		return fmt.Errorf("events: %w", err)
 	}
@@ -274,6 +285,7 @@ func (b *broker) event(r *http.Request, source, id, typ, subject string, data an
 	text, err := json.Marshal(Event{
 		SpecVersion: "1.0", ID: id, Source: source, Type: typ, Subject: subject,
 		Time: time.Now().UTC(), DataContentType: "application/json", Data: raw, TraceParent: tp, TraceState: ts,
+		Actor: b.actor.Name, ActorSource: b.actor.Source,
 	})
 	if err != nil {
 		return nil, err
@@ -348,7 +360,8 @@ var errTooManyStreams = errors.New("too many streams")
 
 // subscribe opens a stream: the kept events after last, then every new one. When last is not followed by what is kept,
 // the stream gets the gapped event first, then every kept event; its id stands just before the oldest kept, so coming back with it is no gap.
-func (b *broker) subscribe(r *http.Request, last string) ([][]byte, chan []byte, error) {
+// Without last, it gets the newest recent kept events first, so a page or a watcher that opens late sees what just happened.
+func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, chan []byte, error) {
 	source := b.sourceOf(r)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -359,6 +372,9 @@ func (b *broker) subscribe(r *http.Request, last string) ([][]byte, chan []byte,
 	var replay [][]byte
 	switch seq, ours := b.position(last); {
 	case last == "":
+		for _, f := range b.kept[len(b.kept)-min(recent, len(b.kept)):] {
+			replay = append(replay, f.text)
+		}
 	case ours && seq+1 >= oldest && seq <= b.seq:
 		for _, f := range b.kept[seq+1-oldest:] {
 			replay = append(replay, f.text)

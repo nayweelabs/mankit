@@ -20,6 +20,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/features"
@@ -271,11 +272,16 @@ func (st *stream) next(t *testing.T) (events.Event, []byte) {
 			if e.ID != id {
 				t.Fatalf("id: %q, the event's id %q", id, e.ID)
 			}
-			if err := contracts.Validate("event/v1/event.schema.json", []byte(data)); err != nil {
+			// An event that names its actor is event/v2, and its gapped event mankit/v5's.
+			envelope, gapped := "event/v1/event.schema.json", "mankit/v1/stream.gapped.schema.json"
+			if e.Actor != "" {
+				envelope, gapped = "event/v2/event.schema.json", "mankit/v5/stream.gapped.schema.json"
+			}
+			if err := contracts.Validate(envelope, []byte(data)); err != nil {
 				t.Fatalf("%s: %v", data, err)
 			}
 			if strings.HasSuffix(e.Type, "."+events.Gapped) {
-				if err := contracts.Validate("mankit/v1/stream.gapped.schema.json", []byte(data)); err != nil {
+				if err := contracts.Validate(gapped, []byte(data)); err != nil {
 					t.Fatalf("%s: %v", data, err)
 				}
 			}
@@ -382,8 +388,11 @@ func TestARouteMayShapeTheEventsData(t *testing.T) {
 func TestAnIdleStreamGetsAHeartbeat(t *testing.T) {
 	s := serving(t, true)
 	st := s.open(t, "")
-	if line, err := st.r.ReadString('\n'); err != nil || line != ": heartbeat\n" {
-		t.Fatalf("line %q, %v", line, err)
+	// The stream opens with the replayed comment and its blank line; the heartbeat comes after.
+	for _, want := range []string{": " + events.Replayed + "\n", "\n", ": heartbeat\n"} {
+		if line, err := st.r.ReadString('\n'); err != nil || line != want {
+			t.Fatalf("line %q, %v; want %q", line, err, want)
+		}
 	}
 }
 
@@ -490,6 +499,66 @@ func TestALastEventIDFromAnotherServerGetsAGap(t *testing.T) {
 	gap, _ := st.next(t)
 	if gap.Type != "shop."+events.Gapped || string(gap.Data) != `{"lastKnown":""}` {
 		t.Fatalf("gap %+v", gap)
+	}
+}
+
+func withActor(c *events.Config) { c.Actor = true }
+
+func TestWithActorEveryEventNamesWhoRunsTheServer(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	e, _ := live.next(t)
+	gap, _ := s.open(t, "0123456789abcdef-7").next(t)
+	for _, got := range []events.Event{e, gap} {
+		if who := actor.Who(); got.Actor != who.Name || got.ActorSource != who.Source {
+			t.Fatalf("event %+v, want actor %+v", got, who)
+		}
+	}
+}
+
+func TestWithoutActorAnEventIsEventV1(t *testing.T) {
+	s := serving(t, true)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	if e, _ := live.next(t); e.Actor != "" || e.ActorSource != "" {
+		t.Fatalf("event %+v names an actor", e)
+	}
+}
+
+func TestReplayGivesANewStreamTheNewestKeptEvents(t *testing.T) {
+	s := serving(t, true)
+	s.add(t, "item-1")
+	s.add(t, "item-2")
+	s.add(t, "item-3")
+	header := map[string]string{"Authorization": "Bearer " + token}
+	resp, cancel := s.do(t, http.MethodGet, events.Path+"?"+events.Replay+"=2", header)
+	t.Cleanup(func() { cancel(); resp.Body.Close() })
+	st := &stream{resp: resp, r: bufio.NewReader(resp.Body), stop: cancel}
+	for _, want := range []string{"item-2", "item-3"} {
+		if e, _ := st.next(t); e.Subject != want {
+			t.Fatalf("event %+v, want %s", e, want)
+		}
+	}
+	s.add(t, "item-4")
+	if e, _ := st.next(t); e.Subject != "item-4" {
+		t.Fatalf("event %+v, want the new one", e)
+	}
+}
+
+func TestLastEventIDWinsOverReplay(t *testing.T) {
+	s := serving(t, true)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	s.add(t, "item-2")
+	sent := live.ids(t, 2)
+	header := map[string]string{"Authorization": "Bearer " + token, "Last-Event-ID": sent[1]}
+	resp, cancel := s.do(t, http.MethodGet, events.Path+"?"+events.Replay+"=2", header)
+	t.Cleanup(func() { cancel(); resp.Body.Close() })
+	st := &stream{resp: resp, r: bufio.NewReader(resp.Body), stop: cancel}
+	s.add(t, "item-3")
+	if e, _ := st.next(t); e.Subject != "item-3" {
+		t.Fatalf("event %+v, want only what came after Last-Event-ID", e)
 	}
 }
 
