@@ -35,7 +35,7 @@ type App struct {
 var (
 	mu    sync.Mutex
 	app   App
-	facts []func() any
+	facts func() any
 	run   *Run
 )
 
@@ -46,12 +46,12 @@ func Use(a App) {
 	app = a
 }
 
-// Facts adds what only the app knows to every report, such as the form of each file it read; f runs only when a report is written, and what it gives is written as JSON.
+// Facts sets what only the app knows, written in every report under the app's product id, such as the form of each file it read; f runs only when a report is written, and what it gives is written as a JSON object (contracts mankit/v5 diagnostics-report). A later call replaces f; nil gives none.
 // Never give file contents, tokens or license keys: the report is meant to be shared.
 func Facts(f func() any) {
 	mu.Lock()
 	defer mu.Unlock()
-	facts = append(facts, f)
+	facts = f
 }
 
 // Step marks the start of a step of the running command; calling what it returns ends the step with its error, nil when it worked.
@@ -123,9 +123,9 @@ func AddFlag(root *cobra.Command) {
 	_ = root.PersistentFlags().MarkHidden(Flag)
 }
 
-// current is the app, the facts hooks and the time, read once per report.
-func current() (App, []func() any) {
+// current is the app and its facts hook, read once per report.
+func current() (App, func() any) {
 	mu.Lock()
 	defer mu.Unlock()
-	return app, append([]func() any(nil), facts...)
+	return app, facts
 }

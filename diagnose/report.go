@@ -32,41 +32,61 @@ const Redacted = "[redacted]"
 // Folder is the folder in the app's data folder that holds its reports.
 const Folder = "diagnostics"
 
-// Report is what one run's report holds; its JSON is the .json file.
+// APIVersion and Kind name the report's form: contracts mankit/v5 diagnostics-report.schema.json says what every field means.
+const (
+	APIVersion = "naywee/mankit/diagnostics/v1"
+	Kind       = "DiagnosticsReport"
+)
+
+// Report is one run's report, the document DiagnosticsReport; its JSON is the .json file.
 type Report struct {
-	Tool        Tool       `json:"tool"`
-	System      System     `json:"system"`
-	Command     string     `json:"command"`
-	Start       time.Time  `json:"start"`
-	End         time.Time  `json:"end"`
-	Millis      int64      `json:"durationMs"`
-	Steps       []StepTime `json:"steps"`
-	StepsLeft   int        `json:"stepsLeftOut,omitempty"` // steps past the cap, not kept
-	Result      Result     `json:"result"`
-	Paths       Paths      `json:"paths"`
-	Settings    []Setting  `json:"settings"`
-	Environment []Variable `json:"environment"`
-	Facts       []any      `json:"facts"`
-	LeftOut     []string   `json:"leftOut"`
+	APIVersion string   `json:"apiVersion"`
+	Kind       string   `json:"kind"`
+	Metadata   Metadata `json:"metadata"`
+	Spec       Spec     `json:"spec"`
 }
 
-// Tool is the program that ran.
-type Tool struct {
-	Name     string `json:"name"`
-	ID       string `json:"id"`
-	Version  string `json:"version"`
+// Metadata names the report and the tool that wrote it.
+type Metadata struct {
+	ID      string    `json:"id"`
+	Time    time.Time `json:"time"`
+	Tool    string    `json:"tool"`
+	Version string    `json:"version"`
+}
+
+// Spec is the run.
+type Spec struct {
+	Environment  Environment    `json:"environment"`
+	Command      Command        `json:"command"`
+	Steps        []StepTime     `json:"steps"`
+	StepsLeftOut int            `json:"stepsLeftOut,omitempty"`
+	Result       Result         `json:"result"`
+	Paths        Paths          `json:"paths"`
+	Settings     []Setting      `json:"settings"`
+	Variables    []Variable     `json:"variables"`
+	Facts        map[string]any `json:"facts"`
+	LeftOut      []string       `json:"leftOut"`
+}
+
+// Environment is the machine and the build the command ran on.
+type Environment struct {
+	OS       string `json:"os"`
+	Arch     string `json:"arch"`
+	WSL      bool   `json:"wsl"`
+	Go       string `json:"go"`
 	Line     int    `json:"line"`
 	Released bool   `json:"released"`
 	Commit   string `json:"commit,omitempty"`
 	Mankit   string `json:"mankit,omitempty"`
 }
 
-// System is the machine the program ran on.
-type System struct {
-	OS   string `json:"os"`
-	Arch string `json:"arch"`
-	WSL  bool   `json:"wsl"`
-	Go   string `json:"go"`
+// Command is the command that ran and how long it took.
+type Command struct {
+	Program string    `json:"program"`
+	Line    string    `json:"line"`
+	Start   time.Time `json:"start"`
+	End     time.Time `json:"end"`
+	Millis  int64     `json:"durationMs"`
 }
 
 // StepTime is one step a command marked with Step.
@@ -77,7 +97,7 @@ type StepTime struct {
 	Error  string    `json:"error,omitempty"`
 }
 
-// Result is how the run ended: ok, or its error with the codes a program decides by (G-STACK-15).
+// Result is how the run ended.
 type Result struct {
 	OK    bool   `json:"ok"`
 	Exit  int    `json:"exit"`
@@ -85,7 +105,7 @@ type Result struct {
 	Codes []Code `json:"codes,omitempty"`
 }
 
-// Code is one problem's type and reason (contracts problem/v2).
+// Code is one problem's type and reason.
 type Code struct {
 	Type   string `json:"type"`
 	Reason string `json:"reason,omitempty"`
@@ -100,7 +120,15 @@ type Paths struct {
 	Project string `json:"project,omitempty"`
 }
 
-// Setting is one setting's value and where it came from, in G-STACK-19's order: flag, environment, config file, default.
+// The sources of a setting's value, strongest first (G-STACK-19).
+const (
+	SourceFlag        = "flag"
+	SourceEnvironment = "environment"
+	SourceFile        = "file"
+	SourceDefault     = "default"
+)
+
+// Setting is one setting's value and where it came from.
 type Setting struct {
 	Key    string `json:"key"`
 	Value  string `json:"value"`
@@ -140,76 +168,84 @@ var wsl = desktop.IsWSL
 // Write writes r's report for cmd, which ended with exit code and err, to the app's data folder, keeps the last Kept, and gives the .json file's path.
 func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	end := time.Now()
-	a, hooks := current()
+	a, hook := current()
 	root := cmd.Root()
 	id := a.ID
 	if id == "" {
 		id = strings.TrimPrefix(root.Name(), "nw-")
 	}
-	rep := Report{
-		Tool:        tool(root, a, id),
-		System:      System{OS: runtime.GOOS, Arch: runtime.GOARCH, WSL: wsl(), Go: runtime.Version()},
-		Start:       r.start.UTC(),
-		End:         end.UTC(),
-		Millis:      end.Sub(r.start).Milliseconds(),
+	env, version := environmentOf(root, a)
+	line, hidden := commandLine(cmd)
+	spec := Spec{
+		Environment: env,
+		Command:     Command{Program: root.Name(), Line: line, Start: r.start.UTC(), End: end.UTC(), Millis: end.Sub(r.start).Milliseconds()},
 		Result:      result(code, err),
 		Paths:       paths(id, a),
-		Environment: []Variable{},
-		Facts:       []any{},
-		LeftOut:     leftOut,
+		Facts:       map[string]any{},
+		LeftOut:     slices.Clone(leftOut),
 	}
-	var hidden []string
-	rep.Command, hidden = commandLine(cmd)
 	r.mu.Lock()
-	rep.Steps, rep.StepsLeft = slices.Clone(r.steps), r.dropped
+	spec.Steps, spec.StepsLeftOut = slices.Clone(r.steps), r.dropped
 	r.mu.Unlock()
-	if rep.Steps == nil {
-		rep.Steps = []StepTime{}
+	if spec.Steps == nil {
+		spec.Steps = []StepTime{}
 	}
-	rep.Settings = settingsOf(cmd, id, a.Keys)
-	vars, more := environment()
-	rep.Environment, hidden = vars, append(hidden, more...)
-	for _, f := range hooks {
-		rep.Facts = append(rep.Facts, f())
+	var unread error
+	spec.Settings, unread = settingsOf(cmd, id, a.Keys)
+	if unread != nil {
+		spec.LeftOut = append(spec.LeftOut, "the settings, as config.yaml could not be read: "+unread.Error())
 	}
+	vars, more := variables()
+	spec.Variables, hidden = vars, append(hidden, more...)
+	if hook != nil {
+		if f := hook(); f != nil {
+			spec.Facts[id] = f
+		}
+	}
+	base := fileName(end, cmd)
+	rep := Report{APIVersion: APIVersion, Kind: Kind, Metadata: Metadata{ID: base, Time: end.UTC(), Tool: id, Version: version}, Spec: spec}
 	body, jerr := json.MarshalIndent(rep, "", "  ")
 	if jerr != nil {
 		return "", jerr
 	}
 	body = scrub(append(body, '\n'), hidden)
 	summary := scrub([]byte(summaryOf(rep)), hidden)
-	return save(id, rep.Tool.Version, fileName(end, cmd), body, summary)
+	return save(id, version, base, body, summary)
 }
 
-// tool is the program as its build says it.
-func tool(root *cobra.Command, a App, id string) Tool {
-	t := Tool{Name: root.Name(), ID: id, Version: a.Version, Line: build.Line(), Released: build.Released()}
-	info, ok := debug.ReadBuildInfo()
-	if t.Version == "" {
-		t.Version = root.Version
+// environmentOf is the machine and the build as the build information says them, and the app's version.
+func environmentOf(root *cobra.Command, a App) (Environment, string) {
+	e := Environment{OS: runtime.GOOS, Arch: runtime.GOARCH, WSL: wsl(), Go: runtime.Version(), Line: build.Line(), Released: build.Released()}
+	version := a.Version
+	if version == "" {
+		version = root.Version
 	}
-	if t.Version == "" && ok {
-		t.Version = info.Main.Version
+	info, ok := debug.ReadBuildInfo()
+	if version == "" && ok {
+		version = info.Main.Version
+	}
+	if version == "" {
+		version = "(devel)"
 	}
 	if !ok {
-		return t
+		return e, version
 	}
 	for _, s := range info.Settings {
 		switch s.Key {
 		case "vcs.revision":
-			t.Commit = s.Value
+			e.Commit = s.Value
 		case "vcs.modified":
-			if s.Value == "true" {
-				t.Commit += "+dirty"
+			if s.Value == "true" && e.Commit != "" {
+				e.Commit += "+dirty"
 			}
 		}
 	}
 	for _, m := range info.Deps {
 		if strings.HasPrefix(m.Path, "go.naywee.com/mankit/") {
-			t.Mankit = m.Version
+			e.Mankit = m.Version
 		}
 	}
-	return t
+	return e, version
 }
 
 // result is the run's end, with the type and reason of every problem in err.
@@ -265,40 +301,40 @@ func commandLine(cmd *cobra.Command) (string, []string) {
 }
 
 // settingsOf is every key of the app with its value and source; a secret's value is never written.
-func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) []Setting {
+func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, error) {
 	out := []Setting{}
 	if len(keys) == 0 {
-		return out
+		return out, nil
 	}
 	rows, err := settings.Load(settings.Path(id, ""), keys)
 	if err != nil {
-		return append(out, Setting{Key: "config.yaml", Value: err.Error(), Source: "unread"})
+		return out, err
 	}
 	prefix := "NW_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_"
 	for i, row := range rows {
-		s := Setting{Key: row.Key, Value: row.Value, Source: "default"}
+		s := Setting{Key: row.Key, Value: row.Value, Source: SourceDefault}
 		flag := cmd.Flags().Lookup(strings.ReplaceAll(row.Key, ".", "-"))
 		variable := prefix + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(row.Key))
 		if v, ok := os.LookupEnv(variable); ok {
-			s.Value, s.Source = v, "environment"
+			s.Value, s.Source = v, SourceEnvironment
 		}
 		switch {
 		case flag != nil && flag.Changed:
-			s.Value, s.Source = flag.Value.String(), "flag"
-		case s.Source == "environment":
+			s.Value, s.Source = flag.Value.String(), SourceFlag
+		case s.Source == SourceEnvironment:
 		case row.Set:
-			s.Source = "config file"
+			s.Source = SourceFile
 		}
 		if keys[i].Secret || secretName.MatchString(row.Key) {
 			s.Value = Redacted
 		}
 		out = append(out, s)
 	}
-	return out
+	return out, nil
 }
 
-// environment is every NW_ variable, its value redacted unless the name is safe, and the values it redacted.
-func environment() ([]Variable, []string) {
+// variables is every NW_ variable, its value redacted unless the name is safe, and the values it redacted.
+func variables() ([]Variable, []string) {
 	out := []Variable{}
 	var hidden []string
 	for _, kv := range os.Environ() {
@@ -343,14 +379,15 @@ func scrub(body []byte, hidden []string) []byte {
 // summaryOf is the short .txt beside the report.
 func summaryOf(r Report) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s (line %d, commit %s, mankit %s)\n", r.Tool.Name, r.Tool.Version, r.Tool.Line, r.Tool.Commit, r.Tool.Mankit)
-	fmt.Fprintf(&b, "system: %s/%s wsl=%t\n", r.System.OS, r.System.Arch, r.System.WSL)
-	fmt.Fprintf(&b, "command: %s\n", r.Command)
-	fmt.Fprintf(&b, "took: %dms, %d steps\n", r.Millis, len(r.Steps))
-	if r.Result.OK {
+	e, c := r.Spec.Environment, r.Spec.Command
+	fmt.Fprintf(&b, "%s %s (line %d, commit %s, mankit %s)\n", c.Program, r.Metadata.Version, e.Line, e.Commit, e.Mankit)
+	fmt.Fprintf(&b, "system: %s/%s wsl=%t\n", e.OS, e.Arch, e.WSL)
+	fmt.Fprintf(&b, "command: %s\n", c.Line)
+	fmt.Fprintf(&b, "took: %dms, %d steps\n", c.Millis, len(r.Spec.Steps))
+	if r.Spec.Result.OK {
 		fmt.Fprintln(&b, "result: ok")
 	} else {
-		fmt.Fprintf(&b, "result: failed (exit %d): %s\n", r.Result.Exit, r.Result.Error)
+		fmt.Fprintf(&b, "result: failed (exit %d): %s\n", r.Spec.Result.Exit, r.Spec.Result.Error)
 	}
 	return b.String()
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/diagnose"
 	"go.naywee.com/mankit/v5/helpout"
@@ -90,12 +91,15 @@ func reportPath(t *testing.T, r ran) string {
 	return strings.TrimSpace(after)
 }
 
-// read is the report at path, and its bytes with the summary's.
+// read is the report at path, checked against its schema in contracts, and its bytes with the summary's.
 func read(t *testing.T, path string) (diagnose.Report, []byte) {
 	t.Helper()
 	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := contracts.Validate("mankit/v5/diagnostics-report.schema.json", body); err != nil {
+		t.Fatalf("not a DiagnosticsReport: %v\n%s", err, body)
 	}
 	summary, err := os.ReadFile(strings.TrimSuffix(path, ".json") + ".txt")
 	if err != nil {
@@ -122,28 +126,30 @@ func TestAReportOnSuccess(t *testing.T) {
 		t.Errorf("only this user reads a report: %v, %v", info.Mode(), err)
 	}
 	rep, _ := read(t, path)
-	if rep.Tool.Name != "nw-lantern" || rep.Tool.ID != "lantern" || rep.Tool.Version != "1.4.0" {
-		t.Errorf("tool %+v", rep.Tool)
+	m, spec := rep.Metadata, rep.Spec
+	if rep.APIVersion != diagnose.APIVersion || rep.Kind != diagnose.Kind || m.Tool != "lantern" || m.Version != "1.4.0" || filepath.Base(path) != m.ID+".json" {
+		t.Errorf("head %s %s %+v", rep.APIVersion, rep.Kind, m)
 	}
-	if rep.System.OS != runtime.GOOS || rep.System.Arch != runtime.GOARCH {
-		t.Errorf("system %+v", rep.System)
+	if spec.Environment.OS != runtime.GOOS || spec.Environment.Arch != runtime.GOARCH {
+		t.Errorf("environment %+v", spec.Environment)
 	}
-	if rep.Command != "nw-lantern lamp light --diagnose" {
-		t.Errorf("command %q", rep.Command)
+	c := spec.Command
+	if c.Program != "nw-lantern" || c.Line != "nw-lantern lamp light --diagnose" || c.End.Before(c.Start) || c.Millis < 0 {
+		t.Errorf("command %+v", c)
 	}
-	if !rep.Result.OK || rep.Result.Exit != 0 || rep.End.Before(rep.Start) || rep.Millis < 0 {
-		t.Errorf("result %+v, %v to %v", rep.Result, rep.Start, rep.End)
+	if !spec.Result.OK || spec.Result.Exit != 0 {
+		t.Errorf("result %+v", spec.Result)
 	}
-	if len(rep.Steps) != 2 || rep.Steps[0].Name != "warm up" || rep.Steps[0].Error != "" || rep.Steps[1].Name != "glow" || rep.Steps[1].Error != "dim" || rep.Steps[1].Start.Before(rep.Steps[0].Start) {
-		t.Errorf("steps %+v", rep.Steps)
+	if s := spec.Steps; len(s) != 2 || s[0].Name != "warm up" || s[0].Error != "" || s[1].Name != "glow" || s[1].Error != "dim" || s[1].Start.Before(s[0].Start) {
+		t.Errorf("steps %+v", s)
 	}
-	if rep.Paths.Project != "/srv/lantern-project" || rep.Paths.Data == "" || rep.Paths.Config == "" || rep.Paths.Logs == "" {
-		t.Errorf("paths %+v", rep.Paths)
+	if p := spec.Paths; p.Project != "/srv/lantern-project" || p.Data == "" || p.Config == "" || p.Logs == "" {
+		t.Errorf("paths %+v", p)
 	}
-	if len(rep.Facts) != 1 || rep.Facts[0].(map[string]any)["lamps"] != 3.0 {
-		t.Errorf("facts %+v", rep.Facts)
+	if f, ok := spec.Facts["lantern"].(map[string]any); !ok || len(spec.Facts) != 1 || f["lamps"] != 3.0 {
+		t.Errorf("facts %+v", spec.Facts)
 	}
-	if len(rep.LeftOut) == 0 {
+	if len(spec.LeftOut) == 0 {
 		t.Error("the report says what it left out")
 	}
 }
@@ -159,8 +165,8 @@ func TestAReportOnFailure(t *testing.T) {
 		t.Errorf("the error ends with the report's path: %q", r.err.Error())
 	}
 	rep, _ := read(t, reportPath(t, r))
-	if rep.Result.OK || rep.Result.Exit != 1 || len(rep.Result.Codes) != 1 || rep.Result.Codes[0] != (diagnose.Code{Type: problem.TypeFailed, Reason: "bulb"}) {
-		t.Errorf("result %+v", rep.Result)
+	if res := rep.Spec.Result; res.OK || res.Exit != 1 || len(res.Codes) != 1 || res.Codes[0] != (diagnose.Code{Type: problem.TypeFailed, Reason: "bulb"}) {
+		t.Errorf("result %+v", res)
 	}
 }
 
@@ -169,13 +175,13 @@ func TestSettingsShowWhereTheirValueCameFrom(t *testing.T) {
 	t.Setenv("NW_LANTERN_THEME", "nord")
 	rep, _ := read(t, reportPath(t, run(t, "lamp", "light", "--colour", "teal", "--diagnose")))
 	got := map[string]diagnose.Setting{}
-	for _, s := range rep.Settings {
+	for _, s := range rep.Spec.Settings {
 		got[s.Key] = s
 	}
 	for key, want := range map[string]diagnose.Setting{
-		"colour":    {Key: "colour", Value: "teal", Source: "flag"},
-		"theme":     {Key: "theme", Value: "nord", Source: "environment"},
-		"api-token": {Key: "api-token", Value: diagnose.Redacted, Source: "default"},
+		"colour":    {Key: "colour", Value: "teal", Source: diagnose.SourceFlag},
+		"theme":     {Key: "theme", Value: "nord", Source: diagnose.SourceEnvironment},
+		"api-token": {Key: "api-token", Value: diagnose.Redacted, Source: diagnose.SourceDefault},
 	} {
 		if got[key] != want {
 			t.Errorf("%s: %+v, want %+v", key, got[key], want)
@@ -203,14 +209,14 @@ func TestNoSecretIsInTheReport(t *testing.T) {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	if bytes.Contains(both, []byte(home)) || !strings.Contains(rep.Result.Error, filepath.Join("~", "lamps")) {
-		t.Errorf("the home folder is written as ~: %q", rep.Result.Error)
+	if bytes.Contains(both, []byte(home)) || !strings.Contains(rep.Spec.Result.Error, filepath.Join("~", "lamps")) {
+		t.Errorf("the home folder is written as ~: %q", rep.Spec.Result.Error)
 	}
-	if !strings.Contains(rep.Command, "--token="+diagnose.Redacted) || !strings.Contains(rep.Command, "--client-secret="+diagnose.Redacted) {
-		t.Errorf("command %q", rep.Command)
+	if line := rep.Spec.Command.Line; !strings.Contains(line, "--token="+diagnose.Redacted) || !strings.Contains(line, "--client-secret="+diagnose.Redacted) {
+		t.Errorf("command %q", line)
 	}
 	vars := map[string]string{}
-	for _, v := range rep.Environment {
+	for _, v := range rep.Spec.Variables {
 		vars[v.Name] = v.Value
 	}
 	if vars["NW_ACTOR"] != "sample-actor" || vars["NW_LANTERN_DEBUG"] != "verbose" || vars["NW_LICENSE_KEY"] != diagnose.Redacted || vars["NW_LANTERN_API_TOKEN"] != diagnose.Redacted {
@@ -279,8 +285,8 @@ func TestWSLIsDetected(t *testing.T) {
 		restore := diagnose.FakeWSL(on)
 		rep, _ := read(t, reportPath(t, run(t, "lamp", "light", "--diagnose")))
 		restore()
-		if rep.System.WSL != on {
-			t.Errorf("wsl %v, want %v", rep.System.WSL, on)
+		if rep.Spec.Environment.WSL != on {
+			t.Errorf("wsl %v, want %v", rep.Spec.Environment.WSL, on)
 		}
 	}
 }
