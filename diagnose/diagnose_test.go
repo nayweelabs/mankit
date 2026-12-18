@@ -52,6 +52,7 @@ func lantern() *cobra.Command {
 	light.Flags().String("dsn", "", "where the lamps are kept, a secret setting")
 	light.Flags().String("header", "", "a header to send")
 	light.Flags().StringArrayP("add-header", "H", nil, "a header to send, again for each")
+	light.Flags().StringSlice("api-token", nil, "a token, again for each")
 	note := light.Flags().String("note", "", "a note the failure quotes")
 	light.Flags().String("colour", "", "the colour")
 	light.Flags().StringP("output", "o", "table", "output format")
@@ -473,10 +474,22 @@ func TestAHiddenHeadersTokenIsTakenOutOfOtherText(t *testing.T) {
 		{"Cookie: session=ses-invented-0021", "session=ses-invented-0021"},
 		{"Set-Cookie: id=ses-invented-0022", "id=ses-invented-0022"},
 		{"Bearer tok-invented-0023", "tok-invented-0023"},
+		{"Authorization: BEARER tok-invented-0024", "tok-invented-0024"},
+		{"bearer tok-invented-0025", "tok-invented-0025"},
 	} {
 		rep, both := read(t, reportPath(t, run(t, "lamp", "light", "--fail", "--note", c.token, c.header, "--diagnose")))
 		if bytes.Contains(both, []byte(c.token)) || !strings.HasSuffix(rep.Spec.Command.Line, " "+diagnose.Redacted) {
 			t.Errorf("%s: command %q\n%s", c.header, rep.Spec.Command.Line, both)
 		}
+	}
+}
+
+func TestEachItemOfARepeatedSecretFlagIsTakenOutOfOtherText(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	first, second := "tok-invented-rep-0026", "tok-invented-rep-0027"
+	r := run(t, "lamp", "light", "--fail", "--api-token", first, "--api-token", second, "--note", first+" and "+second, "--diagnose")
+	rep, both := read(t, reportPath(t, r))
+	if bytes.Contains(both, []byte(first)) || bytes.Contains(both, []byte(second)) || !strings.Contains(rep.Spec.Command.Line, "--api-token="+diagnose.Redacted) {
+		t.Errorf("command %q\n%s", rep.Spec.Command.Line, both)
 	}
 }

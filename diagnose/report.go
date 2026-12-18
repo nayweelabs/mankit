@@ -314,22 +314,27 @@ func credential(v string) []string {
 		rest = strings.TrimSpace(after)
 		out = append(out, rest)
 	}
-	if token, ok := strings.CutPrefix(strings.TrimSpace(rest), "Bearer "); ok {
-		out = append(out, strings.TrimSpace(token))
-	} else if token, ok := strings.CutPrefix(strings.TrimSpace(rest), "bearer "); ok {
-		out = append(out, strings.TrimSpace(token))
+	if m := bearer.FindStringSubmatch(rest); m != nil {
+		out = append(out, m[1])
 	}
 	return out
 }
 
+// bearer is a bearer token, the word in any case.
+var bearer = regexp.MustCompile(`(?i)^\s*bearer\s+(\S+)`)
+
+// items is each value of f: each item of a repeatable flag such as --token a --token b, else its one value.
+func items(f *pflag.Flag) []string {
+	if sv, ok := f.Value.(pflag.SliceValue); ok {
+		return sv.GetSlice()
+	}
+	return []string{f.Value.String()}
+}
+
 // credentials are the credentials (credential) in f's value, each item of a repeatable flag such as -H looked at on its own.
 func credentials(f *pflag.Flag) []string {
-	items := []string{f.Value.String()}
-	if sv, ok := f.Value.(pflag.SliceValue); ok {
-		items = sv.GetSlice()
-	}
 	var out []string
-	for _, item := range items {
+	for _, item := range items(f) {
 		out = append(out, credential(item)...)
 	}
 	return out
@@ -351,6 +356,10 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 		switch {
 		case secretFlag[f.Name], secretName.MatchString(f.Name):
 			hidden.add(v)
+			// A repeatable one prints its items as one value; each is taken out of other fields on its own.
+			for _, item := range items(f) {
+				hidden.add(item)
+			}
 		case len(creds) > 0:
 			// The whole flag goes, as a repeatable one prints every item in one value.
 			hidden.add(v)
