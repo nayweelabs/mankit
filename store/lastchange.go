@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"go.naywee.com/mankit/v5/actor"
@@ -29,6 +30,16 @@ type LastChange struct {
 	App   string
 	At    time.Time
 	Keys  []Key
+}
+
+// Covers says whether this change is the one that left key as a reader found it changed at changed, such as a file's modification time:
+// key is one it wrote, or inside one, and it was made no earlier than that. A reader names its actor only then; another writer close by,
+// or one outside the store that left no record, is not taken for it, and the reader names who runs it instead.
+func (l LastChange) Covers(key Key, changed time.Time) bool {
+	if l.At.Before(changed) {
+		return false
+	}
+	return slices.ContainsFunc(l.Keys, func(k Key) bool { return k == key || strings.HasPrefix(string(k), string(key)+"/") })
 }
 
 // lastChangeFile is LastChange as the file holds it (contracts mankit/v5 store-last-change).

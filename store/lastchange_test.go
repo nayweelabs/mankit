@@ -2,9 +2,12 @@ package store_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	contracts "go.naywee.com/contracts/v2"
 
@@ -68,5 +71,64 @@ func TestNoChangeYetIsNoLastChange(t *testing.T) {
 	s := served(t, fresh(t))
 	if _, ok, err := s.LastChange("shop"); ok || err != nil {
 		t.Fatalf("%v, %v", ok, err)
+	}
+}
+
+// A turn folder inside a project git tracks, as a design's .designer/ is: who made the last change never shows in git status, as the queue's own .gitignore holds it.
+func TestWhoMadeTheLastChangeNeverShowsInGitStatus(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := fresh(t)
+	s := served(t, dir)
+	// The served folder is the project, so the data folder the test keeps beside it is not in it.
+	project := filepath.Join(dir, "served")
+	gitIn := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", project}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	gitIn("init", "-q")
+	if err := s.Change(ctx, "shop", "add an order", func(tx store.Tx) error {
+		return tx.Put("shop/order-1.yml", []byte("total: 3\n"), store.Absent())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.LastChange("shop"); !ok {
+		t.Fatal("no last change was left")
+	}
+	status := strings.TrimSpace(gitIn("status", "--porcelain", "--untracked-files=all"))
+	if status != "?? shop/order-1.yml" {
+		t.Fatalf("git status shows more than the order:\n%s", status)
+	}
+}
+
+func TestALastChangeCoversOnlyTheKeysItWroteFromItsTimeOn(t *testing.T) {
+	s := served(t, fresh(t))
+	before := time.Now().Add(-time.Second)
+	if err := s.Change(ctx, "shop", "add an order", func(tx store.Tx) error {
+		return tx.Put("shop/order-1.yml", []byte("total: 3\n"), store.Absent())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	last, _, _ := s.LastChange("shop")
+	for _, c := range []struct {
+		key     store.Key
+		changed time.Time
+		want    bool
+	}{
+		{"shop/order-1.yml", before, true},
+		{"shop", before, true},
+		{"shop/order-2.yml", before, false},
+		{"sho", before, false},
+		{"shop/order-1.yml", last.At.Add(time.Second), false},
+	} {
+		if got := last.Covers(c.key, c.changed); got != c.want {
+			t.Errorf("Covers(%s, %s) = %v, want %v", c.key, c.changed, got, c.want)
+		}
 	}
 }
