@@ -284,7 +284,8 @@ func TestAStreamRefusesAReplayThatIsNoCount(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	var env serve.Envelope
-	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil || resp.StatusCode != http.StatusBadRequest || len(env.Errors) != 1 || env.Errors[0].Reason != events.ReasonBadReplay {
+	// The test app's contract v1 answers on envelope/v1, where a reason is the error's type.
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil || resp.StatusCode != http.StatusBadRequest || len(env.Errors) != 1 || env.Errors[0].Type != events.ReasonBadReplay {
 		t.Fatalf("status %d, errors %+v, %v", resp.StatusCode, env.Errors, err)
 	}
 }
