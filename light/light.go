@@ -54,7 +54,7 @@ type tickMsg struct{}
 type Light struct {
 	focused   bool
 	refreshed time.Time // when the last refresh landed
-	jobs      []job     // running work, oldest first
+	jobs      *[]job    // running work, oldest first; replaced, never changed in place, so Light stays comparable and a copy keeps its own
 	last      Job       // the last id given out
 	frame     int
 	ticking   bool // a tick is on its way, so Next starts no second one
@@ -86,39 +86,52 @@ func (l *Light) Update(msg tea.Msg) bool {
 // the spinner when it is not turning yet; nil otherwise.
 func (l *Light) Busy(label string) (Job, tea.Cmd) {
 	l.last++
-	l.jobs = append(l.jobs, job{id: l.last, label: label})
+	old := l.list()
+	js := append(old[:len(old):len(old)], job{id: l.last, label: label})
+	l.jobs = &js
 	return l.last, l.Next()
 }
 
 // Idle ends a job; ending one twice, or the zero Job, does nothing.
 func (l *Light) Idle(id Job) {
-	for i, j := range l.jobs {
+	js := l.list()
+	for i, j := range js {
 		if j.id == id {
-			l.jobs = append(l.jobs[:i:i], l.jobs[i+1:]...)
+			left := append(js[:i:i], js[i+1:]...)
+			l.jobs = &left
 			return
 		}
 	}
 }
 
+// list is the running work; nil before the first Busy.
+func (l Light) list() []job {
+	if l.jobs == nil {
+		return nil
+	}
+	return *l.jobs
+}
+
 // Working reports whether any job runs.
-func (l Light) Working() bool { return len(l.jobs) > 0 }
+func (l Light) Working() bool { return len(l.list()) > 0 }
 
 // Clue is the newest job's label, with "+N" for the others; empty when idle.
 func (l Light) Clue() string {
-	switch n := len(l.jobs); n {
+	js := l.list()
+	switch n := len(js); n {
 	case 0:
 		return ""
 	case 1:
-		return l.jobs[0].label
+		return js[0].label
 	default:
-		return fmt.Sprintf("%s +%d", l.jobs[n-1].label, n-1)
+		return fmt.Sprintf("%s +%d", js[n-1].label, n-1)
 	}
 }
 
 // Next is the spinner's next tick while a job runs and motion is on; nil
 // otherwise, and nil while a tick is already on its way.
 func (l *Light) Next() tea.Cmd {
-	if len(l.jobs) == 0 || l.still || l.ticking {
+	if !l.Working() || l.still || l.ticking {
 		return nil
 	}
 	l.ticking = true
@@ -143,9 +156,9 @@ func (l Light) Render(s Style, failing bool) string {
 	switch {
 	case failing:
 		return "🔴 " + s.Error.Render("not updating")
-	case len(l.jobs) > 0 && l.still:
+	case l.Working() && l.still:
 		return "🔵 " + s.Dim.Render(l.Clue())
-	case len(l.jobs) > 0:
+	case l.Working():
 		return "🔵 " + frames[l.frame] + " " + s.Dim.Render(l.Clue())
 	case !l.focused:
 		return "🟡 " + s.Dim.Render("background")

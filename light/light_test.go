@@ -58,7 +58,11 @@ func TestBusyShowsTheClueAndGoesBack(t *testing.T) {
 
 func TestSeveralJobsShowTheNewestPlusTheRest(t *testing.T) {
 	l := New()
+	before := l
 	first, _ := l.Busy("reading status")
+	if before.Working() || before == l {
+		t.Fatal("a copy taken before Busy keeps its own, idle state")
+	}
 	if _, cmd := l.Busy("pushing"); cmd != nil {
 		t.Fatal("a second job starts no second spinner")
 	}
