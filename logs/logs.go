@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/term"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/problem"
 )
 
@@ -29,7 +30,7 @@ type Record struct {
 	Resource       map[string]string `json:"resource"`
 }
 
-// New is a logger writing records to w for the app id at version, at Info and above; more handlers, such as the telemetry feature's, get every record too.
+// New is a logger writing records to w for the app id at version, at Info and above, each with the actor; more handlers, such as the telemetry feature's, get every record too.
 // A person at a terminal reads each record as one plain line, "<id>: <body>", with a Problem's detail after it; anything else, a pipe, a file or a container's log, gets the JSON lines.
 func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	var h slog.Handler = &handler{out: &out{w: w}, level: slog.LevelInfo, human: terminal(w),
@@ -37,8 +38,16 @@ func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	if len(more) > 0 {
 		h = fan(append([]slog.Handler{h}, more...))
 	}
-	return slog.New(h)
+	return slog.New(h).With(ActorKey, whoRuns{})
 }
+
+// ActorKey is the attribute every record carries: who runs the process (actor, G-STACK-20), so a reader of the log sees who did what.
+const ActorKey = "actor"
+
+// whoRuns is the actor's name, read only when a record is written, so a command that logs nothing never asks git.
+type whoRuns struct{}
+
+func (whoRuns) LogValue() slog.Value { return slog.StringValue(actor.Who().Name) }
 
 // out is a writer shared by a handler and every one derived from it, written one record at a time.
 type out struct {
