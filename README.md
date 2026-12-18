@@ -29,7 +29,7 @@ three, instead of being made three times.
 | `ask` | Asking before a CLI verb changes anything, in the style the user picked for that type of change (`name`, `yes-no`, `never`); refused without `--yes` when there is no terminal |
 | `prefs` | What every app adds beside `settings/cli`: `<app> confirm list`, `<app> location list`, `config set confirm.<type>`, and `prefs.Asker`, which asks in the app's styles and saves a remembered answer |
 | `serve` | The server every app shares: the token guard, the contract, answers in the contracts envelope, asking before a change over HTTP, and `serve [--detach]`, `server list`, `server stop`, `server link`, `server logs`, `server events`, `server token renew`, `mcp` (see [Serve](#serve)) |
-| `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`). Every log record, every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
+| `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`). Every log record (`actor` and `actorsource`), every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; a feature of the app's list, off means no stream (see [Events](#events)) |
@@ -549,13 +549,17 @@ and reads none; Ctrl+C stops only the watching, never the server.
 The page reads the same two, for its console (Events and Logs): `GET
 /api/events?replay=<n>`, and `GET /api/logs`, a detached server's own log as
 Server-Sent Events, read as `server logs` reads it. Each frame is one record
-(contracts mankit/v5 `log-record`) with its timestamp as its id, scrubbed of
-secrets; a line that is no record, such as a crash's, is never sent. It sends
+(contracts mankit/v5 `log-record`) with its place in the log as its id
+(`<generation>:<offset>`, so a page resumes exactly across a rotation),
+scrubbed of secrets; a line that is no record, such as a crash's, is never sent. It sends
 the newest `?replay=<n>` records (500 without it) from `?since=` on, of
 `?level=` and above, then the replayed comment, then each new record; with
 `Last-Event-ID`, only the records after it. It is the feature `serve.Console`,
 pro (a pro or enterprise license, or the trial, opens it): an app adds it to
 its list, as it adds `events.Feature`, once its contract answers mankit/v5.
+The console reads `GET /api/events` too: the stream runs while the console is
+on though the feature events, events going out (enterprise), is off
+(`serve.AlsoServed`).
 `server logs` and `server events` need no console: they stay free of it.
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
