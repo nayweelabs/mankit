@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,16 +18,21 @@ import (
 
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/serve"
 )
 
 // The page's log stream: GET /api/logs, the feature console.
 
-// consoleApp answers mankit/v5 in its newest contract, as an app with the pro feature console must (CheckFeatures).
-var consoleApp = serve.App{ID: "shop", Command: "shop", Version: "6.0.0", Addr: "127.0.0.1:0", Contracts: []serve.Contract{
-	{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}, {Version: "v3", Org: "elderlygate", Envelope: "v2"},
-	{Version: "v4", Org: "elderlygate", Envelope: "v2"}, {Version: "v5", Org: "naywee", Envelope: "v3", Mankit: "v4"}, {Version: "v6", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+// consoleApp answers mankit/v5 in every contract, as an app with the pro feature console must (CheckFeatures).
+var consoleApp = serve.App{ID: "acme-app", Version: "1.0.0", Addr: "127.0.0.1:0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+
+// consoleMachine gives the test its own data folder and leaves consoleApp's token there.
+func consoleMachine(t *testing.T) {
+	t.Helper()
+	writeToken(t, filepath.Join(filepath.Dir(filepath.Dir(machine(t))), home.Folder(consoleApp.ID), "servers"), token)
+}
 
 // consoleList is a feature list holding the console, switched off when off.
 func consoleList(off bool) *features.List {
@@ -46,7 +52,7 @@ func logRecord(at time.Time, body, level string, number int) string {
 // logServer serves the test site with list as its features, logging to a file of its own holding lines; it gives the address and the log's path.
 func logServer(t *testing.T, list *features.List, logged bool, lines ...string) (string, string) {
 	t.Helper()
-	writeToken(t, machine(t), token)
+	consoleMachine(t)
 	path := filepath.Join(t.TempDir(), "server.log")
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -154,8 +160,45 @@ func TestTheLogStreamResumesExactlyAfterARotation(t *testing.T) {
 	if _, data := replayed(t, addr, "", map[string]string{"Last-Event-ID": ids[1]}); len(data) != 1 || !strings.Contains(data[0], `"third"`) {
 		t.Fatalf("after %s sends %q, want only the third", ids[1], data)
 	}
-	if _, data := replayed(t, addr, "", map[string]string{"Last-Event-ID": "000000000000:7"}); len(data) != 3 {
-		t.Fatalf("after a place no file holds sends %q, want every record", data)
+	// A place no kept file holds: the gap record first, the server's own, then the newest ?replay.
+	_, data := replayed(t, addr, "?replay=2", map[string]string{"Last-Event-ID": "000000000000:7"})
+	if len(data) != 3 || !strings.Contains(data[0], serve.LogGapBody) || !strings.Contains(data[0], `"lastKnown":"000000000000:7"`) || !strings.Contains(data[2], `"third"`) {
+		t.Fatalf("after a place no file holds sends %q, want the gap, then the newest two", data)
+	}
+	if err := contracts.Validate("mankit/v5/log-record.schema.json", []byte(data[0])); err != nil {
+		t.Fatalf("the gap is not a contracts log record: %v\n%s", err, data[0])
+	}
+}
+
+// With Last-Event-ID the stream sends everything after it, however many: ?replay caps only a stream that comes with no place.
+func TestAResumeIsNotCutToTheReplay(t *testing.T) {
+	at := time.Now().Add(-time.Minute)
+	var lines []string
+	for i := range 6 {
+		lines = append(lines, logRecord(at.Add(time.Duration(i)*time.Second), fmt.Sprintf("line-%d", i), "INFO", 9))
+	}
+	addr, _ := logServer(t, consoleList(false), true, lines...)
+	ids, _ := replayed(t, addr, "", nil)
+	if _, data := replayed(t, addr, "?replay=2", map[string]string{"Last-Event-ID": ids[0]}); len(data) != 5 || !strings.Contains(data[0], "line-1") {
+		t.Fatalf("after %s with ?replay=2 sends %d records, want the 5 after it", ids[0], len(data))
+	}
+	// A replay past the most is taken as the most, not refused.
+	if _, data := replayed(t, addr, "?replay=99999", nil); len(data) != 6 {
+		t.Fatalf("?replay=99999 sends %d, want all 6", len(data))
+	}
+}
+
+func TestTooManyLogStreamsAreRefused(t *testing.T) {
+	addr, _ := logServer(t, consoleList(false), true, logRecord(time.Now(), "serving", "INFO", 9))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for range serve.LogStreams {
+		frames(t, bufio.NewReader(logStream(t, ctx, addr, "", nil).Body))
+	}
+	resp := logStream(t, ctx, addr, "", nil)
+	var env serve.Envelope
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil || resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(envJSON(env), serve.ReasonTooManyStreams) {
+		t.Fatalf("status %d, errors %+v, %v", resp.StatusCode, env.Errors, err)
 	}
 }
 
@@ -259,7 +302,7 @@ func TestTheEventsStreamRunsWithEventsAndTheConsoleOff(t *testing.T) {
 		Causes: map[string]events.Cause{"POST /api/greeting": {Type: "designer.greeting.changed"}}, Actor: true, Heartbeat: 50 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
-	writeToken(t, machine(t), token)
+	consoleMachine(t)
 	s := site(nil)
 	s.Features = list
 	for i := range s.Routes {
