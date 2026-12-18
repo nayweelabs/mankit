@@ -690,8 +690,11 @@ are contracts mankit/v5 `license-payload`'s `tier`, and `Tier.AtLeast` follows
 it. `Feature.TierOrFree()` names an empty tier free, so no app restates it.
 Only a lockable feature can be locked (ADR-L2, L9): a closer
 `By: features.License` never closes a free one. A tier the list does not know
-is a wrong wiring too, and so is a pro feature while a contract of the app
-answers a mankit set before v5 (`serve.App.CheckFeatures`, `Contract.Mankit`).
+is a wrong wiring too, and so is a pro feature while no contract of the app
+answers mankit/v5 (`serve.App.CheckFeatures`, `Contract.Mankit`). A contract on
+a set before v5 answers `feature list` and `license show` without the pro
+features, their counts too, as those sets have no pro tier; the license gates
+the feature whatever contract a reader asks for.
 `events.Feature` is enterprise (ADR-E9).
 `WithLookup` and `Attach` come before serving; the store's funcs, the lookup
 and the closers are called on every request and must be safe for concurrent
