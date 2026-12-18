@@ -535,28 +535,53 @@ func TestAChangeAnotherProcessMadeNamesThatProcesssActor(t *testing.T) {
 		t.Fatalf("the server runs as %+v, want %s", who, serverActor)
 	}
 	dir, live := watchedFolder(t)
-	writeAs(t, dir, "alice", "order-1.yml")
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
 	e, _ := live.next(t)
 	if e.Actor != "alice" || e.ActorSource != actor.FromEnv || e.Subject != "order-1.yml" {
 		t.Fatalf("event %+v, want alice's order-1.yml", e)
 	}
 }
 
-// Two writers close together never swap names: an event takes the last change's actor only when that change wrote its file, at or after the file changed; else the server's.
+// Two writers close together never swap names: an event names the change that left exactly the bytes found, so each file is its own writer's.
 func TestTwoQuickWritersAreNeverTakenForEachOther(t *testing.T) {
 	dir, live := watchedFolder(t)
-	writeAs(t, dir, "alice", "order-1.yml")
-	writeAs(t, dir, "carol", "order-2.yml")
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	writeAs(t, dir, "carol", "order-2.yml", "total: 4\n")
 	got := map[string]events.Event{}
 	for len(got) < 2 {
 		e, _ := live.next(t)
 		got[e.Subject] = e
 	}
-	if first := got["order-1.yml"]; first.Actor != "alice" && first.Actor != serverActor {
-		t.Fatalf("alice's file is named %+v", first)
+	if e := got["order-1.yml"]; e.Actor != "alice" || e.ActorSource != actor.FromEnv {
+		t.Fatalf("alice's file is named %+v", e)
 	}
-	if second := got["order-2.yml"]; second.Actor != "carol" || second.ActorSource != actor.FromEnv {
-		t.Fatalf("carol's file is named %+v", second)
+	if e := got["order-2.yml"]; e.Actor != "carol" || e.ActorSource != actor.FromEnv {
+		t.Fatalf("carol's file is named %+v", e)
+	}
+}
+
+// Two writers of the same file close together: each event names the writer whose bytes it found, never the other.
+func TestTwoQuickWritersOfOneFileEachNameTheirOwn(t *testing.T) {
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	e, _ := live.next(t)
+	writeAs(t, dir, "carol", "order-1.yml", "total: 4\n")
+	f, _ := live.next(t)
+	if e.Actor != "alice" || f.Actor != "carol" {
+		t.Fatalf("events name %q then %q, want alice then carol", e.Actor, f.Actor)
+	}
+}
+
+// A file a writer outside the store left names nobody the store kept: the event names who runs the server.
+func TestAFileNoStoreChangeLeftIsTheServersActor(t *testing.T) {
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	live.next(t)
+	if err := os.WriteFile(filepath.Join(dir, "order-1.yml"), []byte("edited by hand\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := live.next(t); e.Actor != serverActor {
+		t.Fatalf("event %+v, want %s", e, serverActor)
 	}
 }
 
@@ -602,8 +627,11 @@ func watchedFolder(t *testing.T) (string, *stream) {
 				}
 				seen[en.Name()] = info.ModTime()
 				f := events.Found{Type: "shop.item.added", Subject: en.Name()}
-				if last, ok, err := scope.LastChange(""); err == nil && ok && last.Covers(store.Key(en.Name()), info.ModTime()) {
-					f.Actor = last.Actor
+				// Named by the change that left exactly what is there now, else by who runs the server.
+				if item, there, err := scope.Get(store.Key(en.Name())); err == nil && there {
+					if who, ok, err := scope.WhoLeft("", store.Key(en.Name()), item.Sum); err == nil && ok {
+						f.Actor = who
+					}
 				}
 				send(f)
 			}
@@ -616,11 +644,11 @@ func watchedFolder(t *testing.T) (string, *stream) {
 	return dir, live
 }
 
-// writeAs is another process, run as name, writing file into dir through the store, as a CLI does.
-func writeAs(t *testing.T, dir, name, file string) {
+// writeAs is another process, run as name, writing body to file in dir through the store, as a CLI does.
+func writeAs(t *testing.T, dir, name, file, body string) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	cmd.Env = append(os.Environ(), "NW_ACTOR="+name, writeIn+"="+dir, writeFile+"="+file)
+	cmd.Env = append(os.Environ(), "NW_ACTOR="+name, writeIn+"="+dir, writeFile+"="+file, writeBody+"="+body)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s's process: %v\n%s", name, err, out)
 	}

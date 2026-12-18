@@ -76,7 +76,7 @@ type Config struct {
 	Keep      int           // how many events are kept for Last-Event-ID; zero is 256
 	Streams   int           // how many streams may be open at once; zero is 64
 	// Actor stamps every event with who made the change it reports (G-STACK-20), as contracts event/v2 says: a route's, the actor of its request
-	// (the NW-Actor header of a signed-in request, else who runs the server); a Source's, Found.Actor, read from the store's last change; any other, who runs the server.
+	// (the NW-Actor header of a signed-in request, else who runs the server); a Source's, Found.Actor, read from the store's change log (store.Scope.WhoLeft); any other, who runs the server.
 	// Off sends event/v1, for an app whose contract's events still name it, as event/v1 takes no field beyond its own.
 	Actor bool
 }
@@ -99,7 +99,7 @@ type Found struct {
 	Thing   string // the thing it is about, the source's second part, such as a project; empty is Config.Thing
 	Subject string // the id of the thing that changed
 	Data    any    // the event's data
-	// Actor is who made the change, such as store.Scope.LastChange's actor for the thing; empty is who runs the server.
+	// Actor is who made the change, such as store.Scope.WhoLeft's for the key and what the Source found there; empty is who runs the server.
 	Actor actor.Actor
 }
 

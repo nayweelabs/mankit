@@ -15,6 +15,9 @@ const writeIn = "NW_MANKIT_TEST_EVENTS_WRITE_IN"
 // writeFile is the file that process writes.
 const writeFile = "NW_MANKIT_TEST_EVENTS_WRITE_FILE"
 
+// writeBody is what that process writes.
+const writeBody = "NW_MANKIT_TEST_EVENTS_WRITE_BODY"
+
 // serverActor is who runs the servers of these tests, so an event that names another made its change elsewhere.
 const serverActor = "bob"
 
@@ -32,7 +35,7 @@ func writeAsAnotherProcess(dir string) int {
 	if err == nil {
 		defer s.Close()
 		err = s.Change(context.Background(), "", "add an order", func(tx store.Tx) error {
-			return tx.Put(store.Key(os.Getenv(writeFile)), []byte("total: 3\n"), store.Anything())
+			return tx.Put(store.Key(os.Getenv(writeFile)), []byte(os.Getenv(writeBody)), store.Anything())
 		})
 	}
 	if err != nil {
