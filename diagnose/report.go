@@ -120,12 +120,12 @@ type Paths struct {
 	Project string `json:"project,omitempty"`
 }
 
-// The sources of a setting's value, strongest first (G-STACK-19).
+// The sources of a setting's value, strongest first (G-STACK-19), as settings names them.
 const (
-	SourceFlag        = "flag"
-	SourceEnvironment = "environment"
-	SourceFile        = "file"
-	SourceDefault     = "default"
+	SourceFlag        = settings.SourceFlag
+	SourceEnvironment = settings.SourceEnvironment
+	SourceFile        = settings.SourceFile
+	SourceDefault     = settings.SourceDefault
 )
 
 // Setting is one setting's value and where it came from; Value is nil when it is redacted.
@@ -430,28 +430,18 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	if err != nil {
 		return out, hidden, err
 	}
-	for i, row := range rows {
+	// The sources are config list's, from the same Load and Flags, so the two always agree.
+	for i, row := range settings.Flags(rows, keys, cmd.Flags()) {
 		value := row.Value
-		s := Setting{Key: row.Key, Source: SourceDefault}
-		flag := cmd.Flags().Lookup(strings.ReplaceAll(row.Key, ".", "-"))
-		variable := settings.Variable(id, row.Key)
-		if v, ok := os.LookupEnv(variable); ok {
-			value, s.Source = v, SourceEnvironment
-		}
-		switch {
-		case flag != nil && flag.Changed:
-			value, s.Source = flag.Value.String(), SourceFlag
-		case s.Source == SourceEnvironment:
-		case row.Set:
-			s.Source = SourceFile
-		}
+		s := Setting{Key: row.Key, Source: row.Source}
 		if keys[i].Secret || secretName.MatchString(row.Key) {
 			s.Redacted = true
-			// Load shows the file's secret Hidden; its own value comes from Secrets, and is taken out of every other field too.
-			if value == settings.Hidden {
-				value = inFile[row.Key]
+			// Load shows a secret Hidden; its own values, the file's and the variable's, are taken out of every other field too (a flag's by commandLine).
+			if value != settings.Hidden {
+				hidden.add(value)
 			}
-			hidden.add(value)
+			hidden.add(inFile[row.Key])
+			hidden.add(os.Getenv(settings.Variable(id, row.Key)))
 		} else {
 			s.Value = &value
 		}
