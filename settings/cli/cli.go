@@ -4,6 +4,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -78,7 +79,7 @@ func inheritsO(c *cobra.Command) bool {
 	return false
 }
 
-// ListKind is the kind of the `config list` answer, and of `config set`'s with the key it set; contracts mankit/v3 config-list says what each field of List means.
+// ListKind is the kind of the `config list` answer, and of `config set`'s with the key it set; contracts mankit/v3 config-list says what each field of List means, and mankit/v5 config-list what a row's source is.
 const ListKind = "ConfigList"
 
 // List is the `config list` answer: the app's config.yaml and one row per key.
@@ -87,11 +88,23 @@ type List struct {
 	Rows []settings.Row `json:"rows" yaml:"rows"`
 }
 
+// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: each row's source in mankit/v5 only, as the sets before it have none (serve's inMankit).
+func (l List) ForMankit(set string) any {
+	if set == "v5" {
+		return l
+	}
+	l.Rows = slices.Clone(l.Rows)
+	for i := range l.Rows {
+		l.Rows[i].Source = ""
+	}
+	return l
+}
+
 // listConfig is `config list`; short is the -o shorthand, "" for none.
 func listConfig(a serve.App, keys []settings.Key, path func() string, short string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "list",
-		Short: "Show every key of config.yaml, its value and whether it is set or the default",
+		Short: "Show every key of config.yaml, its value and where it came from: flag, environment, file or default",
 		Args:  cobra.NoArgs,
 	}
 	out := a.PrinterShort(c, short)
@@ -107,7 +120,7 @@ func listConfig(a serve.App, keys []settings.Key, path func() string, short stri
 		if err != nil {
 			return err
 		}
-		return printList(cmd.OutOrStdout(), out, p, rows)
+		return printList(cmd.OutOrStdout(), out, p, settings.Flags(rows, keys, cmd.Flags()))
 	}
 	return c
 }
@@ -144,11 +157,7 @@ func printList(w io.Writer, out serve.Printer, path string, rows []settings.Row)
 		fmt.Fprintf(w, "file: %s\n", path)
 		fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tHELP")
 		for _, r := range rows {
-			source := "default"
-			if r.Set {
-				source = "set"
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, r.Value, source, r.Help)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, r.Value, r.Source, r.Help)
 		}
 	})
 }

@@ -48,7 +48,7 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out, "\n")
-	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || !strings.Contains(lines[2], "nord") || !strings.Contains(lines[2], "set") || !strings.Contains(lines[3], "default") {
+	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || !strings.Contains(lines[2], "nord") || !strings.Contains(lines[2], "file") || !strings.Contains(lines[3], "default") {
 		t.Fatalf("table:\n%s", out)
 	}
 	if strings.Index(lines[1], "VALUE") != strings.Index(lines[2], "nord") {
@@ -132,5 +132,55 @@ func TestSetConfigConfirmTypeWritesTheStyle(t *testing.T) {
 	}
 	if got, _ := ask.Load(path); len(got) != 0 {
 		t.Fatalf("Load = %v after \"\", want nothing set", got)
+	}
+}
+
+// config list says a value came from NW_<APP>_<KEY>, beating the file, and a flag beats both; on a contract on mankit/v5 the answer names each row's source, and a secret's value never shows.
+func TestConfigListShowsTheEnvironment(t *testing.T) {
+	const invented = "tok-invented-env-0001"
+	path := filepath.Join(t.TempDir(), "acme-app", "config.yaml")
+	acme := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	keys := settings.Keys("acme-app", settings.Key{Name: "sync-token", Secret: true, Help: "the sync token"})
+	root := func() *cobra.Command {
+		root := &cobra.Command{Use: "nw-acme-app"}
+		root.PersistentFlags().String("background", "", "which variant of the theme")
+		cli.AddTo(root, acme, keys, func() string { return path })
+		return root
+	}
+	if _, err := run(t, root(), "config", "set", "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NW_ACME_APP_THEME", "gruvbox")
+	t.Setenv("NW_ACME_APP_BACKGROUND", "light")
+	t.Setenv("NW_ACME_APP_SYNC_TOKEN", invented)
+
+	out, err := run(t, root(), "config", "list", "--background", "dark")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(out, "\n")
+	if !strings.Contains(lines[2], "gruvbox") || !strings.Contains(lines[2], "environment") || !strings.Contains(lines[3], "dark") || !strings.Contains(lines[3], "flag") {
+		t.Fatalf("table:\n%s", out)
+	}
+
+	out, _ = run(t, root(), "config", "list", "-o", "json")
+	if err := contracts.Validate("mankit/v5/config-list.schema.json", []byte(out)); err != nil {
+		t.Fatalf("not a mankit/v5 ConfigList: %v\n%s", err, out)
+	}
+	if strings.Contains(out, invented) {
+		t.Fatalf("the secret's value shows:\n%s", out)
+	}
+	var answer struct{ Data cli.List }
+	if err := json.Unmarshal([]byte(out), &answer); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"}, "sync-token": {settings.Hidden, "environment"}}
+	for _, r := range answer.Data.Rows {
+		if w := want[r.Key]; r.Value != w[0] || r.Source != w[1] {
+			t.Errorf("%s = %+v, want %v", r.Key, r, w)
+		}
+	}
+	if !answer.Data.Rows[0].Set {
+		t.Errorf("theme: the file still sets it: %+v", answer.Data.Rows[0])
 	}
 }
