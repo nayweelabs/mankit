@@ -65,3 +65,12 @@ func TestTheContextsActorWinsOverTheProcesss(t *testing.T) {
 		t.Fatalf("without one, got %+v, want %+v", got, Who())
 	}
 }
+
+// A header holding a control character names no actor, so none reaches a log line or an event; the request keeps the actor it has otherwise.
+func TestAHeaderWithAControlCharacterNamesNone(t *testing.T) {
+	for _, value := range []string{"carol\nmallory", "carol\r", "\x1b[31mcarol", "car\x00ol", "carol\u0085", "carol\tlee"} {
+		if got, ok := Header(value); ok {
+			t.Errorf("Header(%q) = %+v, want none", value, got)
+		}
+	}
+}

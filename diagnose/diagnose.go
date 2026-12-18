@@ -99,7 +99,7 @@ func HideSecrets(cmd *cobra.Command) {
 	_, hidden, _ := settingsOf(cmd, a.IDOf(cmd.Root()), secret)
 	// settingsOf shows a secret's flag Hidden, so its values, each item of a repeatable one too, are read from the flag.
 	for _, k := range secret {
-		if f := cmd.Flags().Lookup(strings.ReplaceAll(k.Name, ".", "-")); f != nil && f.Changed {
+		if f := cmd.Flags().Lookup(settings.FlagName(k.Name)); f != nil && f.Changed {
 			hidden.Add(f.Value.String())
 			hidden.Add(items(f)...)
 		}
