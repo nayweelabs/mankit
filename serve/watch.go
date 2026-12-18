@@ -28,8 +28,14 @@ import (
 // EventsPath is where an app's live events are served, one stream per server (ADR-E3); events serves it, server events reads it.
 const EventsPath = "/api/events"
 
-// EventsReplayed is the comment a stream sends once the kept events it replays are sent, so server events without --follow knows where the history ends.
+// EventsReplayed is the comment a stream sends once the kept events it replays are sent, so server events without --follow knows where the history ends; the log stream sends it too.
 const EventsReplayed = "replayed"
+
+// LogsPath is where a detached server streams its own log to the page, the feature console (Console).
+const LogsPath = "/api/logs"
+
+// ReasonBadReplay is the reason a stream is refused with when ?replay is not a whole number of 0 or more, the events' and the log's.
+const ReasonBadReplay = "bad_replay"
 
 // followEvery is how often a followed log is looked at again for new lines and a rotation.
 const followEvery = 250 * time.Millisecond
@@ -156,7 +162,7 @@ crash said, is always printed.
 			}
 			fmt.Fprintln(w, text)
 		}
-		return readLog(ctx, rec.Spec.Log, follow, print)
+		return readLog(ctx, rec.Spec.Log, follow, print, nil)
 	}
 	return c
 }
@@ -224,8 +230,8 @@ func logLine(r logs.Record) string {
 }
 
 // readLog gives each line of the log at path to print: the files rotated from it, oldest first, then the file itself; following, each new line until ctx ends,
-// reading the rest of a file the server rotated away before taking up the new one, so no line is lost.
-func readLog(ctx context.Context, path string, follow bool, print func([]byte)) error {
+// reading the rest of a file the server rotated away before taking up the new one, so no line is lost. caught, when given, is called once what the log held is read, before the first new line.
+func readLog(ctx context.Context, path string, follow bool, print func([]byte), caught func()) error {
 	files := logs.Files(path)
 	for _, p := range files {
 		if p == path {
@@ -245,6 +251,9 @@ func readLog(ctx context.Context, path string, follow bool, print func([]byte)) 
 	if err := t.read(); err != nil || !follow {
 		t.flush()
 		return err
+	}
+	if caught != nil {
+		caught()
 	}
 	tick := time.NewTicker(followEvery)
 	defer tick.Stop()

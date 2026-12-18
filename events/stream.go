@@ -21,7 +21,7 @@ const Replay = "replay"
 const Replayed = serve.EventsReplayed
 
 // ReasonBadReplay is the reason a stream is refused with when ?replay is not a whole number of 0 or more.
-const ReasonBadReplay = "bad_replay"
+const ReasonBadReplay = serve.ReasonBadReplay
 
 // route is GET /api/events; serve puts its guard in front, so there is no stream without the token, and none while the feature is off.
 func (b *broker) route() serve.Route {

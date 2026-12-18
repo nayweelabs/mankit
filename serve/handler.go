@@ -154,11 +154,12 @@ var writing = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.
 
 // Handler serves site behind the guard, with this machine's token read on every request, so server token renew counts at once.
 func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
-	return a.handler(site, hosts, nil)
+	return a.handler(site, hosts, nil, "")
 }
 
-// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands.
-func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler) (http.Handler, error) {
+// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands;
+// and the log stream of the log file at logPath, empty for a server that logs to its terminal: serve gives it, as only a detached server has a file.
+func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler, logPath string) (http.Handler, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
@@ -224,6 +225,13 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 			h = a.feature(site.Features, m.feature, h)
 		}
 		if err := add(m.Route, h); err != nil {
+			return nil, err
+		}
+	}
+	// The log stream is served only to an app whose list holds the console, as a pro feature needs a contract that answers its tier (CheckFeatures).
+	if site.Features != nil && slices.ContainsFunc(site.Features.Features(), func(f features.Feature) bool { return f.ID == Console.ID }) {
+		logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(site.Features, logPath)}
+		if err := add(logRoute, a.feature(site.Features, Console.ID, logRoute.Handler)); err != nil {
 			return nil, err
 		}
 	}
