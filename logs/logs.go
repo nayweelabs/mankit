@@ -38,16 +38,12 @@ func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	if len(more) > 0 {
 		h = fan(append([]slog.Handler{h}, more...))
 	}
-	return slog.New(h).With(ActorKey, whoRuns{})
+	// Read here, as the logger is made at start, so the first record never waits for git.
+	return slog.New(h).With(ActorKey, actor.Who().Name)
 }
 
 // ActorKey is the attribute every record carries: who runs the process (actor, G-STACK-20), so a reader of the log sees who did what.
 const ActorKey = "actor"
-
-// whoRuns is the actor's name, read only when a record is written, so a command that logs nothing never asks git.
-type whoRuns struct{}
-
-func (whoRuns) LogValue() slog.Value { return slog.StringValue(actor.Who().Name) }
 
 // out is a writer shared by a handler and every one derived from it, written one record at a time.
 type out struct {
