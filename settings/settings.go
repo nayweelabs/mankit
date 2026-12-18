@@ -120,6 +120,21 @@ func Load(path string, keys []Key) ([]Row, error) {
 	return rows, nil
 }
 
+// Secrets is the value path holds for each secret key, by key, for a reader that must keep them out of what it shows, such as the diagnostics report; a key the file does not set as a single value is left out.
+func Secrets(path string, keys []Key) (map[string]string, error) {
+	doc, err := read(path)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, k := range keys {
+		if v := value(doc, k.Name); k.Secret && v != nil && v.Kind == yaml.ScalarNode && v.Value != "" {
+			out[k.Name] = v.Value
+		}
+	}
+	return out, nil
+}
+
 // Set writes value to key in path, changing only that key's line; "" removes the key.
 // It goes through the store (store.EditFile): inside a change that holds the folder's turn, such as remembering an answer in an app's change of its config folder, it joins that change.
 func Set(path string, keys []Key, key, value string) error {
