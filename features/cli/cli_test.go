@@ -574,7 +574,10 @@ func TestAnOlderContractListsNoProFeature(t *testing.T) {
 	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"export"}, nil }}
 	list := features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, license)
 	h := w.serverOf(list, nil, nil)
-	for _, c := range []struct{ contract, schema string; pro bool }{{"v1", "mankit/v4/feature-list.schema.json", false}, {"v2", "mankit/v5/feature-list.schema.json", true}} {
+	for _, c := range []struct {
+		contract, schema string
+		pro              bool
+	}{{"v1", "mankit/v4/feature-list.schema.json", false}, {"v2", "mankit/v5/feature-list.schema.json", true}} {
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(serve.ContractHeader, c.contract)
