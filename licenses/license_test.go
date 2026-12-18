@@ -473,11 +473,21 @@ func TestAnOlderContractShowsNoProFeature(t *testing.T) {
 		if err := contracts.Validate(tc.schema, out.Bytes()); err != nil {
 			t.Fatalf("contract %s: not %s: %v\n%s", tc.contract, tc.schema, err, out.Bytes())
 		}
-		if got := strings.Contains(out.String(), `"id":"export"`); got != tc.export {
+		var e struct {
+			Data struct {
+				Counts   struct{ Locked int }
+				Features []struct{ ID string }
+			}
+		}
+		if err := json.Unmarshal(out.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(e.Data.Features, func(f struct{ ID string }) bool { return f.ID == "export" }); got != tc.export {
 			t.Fatalf("contract %s shows export: %v\n%s", tc.contract, got, out.Bytes())
 		}
-		if !tc.export && !strings.Contains(out.String(), `"locked":2`) {
-			t.Fatalf("contract %s: want the locked count without export\n%s", tc.contract, out.Bytes())
+		// Export, sync and mankit's own mcp are locked with no license; a contract without export counts the two left.
+		if want := map[bool]int{true: 3, false: 2}[tc.export]; e.Data.Counts.Locked != want {
+			t.Fatalf("contract %s: locked %d, want %d\n%s", tc.contract, e.Data.Counts.Locked, want, out.Bytes())
 		}
 	}
 }
