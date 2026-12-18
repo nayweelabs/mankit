@@ -140,15 +140,18 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	const invented = "tok-invented-env-0001"
 	path := filepath.Join(t.TempDir(), "acme-app", "config.yaml")
 	acme := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
-	keys := settings.Keys("acme-app", settings.Key{Name: "sync-token", Secret: true, Help: "the sync token"})
+	const namedLikeASecret = "key-invented-file-0003"
+	keys := settings.Keys("acme-app", settings.Key{Name: "sync-token", Secret: true, Help: "the sync token"}, settings.Key{Name: "api-key", Help: "a key named like a secret, not marked one"})
 	root := func() *cobra.Command {
 		root := &cobra.Command{Use: "nw-acme-app"}
 		root.PersistentFlags().String("background", "", "which variant of the theme")
 		cli.AddTo(root, acme, keys, func() string { return path })
 		return root
 	}
-	if _, err := run(t, root(), "config", "set", "theme", "nord"); err != nil {
-		t.Fatal(err)
+	for k, v := range map[string]string{"theme": "nord", "api-key": namedLikeASecret} {
+		if _, err := run(t, root(), "config", "set", k, v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("NW_ACME_APP_THEME", "gruvbox")
 	t.Setenv("NW_ACME_APP_BACKGROUND", "light")
@@ -159,7 +162,7 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out, "\n")
-	if !strings.Contains(lines[2], "gruvbox") || !strings.Contains(lines[2], "environment") || !strings.Contains(lines[3], "dark") || !strings.Contains(lines[3], "flag") {
+	if !strings.Contains(lines[2], "gruvbox") || !strings.Contains(lines[2], "environment") || !strings.Contains(lines[3], "dark") || !strings.Contains(lines[3], "flag") || strings.Contains(out, namedLikeASecret) || strings.Contains(out, invented) {
 		t.Fatalf("table:\n%s", out)
 	}
 
@@ -167,8 +170,8 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	if err := contracts.Validate("mankit/v5/config-list.schema.json", []byte(out)); err != nil {
 		t.Fatalf("not a mankit/v5 ConfigList: %v\n%s", err, out)
 	}
-	if strings.Contains(out, invented) {
-		t.Fatalf("the secret's value shows:\n%s", out)
+	if strings.Contains(out, invented) || strings.Contains(out, namedLikeASecret) {
+		t.Fatalf("a secret's value shows:\n%s", out)
 	}
 	var answer struct {
 		Data struct {
@@ -185,9 +188,9 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	}
 	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"}}
 	for _, r := range answer.Data.Rows {
-		if r.Key == "sync-token" {
-			if !r.Redacted || r.Value != nil || r.Source != "environment" {
-				t.Errorf("sync-token = %+v, want redacted from the environment", r)
+		if r.Key == "sync-token" || r.Key == "api-key" {
+			if !r.Redacted || r.Value != nil || r.Source != map[string]string{"sync-token": "environment", "api-key": "file"}[r.Key] {
+				t.Errorf("%s = %+v, want redacted, as the diagnostics report leaves it", r.Key, r)
 			}
 			continue
 		}
@@ -204,7 +207,11 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	r := &cobra.Command{Use: "nw-acme-app"}
 	cli.AddTo(r, older, keys, func() string { return path })
 	out, _ = run(t, r, "config", "list", "-o", "json")
-	if err := contracts.Validate("mankit/v3/config-list.schema.json", []byte(out)); err != nil || !strings.Contains(out, settings.Hidden) || strings.Contains(out, invented) {
+	var released struct{ Data cli.List }
+	if err := contracts.Validate("mankit/v3/config-list.schema.json", []byte(out)); err != nil || json.Unmarshal([]byte(out), &released) != nil || strings.Contains(out, invented) {
 		t.Fatalf("not the released ConfigList: %v\n%s", err, out)
+	}
+	if r := released.Data.Rows[3]; r.Key != "sync-token" || r.Value != settings.Hidden {
+		t.Fatalf("the secret is not shown as %s: %+v", settings.Hidden, r)
 	}
 }

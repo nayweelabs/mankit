@@ -137,7 +137,7 @@ func listConfig(a serve.App, keys []settings.Key, path func() string, short stri
 		if p == "" {
 			return settings.ErrNoConfigDir
 		}
-		rows, err := settings.Load(p, keys)
+		rows, err := settings.LoadFor(a.ID, p, keys)
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func setConfig(a serve.App, keys []settings.Key, path func() string, short strin
 			return err
 		}
 		k, _ := settings.Find(keys, args[0])
-		rows, err := settings.Load(p, []settings.Key{k})
+		rows, err := settings.LoadFor(a.ID, p, []settings.Key{k})
 		if err != nil {
 			return err
 		}
@@ -178,7 +178,11 @@ func printList(w io.Writer, out serve.Printer, path string, rows []settings.Row)
 		fmt.Fprintf(w, "file: %s\n", path)
 		fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tHELP")
 		for _, r := range rows {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, r.Value, r.Source, r.Help)
+			value := r.Value
+			if r.Redacted && value != "" {
+				value = settings.Hidden // a key named like a secret, as the v5 answer and the diagnostics report leave it out
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, value, r.Source, r.Help)
 		}
 	})
 }
