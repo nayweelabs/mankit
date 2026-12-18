@@ -11,13 +11,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"go.naywee.com/mankit/v5/internal/secretname"
 )
 
 // Redacted stands in for a value left out.
 const Redacted = "[redacted]"
 
-// secretName is a flag, variable, setting or attribute name whose value is never written.
-var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
+// secretName is a flag, variable, setting or attribute name whose value is never written; settings hides its rows by the same rule.
+var secretName = secretname.Rule
 
 // Name says whether name marks its value secret: it holds token, key, secret, pass, auth, credential or license.
 func Name(name string) bool { return secretName.MatchString(name) }
