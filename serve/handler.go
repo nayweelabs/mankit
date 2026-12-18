@@ -503,22 +503,20 @@ func (a App) Closed(list *features.List, id, result string) error {
 	return nil
 }
 
-// CheckFeatures refuses list when it holds a pro feature and a contract of the app answers a mankit set before v5, whose FeatureList and LicenseShow have no pro tier,
-// so an app cannot break a released contract by adding a pro feature (CT-RULE-1): it lists one once each contract it answers declares Mankit v5.
+// CheckFeatures refuses list when it holds a pro feature and no contract of the app answers mankit/v5, the one set whose FeatureList and LicenseShow have a pro tier.
+// A contract on a set before v5 answers both without the pro features (features.StateList and licenses.Show ForMankit), so a released contract keeps its shape (CT-RULE-1); the license still gates the feature whatever contract a reader asks for.
 // Handler checks the Site's list before it serves, and the things feature and license check theirs before they answer; a nil list holds nothing.
 // It reads only the wiring (List.Features), never the store or a closer, so a store that cannot be read still fails per request, not here.
 func (a App) CheckFeatures(list *features.List) error {
 	if list == nil {
 		return nil
 	}
+	if slices.ContainsFunc(a.Contracts, func(c Contract) bool { return c.mankit() == "v5" }) {
+		return nil
+	}
 	for _, f := range list.Features() {
-		if f.Tier != features.Pro {
-			continue
-		}
-		for _, c := range a.Contracts {
-			if set := c.mankit(); set != "v5" {
-				return fmt.Errorf("serve: the feature %s is %s, and contract %s answers mankit/%s, whose feature list has no %s tier; a contract that answers a %s feature declares Mankit: \"v5\", which a released contract cannot, so it comes with the app's next contract version (CT-RULE-1)", f.ID, features.Pro, c.Version, set, features.Pro, features.Pro)
-			}
+		if f.Tier == features.Pro {
+			return fmt.Errorf("serve: the feature %s is %s, and no contract of the app answers mankit/v5, the one feature list with a %s tier; an older contract answers without it, so a contract that declares Mankit: \"v5\" comes with the app's next contract version (CT-RULE-1)", f.ID, features.Pro, features.Pro)
 		}
 	}
 	return nil

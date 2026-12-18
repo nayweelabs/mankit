@@ -92,6 +92,14 @@ type State struct {
 // StateList is the feature states an answer gives, as a FeatureList: each with its Variable on envelope/v3, without it in the released forms (serve's inReleased).
 type StateList []State
 
+// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: without the pro features in a set before v5, whose feature list has no pro tier (serve's inMankit).
+func (l StateList) ForMankit(set string) any {
+	if set == "v5" {
+		return l
+	}
+	return slices.DeleteFunc(slices.Clone(l), func(s State) bool { return s.Tier == Pro })
+}
+
 // Released is l without each state's Variable, as mankit/v1 defs' featureState holds it.
 func (l StateList) Released() any {
 	out := slices.Clone(l)
