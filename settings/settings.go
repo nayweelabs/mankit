@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/spf13/pflag"
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/ask"
@@ -36,12 +37,21 @@ type Key struct {
 type Row struct {
 	Key      string   `json:"key" yaml:"key"`
 	Value    string   `json:"value" yaml:"value"`
-	Set      bool     `json:"set" yaml:"set"` // in the file; else the default
+	Set      bool     `json:"set" yaml:"set"`                           // in the file, whichever source is in use
+	Source   string   `json:"source,omitempty" yaml:"source,omitempty"` // where Value came from, one of the Source words
 	Default  string   `json:"default" yaml:"default"`
 	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
 	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
 	Help     string   `json:"help" yaml:"help"`
 }
+
+// Where a row's value came from, strongest first as G-STACK-19 orders them; contracts mankit/v5 config-list says what each means.
+const (
+	SourceFlag        = "flag"
+	SourceEnvironment = "environment"
+	SourceFile        = "file"
+	SourceDefault     = "default"
+)
 
 // ErrNoConfigDir is the error for a system with no config folder, where Path is "": nothing is read or written, and no answer names an empty file.
 var ErrNoConfigDir = errors.New("no config folder on this system")
@@ -99,15 +109,17 @@ func Find(keys []Key, name string) (Key, bool) {
 	return Key{}, false
 }
 
-// Load reads path into one row per key; a missing file is all defaults.
+// Load reads path into one row per key: a writable key's variable (Variable, of the app path's folder names) wins over the file, and the file over the default; a missing file is all defaults.
+// A flag is stronger still, which only the command knows: it gives the rows to Flags.
 func Load(path string, keys []Key) ([]Row, error) {
 	doc, err := read(path)
 	if err != nil {
 		return nil, err
 	}
+	id := configdoc.IDOf(path)
 	rows := make([]Row, 0, len(keys))
 	for _, k := range keys {
-		r := Row{Key: k.Name, Value: k.Default, Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
+		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
 		v := value(doc, k.Name)
 		empty := v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
 		switch {
@@ -122,9 +134,35 @@ func Load(path string, keys []Key) ([]Row, error) {
 		default:
 			r.Value, r.Set = v.Value, true
 		}
+		if r.Set {
+			r.Source = SourceFile
+		}
+		if v := os.Getenv(Variable(id, k.Name)); id != "" && !k.ReadOnly && v != "" {
+			r.Value, r.Source = shown(k, v), SourceEnvironment
+		}
 		rows = append(rows, r)
 	}
 	return rows, nil
+}
+
+// Flags is rows with each writable key whose flag was given on the command line taking the flag's value, the strongest source; a key's flag is its name with '.' as '-', such as --theme.
+func Flags(rows []Row, keys []Key, flags *pflag.FlagSet) []Row {
+	rows = slices.Clone(rows)
+	for i, r := range rows {
+		k, ok := Find(keys, r.Key)
+		if f := flags.Lookup(strings.ReplaceAll(r.Key, ".", "-")); ok && !k.ReadOnly && f != nil && f.Changed {
+			rows[i].Value, rows[i].Source = shown(k, f.Value.String()), SourceFlag
+		}
+	}
+	return rows
+}
+
+// shown is value as a row shows it: Hidden for a secret key.
+func shown(k Key, value string) string {
+	if k.Secret {
+		return Hidden
+	}
+	return value
 }
 
 // Secrets is the value path holds for each secret key, by key, for a reader that must keep them out of what it shows, such as the diagnostics report; a key the file does not set as a single value is left out.
