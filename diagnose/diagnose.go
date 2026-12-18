@@ -49,6 +49,12 @@ func Use(a App) {
 	app = a
 }
 
+// Used is the App the app gave Use, the one home of its ID and settings keys for every reader, such as the root help that names their variables.
+func Used() App {
+	a, _ := current()
+	return a
+}
+
 // IDOf is the app's product ID: ID, else the name of the app's root command without nw-.
 func (a App) IDOf(root *cobra.Command) string {
 	if a.ID != "" {
@@ -91,6 +97,13 @@ func HideSecrets(cmd *cobra.Command) {
 	secret := slices.DeleteFunc(slices.Clone(a.Keys), func(k settings.Key) bool { return !k.Secret })
 	// A config file that cannot be read holds no secret to keep; the command says so itself when it reads it.
 	_, hidden, _ := settingsOf(cmd, a.IDOf(cmd.Root()), secret)
+	// settingsOf shows a secret's flag Hidden, so its values, each item of a repeatable one too, are read from the flag.
+	for _, k := range secret {
+		if f := cmd.Flags().Lookup(strings.ReplaceAll(k.Name, ".", "-")); f != nil && f.Changed {
+			hidden.Add(f.Value.String())
+			hidden.Add(items(f)...)
+		}
+	}
 	if cmd.Annotations[secretArgs] != "" {
 		hidden.Add(cmd.Flags().Args()...)
 	}

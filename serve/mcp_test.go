@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/helpout"
@@ -142,6 +143,10 @@ func mcpRoot() *cobra.Command {
 		}
 		text := strings.TrimSpace(strings.Repeat(args[0]+" ", times))
 		if err := os.WriteFile(file(), []byte(text), 0o600); err != nil {
+			return err
+		}
+		// Who set it, so a test sees the actor the command ran as.
+		if err := os.WriteFile(greetingFile()+".actor", []byte(actor.Who().Name+" "+actor.Who().Source), 0o600); err != nil {
 			return err
 		}
 		return setOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: text}, func(w io.Writer) { fmt.Fprintln(w, text) })

@@ -1,5 +1,7 @@
 package theme
 
+import "go.naywee.com/mankit/v5/internal/themenames"
+
 // Palette is a named theme in a dark-terminal and a light-terminal variant.
 type Palette struct {
 	Name        string
@@ -12,7 +14,7 @@ var Palettes = []Palette{DefaultPalette, Nord, Gruvbox, Solarized, HighContrast}
 
 // DefaultPalette is the hubman design: green-slate neutrals, a sea-green accent.
 var DefaultPalette = Palette{
-	Name:        "default",
+	Name:        themenames.Default,
 	Description: "green-slate, the hubman design",
 	Dark: Colors{
 		Text: "#e3e8e5", Accent: "#7cc4ad", Dim: "#7f8e87", Border: "#4b5b54",
@@ -28,7 +30,7 @@ var DefaultPalette = Palette{
 
 // Nord is cool blue-grey with frost accents.
 var Nord = Palette{
-	Name:        "nord",
+	Name:        themenames.Nord,
 	Description: "cool blue-grey, low contrast",
 	Dark: Colors{
 		Text: "#eceff4", Accent: "#88c0d0", Dim: "#7b88a1", Border: "#4c566a",
@@ -44,7 +46,7 @@ var Nord = Palette{
 
 // Gruvbox is warm amber, orange and olive on brown-grey.
 var Gruvbox = Palette{
-	Name:        "gruvbox",
+	Name:        themenames.Gruvbox,
 	Description: "warm amber and olive, retro",
 	Dark: Colors{
 		Text: "#ebdbb2", Accent: "#fe8019", Dim: "#928374", Border: "#504945",
@@ -60,7 +62,7 @@ var Gruvbox = Palette{
 
 // Solarized is the balanced blue, cyan and yellow on teal-tinted neutrals.
 var Solarized = Palette{
-	Name:        "solarized",
+	Name:        themenames.Solarized,
 	Description: "balanced blue, cyan and yellow",
 	Dark: Colors{
 		Text: "#eee8d5", Accent: "#268bd2", Dim: "#839496", Border: "#586e75",
@@ -76,7 +78,7 @@ var Solarized = Palette{
 
 // HighContrast is strong, saturated colours for bright rooms or weaker eyesight.
 var HighContrast = Palette{
-	Name:        "high-contrast",
+	Name:        themenames.HighContrast,
 	Description: "strong, saturated colours",
 	Dark: Colors{
 		Text: "#ffffff", Accent: "#00e5ff", Dim: "#c8c8c8", Border: "#a0a0a0",
@@ -106,5 +108,5 @@ func Names() []string {
 	for _, p := range Palettes {
 		out = append(out, p.Name)
 	}
-	return append(out, "mono")
+	return append(out, themenames.Mono)
 }

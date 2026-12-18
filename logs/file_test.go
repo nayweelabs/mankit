@@ -127,3 +127,49 @@ func TestTakeStdWritesNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// Close waits for what stdout and stderr say only so long: a process started meanwhile holds the pipe as long as it runs, and a server's shutdown never waits for it. A line longer than a megabyte is written as it comes, without a secret.
+func TestTakeStdClosesWhileAProcessHoldsItAndWritesALongLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stdout cannot be pointed at a file here")
+	}
+	token := "tok-invented-long-0092"
+	path := os.Getenv("NW_MANKIT_TEST_LOGS_STDHOLD_CHILD")
+	if path != "" {
+		redact.Keep(token)
+		f, err := logs.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.TakeStd(); err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout.WriteString(token + strings.Repeat("x", 3<<19) + token + "\n")
+		holder := exec.Command("sleep", "30")
+		holder.Stdout = os.Stdout
+		if err := holder.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer holder.Process.Kill()
+		start := time.Now()
+		f.Close()
+		if took := time.Since(start); took > 10*time.Second {
+			t.Fatalf("Close waited %v for the process holding stdout", took)
+		}
+		return
+	}
+	path = filepath.Join(t.TempDir(), "std.log")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTakeStdClosesWhileAProcessHoldsItAndWritesALongLine$")
+	cmd.Env = append(os.Environ(), "NW_MANKIT_TEST_LOGS_STDHOLD_CHILD="+path)
+	start := time.Now()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the child failed: %v\n%s", err, out)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Fatalf("the child took %v, held up by the process holding its stdout", took)
+	}
+	got, _ := os.ReadFile(path)
+	if strings.Contains(string(got), token) || strings.Count(string(got), "x") < 3<<19 || strings.Count(string(got), redact.Redacted) < 2 {
+		t.Errorf("the long line, %d bytes, keeps its x's and loses both tokens", len(got))
+	}
+}
