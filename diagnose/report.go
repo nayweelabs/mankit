@@ -213,11 +213,8 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	}
 	vars, fromVariables := variables()
 	spec.Variables = vars
-	for _, more := range []secrets{fromSettings, fromVariables} {
-		for _, v := range more.values {
-			hidden.add(v, more.always[v])
-		}
-	}
+	hidden.values = append(hidden.values, fromSettings.values...)
+	hidden.values = append(hidden.values, fromVariables.values...)
 	if hook.f != nil {
 		if f, ferr := factsOf(hook); ferr != nil {
 			spec.LeftOut = append(spec.LeftOut, "the app's facts, as they could not be written: "+ferr.Error())
@@ -303,8 +300,45 @@ func paths(id string, a App) Paths {
 	return p
 }
 
-// authValue is a value that carries a credential whatever its flag is named, such as an Authorization header or a bearer token.
-var authValue = regexp.MustCompile(`(?i)^\s*(authorization\s*:|bearer\s)`)
+// authValue is a value that carries a credential whatever its flag is named: an Authorization or Cookie header, a header named like X-Api-Token, apikey, Client-Secret or Set-Cookie, or a bearer token.
+var authValue = regexp.MustCompile(`(?i)^\s*([a-z0-9-]*(authorization|token|key|secret|cookie)\s*:|bearer\s)`)
+
+// credential is v when it carries a credential (authValue), with its token part alone, the text after the colon or after Bearer, so an error that quotes only the token is scrubbed too; nil when it carries none.
+func credential(v string) []string {
+	if !authValue.MatchString(v) {
+		return nil
+	}
+	out := []string{v}
+	rest := v
+	if _, after, ok := strings.Cut(v, ":"); ok {
+		rest = strings.TrimSpace(after)
+		out = append(out, rest)
+	}
+	if m := bearer.FindStringSubmatch(rest); m != nil {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// bearer is a bearer token, the word in any case.
+var bearer = regexp.MustCompile(`(?i)^\s*bearer\s+(\S+)`)
+
+// items is each value of f: each item of a repeatable flag such as --token a --token b, else its one value.
+func items(f *pflag.Flag) []string {
+	if sv, ok := f.Value.(pflag.SliceValue); ok {
+		return sv.GetSlice()
+	}
+	return []string{f.Value.String()}
+}
+
+// credentials are the credentials (credential) in f's value, each item of a repeatable flag such as -H looked at on its own.
+func credentials(f *pflag.Flag) []string {
+	var out []string
+	for _, item := range items(f) {
+		out = append(out, credential(item)...)
+	}
+	return out
+}
 
 // commandLine is the command as it was parsed, with the value of every flag named like a secret or naming a secret setting, every value that carries a credential, every argument the command marks secret and every URL's user and password left out, and the values it left out.
 func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
@@ -318,15 +352,24 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 	var hidden secrets
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		v := f.Value.String()
+		creds := credentials(f)
 		switch {
-		case secretFlag[f.Name]:
-			hidden.add(v, true)
-		case secretName.MatchString(f.Name), authValue.MatchString(v):
-			hidden.add(v, false)
+		case secretFlag[f.Name], secretName.MatchString(f.Name):
+			hidden.add(v)
+			// A repeatable one prints its items as one value; each is taken out of other fields on its own.
+			for _, item := range items(f) {
+				hidden.add(item)
+			}
+		case len(creds) > 0:
+			// The whole flag goes, as a repeatable one prints every item in one value.
+			hidden.add(v)
+			for _, c := range creds {
+				hidden.add(c)
+			}
 		default:
 			v, taken := withoutUser(v)
 			for _, t := range taken {
-				hidden.add(t, false)
+				hidden.add(t)
 			}
 			if f.Value.Type() == "bool" && v == "true" {
 				words = append(words, "--"+f.Name)
@@ -341,13 +384,15 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 	for _, arg := range cmd.Flags().Args() {
 		switch {
 		case secret:
-			hidden.add(arg, true)
+			hidden.add(arg)
 		case authValue.MatchString(arg):
-			hidden.add(arg, false)
+			for _, c := range credential(arg) {
+				hidden.add(c)
+			}
 		default:
 			arg, taken := withoutUser(arg)
 			for _, t := range taken {
-				hidden.add(t, false)
+				hidden.add(t)
 			}
 			words = append(words, arg)
 			continue
@@ -384,6 +429,10 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	if err != nil {
 		return out, hidden, err
 	}
+	inFile, err := settings.Secrets(settings.Path(id, ""), keys)
+	if err != nil {
+		return out, hidden, err
+	}
 	prefix := "NW_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_"
 	for i, row := range rows {
 		value := row.Value
@@ -402,10 +451,11 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 		}
 		if keys[i].Secret || secretName.MatchString(row.Key) {
 			s.Redacted = true
-			// The file's secret is never read here (Load shows it Hidden); a flag's or variable's is, and is taken out of every other field too.
-			if value != settings.Hidden {
-				hidden.add(value, keys[i].Secret)
+			// Load shows the file's secret Hidden; its own value comes from Secrets, and is taken out of every other field too.
+			if value == settings.Hidden {
+				value = inFile[row.Key]
 			}
+			hidden.add(value)
 		} else {
 			s.Value = &value
 		}
@@ -424,7 +474,7 @@ func variables() ([]Variable, secrets) {
 			continue
 		}
 		if !safeVariable(name) {
-			hidden.add(value, false)
+			hidden.add(value)
 			out = append(out, Variable{Name: name, Redacted: true})
 			continue
 		}
@@ -435,26 +485,16 @@ func variables() ([]Variable, secrets) {
 }
 
 // secrets are the values the report left out, to be taken out of every other field too, such as an error that quotes them.
-type secrets struct {
-	values []string
-	always map[string]bool // from a secret setting or argument: taken out whatever its length
-}
+type secrets struct{ values []string }
 
-// add keeps v; always says it comes from a secret setting or argument.
-func (h *secrets) add(v string, always bool) {
-	if v == "" {
-		return
-	}
-	h.values = append(h.values, v)
-	if always {
-		if h.always == nil {
-			h.always = map[string]bool{}
-		}
-		h.always[v] = true
+// add keeps v.
+func (h *secrets) add(v string) {
+	if v != "" {
+		h.values = append(h.values, v)
 	}
 }
 
-// minSecret is the shortest value taken out of other fields unless it is always: shorter ones would match ordinary text.
+// minSecret is the shortest value taken out of the middle of other text: a shorter one would match ordinary words, so it is taken out only where a field holds it whole.
 const minSecret = 4
 
 // text is s with the home folder written as ~ and every left-out value as [redacted].
@@ -469,11 +509,14 @@ func (h secrets) text(s string) string {
 	// Longest first, so a value inside another is not taken out of it first.
 	slices.SortFunc(vals, func(a, b string) int { return len(b) - len(a) })
 	for _, v := range vals {
-		if v == "" || len(v) < minSecret && !h.always[v] {
+		if len(v) < minSecret {
+			if s == v || s == short(v) {
+				return Redacted
+			}
 			continue
 		}
 		s = strings.ReplaceAll(s, v, Redacted)
-		if sv := short(v); sv != v && (len(sv) >= minSecret || h.always[v]) {
+		if sv := short(v); sv != v && len(sv) >= minSecret {
 			s = strings.ReplaceAll(s, sv, Redacted)
 		}
 	}
