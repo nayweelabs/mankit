@@ -23,7 +23,7 @@ type File struct {
 	path string
 	f    *os.File
 	size int64
-	std  bool // the process's stdout and stderr follow the file across rotations
+	std  *std // the process's stdout and stderr, written to the file without a secret; nil until TakeStd
 }
 
 // Path is <logs folder of id>/<name>, such as the file a detached server of id logs to.
@@ -59,21 +59,31 @@ func (l *File) open() error {
 		return err
 	}
 	l.f, l.size = f, info.Size()
-	if l.std {
-		return toStd(f)
+	if l.std != nil {
+		return crashTo(f)
 	}
 	return nil
 }
 
-// TakeStd makes the process's stdout and stderr this file, now and after every rotation, so what a detached server says before it logs, such as a crash, lands in the current file.
+// TakeStd makes what the process writes to its stdout and stderr go to this file, a line at a time without a secret (redact.String), the current file across every rotation, so what a detached server says before it logs, or not through its logger, lands there.
+// A crash's report goes to the current file as the runtime says it too, as the process ends before it can be scrubbed; server logs scrubs it as it reads.
 func (l *File) TakeStd() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.std = true
-	if l.f == nil {
-		return l.open()
+	if l.std != nil {
+		return nil
 	}
-	return toStd(l.f)
+	if l.f == nil {
+		if err := l.open(); err != nil {
+			return err
+		}
+	}
+	s, err := takeStd(l)
+	if err != nil {
+		return err
+	}
+	l.std = s
+	return crashTo(l.f)
 }
 
 // Name is the file's path.
@@ -144,8 +154,18 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// Close closes the file.
+// Close closes the file, once every line the process wrote to its stdout and stderr is in it; what it writes there after goes to the file as it is.
 func (l *File) Close() error {
+	l.mu.Lock()
+	s := l.std
+	l.std = nil
+	if s != nil && l.f != nil {
+		s.release(l.f)
+	}
+	l.mu.Unlock()
+	if s != nil {
+		s.wait()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.f == nil {

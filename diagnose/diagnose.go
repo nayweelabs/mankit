@@ -4,12 +4,14 @@
 package diagnose
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -85,6 +87,27 @@ func SecretArgs(c *cobra.Command) {
 		c.Annotations = map[string]string{}
 	}
 	c.Annotations[secretArgs] = "true"
+}
+
+// HideSecrets keeps the secrets cmd was given out of every log record and event from now on (redact.Keep): the values of the app's Secret settings, from a flag, a variable or the config file, and the arguments SecretArgs marks.
+// A flag or setting only named like a secret is left out, as its value may be a word every log holds; the report still hides it.
+// helpout.Execute calls it once cmd's flags and arguments are parsed, before it runs.
+func HideSecrets(cmd *cobra.Command) {
+	a, _ := current()
+	secret := slices.DeleteFunc(slices.Clone(a.Keys), func(k settings.Key) bool { return !k.Secret })
+	// A config file that cannot be read holds no secret to keep; the command says so itself when it reads it.
+	_, hidden, _ := settingsOf(cmd, a.IDOf(cmd.Root()), secret)
+	// settingsOf shows a secret's flag Hidden, so its values, each item of a repeatable one too, are read from the flag.
+	for _, k := range secret {
+		if f := cmd.Flags().Lookup(strings.ReplaceAll(k.Name, ".", "-")); f != nil && f.Changed {
+			hidden.Add(f.Value.String())
+			hidden.Add(items(f)...)
+		}
+	}
+	if cmd.Annotations[secretArgs] != "" {
+		hidden.Add(cmd.Flags().Args()...)
+	}
+	redact.Keep(hidden.List()...)
 }
 
 // Step marks the start of a step of the running command; calling what it returns ends the step with its error, nil when it worked.

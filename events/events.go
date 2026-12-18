@@ -22,6 +22,7 @@ import (
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 )
 
@@ -283,12 +284,14 @@ func (b *broker) keep(f frame) {
 	}
 }
 
-// event is one event from source as a stream frame, naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
+// event is one event from source as a stream frame, its data without a secret (redact.JSON), naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
 func (b *broker) event(r *http.Request, source, id, typ, subject string, data any, who actor.Actor) ([]byte, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
 	}
+	// Scrubbed before it is kept, so neither a stream nor a replay ever sends a secret the data quotes.
+	raw = redact.JSON(raw, false)
 	tp, ts := trace(r)
 	if !b.cfg.Actor {
 		who = actor.Actor{}

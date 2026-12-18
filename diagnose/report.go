@@ -21,14 +21,14 @@ import (
 	"go.naywee.com/mankit/v5/build"
 	"go.naywee.com/mankit/v5/desktop"
 	"go.naywee.com/mankit/v5/home"
-	"go.naywee.com/mankit/v5/internal/secretname"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
 )
 
 // Redacted stands in for a value the report leaves out of its text: a secret flag's value or argument in the command line, and a redacted value wherever else it shows.
-const Redacted = "[redacted]"
+const Redacted = redact.Redacted
 
 // Folder is the folder in the app's data folder that holds its reports.
 const Folder = "diagnostics"
@@ -156,29 +156,6 @@ var leftOut = []string{
 	"the home folder, written as ~",
 }
 
-// secretName is a flag, variable or setting name whose value is never written; settings redacts its rows by the same rule.
-var secretName = secretname.Rule
-
-// urlUser is the user and password of a URL, after its scheme.
-var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@\s]+)@`)
-
-// withoutUser is s with the user and password of every URL in it taken out, and what it took out.
-func withoutUser(s string) (string, []string) {
-	var taken []string
-	for _, m := range urlUser.FindAllStringSubmatch(s, -1) {
-		taken = append(taken, m[2])
-	}
-	return urlUser.ReplaceAllString(s, "$1"), taken
-}
-
-// safeVariable says whether an NW_ variable's value is written as it is.
-func safeVariable(name string) bool {
-	if secretName.MatchString(name) {
-		return false
-	}
-	return name == "NW_ACTOR" || strings.HasSuffix(name, "_DEBUG") || strings.HasSuffix(name, "_THEME") || strings.HasSuffix(name, "_BACKGROUND")
-}
-
 // wsl is the WSL check, a seam for tests.
 var wsl = desktop.IsWSL
 
@@ -211,8 +188,9 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	}
 	vars, fromVariables := variables()
 	spec.Variables = vars
-	hidden.values = append(hidden.values, fromSettings.values...)
-	hidden.values = append(hidden.values, fromVariables.values...)
+	hidden.Add(fromSettings.List()...)
+	hidden.Add(fromVariables.List()...)
+	hidden.Short = homeAsTilde
 	if hook.f != nil {
 		if f, ferr := factsOf(hook); ferr != nil {
 			spec.LeftOut = append(spec.LeftOut, "the app's facts, as they could not be written: "+ferr.Error())
@@ -226,7 +204,7 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	if jerr != nil {
 		return "", jerr
 	}
-	summary := []byte(hidden.text(summaryOf(rep)))
+	summary := []byte(hidden.Text(summaryOf(rep)))
 	return save(id, version, base, body, summary)
 }
 
@@ -298,29 +276,6 @@ func paths(id string, a App) Paths {
 	return p
 }
 
-// authValue is a value that carries a credential whatever its flag is named: an Authorization or Cookie header, a header named like X-Api-Token, apikey, Client-Secret or Set-Cookie, or a bearer token.
-var authValue = regexp.MustCompile(`(?i)^\s*([a-z0-9-]*(authorization|token|key|secret|cookie)\s*:|bearer\s)`)
-
-// credential is v when it carries a credential (authValue), with its token part alone, the text after the colon or after Bearer, so an error that quotes only the token is scrubbed too; nil when it carries none.
-func credential(v string) []string {
-	if !authValue.MatchString(v) {
-		return nil
-	}
-	out := []string{v}
-	rest := v
-	if _, after, ok := strings.Cut(v, ":"); ok {
-		rest = strings.TrimSpace(after)
-		out = append(out, rest)
-	}
-	if m := bearer.FindStringSubmatch(rest); m != nil {
-		out = append(out, m[1])
-	}
-	return out
-}
-
-// bearer is a bearer token, the word in any case.
-var bearer = regexp.MustCompile(`(?i)^\s*bearer\s+(\S+)`)
-
 // items is each value of f: each item of a repeatable flag such as --token a --token b, else its one value.
 func items(f *pflag.Flag) []string {
 	if sv, ok := f.Value.(pflag.SliceValue); ok {
@@ -333,7 +288,7 @@ func items(f *pflag.Flag) []string {
 func credentials(f *pflag.Flag) []string {
 	var out []string
 	for _, item := range items(f) {
-		out = append(out, credential(item)...)
+		out = append(out, redact.Credential(item)...)
 	}
 	return out
 }
@@ -352,22 +307,22 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 		v := f.Value.String()
 		creds := credentials(f)
 		switch {
-		case secretFlag[f.Name], secretName.MatchString(f.Name):
-			hidden.add(v)
+		case secretFlag[f.Name], redact.Name(f.Name):
+			hidden.Add(v)
 			// A repeatable one prints its items as one value; each is taken out of other fields on its own.
 			for _, item := range items(f) {
-				hidden.add(item)
+				hidden.Add(item)
 			}
 		case len(creds) > 0:
 			// The whole flag goes, as a repeatable one prints every item in one value.
-			hidden.add(v)
+			hidden.Add(v)
 			for _, c := range creds {
-				hidden.add(c)
+				hidden.Add(c)
 			}
 		default:
-			v, taken := withoutUser(v)
+			v, taken := redact.WithoutUser(v)
 			for _, t := range taken {
-				hidden.add(t)
+				hidden.Add(t)
 			}
 			if f.Value.Type() == "bool" && v == "true" {
 				words = append(words, "--"+f.Name)
@@ -382,15 +337,13 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 	for _, arg := range cmd.Flags().Args() {
 		switch {
 		case secret:
-			hidden.add(arg)
-		case authValue.MatchString(arg):
-			for _, c := range credential(arg) {
-				hidden.add(c)
-			}
+			hidden.Add(arg)
+		case redact.Credential(arg) != nil:
+			hidden.Add(redact.Credential(arg)...)
 		default:
-			arg, taken := withoutUser(arg)
+			arg, taken := redact.WithoutUser(arg)
 			for _, t := range taken {
-				hidden.add(t)
+				hidden.Add(t)
 			}
 			words = append(words, arg)
 			continue
@@ -439,10 +392,10 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 			s.Redacted = true
 			// Load shows a secret Hidden; its own values, the file's and the variable's, are taken out of every other field too (a flag's by commandLine).
 			if value != settings.Hidden {
-				hidden.add(value)
+				hidden.Add(value)
 			}
-			hidden.add(inFile[row.Key])
-			hidden.add(os.Getenv(settings.Variable(id, row.Key)))
+			hidden.Add(inFile[row.Key])
+			hidden.Add(os.Getenv(settings.Variable(id, row.Key)))
 		} else {
 			s.Value = &value
 		}
@@ -460,8 +413,8 @@ func variables() ([]Variable, secrets) {
 		if !strings.HasPrefix(name, "NW_") {
 			continue
 		}
-		if !safeVariable(name) {
-			hidden.add(value)
+		if !redact.SafeVariable(name) {
+			hidden.Add(value)
 			out = append(out, Variable{Name: name, Redacted: true})
 			continue
 		}
@@ -472,45 +425,17 @@ func variables() ([]Variable, secrets) {
 }
 
 // secrets are the values the report left out, to be taken out of every other field too, such as an error that quotes them.
-type secrets struct{ values []string }
+type secrets = redact.Values
 
-// add keeps v.
-func (h *secrets) add(v string) {
-	if v != "" {
-		h.values = append(h.values, v)
-	}
-}
-
-// minSecret is the shortest value taken out of the middle of other text: a shorter one would match ordinary words, so it is taken out only where a field holds it whole.
-const minSecret = 4
-
-// text is s with the home folder written as ~ and every left-out value as [redacted].
-func (h secrets) text(s string) string {
-	short := func(s string) string { return s }
+// homeAsTilde is s with the home folder written as ~, as every field of the report writes it.
+func homeAsTilde(s string) string {
 	if home, err := os.UserHomeDir(); err == nil && len(home) > 1 {
-		short = func(s string) string { return strings.ReplaceAll(s, filepath.Clean(home), "~") }
-	}
-	// Home first, so a value that holds a path does not hide the paths around it; each value is then looked for as home made it too.
-	s = short(s)
-	vals := slices.Clone(h.values)
-	// Longest first, so a value inside another is not taken out of it first.
-	slices.SortFunc(vals, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range vals {
-		if len(v) < minSecret {
-			if s == v || s == short(v) {
-				return Redacted
-			}
-			continue
-		}
-		s = strings.ReplaceAll(s, v, Redacted)
-		if sv := short(v); sv != v && len(sv) >= minSecret {
-			s = strings.ReplaceAll(s, sv, Redacted)
-		}
+		return strings.ReplaceAll(s, filepath.Clean(home), "~")
 	}
 	return s
 }
 
-// scrub is the report with h.text applied to every string in it, the keys of objects left as they are, so the JSON stays whole whatever a value holds.
+// scrub is the report with h.Text applied to every string in it, the keys of objects left as they are, so the JSON stays whole whatever a value holds.
 func scrub(rep Report, h secrets) ([]byte, error) {
 	raw, err := json.Marshal(rep)
 	if err != nil {
@@ -526,7 +451,7 @@ func scrub(rep Report, h secrets) ([]byte, error) {
 	walk = func(v any) any {
 		switch v := v.(type) {
 		case string:
-			return h.text(v)
+			return h.Text(v)
 		case []any:
 			for i := range v {
 				v[i] = walk(v[i])

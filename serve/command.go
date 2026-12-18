@@ -239,7 +239,9 @@ command a tool runs, and no tool can change them.`,
 		} else if !child {
 			log.Info(a.linkCommandFor(bound)+" prints the link that opens the page", "link", strings.Trim(a.linkCommandFor(bound), "`"))
 		}
-		return run(cmd.Context(), &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}, ln, drop)
+		return run(cmd.Context(), &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+			// What net/http says, a broken request say, goes to the log without a secret.
+			ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError)}, ln, drop)
 	}
 	c.Flags().StringVar(&addr, "addr", a.Addr, "address to bind (this machine's own address by default)")
 	c.Flags().StringSliceVar(&hosts, "host", nil, "a name besides localhost this server answers to, such as a tunnel's host name; a name given here is taken over https only")

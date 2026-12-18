@@ -176,6 +176,34 @@ func TestServerLogsFollowsAcrossARotationWithoutLosingALine(t *testing.T) {
 	ended(t, cancel, done)
 }
 
+// server logs prints no secret, whatever the file holds: a crash's line goes to the file as it was said, so the token it quotes is taken out as the log is read.
+func TestServerLogsPrintsNoSecret(t *testing.T) {
+	dir := machine(t)
+	rec := detached(t)
+	raw, err := os.ReadFile(filepath.Join(dir, "token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimSpace(string(raw))
+	waitLogged(t, logPath(rec), "serving on")
+	appendLine(t, logPath(rec), "panic: the request had Authorization: Bearer tok-invented-crash-0050 and the token "+tok)
+	appendLine(t, logPath(rec), record("opened https://ann:pw-invented-0051@shop.example with "+tok, "INFO", 9))
+	for _, args := range [][]string{{"server", "logs"}, {"server", "logs", "-o", "json"}} {
+		out, err := run(t, args...)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, s := range []string{tok, "tok-invented-crash-0050", "pw-invented-0051"} {
+			if strings.Contains(out, s) {
+				t.Errorf("%v prints %s:\n%s", args, s, out)
+			}
+		}
+		if !strings.Contains(out, "panic: the request had Authorization: [redacted] and the token [redacted]") || !strings.Contains(out, "https://shop.example") {
+			t.Errorf("%v: want each line without its secrets:\n%s", args, out)
+		}
+	}
+}
+
 // Errors
 
 func TestServerLogsRefusesAForegroundServerWhichHasNoFile(t *testing.T) {

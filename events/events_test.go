@@ -1088,6 +1088,41 @@ func TestASourcesEventsReachEveryOpenStream(t *testing.T) {
 	}
 }
 
+// An event whose data quotes a secret sends it neither on the stream nor in a replay: the server's token, a bearer token and a URL's password are taken out, the rest stays.
+func TestAnEventsDataHoldsNoSecret(t *testing.T) {
+	sent := make(chan func(events.Found), 1)
+	s := serving(t, true, func(c *events.Config) {
+		c.Source = func(ctx context.Context, send func(events.Found)) {
+			sent <- send
+			<-ctx.Done()
+		}
+	})
+	live := s.open(t, "")
+	(<-sent)(events.Found{Type: "shop.item.added", Subject: "item-7", Data: map[string]any{
+		"id":     "item-7",
+		"note":   "pasted " + token + " by mistake",
+		"header": "Authorization: Bearer tok-invented-event-0060",
+		"link":   "https://ann:pw-invented-0061@shop.example/items/item-7",
+	}})
+	first, data := live.next(t)
+	replay := s.open(t, strings.TrimSuffix(first.ID, "-1")+"-0")
+	again, replayed := replay.next(t)
+	if again.ID != first.ID {
+		t.Fatalf("replayed %s, want %s", again.ID, first.ID)
+	}
+	for _, text := range [][]byte{data, replayed} {
+		for _, secret := range []string{token, "tok-invented-event-0060", "pw-invented-0061"} {
+			if strings.Contains(string(text), secret) {
+				t.Errorf("%s is in the event %s", secret, text)
+			}
+		}
+		var e struct{ Data map[string]string }
+		if err := json.Unmarshal(text, &e); err != nil || e.Data["id"] != "item-7" || e.Data["note"] != "pasted [redacted] by mistake" || e.Data["link"] != "https://shop.example/items/item-7" {
+			t.Errorf("the data keeps what is no secret: %s", text)
+		}
+	}
+}
+
 // The Source runs only while somebody listens: it starts with the first stream and stops when the last one ends.
 func TestASourceRunsOnlyWhileAStreamIsOpen(t *testing.T) {
 	var mu sync.Mutex

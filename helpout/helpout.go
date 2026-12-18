@@ -168,13 +168,17 @@ func wrapArgs(c *cobra.Command) {
 			c.RunE = func(c *cobra.Command, _ []string) error { return c.Help() }
 		}
 	}
-	if check := c.Args; check != nil {
-		c.Args = func(cmd *cobra.Command, args []string) error {
-			if err := check(cmd, args); err != nil {
-				return &mistake{cmd, err}
-			}
+	// Every command's, as cobra checks the arguments once they and the flags are parsed, before the command runs: its secrets are kept out of the logs from then on.
+	check := c.Args
+	c.Args = func(cmd *cobra.Command, args []string) error {
+		diagnose.HideSecrets(cmd)
+		if check == nil {
 			return nil
 		}
+		if err := check(cmd, args); err != nil {
+			return &mistake{cmd, err}
+		}
+		return nil
 	}
 	for _, sub := range c.Commands() {
 		wrapArgs(sub)
