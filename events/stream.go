@@ -23,7 +23,7 @@ const Replayed = serve.EventsReplayed
 // ReasonBadReplay is the reason a stream is refused with when ?replay is not a whole number of 0 or more.
 const ReasonBadReplay = serve.ReasonBadReplay
 
-// route is GET /api/events; serve puts its guard in front, so there is no stream without the token, and none while the feature is off.
+// route is GET /api/events; serve puts its guard in front, so there is no stream without the token, and none while both the feature and the console are off.
 func (b *broker) route() serve.Route {
 	return serve.Route{Pattern: http.MethodGet + " " + Path, Handler: b.stream}
 }
@@ -80,7 +80,7 @@ func (b *broker) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-beat.C:
-			if on, err := b.list.On(Feature.ID); err != nil || !on {
+			if !b.served() {
 				b.forget()
 				return
 			}

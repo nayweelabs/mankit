@@ -26,8 +26,8 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 )
 
-// Feature is the events feature for the app's list: closed, there is no stream and nothing is kept.
-// As an enterprise feature it starts on once the trial or a license unlocks it (ADR-E9).
+// Feature is the events feature for the app's list: events going out of the app (ADR-E9). Closed, with no console open either, there is no stream and nothing is kept.
+// As an enterprise feature it starts on once the trial or a license unlocks it (ADR-E9). The page's console (serve.Console, pro) reads the same stream while it is on, so the stream also runs for it (AlsoOn).
 var Feature = features.Feature{ID: "events", Title: "Live events", Covers: "GET /api/events, the live stream of what changed", Tier: features.Enterprise}
 
 // Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1),
@@ -231,8 +231,27 @@ func (b *broker) Changed(a serve.Answered) {
 // Skipped forgets everything: a change went by while the feature was off, so every stream that comes back gets the gapped event.
 func (b *broker) Skipped(serve.Answered) { b.forget() }
 
-// SwitchedOff lets go of every stream and kept event as soon as the owner switches the feature off.
-func (b *broker) SwitchedOff() { b.forget() }
+// SwitchedOff lets go of every stream and kept event as soon as the owner switches the feature off, unless the console still reads them.
+func (b *broker) SwitchedOff() {
+	if !b.served() {
+		b.forget()
+	}
+}
+
+// AlsoOn is the console, whose Events tab reads the stream: serve serves it and tells of each change while the console is on, as while events is (serve.AlsoServed).
+func (b *broker) AlsoOn() []string { return []string{serve.Console.ID} }
+
+// served says whether the stream runs: the feature events is on, or the console, when the app's list holds it.
+func (b *broker) served() bool {
+	if on, err := b.list.On(Feature.ID); err == nil && on {
+		return true
+	}
+	if !slices.ContainsFunc(b.list.Features(), func(f features.Feature) bool { return f.ID == serve.Console.ID }) {
+		return false
+	}
+	on, err := b.list.On(serve.Console.ID)
+	return err == nil && on
+}
 
 // publish builds the event typ about subject with data, traced by the request that caused it, and sends it to every open stream.
 // An event that cannot be built takes its place as a gapped event.
