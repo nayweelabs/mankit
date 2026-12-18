@@ -221,19 +221,17 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 			told = nil
 		}
 		h := a.cliOnly(m.Route, a.gate(site, m.Route, told, questions))
-		if m.feature != "" {
-			h = a.feature(site.Features, h, append([]string{m.feature}, m.also...)...)
+		if m.feature != "" && !m.ungated {
+			h = a.feature(site.Features, m.feature, h)
 		}
 		if err := add(m.Route, h); err != nil {
 			return nil, err
 		}
 	}
-	// The log stream is served only to an app whose list holds the console, as a pro feature needs a contract that answers its tier (CheckFeatures).
-	if site.Features != nil && slices.ContainsFunc(site.Features.Features(), func(f features.Feature) bool { return f.ID == Console.ID }) {
-		logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(site.Features, logPath)}
-		if err := add(logRoute, a.feature(site.Features, logRoute.Handler, Console.ID)); err != nil {
-			return nil, err
-		}
+	// Reading the server's own log is no feature: every signed-in caller may, on every tier, as server logs reads the file.
+	logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(logPath)}
+	if err := add(logRoute, logRoute.Handler); err != nil {
+		return nil, err
 	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
 	for _, c := range a.served(all) {
@@ -363,15 +361,15 @@ func (a App) choose(name string, next http.Handler) http.Handler {
 }
 
 type part struct {
-	id   string
-	part Part
-	also []string // the features of the list the module also runs for (AlsoServed)
+	id      string
+	part    Part
+	ungated bool // its routes are served and it is told of every change whatever its feature (Ungated)
 }
 
-// AlsoServed is a Part that also runs while another feature is on, its routes served and it told of each change: events, whose stream the page's console reads while the console is on though the feature events is off.
-// A feature the app's list does not hold is left out.
-type AlsoServed interface {
-	AlsoOn() []string
+// Ungated is a Part whose routes only read the server itself, such as events' stream: they are served to every signed-in caller and it is told of every change, whatever its feature says,
+// as reading one's own server is no feature. Its feature gates only what it sends out of the app (ADR-E9).
+type Ungated interface {
+	Ungated()
 }
 
 // attached is every module on the list that serve can use; a module serve cannot use is refused, so a wrong wiring shows at start.
@@ -385,15 +383,8 @@ func attached(list *features.List) ([]part, error) {
 		if !ok {
 			return nil, fmt.Errorf("serve: the module of feature %s is not a serve.Part", p.ID)
 		}
-		pt := part{id: p.ID, part: sp}
-		if as, ok := sp.(AlsoServed); ok {
-			for _, id := range as.AlsoOn() {
-				if slices.ContainsFunc(list.Features(), func(f features.Feature) bool { return f.ID == id }) {
-					pt.also = append(pt.also, id)
-				}
-			}
-		}
-		out = append(out, pt)
+		_, ungated := sp.(Ungated)
+		out = append(out, part{id: p.ID, part: sp, ungated: ungated})
 	}
 	return out, nil
 }
@@ -402,7 +393,7 @@ func attached(list *features.List) ([]part, error) {
 type mounted struct {
 	Route
 	feature string
-	also    []string // the other features the module runs for (AlsoServed)
+	ungated bool // served whatever its feature (Ungated)
 }
 
 // mount is every route of site: its own, then each module's, Mounted once.
@@ -417,7 +408,7 @@ func mount(site Site, parts []part) ([]mounted, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			all = append(all, mounted{Route: rt, feature: p.id, also: p.also})
+			all = append(all, mounted{Route: rt, feature: p.id, ungated: p.ungated})
 		}
 	}
 	return all, nil
@@ -465,16 +456,9 @@ func (a App) served(all []mounted) []servedCommand {
 	return out
 }
 
-// feature serves next only while the feature ids[0], or one of the others it also runs for (AlsoServed), is on; off, the route answers as if it were not there, and broken, it names the values it misses.
-func (a App) feature(list *features.List, next http.Handler, ids ...string) http.Handler {
-	id := ids[0]
+// feature serves next only while the feature id is on; off, the route answers as if it were not there, and broken, it names the values it misses.
+func (a App) feature(list *features.List, id string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, also := range ids[1:] {
-			if on, err := list.On(also); err == nil && on {
-				next.ServeHTTP(w, r)
-				return
-			}
-		}
 		on, err := list.On(id)
 		var nv *features.NeedsValues
 		if errors.As(err, &nv) {
@@ -617,12 +601,8 @@ func told(h http.HandlerFunc, rt Route, list *features.List, parts []part, log i
 		if err != nil {
 			fmt.Fprintf(log, "%s %s: the features cannot be read, so every module missed this change: %v\n", r.Method, r.URL.Path, err)
 		}
-		runs := func(id string) bool {
-			i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == id })
-			return i >= 0 && states[i].On && !states[i].Broken()
-		}
 		for _, p := range parts {
-			if runs(p.id) || slices.ContainsFunc(p.also, runs) {
+			if i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == p.id }); p.ungated || i >= 0 && states[i].On && !states[i].Broken() {
 				p.part.Changed(*c)
 			} else {
 				p.part.Skipped(*c)

@@ -231,8 +231,9 @@ func logLine(r logs.Record) string {
 	return b.String()
 }
 
-// logPos is where a line ends in the log, for a reader that comes back to it: its file's generation, the first 12 hex digits of the sha256 of the file's first line,
+// logPos is where a line ends in the log, for a reader that comes back to it: its file's generation, the first 12 hex digits of the sha256 of the file's first record,
 // which a rotation's rename keeps and a new file changes, and the byte offset just past the line in that file. Written <generation>:<offset>.
+// The first record, not the first line: a line that is no record, such as a crash's or a banner, may be the same in two files, a record holds its time to the nanosecond. Lines before it have no generation, and none is sent.
 type logPos struct {
 	gen string
 	off int64
@@ -245,8 +246,11 @@ type lineCounter logPos
 
 func (c *lineCounter) next(line []byte, ended bool) logPos {
 	if c.gen == "" {
-		sum := sha256.Sum256(line)
-		c.gen = hex.EncodeToString(sum[:6])
+		var r logs.Record
+		if json.Unmarshal(line, &r) == nil && r.Timestamp != "" {
+			sum := sha256.Sum256(line)
+			c.gen = hex.EncodeToString(sum[:6])
+		}
 	}
 	c.off += int64(len(line))
 	if ended {
@@ -408,8 +412,8 @@ It prints the events the server still keeps, then, with --follow, every new one
 as it happens, until Ctrl+C, which stops only the watching: the server runs on.
 
 Without addr, it reads the only server running; with several running, it names
-them and reads none. Live events are an enterprise feature: a server where the
-feature events is off or locked says so, and nothing is printed.
+them and reads none. Reading a server's own events is free on every tier; an
+app that sends no events says so, and nothing is printed.
 
 Each event is one line: when, who (the actor: NW_ACTOR, else the git user, else
 the system's user), what happened (its type) and what it is about (its
@@ -553,9 +557,9 @@ func refusedStream(resp *http.Response) error {
 	if json.Unmarshal(body, &env) == nil && len(env.Errors) > 0 {
 		p = env.Errors[0]
 	}
-	// The stream is not there while the feature is off, closed by a license, or not in the app at all.
+	// The stream is not there when the app sends no events, or the server is an older mankit's with the feature off.
 	if resp.StatusCode == http.StatusNotFound {
-		p.Type, p.Detail = problem.TypeNotFound, "live events are off on this server (the feature events): "+p.Detail
+		p.Type, p.Detail = problem.TypeNotFound, "this server sends no live events: "+p.Detail
 	}
 	return problem.Fail(p.Type, p.Reason, p.Detail)
 }

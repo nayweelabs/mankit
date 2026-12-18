@@ -14,9 +14,10 @@ import (
 	"go.naywee.com/mankit/v5/redact"
 )
 
-// Console is the feature of the page's console for an app's list: GET LogsPath, a detached server's own log streamed to the page, a pro feature, so a pro or enterprise license or the trial opens it.
-// An app adds it to its features, as it adds events.Feature, once its contract answers mankit/v5 (CheckFeatures); the console's events are the feature events.
-var Console = features.Feature{ID: "console", Title: "Logs in the page", Covers: "GET /api/logs, the server's own log in the page's console", Tier: features.Pro}
+// Console is the feature of the page's console for an app's list: the Events and Logs tabs in the page, a pro feature, so a pro or enterprise license or the trial opens it.
+// It gates the page alone, which reads it from the feature list: GET LogsPath and GET EventsPath are every signed-in caller's on every tier, as server logs and server events are.
+// An app adds it to its features once its contract answers mankit/v5 (CheckFeatures).
+var Console = features.Feature{ID: "console", Title: "Console in the page", Covers: "the page's console: its live events and the server's log", Tier: features.Pro}
 
 // LogReplay is how many of the newest records a log stream sends first when ?replay is not given, so a page opens on what just happened without reading a whole rotated log.
 const LogReplay = 500
@@ -24,14 +25,14 @@ const LogReplay = 500
 // ReasonBadLogFilter is the reason a log stream is refused with when ?since or ?level is not one server logs takes.
 const ReasonBadLogFilter = "bad_log_filter"
 
-// logHeartbeat is how often an idle log stream gets a comment, and the feature console is asked again.
+// logHeartbeat is how often an idle log stream gets a comment.
 var logHeartbeat = 15 * time.Second
 
-// logStream is GET LogsPath, served while the feature Console is on: the log at path read as server logs reads it, each record scrubbed of secrets, as Server-Sent Events (contracts mankit/v5 log-record).
+// logStream is GET LogsPath, every signed-in caller's on every tier: the log at path read as server logs reads it, each record scrubbed of secrets, as Server-Sent Events (contracts mankit/v5 log-record).
 // It sends the newest ?replay records (LogReplay without it) from ?since on, of ?level and above, each with its place in the log as its id (logPos, <generation>:<offset>), then the replayed comment, then each new record, across rotations;
 // with Last-Event-ID, only the records after that place, exactly though the log rotated since, or every kept one when its file is rotated away. A line that is no record, such as what a crash wrote, is never sent: only a record went through the redacting log.
-// It ends when the client leaves, the server stops or the feature console is switched off.
-func (a App) logStream(list *features.List, path string) http.HandlerFunc {
+// It ends when the client leaves or the server stops.
+func (a App) logStream(path string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if path == "" {
 			WriteError(w, r, http.StatusNotFound, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s logs to its own terminal: only a detached server (serve --detach) has a log the page can read", a.command())))
@@ -145,9 +146,6 @@ func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 					return
 				}
 			case <-beat.C:
-				if on, err := list.On(Console.ID); err != nil || !on {
-					return
-				}
 				if !caught {
 					continue
 				}
