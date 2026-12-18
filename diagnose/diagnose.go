@@ -4,6 +4,7 @@
 package diagnose
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -44,6 +45,21 @@ func Use(a App) {
 	mu.Lock()
 	defer mu.Unlock()
 	app = a
+}
+
+// IDOf is the app's product ID: ID, else the name of the app's root command without nw-.
+func (a App) IDOf(root *cobra.Command) string {
+	if a.ID != "" {
+		return a.ID
+	}
+	return strings.TrimPrefix(root.Name(), "nw-")
+}
+
+// Used is what the app told Use, so the help lists its settings from the same keys.
+func Used() App {
+	mu.Lock()
+	defer mu.Unlock()
+	return app
 }
 
 // factsHook is the app's facts and their form.

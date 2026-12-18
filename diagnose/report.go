@@ -186,10 +186,7 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	end := time.Now()
 	a, hook := current()
 	root := cmd.Root()
-	id := a.ID
-	if id == "" {
-		id = strings.TrimPrefix(root.Name(), "nw-")
-	}
+	id := a.IDOf(root)
 	env, version := environmentOf(root, a)
 	line, hidden := commandLine(cmd, a.Keys)
 	spec := Spec{
@@ -433,12 +430,11 @@ func settingsOf(cmd *cobra.Command, id string, keys []settings.Key) ([]Setting, 
 	if err != nil {
 		return out, hidden, err
 	}
-	prefix := "NW_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_"
 	for i, row := range rows {
 		value := row.Value
 		s := Setting{Key: row.Key, Source: SourceDefault}
 		flag := cmd.Flags().Lookup(strings.ReplaceAll(row.Key, ".", "-"))
-		variable := prefix + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(row.Key))
+		variable := settings.Variable(id, row.Key)
 		if v, ok := os.LookupEnv(variable); ok {
 			value, s.Source = v, SourceEnvironment
 		}

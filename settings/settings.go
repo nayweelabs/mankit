@@ -66,6 +66,13 @@ func Commands(app string) Key {
 	return Key{Name: "commands", Help: "edit with `" + app + " command edit`", ReadOnly: true}
 }
 
+// Variable is the environment variable of the key name for the product id (G-STACK-20): NW_{PRODUCT}_{KEY}, both in capitals with '.' and '-' as '_',
+// such as NW_DESIGNER_THEME; the one place the name is made, for every reader of it and the help that lists it.
+func Variable(id, name string) string {
+	upper := strings.NewReplacer(".", "_", "-", "_")
+	return "NW_" + strings.ToUpper(upper.Replace(id)) + "_" + strings.ToUpper(upper.Replace(name))
+}
+
 // Keys is mankit's keys, then the app's own, each with its own copy of Values.
 func Keys(app string, own ...Key) []Key {
 	keys := append([]Key{Theme, Background, Commands(app)}, own...)
