@@ -135,16 +135,19 @@ type Setting struct {
 	Source string `json:"source"`
 }
 
-// Variable is one NW_ environment variable.
+// Variable is one NW_ environment variable; Value is nil when it is redacted.
 type Variable struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name     string  `json:"name"`
+	Value    *string `json:"value,omitempty"`
+	Redacted bool    `json:"redacted"`
 }
 
 // leftOut is what every report says it does not hold.
 var leftOut = []string{
 	"the contents of every file",
-	"the values of flags whose name holds token, key, secret or password",
+	"the values of flags whose name holds token, key, secret, password, passwd, pass, auth, credential or license",
+	"the arguments a command marks secret, such as a license key",
+	"the user and password of a URL",
 	"the values of NW_ variables outside the safe list",
 	"license keys and the license text",
 	"the values of secret settings",
@@ -152,7 +155,19 @@ var leftOut = []string{
 }
 
 // secretName is a flag, variable or setting name whose value is never written.
-var secretName = regexp.MustCompile(`(?i)token|key|secret|password`)
+var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
+
+// urlUser is the user and password of a URL, after its scheme.
+var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@\s]+)@`)
+
+// withoutUser is s with the user and password of every URL in it taken out, and what it took out.
+func withoutUser(s string) (string, []string) {
+	var taken []string
+	for _, m := range urlUser.FindAllStringSubmatch(s, -1) {
+		taken = append(taken, m[2])
+	}
+	return urlUser.ReplaceAllString(s, "$1"), taken
+}
 
 // safeVariable says whether an NW_ variable's value is written as it is.
 func safeVariable(name string) bool {
@@ -197,10 +212,12 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	}
 	vars, more := variables()
 	spec.Variables, hidden = vars, append(hidden, more...)
-	if hook != nil {
-		if f := hook(); f != nil {
-			spec.Facts[id] = f
+	if hook.f != nil {
+		f, ferr := factsOf(hook)
+		if ferr != nil {
+			return "", ferr
 		}
+		spec.Facts[id] = f
 	}
 	base := fileName(end, cmd)
 	rep := Report{APIVersion: APIVersion, Kind: Kind, Metadata: Metadata{ID: base, Time: end.UTC(), Tool: id, Version: version}, Spec: spec}
@@ -281,23 +298,53 @@ func paths(id string, a App) Paths {
 	return p
 }
 
-// commandLine is the command as it was parsed, with the value of every flag named like a secret redacted, and the values it redacted.
+// commandLine is the command as it was parsed, with the value of every flag named like a secret, every argument the command marks secret and every URL's user and password left out, and the values it left out.
 func commandLine(cmd *cobra.Command) (string, []string) {
 	words := []string{cmd.CommandPath()}
 	var hidden []string
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		v := f.Value.String()
-		switch {
-		case secretName.MatchString(f.Name):
-			hidden = append(hidden, v)
+		if secretName.MatchString(f.Name) {
+			hidden = append(hidden, f.Value.String())
 			words = append(words, "--"+f.Name+"="+Redacted)
+			return
+		}
+		v, taken := withoutUser(f.Value.String())
+		hidden = append(hidden, taken...)
+		switch {
 		case f.Value.Type() == "bool" && v == "true":
 			words = append(words, "--"+f.Name)
 		default:
 			words = append(words, "--"+f.Name+"="+v)
 		}
 	})
-	return strings.Join(append(words, cmd.Flags().Args()...), " "), hidden
+	secret := cmd.Annotations[secretArgs] != ""
+	for _, arg := range cmd.Flags().Args() {
+		if secret {
+			hidden = append(hidden, arg)
+			words = append(words, Redacted)
+			continue
+		}
+		arg, taken := withoutUser(arg)
+		hidden = append(hidden, taken...)
+		words = append(words, arg)
+	}
+	return strings.Join(words, " "), hidden
+}
+
+// factsOf is the app's facts as the object the report writes: form, then the fields f gives.
+func factsOf(h factsHook) (map[string]any, error) {
+	out := map[string]any{}
+	if v := h.f(); v != nil {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		if json.Unmarshal(raw, &out) != nil {
+			out = map[string]any{"value": v}
+		}
+	}
+	out["form"] = h.form
+	return out, nil
 }
 
 // settingsOf is every key of the app with its value and source; a secret's value is never written.
@@ -344,9 +391,10 @@ func variables() ([]Variable, []string) {
 		}
 		if !safeVariable(name) {
 			hidden = append(hidden, value)
-			value = Redacted
+			out = append(out, Variable{Name: name, Redacted: true})
+			continue
 		}
-		out = append(out, Variable{Name: name, Value: value})
+		out = append(out, Variable{Name: name, Value: &value})
 	}
 	slices.SortFunc(out, func(a, b Variable) int { return strings.Compare(a.Name, b.Name) })
 	return out, hidden

@@ -1,6 +1,6 @@
 // Package diagnose is the report `--diagnose` writes: every command of every app takes the flag (helpout.Execute adds it), runs as usual,
 // and leaves a report of the run, safe to share, in the app's data folder under diagnostics/, whether it worked or failed.
-// An app says who it is with Use, times its work with Step and adds what only it knows with Facts; nothing else is needed.
+// An app says who it is with Use, times its work with Step and adds what only it knows with Facts, marks secret arguments with SecretArgs; nothing else is needed.
 package diagnose
 
 import (
@@ -35,7 +35,7 @@ type App struct {
 var (
 	mu    sync.Mutex
 	app   App
-	facts func() any
+	facts factsHook
 	run   *Run
 )
 
@@ -46,12 +46,30 @@ func Use(a App) {
 	app = a
 }
 
-// Facts sets what only the app knows, written in every report under the app's product id, such as the form of each file it read; f runs only when a report is written, and what it gives is written as a JSON object (contracts mankit/v5 diagnostics-report). A later call replaces f; nil gives none.
+// factsHook is the app's facts and their form.
+type factsHook struct {
+	form string
+	f    func() any
+}
+
+// Facts sets what only the app knows, written in every report under the app's product id beside form, the form of those facts as <org>/<app>/<family>/v<n>, such as naywee/acme/diagnose-facts/v1, so the app versions them on its own (contracts mankit/v5 diagnostics-report).
+// f runs only when a report is written; what it gives is written as a JSON object, its fields beside form, and a value that is no object as the field value. A later call replaces f; nil gives none.
 // Never give file contents, tokens or license keys: the report is meant to be shared.
-func Facts(f func() any) {
+func Facts(form string, f func() any) {
 	mu.Lock()
 	defer mu.Unlock()
-	facts = f
+	facts = factsHook{form, f}
+}
+
+// secretArgs is the annotation SecretArgs puts on a command.
+const secretArgs = "naywee.com/diagnose-secret-args"
+
+// SecretArgs marks every positional argument of c secret, such as a license key or the file holding one: the report writes each as [redacted].
+func SecretArgs(c *cobra.Command) {
+	if c.Annotations == nil {
+		c.Annotations = map[string]string{}
+	}
+	c.Annotations[secretArgs] = "true"
 }
 
 // Step marks the start of a step of the running command; calling what it returns ends the step with its error, nil when it worked.
@@ -124,7 +142,7 @@ func AddFlag(root *cobra.Command) {
 }
 
 // current is the app and its facts hook, read once per report.
-func current() (App, func() any) {
+func current() (App, factsHook) {
 	mu.Lock()
 	defer mu.Unlock()
 	return app, facts

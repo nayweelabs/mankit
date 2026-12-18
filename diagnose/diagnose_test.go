@@ -29,31 +29,38 @@ func TestMain(m *testing.M) {
 		Keys:    settings.Keys("lantern", settings.Key{Name: "colour", Default: "amber"}, settings.Key{Name: "api-token", Secret: true}),
 		Project: func() string { return "/srv/lantern-project" },
 	})
-	diagnose.Facts(func() any { return map[string]int{"lamps": 3} })
+	diagnose.Facts("naywee/lantern/diagnose-facts/v1", func() any { return map[string]int{"lamps": 3} })
 	testhome.Run(m)
 }
 
-// lantern is nw-lantern: `lamp light` marks two steps, and with --fail it fails with a problem whose detail holds its --token and a path in the home folder.
+// lantern is nw-lantern: `lamp light` marks two steps, and with --fail it fails with a problem whose detail holds its --token, its arguments and a path in the home folder; `lamp register <key>` takes a secret argument.
 func lantern() *cobra.Command {
 	root := &cobra.Command{Use: "nw-lantern"}
 	root.CompletionOptions.DisableDefaultCmd = true
 	lamp := &cobra.Command{Use: "lamp", Short: "The lamps"}
-	light := &cobra.Command{Use: "light", Short: "Light a lamp", Args: cobra.NoArgs}
+	light := &cobra.Command{Use: "light [<url>...]", Short: "Light a lamp", Args: cobra.ArbitraryArgs}
 	fail := light.Flags().Bool("fail", false, "fail on purpose")
 	token := light.Flags().String("token", "", "a token")
 	light.Flags().String("client-secret", "", "a secret")
+	light.Flags().String("auth", "", "an auth header")
+	light.Flags().String("credential", "", "a credential")
 	light.Flags().String("colour", "", "the colour")
 	light.Flags().StringP("output", "o", "table", "output format")
-	light.RunE = func(*cobra.Command, []string) error {
+	light.RunE = func(_ *cobra.Command, args []string) error {
 		diagnose.Step("warm up")(nil)
 		diagnose.Step("glow")(errors.New("dim"))
 		if *fail {
 			home, _ := os.UserHomeDir()
-			return problem.Fail(problem.TypeFailed, "bulb", "lamp broke at "+filepath.Join(home, "lamps")+" with "+*token)
+			return problem.Fail(problem.TypeFailed, "bulb", "lamp broke at "+filepath.Join(home, "lamps")+" with "+*token+" "+strings.Join(args, " "))
 		}
 		return nil
 	}
-	lamp.AddCommand(light)
+	register := &cobra.Command{Use: "register <key>", Short: "Register a lamp", Args: cobra.ExactArgs(1)}
+	register.RunE = func(_ *cobra.Command, args []string) error {
+		return problem.Fail(problem.TypeRefused, "unknown_key", "no lamp has the key "+args[0])
+	}
+	diagnose.SecretArgs(register)
+	lamp.AddCommand(light, register)
 	root.AddCommand(lamp)
 	helpout.Apply(root, helpout.Info{What: "an invented lamp app"})
 	return root
@@ -146,7 +153,7 @@ func TestAReportOnSuccess(t *testing.T) {
 	if p := spec.Paths; p.Project != "/srv/lantern-project" || p.Data == "" || p.Config == "" || p.Logs == "" {
 		t.Errorf("paths %+v", p)
 	}
-	if f, ok := spec.Facts["lantern"].(map[string]any); !ok || len(spec.Facts) != 1 || f["lamps"] != 3.0 {
+	if f, ok := spec.Facts["lantern"].(map[string]any); !ok || len(spec.Facts) != 1 || f["lamps"] != 3.0 || f["form"] != "naywee/lantern/diagnose-facts/v1" {
 		t.Errorf("facts %+v", spec.Facts)
 	}
 	if len(spec.LeftOut) == 0 {
@@ -196,12 +203,16 @@ func TestNoSecretIsInTheReport(t *testing.T) {
 		"a secret flag":              "shh-invented-secret-0002",
 		"a license key":              "LIC-INVENTED-KEY-0003",
 		"a token in the environment": "tok-invented-env-0004",
+		"an auth flag":               "Bearer-invented-auth-0005",
+		"a credential flag":          "cred-invented-0006",
+		"a URL's password":           "pw-invented-url-0007",
 	}
 	t.Setenv("NW_LICENSE_KEY", secrets["a license key"])
 	t.Setenv("NW_LANTERN_API_TOKEN", secrets["a token in the environment"])
 	t.Setenv("NW_ACTOR", "sample-actor")
 	t.Setenv("NW_LANTERN_DEBUG", "verbose")
-	r := run(t, "lamp", "light", "--fail", "--diagnose", "--token", secrets["a token on a flag"], "--client-secret", secrets["a secret flag"])
+	r := run(t, "lamp", "light", "--fail", "--diagnose", "--token", secrets["a token on a flag"], "--client-secret", secrets["a secret flag"],
+		"--auth", secrets["an auth flag"], "--credential", secrets["a credential flag"], "https://lamp-user:"+secrets["a URL's password"]+"@lamps.example.com/sample")
 	rep, both := read(t, reportPath(t, r))
 	for what, s := range secrets {
 		if bytes.Contains(both, []byte(s)) {
@@ -212,15 +223,41 @@ func TestNoSecretIsInTheReport(t *testing.T) {
 	if bytes.Contains(both, []byte(home)) || !strings.Contains(rep.Spec.Result.Error, filepath.Join("~", "lamps")) {
 		t.Errorf("the home folder is written as ~: %q", rep.Spec.Result.Error)
 	}
-	if line := rep.Spec.Command.Line; !strings.Contains(line, "--token="+diagnose.Redacted) || !strings.Contains(line, "--client-secret="+diagnose.Redacted) {
-		t.Errorf("command %q", line)
+	line := rep.Spec.Command.Line
+	for _, flag := range []string{"token", "client-secret", "auth", "credential"} {
+		if !strings.Contains(line, "--"+flag+"="+diagnose.Redacted) {
+			t.Errorf("--%s is not redacted: %q", flag, line)
+		}
 	}
-	vars := map[string]string{}
+	if !strings.Contains(line, " https://lamps.example.com/sample") || strings.Contains(line, "lamp-user") {
+		t.Errorf("a URL keeps its host and path, not its user: %q", line)
+	}
+	vars := map[string]diagnose.Variable{}
 	for _, v := range rep.Spec.Variables {
-		vars[v.Name] = v.Value
+		vars[v.Name] = v
 	}
-	if vars["NW_ACTOR"] != "sample-actor" || vars["NW_LANTERN_DEBUG"] != "verbose" || vars["NW_LICENSE_KEY"] != diagnose.Redacted || vars["NW_LANTERN_API_TOKEN"] != diagnose.Redacted {
-		t.Errorf("environment %+v", vars)
+	for name, want := range map[string]string{"NW_ACTOR": "sample-actor", "NW_LANTERN_DEBUG": "verbose"} {
+		if v := vars[name]; v.Redacted || v.Value == nil || *v.Value != want {
+			t.Errorf("%s: %+v, want %q", name, v, want)
+		}
+	}
+	for _, name := range []string{"NW_LICENSE_KEY", "NW_LANTERN_API_TOKEN"} {
+		if v := vars[name]; !v.Redacted || v.Value != nil {
+			t.Errorf("%s: %+v, want redacted", name, v)
+		}
+	}
+}
+
+func TestASecretArgumentIsRedacted(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	key := "LIC-INVENTED-ARG-0008"
+	r := run(t, "lamp", "register", key, "--diagnose")
+	if r.code != 1 {
+		t.Fatalf("code %d, err %v", r.code, r.err)
+	}
+	rep, both := read(t, reportPath(t, r))
+	if bytes.Contains(both, []byte(key)) || rep.Spec.Command.Line != "nw-lantern lamp register --diagnose "+diagnose.Redacted {
+		t.Errorf("the key is in the report: %q\n%s", rep.Spec.Command.Line, both)
 	}
 }
 
