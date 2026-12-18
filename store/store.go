@@ -346,7 +346,7 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 				return err
 			}
 			// Still in the turns, so the next change's record comes after this one.
-			s.recordLastChange(t, tx.ops)
+			s.recordChange(t, tx.ops)
 			return nil
 		}()
 		// Asked before the turns are given up, which forgets them.
