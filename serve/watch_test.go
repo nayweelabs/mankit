@@ -3,6 +3,7 @@ package serve_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,6 +152,30 @@ func TestServerLogsFollowsUntilInterruptedAndTheServerRunsOn(t *testing.T) {
 	}
 }
 
+// A rotation in the middle of a follow loses no line: what went to the old file before it moved is read from it, then the new file.
+func TestServerLogsFollowsAcrossARotationWithoutLosingALine(t *testing.T) {
+	machine(t)
+	rec := detached(t)
+	path := logPath(rec)
+	waitLogged(t, path, "serving on")
+	out, cancel, done := following(t, "server", "logs", "--follow")
+	shows(t, out, "serving on")
+	// Written, moved and started anew at once, as the server rotates, inside one look of the follow.
+	appendLine(t, path, record("the last line before the rotation", "INFO", 9))
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(record("the first line after the rotation", "INFO", 9)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shows(t, out, "the first line after the rotation")
+	before, after := strings.Index(out.String(), "the last line before the rotation"), strings.Index(out.String(), "the first line after the rotation")
+	if before < 0 || after < before {
+		t.Fatalf("want the old file's last line, then the new file's:\n%s", out.String())
+	}
+	ended(t, cancel, done)
+}
+
 // Errors
 
 func TestServerLogsRefusesAForegroundServerWhichHasNoFile(t *testing.T) {
@@ -253,6 +278,32 @@ func TestServerEventsSaysWhenLiveEventsAreOff(t *testing.T) {
 	out, err := run(t, "server", "events")
 	if err == nil || !strings.Contains(err.Error(), "live events are off") {
 		t.Fatalf("got %v\n%s", err, out)
+	}
+}
+
+// A server that sends no replayed comment, as one on an older mankit, still lets server events without --follow end, once its stream is idle.
+func TestServerEventsEndsOnAnIdleStreamWithoutTheReplayedComment(t *testing.T) {
+	dir := machine(t)
+	writeToken(t, dir, token)
+	h, err := app.Handler(site(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", h)
+	mux.HandleFunc("GET "+events.Path, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "id: 1\ndata: {\"type\":\"designer.greeting.changed\",\"subject\":\"hello\",\"time\":\"2026-12-18T12:00:00Z\"}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	writeRecord(t, dir, srv.Listener.Addr().String(), os.Getpid())
+	start := time.Now()
+	out, err := run(t, "server", "events")
+	if err != nil || !strings.Contains(out, "designer.greeting.changed") || time.Since(start) > 10*time.Second {
+		t.Fatalf("%v after %s\n%s", err, time.Since(start), out)
 	}
 }
 

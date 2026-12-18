@@ -33,6 +33,9 @@ const EventsReplayed = "replayed"
 // followEvery is how often a followed log is looked at again for new lines and a rotation.
 const followEvery = 250 * time.Millisecond
 
+// replayIdle is how long server events without --follow waits for the next line before it takes the history as read, for a server that sends no replayed comment.
+const replayIdle = 2 * time.Second
+
 // levels are the --level words and the least severity number each keeps (OpenTelemetry's, as logs writes them).
 var levels = map[string]int{"debug": 5, "info": 9, "warn": 13, "error": 17}
 
@@ -259,6 +262,11 @@ func readLog(ctx context.Context, path string, follow bool, print func([]byte)) 
 		if err != nil {
 			continue
 		}
+		// What the server wrote to the old file after the last read and before it rotated is read now, from the file it moved away.
+		if err := t.read(); err != nil {
+			next.Close()
+			return err
+		}
 		t.flush()
 		t.close()
 		t.f = next
@@ -425,7 +433,26 @@ event/v2), one a line.`,
 }
 
 // readEvents opens the stream at url with token and gives each event's data to print: the kept ones, then, following, each new one until ctx ends or the server stops.
+// Without follow it stops at the replayed comment, or once the stream is idle for replayIdle, as an older server never sends the comment.
 func readEvents(ctx context.Context, url, token string, follow bool, print func([]byte)) error {
+	var idle *time.Timer
+	if !follow {
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		idle = time.AfterFunc(replayIdle, stop)
+		defer idle.Stop()
+	}
+	err := streamEvents(ctx, url, token, follow, print, idle)
+	if idle != nil && ctx.Err() != nil {
+		// Stopped for being idle: the history is read.
+		return nil
+	}
+	return err
+}
+
+// streamEvents reads the stream at url, putting idle off with each line it reads.
+func streamEvents(ctx context.Context, url, token string, follow bool, print func([]byte), idle *time.Timer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -444,6 +471,9 @@ func readEvents(ctx context.Context, url, token string, follow bool, print func(
 	var data []string
 	for {
 		line, err := r.ReadString('\n')
+		if idle != nil {
+			idle.Reset(replayIdle)
+		}
 		if err != nil {
 			if errors.Is(err, io.EOF) && follow {
 				return errors.New("the server ended the stream: it stopped, or live events were switched off")
