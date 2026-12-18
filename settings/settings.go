@@ -17,12 +17,12 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/internal/secretname"
 	"go.naywee.com/mankit/v5/internal/themenames"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/store"
 )
 
-// Key is one setting of config.yaml.
+// Key is one setting of config.yaml; each field is described at its line here, the one home of Key's fields.
 type Key struct {
 	Name     string
 	Default  string
@@ -36,7 +36,7 @@ type Key struct {
 	Check func(k Key, value string) error
 }
 
-// Row is a key as config.yaml has it now.
+// Row is a key as config.yaml and its variable have it now; contracts mankit/v3 config-list describes each field an answer carries, and mankit/v5 config-list Source and Redacted, as the v5 answer writes them.
 type Row struct {
 	Key   string `json:"key" yaml:"key"`
 	Value string `json:"value" yaml:"value"`
@@ -126,7 +126,7 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 	}
 	rows := make([]Row, 0, len(keys))
 	for _, k := range keys {
-		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Redacted: k.Secret || secretname.Rule.MatchString(k.Name), Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
+		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Redacted: k.Secret || redact.Name(k.Name), Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
 		v := value(doc, k.Name)
 		empty := v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
 		switch {
@@ -152,12 +152,15 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 	return rows, nil
 }
 
+// FlagName is the flag of the key named key: its name with '.' as '-', such as --listen-addr for listen.addr; the one place it is made.
+func FlagName(key string) string { return strings.ReplaceAll(key, ".", "-") }
+
 // Flags is rows with each writable key whose flag was given on the command line taking the flag's value, the strongest source; a key's flag is its name with '.' as '-', such as --theme.
 func Flags(rows []Row, keys []Key, flags *pflag.FlagSet) []Row {
 	rows = slices.Clone(rows)
 	for i, r := range rows {
 		k, ok := Find(keys, r.Key)
-		if f := flags.Lookup(strings.ReplaceAll(r.Key, ".", "-")); ok && !k.ReadOnly && f != nil && f.Changed {
+		if f := flags.Lookup(FlagName(r.Key)); ok && !k.ReadOnly && f != nil && f.Changed {
 			rows[i].Value, rows[i].Source = shown(k, f.Value.String()), SourceFlag
 		}
 	}

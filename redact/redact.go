@@ -1,5 +1,5 @@
 // Package redact is the one list of rules that keeps secrets out of what mankit writes: the --diagnose report, every log record and every event.
-// A name holding token, key, secret, pass, auth, credential or license marks its value secret; a credential header or a bearer token is one whatever it is called;
+// A name holding token, key, secret, pass, auth, credential or license marks its value secret, unless key is only part of a known harmless word such as hotkey; a credential header or a bearer token is one whatever it is called;
 // so are a URL's user and password; and a value known to be secret (Keep), such as the server's token, a license key or a secret setting, is taken out of any text that holds it.
 package redact
 
@@ -11,18 +11,28 @@ import (
 	"slices"
 	"strings"
 	"sync"
-
-	"go.naywee.com/mankit/v5/internal/secretname"
 )
 
 // Redacted stands in for a value left out.
 const Redacted = "[redacted]"
 
-// secretName is a flag, variable, setting or attribute name whose value is never written; settings hides its rows by the same rule.
-var secretName = secretname.Rule
+// secretName is a flag, variable, setting or attribute name whose value is never written, the one home of the rule; settings hides its rows by it too.
+var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
 
-// Name says whether name marks its value secret: it holds token, key, secret, pass, auth, credential or license.
-func Name(name string) bool { return secretName.MatchString(name) }
+// harmless is the words that hold key and name no secret; a secret word counts unless it lies wholly inside one, so any other key, such as signingKey or sshkey, still counts: hiding too much is safe, missing a secret is not.
+var harmless = regexp.MustCompile(`(?i)hotkeys?|keymaps?|keyboards?|keystrokes?|keybindings?|monkeys?|turkeys?|donkeys?|keywords?`)
+
+// Name says whether name marks its value secret: it holds token, key, secret, pass, auth, credential or license, outside the harmless words.
+// Both are matched on name as it is, so a harmless word never eats a letter of the secret word after it, as keywordSecret's S.
+func Name(name string) bool {
+	spans := harmless.FindAllStringIndex(name, -1)
+	for _, m := range secretName.FindAllStringIndex(name, -1) {
+		if !slices.ContainsFunc(spans, func(h []int) bool { return h[0] <= m[0] && m[1] <= h[1] }) {
+			return true
+		}
+	}
+	return false
+}
 
 // Key says whether a log attribute named name is never written: a secret Name, or a credential header's, such as Cookie, the last of its dotted parts.
 func Key(name string) bool {

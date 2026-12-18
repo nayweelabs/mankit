@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"go.naywee.com/mankit/v5/settings"
+
+	"go.naywee.com/mankit/v5/internal/themenames"
 )
 
 func TestPick(t *testing.T) {
@@ -113,5 +115,21 @@ func TestTheVariablesChangeTheColours(t *testing.T) {
 func TestNamesAreTheSettingsValues(t *testing.T) {
 	if got, want := Names(), settings.Theme.Values; !slices.Equal(got, want) {
 		t.Fatalf("Names() = %v, settings offers %v", got, want)
+	}
+}
+
+// The colour keys have one shape: LoadConfig reads both from either form of the file, and theme.Config is that shape (themenames.Colours).
+func TestConfigIsTheOneColourShape(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shop")
+	os.MkdirAll(dir, 0o755)
+	for _, text := range []string{
+		"theme: nord\nbackground: light\n",
+		"apiVersion: naywee/shop/config/v1\nkind: Config\nmetadata:\n  id: shop\nspec:\n  theme: nord\n  background: light\n",
+	} {
+		path := filepath.Join(dir, "config.yaml")
+		os.WriteFile(path, []byte(text), 0o644)
+		if c, err := LoadConfig(path); err != nil || c != Config(themenames.Colours{Theme: "nord", Background: "light"}) {
+			t.Errorf("LoadConfig(%q) = %+v, %v", text, c, err)
+		}
 	}
 }

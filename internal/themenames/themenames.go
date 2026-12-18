@@ -11,5 +11,11 @@ const (
 	Mono         = "mono"
 )
 
+// Colours is the shape of the colour keys in config.yaml, the one home of it: theme.Config is it, and settings checks a change against it.
+type Colours struct {
+	Theme      string `yaml:"theme"`
+	Background string `yaml:"background"`
+}
+
 // All is every theme name, default first and mono, which has no palette, last.
 func All() []string { return []string{Default, Nord, Gruvbox, Solarized, HighContrast, Mono} }

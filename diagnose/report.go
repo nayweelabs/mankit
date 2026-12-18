@@ -298,7 +298,7 @@ func commandLine(cmd *cobra.Command, keys []settings.Key) (string, secrets) {
 	secretFlag := map[string]bool{}
 	for _, k := range keys {
 		if k.Secret {
-			secretFlag[strings.ReplaceAll(k.Name, ".", "-")] = true
+			secretFlag[settings.FlagName(k.Name)] = true
 		}
 	}
 	words := []string{cmd.CommandPath()}
