@@ -51,6 +51,7 @@ func lantern() *cobra.Command {
 	light.Flags().String("credential", "", "a credential")
 	light.Flags().String("dsn", "", "where the lamps are kept, a secret setting")
 	light.Flags().String("header", "", "a header to send")
+	note := light.Flags().String("note", "", "a note the failure quotes")
 	light.Flags().String("colour", "", "the colour")
 	light.Flags().StringP("output", "o", "table", "output format")
 	light.RunE = func(_ *cobra.Command, args []string) error {
@@ -58,12 +59,13 @@ func lantern() *cobra.Command {
 		diagnose.Step("glow")(errors.New("dim"))
 		if *fail {
 			home, _ := os.UserHomeDir()
-			return problem.Fail(problem.TypeFailed, "bulb", "lamp broke at "+filepath.Join(home, "lamps")+" with "+*token+" "+strings.Join(args, " ")+" dsn "+os.Getenv("NW_LANTERN_DSN"))
+			return problem.Fail(problem.TypeFailed, "bulb", "lamp broke at "+filepath.Join(home, "lamps")+" with "+*token+" "+strings.Join(args, " ")+" dsn "+os.Getenv("NW_LANTERN_DSN")+" note "+*note)
 		}
 		return nil
 	}
 	register := &cobra.Command{Use: "register <key>", Short: "Register a lamp", Args: cobra.ExactArgs(1)}
 	register.RunE = func(_ *cobra.Command, args []string) error {
+		diagnose.Step("look up")(errors.New(args[0]))
 		return problem.Fail(problem.TypeRefused, "unknown_key", "no lamp has the key "+args[0])
 	}
 	diagnose.SecretArgs(register)
@@ -366,19 +368,62 @@ func TestASecretSettingsFlagIsRedactedByItsKey(t *testing.T) {
 	}
 }
 
-func TestShortSecretsAreTakenOutOfOtherFields(t *testing.T) {
+func TestASecretOfFourOrMoreIsTakenOutOfOtherText(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	// A secret setting's value from the environment, shorter than a name-matched value needs; it is taken out whatever its length.
-	t.Setenv("NW_LANTERN_DSN", "Zq7")
-	_, both := read(t, reportPath(t, run(t, "lamp", "light", "--fail", "--token", "Tk4x9", "--diagnose")))
-	for _, s := range []string{"Zq7", "Tk4x9"} {
-		if bytes.Contains(both, []byte(s)) {
-			t.Errorf("%s is in the report:\n%s", s, both)
+	_, both := read(t, reportPath(t, run(t, "lamp", "light", "--fail", "--token", "Tk4x", "--diagnose")))
+	if bytes.Contains(both, []byte("Tk4x")) {
+		t.Errorf("Tk4x is in the report:\n%s", both)
+	}
+}
+
+// A secret of one to three characters would match ordinary words, so it is taken out only where a field holds it whole.
+func TestAShortSecretIsTakenOutOnlyWhereItStandsWhole(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	rep, _ := read(t, reportPath(t, run(t, "lamp", "register", "a", "--diagnose")))
+	spec := rep.Spec
+	if spec.Command.Line != "nw-lantern lamp register --diagnose "+diagnose.Redacted || spec.Command.Program != "nw-lantern" {
+		t.Errorf("command %+v", spec.Command)
+	}
+	if len(spec.Steps) != 1 || spec.Steps[0].Name != "look up" || spec.Steps[0].Error != diagnose.Redacted {
+		t.Errorf("a step error that is the secret whole: %+v", spec.Steps)
+	}
+	if spec.Result.Error != "no lamp has the key a" || rep.Metadata.Tool != "lantern" {
+		t.Errorf("ordinary text keeps its letters: %q, %q", spec.Result.Error, rep.Metadata.Tool)
+	}
+}
+
+func TestASecretKeptOnlyInTheConfigFileIsTakenOutOfOtherText(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dsn := "lamps-file-dsn-0014"
+	path := settings.Path("lantern", "")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("dsn: "+dsn+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep, both := read(t, reportPath(t, run(t, "lamp", "light", "--fail", "--note", dsn, "--diagnose")))
+	if bytes.Contains(both, []byte(dsn)) {
+		t.Errorf("the config file's secret is in the report:\n%s", both)
+	}
+	for _, s := range rep.Spec.Settings {
+		if s.Key == "dsn" && (!s.Redacted || s.Source != diagnose.SourceFile) {
+			t.Errorf("dsn: %+v", s)
 		}
 	}
-	r := run(t, "lamp", "register", "K9x", "--diagnose")
-	if _, both := read(t, reportPath(t, r)); bytes.Contains(both, []byte("K9x")) {
-		t.Errorf("a short secret argument is in the report:\n%s", both)
+}
+
+func TestACredentialHeaderIsRedacted(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	headers := []string{"X-Api-Token: tok-invented-0015", "Api-Key: key-invented-0016", "Client-Secret: shh-invented-0017"}
+	rep, both := read(t, reportPath(t, run(t, append([]string{"lamp", "light", "--diagnose", "Accept: text/plain"}, headers...)...)))
+	if bytes.Contains(both, []byte("invented")) {
+		t.Errorf("a credential header shows:\n%s", both)
+	}
+	r := diagnose.Redacted
+	if want := "nw-lantern lamp light --diagnose Accept: text/plain " + r + " " + r + " " + r; rep.Spec.Command.Line != want {
+		t.Errorf("command %q, want %q", rep.Spec.Command.Line, want)
 	}
 }
 
