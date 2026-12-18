@@ -12,7 +12,7 @@ import (
 	"go.naywee.com/mankit/v5/settings"
 )
 
-// An app's root help names the variables its commands read: NW_ACTOR, and its own settings, from the keys it gave diagnose.Use.
+// An app's root help names the variables its commands read, and only those that work: NW_ACTOR; a setting's own variable is not named while settings does not read it.
 func TestTheRootHelpListsTheEnvironment(t *testing.T) {
 	diagnose.Use(diagnose.App{ID: "shop", Keys: settings.Keys("nw-shop", settings.Key{Name: "listen.addr", Default: "127.0.0.1:7480", Help: "where the shop serves"})})
 	t.Cleanup(func() { diagnose.Use(diagnose.App{}) })
@@ -27,19 +27,16 @@ func TestTheRootHelpListsTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	help := out.String()
-	env := help[strings.Index(help, "\nEnvironment:\n"):]
-	for _, want := range []string{
-		"NW_ACTOR   ",
-		"NW_SHOP_THEME", "the colours (--theme wins)",
-		"NW_SHOP_BACKGROUND",
-		"NW_SHOP_LISTEN_ADDR", "where the shop serves",
-	} {
-		if !strings.Contains(env, want) {
-			t.Errorf("no %q in the Environment section:\n%s", want, help)
-		}
+	i := strings.Index(help, "\nEnvironment:\n")
+	if i < 0 {
+		t.Fatalf("no Environment section:\n%s", help)
 	}
-	if strings.Contains(env, "NW_SHOP_COMMANDS") {
-		t.Errorf("a read-only key is named as a variable:\n%s", help)
+	env := help[i:]
+	if !strings.Contains(env, "NW_ACTOR   who runs a command") || !strings.Contains(env, "otherwise the git user, otherwise the system user") {
+		t.Errorf("NW_ACTOR is not said:\n%s", help)
+	}
+	if strings.Contains(env, "NW_SHOP_") || strings.Contains(env, "NW_LICENSE_KEY") {
+		t.Errorf("a variable that is not read yet is named:\n%s", help)
 	}
 	if !strings.Contains(help, "--diagnose") {
 		t.Errorf("--diagnose is not among the flags:\n%s", help)

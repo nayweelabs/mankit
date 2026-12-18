@@ -55,13 +55,6 @@ func (a App) IDOf(root *cobra.Command) string {
 	return strings.TrimPrefix(root.Name(), "nw-")
 }
 
-// Used is what the app told Use, so the help lists its settings from the same keys.
-func Used() App {
-	mu.Lock()
-	defer mu.Unlock()
-	return app
-}
-
 // factsHook is the app's facts and their form.
 type factsHook struct {
 	form string
