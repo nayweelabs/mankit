@@ -22,6 +22,7 @@ import (
 
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 )
 
 // EventsPath is where an app's live events are served, one stream per server (ADR-E3); events serves it, server events reads it.
@@ -138,13 +139,22 @@ crash said, is always printed.
 		if rec.Spec.Log == "" {
 			return problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("the server on %s runs in the foreground and logs to its own terminal; only a detached server has a log file", rec.Metadata.Addr))
 		}
+		// A line a crash wrote went to the file as it was, so each is printed without the token or any other secret.
+		_, _ = a.readToken(dir)
 		ctx, stop := untilInterrupted(cmd)
 		defer stop()
 		w := cmd.OutOrStdout()
 		print := func(line []byte) {
-			if text, ok := keep(line, *out == "json"); ok {
-				fmt.Fprintln(w, text)
+			line = redact.JSON(line, true)
+			text, ok := keep(line, *out == "json")
+			if !ok {
+				return
 			}
+			// A record's texts are scrubbed in its JSON; a line that is none is scrubbed as text.
+			if !json.Valid(line) {
+				text = redact.String(text)
+			}
+			fmt.Fprintln(w, text)
 		}
 		return readLog(ctx, rec.Spec.Log, follow, print)
 	}
@@ -406,6 +416,8 @@ event/v2), one a line.`,
 			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", "TIME", "ACTOR", "WHAT", "ON")
 		}
 		print := func(data []byte) {
+			// The server sends none, but one on an older mankit may.
+			data = redact.JSON(data, false)
 			var e watchedEvent
 			if json.Unmarshal(data, &e) != nil {
 				return
