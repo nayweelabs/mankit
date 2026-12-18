@@ -496,7 +496,8 @@ func TestEachItemOfARepeatedSecretFlagIsTakenOutOfOtherText(t *testing.T) {
 	}
 }
 
-// What a run is given as a secret never reaches a log record: a secret setting from the config file, a secret flag, an argument SecretArgs marks and a license key in the environment.
+// What a run is given as a secret never reaches a log record: a secret setting from the config file and from its flag, an argument SecretArgs marks and a license key in the environment.
+// A flag only named like a secret is not taken out of every log, so a common word it holds stays.
 func TestNoSecretTheRunWasGivenReachesALogRecord(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -518,9 +519,11 @@ func TestNoSecretTheRunWasGivenReachesALogRecord(t *testing.T) {
 	var logged bytes.Buffer
 	root := lantern()
 	enrol := &cobra.Command{Use: "enrol <key>", Short: "Enrol a lamp", Args: cobra.ExactArgs(1)}
-	token := enrol.Flags().String("token", "", "a token")
+	token := enrol.Flags().String("api-token", "", "a token, the secret setting api-token")
+	// Only named like a secret: its value is a word every log may hold, so it is left in the log.
+	shade := enrol.Flags().String("token-shade", "", "the shade of the lamp's token light")
 	enrol.RunE = func(_ *cobra.Command, args []string) error {
-		logs.New(&logged, "lantern", "1.4.0").Info("enrolled "+args[0]+" from "+secrets["a secret setting"]+" under "+os.Getenv("NW_LICENSE_KEY")+" with "+*token,
+		logs.New(&logged, "lantern", "1.4.0").Info("enrolled "+args[0]+" from "+secrets["a secret setting"]+" under "+os.Getenv("NW_LICENSE_KEY")+" with "+*token+" in "+*shade,
 			"header", "Authorization: Bearer "+secrets["a bearer token"])
 		return nil
 	}
@@ -529,7 +532,7 @@ func TestNoSecretTheRunWasGivenReachesALogRecord(t *testing.T) {
 	lamp.AddCommand(enrol)
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
-	root.SetArgs([]string{"lamp", "enrol", secrets["a secret argument"], "--token", secrets["a secret flag"]})
+	root.SetArgs([]string{"lamp", "enrol", secrets["a secret argument"], "--api-token", secrets["a secret flag"], "--token-shade", "amber-glow"})
 	if code, err := helpout.Execute(context.Background(), root); code != 0 {
 		t.Fatalf("code %d, err %v", code, err)
 	}
@@ -538,7 +541,7 @@ func TestNoSecretTheRunWasGivenReachesALogRecord(t *testing.T) {
 			t.Errorf("%s is in the log:\n%s", what, logged.String())
 		}
 	}
-	if !strings.Contains(logged.String(), "enrolled "+diagnose.Redacted+" from "+diagnose.Redacted) {
+	if !strings.Contains(logged.String(), "enrolled "+diagnose.Redacted+" from "+diagnose.Redacted) || !strings.Contains(logged.String(), " in amber-glow") {
 		t.Errorf("the record says what happened without the secrets:\n%s", logged.String())
 	}
 }

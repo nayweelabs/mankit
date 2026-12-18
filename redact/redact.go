@@ -131,19 +131,22 @@ func Keep(values ...string) {
 	known.v.Add(values...)
 }
 
-// Environment keeps the value of every NW_ variable whose name marks it secret, such as NW_LICENSE_KEY.
-func Environment() {
-	for _, kv := range os.Environ() {
-		if name, value, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "NW_") && Name(name) {
-			Keep(value)
-		}
-	}
-}
+// LicenseVariable is the variable that may hold the license key.
+const LicenseVariable = "NW_LICENSE_KEY"
+
+// License keeps the license key LicenseVariable holds.
+func License() { Keep(os.Getenv(LicenseVariable)) }
+
+// headerIn is a credential header anywhere in a text, such as Authorization, Cookie or X-Api-Key, its name and colon in the first group and its value after: a scheme and its token, or a cookie's pairs.
+var headerIn = regexp.MustCompile(`(?i)\b([a-z0-9-]*(?:authorization|token|key|secret|cookie)\s*:\s*)(?:(?:bearer|basic|digest|negotiate|token)\s+)?[^\s"',;]+(?:;\s*[^\s"',;=]+=[^\s"',;]+)*`)
+
+// headerWords are what every credential header's name holds; a text without one of them is not read for headerIn.
+var headerWords = []string{"authorization", "token", "key", "secret", "cookie"}
 
 // bearerIn is a bearer token anywhere in a text, up to a space, quote or separator.
 var bearerIn = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s"',;]+`)
 
-// String is s with every known value (Keep), a URL's user and password, the token of a text that is a credential header, and every bearer token written as Redacted: what a log record or an event may hold.
+// String is s with every known value (Keep), a URL's user and password, the value of every credential header and every bearer token written as Redacted: what a log record or an event may hold.
 func String(s string) string {
 	known.mu.RLock()
 	s = known.v.Text(s)
@@ -152,19 +155,15 @@ func String(s string) string {
 	if strings.Contains(s, "://") {
 		s, _ = WithoutUser(s)
 	}
-	if authValue.MatchString(s[:min(len(s), maxHeaderName)]) {
-		if c := Credential(s); len(c) > 1 {
-			s = strings.Replace(s, c[1], Redacted, 1)
-		}
+	lower := strings.ToLower(s)
+	if strings.Contains(s, ":") && slices.ContainsFunc(headerWords, func(w string) bool { return strings.Contains(lower, w) }) {
+		s = headerIn.ReplaceAllString(s, "${1}"+Redacted)
 	}
-	if !strings.Contains(strings.ToLower(s), "bearer") {
+	if !strings.Contains(lower, "bearer") {
 		return s
 	}
 	return bearerIn.ReplaceAllString(s, "$1 "+Redacted)
 }
-
-// maxHeaderName is longer than any credential header's name and its colon, so whether a text starts like one is read from its start alone.
-const maxHeaderName = 256
 
 // JSON is raw with String applied to every string in it, the keys of objects left as they are; byKey also hides the whole value of a key that is secret (Key).
 // raw comes back as it is when nothing in it is secret, and when it is no JSON.

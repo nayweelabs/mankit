@@ -83,16 +83,18 @@ func SecretArgs(c *cobra.Command) {
 	c.Annotations[secretArgs] = "true"
 }
 
-// HideSecrets keeps every secret cmd was given out of every log record and event from now on (redact.Keep): the values of secret flags and settings, credentials, a URL's user and password, and the arguments SecretArgs marks.
+// HideSecrets keeps the secrets cmd was given out of every log record and event from now on (redact.Keep): the values of the app's Secret settings, from a flag, a variable or the config file, and the arguments SecretArgs marks.
+// A flag or setting only named like a secret is left out, as its value may be a word every log holds; the report still hides it.
 // helpout.Execute calls it once cmd's flags and arguments are parsed, before it runs.
 func HideSecrets(cmd *cobra.Command) {
 	a, _ := current()
-	_, hidden := commandLine(cmd, a.Keys)
+	secret := slices.DeleteFunc(slices.Clone(a.Keys), func(k settings.Key) bool { return !k.Secret })
 	// A config file that cannot be read holds no secret to keep; the command says so itself when it reads it.
-	_, fromSettings, _ := settingsOf(cmd, a.IDOf(cmd.Root()), a.Keys)
-	hidden.Add(fromSettings.List()...)
-	// A secret bool flag's value is a word every log holds.
-	redact.Keep(slices.DeleteFunc(hidden.List(), func(v string) bool { return v == "true" || v == "false" })...)
+	_, hidden, _ := settingsOf(cmd, a.IDOf(cmd.Root()), secret)
+	if cmd.Annotations[secretArgs] != "" {
+		hidden.Add(cmd.Flags().Args()...)
+	}
+	redact.Keep(hidden.List()...)
 }
 
 // Step marks the start of a step of the running command; calling what it returns ends the step with its error, nil when it worked.
