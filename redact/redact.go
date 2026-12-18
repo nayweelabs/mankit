@@ -1,5 +1,5 @@
 // Package redact is the one list of rules that keeps secrets out of what mankit writes: the --diagnose report, every log record and every event.
-// A name holding token, key, secret, pass, auth, credential or license marks its value secret; a credential header or a bearer token is one whatever it is called;
+// A name holding token, secret, pass, auth, credential or license, or key as a word of its own (api-key, apikey, key, not hotkey), marks its value secret; a credential header or a bearer token is one whatever it is called;
 // so are a URL's user and password; and a value known to be secret (Keep), such as the server's token, a license key or a secret setting, is taken out of any text that holds it.
 package redact
 
@@ -11,17 +11,16 @@ import (
 	"slices"
 	"strings"
 	"sync"
-
-	"go.naywee.com/mankit/v5/internal/secretname"
 )
 
 // Redacted stands in for a value left out.
 const Redacted = "[redacted]"
 
-// secretName is a flag, variable, setting or attribute name whose value is never written; settings hides its rows by the same rule.
-var secretName = secretname.Rule
+// secretName is a flag, variable, setting or attribute name whose value is never written, the one home of the rule; settings hides its rows by it too.
+// key counts only as a word of its own, after a separator, the start, or api, private or access, so hotkey and keymap stay readable.
+var secretName = regexp.MustCompile(`(?i)token|secret|pass|auth|credential|license|(^|[^a-z0-9]|api|private|access)keys?($|[^a-z])`)
 
-// Name says whether name marks its value secret: it holds token, key, secret, pass, auth, credential or license.
+// Name says whether name marks its value secret: it holds token, secret, pass, auth, credential or license, or key as a word of its own.
 func Name(name string) bool { return secretName.MatchString(name) }
 
 // Key says whether a log attribute named name is never written: a secret Name, or a credential header's, such as Cookie, the last of its dotted parts.
