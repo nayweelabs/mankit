@@ -94,8 +94,10 @@ github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zI
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
 go.naywee.com/contracts/v2 v2.18.0 h1:ldFODmHoe8sr89OFaLq1BV6SS/w6tfn/83pYFJVNkLc=
 go.naywee.com/contracts/v2 v2.18.0/go.mod h1:Em6eWKjEjF7wFcGd/dW6vWK9pdCW3MJ9YOsuGhOyOeM=
-go.naywee.com/contracts/v2 v2.20.2-0.20261218171157-c29f8a885e4e h1:CMK+997iw5KIHo+dzRksu6mJhFTCwgORGlNyjde19y8=
-go.naywee.com/contracts/v2 v2.20.2-0.20261218171157-c29f8a885e4e/go.mod h1:Em6eWKjEjF7wFcGd/dW6vWK9pdCW3MJ9YOsuGhOyOeM=
+go.naywee.com/contracts/v2 v2.20.2-0.20261218172357-9cf8706ed28e h1:NWPHhvZO1w4dUwKfGC5RKafk/Rz0SInbYsmIKW9Lgyc=
+go.naywee.com/contracts/v2 v2.20.2-0.20261218172357-9cf8706ed28e/go.mod h1:Em6eWKjEjF7wFcGd/dW6vWK9pdCW3MJ9YOsuGhOyOeM=
+go.naywee.com/contracts/v2 v2.20.2-0.20261218173015-785b7dacc572 h1:nG7DWI3g8cDVKtC6xANyFc8GJFczR19oSwqfLqblacM=
+go.naywee.com/contracts/v2 v2.20.2-0.20261218173015-785b7dacc572/go.mod h1:Em6eWKjEjF7wFcGd/dW6vWK9pdCW3MJ9YOsuGhOyOeM=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/bridges/otelslog v0.21.0 h1:/CdgE52i1OEPHhsGUqrggYNRaZy4v4YgVenGd52dRBI=

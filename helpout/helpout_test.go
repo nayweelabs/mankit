@@ -70,6 +70,26 @@ Flags:
 More: https://github.com/example/demo
 `
 
+// executed is golden as Execute shows it: the root's help also names --diagnose, which every command takes.
+const executed = `demo: a demo dashboard
+
+Start:
+  demo up
+  run it inside a project folder
+
+Commands:
+  help     Help about any command
+  status   Show the state
+  up       Start the service
+
+Flags:
+      --debug          say more
+      --diagnose       also write a diagnostics report of this run, safe to share
+  -t, --theme string   the colours
+
+More: https://github.com/example/demo
+`
+
 func TestRootHelpIsTheLayout(t *testing.T) {
 	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {}} {
 		out, errOut, err := run(sample(true), args...)
@@ -186,7 +206,7 @@ func TestARootMistakeIsTheErrorThenTheLayout(t *testing.T) {
 		{traversing, []string{"--nope", "status"}, "unknown flag: --nope"},
 	} {
 		out, errOut, code, err := execute(c.root(), c.args...)
-		if want := "error: " + c.msg + "\n" + golden; errOut != want || out != "" || code != 2 || err != nil {
+		if want := "error: " + c.msg + "\n" + executed; errOut != want || out != "" || code != 2 || err != nil {
 			t.Errorf("%v: code %d, err %v, stdout %q, stderr:\n%s\nwant:\n%s", c.args, code, err, out, errOut, want)
 		}
 	}
@@ -217,7 +237,7 @@ func TestAVerbWithItsOwnPersistentPreRunStillShowsItsUsageOnlyOnAMistake(t *test
 	group.AddCommand(&cobra.Command{Use: "fail", Short: "Fail", RunE: func(*cobra.Command, []string) error { return boom }})
 	root.AddCommand(group)
 	out, errOut, code, err := execute(root, "group", "fail")
-	if out != "" || errOut != "" || code != 1 || err != boom {
+	if out != "" || errOut != "" || code != 1 || !endsWithHint(err, boom) {
 		t.Errorf("run-time: code %d, err %v, stdout %q, stderr %q", code, err, out, errOut)
 	}
 	fail, _, _ := root.Find([]string{"group", "fail"})
@@ -227,21 +247,43 @@ func TestAVerbWithItsOwnPersistentPreRunStillShowsItsUsageOnlyOnAMistake(t *test
 	}
 }
 
-func TestARunTimeErrorIsReturnedUntouched(t *testing.T) {
+// endsWithHint says whether err is want, ending with the line that points to --diagnose.
+func endsWithHint(err, want error) bool {
+	return errors.Is(err, want) && err.Error() == want.Error()+"\nrun again with --diagnose to make a report"
+}
+
+func TestARunTimeErrorEndsWithTheHint(t *testing.T) {
 	root := sample(true)
 	boom := errors.New("boom")
 	up, _, _ := root.Find([]string{"up"})
 	up.Run, up.RunE = nil, func(*cobra.Command, []string) error { return boom }
 	out, errOut, code, err := execute(root, "up")
-	if out != "" || errOut != "" || code != 1 || err != boom {
+	if out != "" || errOut != "" || code != 1 || !endsWithHint(err, boom) {
 		t.Errorf("code %d, err %v, stdout %q, stderr %q", code, err, out, errOut)
+	}
+}
+
+func TestARunTimeErrorWithJSONOutputIsUntouched(t *testing.T) {
+	root := sample(true)
+	boom := errors.New("boom")
+	up, _, _ := root.Find([]string{"up"})
+	up.Flags().StringP("output", "o", "table", "output format")
+	up.Run, up.RunE = nil, func(*cobra.Command, []string) error { return boom }
+	for _, args := range [][]string{{"up", "-o", "json"}, {"up", "--output", "yaml"}} {
+		out, errOut, code, err := execute(root, args...)
+		if out != "" || errOut != "" || code != 1 || err != boom {
+			t.Errorf("%v: code %d, err %v, stdout %q, stderr %q", args, code, err, out, errOut)
+		}
+	}
+	if _, _, _, err := execute(root, "up", "-o", "table"); !endsWithHint(err, boom) {
+		t.Errorf("-o table is human output: err %v", err)
 	}
 }
 
 func TestExecuteKeepsHelpAndTheBareRoot(t *testing.T) {
 	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {}} {
 		out, errOut, code, err := execute(sample(true), args...)
-		if out != golden || errOut != "" || code != 0 || err != nil {
+		if out != executed || errOut != "" || code != 0 || err != nil {
 			t.Errorf("%v: code %d, err %v, stdout:\n%s\nstderr %q", args, code, err, out, errOut)
 		}
 	}
@@ -298,7 +340,7 @@ func TestARefusalExitsThree(t *testing.T) {
 	}
 }
 
-func TestARunTimeErrorWrappingAFlagErrorIsUntouched(t *testing.T) {
+func TestARunTimeErrorWrappingAFlagErrorIsNoMistake(t *testing.T) {
 	flags := pflag.NewFlagSet("config", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	parse := flags.Parse([]string{"--nope"})
@@ -309,7 +351,7 @@ func TestARunTimeErrorWrappingAFlagErrorIsUntouched(t *testing.T) {
 		root.RunE = func(*cobra.Command, []string) error { return wrapped }
 		for _, args := range [][]string{{"up"}, {}} {
 			out, errOut, code, err := execute(root, args...)
-			if out != "" || errOut != "" || code != 1 || err != wrapped {
+			if out != "" || errOut != "" || code != 1 || !endsWithHint(err, wrapped) {
 				t.Errorf("%v traverse %v: code %d, err %v, stdout %q, stderr %q", args, root.TraverseChildren, code, err, out, errOut)
 			}
 		}
