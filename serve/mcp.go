@@ -84,7 +84,8 @@ machine's own commands, which stay on the CLI and here.
        request came over https (X-Forwarded-Proto: https), as most do
     3. ` + a.command() + ` server link --base https://<address> prints the links; the MCP
        block has the URL, the request header and the sign-in
-    4. in the assistant, add a custom connector with those values
+    4. in the assistant, add a custom connector with those values; a second
+       header, NW-Actor: <your name>, makes its changes name you, not the server
   Each time:
     1. cd <project> && ` + a.command() + ` serve --detach --host <address>
     2. start the tunnel to the port ` + a.command() + ` server list shows
