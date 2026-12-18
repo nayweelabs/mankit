@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"go.naywee.com/contracts/v2"
 
+	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/serve"
@@ -37,7 +39,7 @@ func consoleList(off bool) *features.List {
 // logRecord is a record as a server writes it, at the time given.
 func logRecord(at time.Time, body, level string, number int) string {
 	raw, _ := json.Marshal(logs.Record{Timestamp: at.UTC().Format(time.RFC3339Nano), SeverityText: level, SeverityNumber: number, Body: body,
-		Attributes: map[string]any{logs.ActorKey: "builder-ada"}, Resource: map[string]string{"service.name": "shop", "service.version": "6.0.0"}})
+		Attributes: map[string]any{logs.ActorKey: "builder-ada", logs.ActorSourceKey: "env"}, Resource: map[string]string{"service.name": "shop", "service.version": "6.0.0"}})
 	return string(raw)
 }
 
@@ -126,10 +128,32 @@ func TestTheLogStreamSendsEachRecordByTheContractRotatedFilesFirst(t *testing.T)
 		if err := contracts.Validate("mankit/v5/log-record.schema.json", []byte(d)); err != nil {
 			t.Fatalf("not a contracts log record: %v\n%s", err, d)
 		}
-		var r logs.Record
-		if json.Unmarshal([]byte(d), &r) != nil || ids[i] != r.Timestamp {
-			t.Fatalf("id %q, want the record's timestamp: %s", ids[i], d)
+		if !regexp.MustCompile(`^[0-9a-f]{12}:[0-9]+$`).MatchString(ids[i]) {
+			t.Fatalf("id %q, want <generation>:<offset>", ids[i])
 		}
+	}
+	// Each file is its own generation, so two places never collide.
+	if strings.Split(ids[0], ":")[0] == strings.Split(ids[1], ":")[0] {
+		t.Fatalf("ids %q name one generation for two files", ids)
+	}
+}
+
+func TestTheLogStreamResumesExactlyAfterARotation(t *testing.T) {
+	at := time.Now().Add(-time.Minute)
+	addr, path := logServer(t, consoleList(false), true, logRecord(at, "first", "INFO", 9), logRecord(at.Add(time.Second), "second", "INFO", 9))
+	ids, _ := replayed(t, addr, "", nil)
+	// The server rotates: the file moves to .1, keeping its first line and so its generation, and a new file starts.
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(logRecord(at.Add(2*time.Second), "third", "INFO", 9)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, data := replayed(t, addr, "", map[string]string{"Last-Event-ID": ids[1]}); len(data) != 1 || !strings.Contains(data[0], `"third"`) {
+		t.Fatalf("after %s sends %q, want only the third", ids[1], data)
+	}
+	if _, data := replayed(t, addr, "", map[string]string{"Last-Event-ID": "000000000000:7"}); len(data) != 3 {
+		t.Fatalf("after a place no file holds sends %q, want every record", data)
 	}
 }
 
@@ -216,4 +240,53 @@ func TestThereIsNoLogStreamWithoutAFileTheConsoleOnOrTheConsoleInTheList(t *test
 func envJSON(e serve.Envelope) string {
 	raw, _ := json.Marshal(e.Errors)
 	return string(raw)
+}
+
+// The console's Events tab reads GET /api/events while the console is on, though the feature events, events going out, is off.
+func TestTheEventsStreamRunsForTheConsoleWithEventsOff(t *testing.T) {
+	for name, off := range map[string][]string{"console on": {events.Feature.ID}, "both off": {events.Feature.ID, serve.Console.ID}} {
+		t.Run(name, func(t *testing.T) {
+			list := features.New([]features.Feature{events.Feature, serve.Console}, features.Store{
+				Off:  func() ([]string, error) { return off, nil },
+				Keep: func(string, bool) error { return nil },
+				On:   func() ([]string, error) { return nil, nil },
+			})
+			if err := events.Attach(list, events.Config{Product: "designer", Thing: "shop", Catalog: []string{"designer.greeting.changed"},
+				Causes: map[string]events.Cause{"POST /api/greeting": {Type: "designer.greeting.changed"}}, Actor: true, Heartbeat: 50 * time.Millisecond}); err != nil {
+				t.Fatal(err)
+			}
+			writeToken(t, machine(t), token)
+			s := site(nil)
+			s.Features = list
+			for i := range s.Routes {
+				if s.Routes[i].Pattern == "POST /api/greeting" {
+					s.Routes[i].Changes = serve.Change{Thing: "greeting", ID: func(any) string { return "hello" }}
+				}
+			}
+			h, err := consoleApp.Handler(s, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			addr := srv.Listener.Addr().String()
+			if len(off) == 2 {
+				req, _ := http.NewRequest(http.MethodGet, "http://"+addr+events.Path, nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusNotFound {
+					t.Fatalf("with both off the stream answers %d, want 404", resp.StatusCode)
+				}
+				return
+			}
+			change(t, addr)
+			if body := streamed(t, addr, "?replay=5"); !strings.Contains(body, "designer.greeting.changed") {
+				t.Fatalf("want the change in the console's stream:\n%s", body)
+			}
+		})
+	}
 }
