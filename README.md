@@ -893,9 +893,10 @@ answers 404 until the owner switches it on. Taking events out is taking out
   contracts `event/v2` says, in `actor` and `actorsource` (`env`, `git`, `os`
   or `header`): a route's event the actor of its request, the `NW-Actor`
   header of a request past the token guard, else who runs the server; a
-  `Source`'s event `Found.Actor`, which the app reads from the store's last
-  change log (`Scope.WhoLeft`); the gapped event, and a `Found` without one,
-  who runs the server (`NW_ACTOR`, else git's `user.name`, else the system's
+  `Source`'s event `Found.Actor`, which the app reads from the store's
+  change log (`Scope.WhoLeft`), and no actor at all when it names none, such
+  as an edit made outside the store (event/v2 lets the pair be left out);
+  the server's own events, the gapped one, who runs the server (`NW_ACTOR`, else git's `user.name`, else the system's
   user; `actor.Who()`). Without it the event is `event/v1`, which takes no
   field beyond its own: an app turns it on once its own contract's events are
   on `event/v2`. Its gapped event is then contracts `mankit/v5`'s.
@@ -1078,11 +1079,12 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   then the writes, the read-back, the journal removed, the marks last. The
   shapes and their lifetime are contracts `mankit/v1` `store-journal`,
   `store-journal-change` and `store-unfinished`.
-- Who made each change is kept in the `.queue/` of every turn it held, added
-  once it is made and before the turns are given up: `.changes.json`
+- Who makes each change is kept in the `.queue/` of every turn it holds,
+  added before the change is written and taken out again when it is not
+  made, so a reader that sees the new bytes always finds their writer: `.changes.json`
   (contracts `mankit/v5` `store-changes`), the last 32 changes, each with its
-  actor, time and the sum of what it left at each key (empty where it took
-  the key away). The actor is the one `ctx` carries (`actor.With`, as serve
+  actor, time and the sum of what it leaves at each key, worked out from the
+  change's own bytes (empty where it takes the key away). The actor is the one `ctx` carries (`actor.With`, as serve
   puts a signed-in request's `NW-Actor` header there), else who runs the
   process (`actor.Who()`). `s.WhoLeft(thing, key, sum)` is who made the newest
   change that left exactly `sum` at `key` (an `Item.Sum` as the reader finds
@@ -1090,7 +1092,7 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   made a change it did not make itself, such as a file a CLI wrote
   (`events.Found.Actor`). Two writers close together, even of one key, are
   never taken for each other; bytes no kept change left, a writer outside
-  the store's, name nobody, and the event names who runs the server. The file
+  the store's, name nobody, and the event names no actor. The file
   sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
   a project git tracks.
 - Putting a change back removes the core's temporary files, named
