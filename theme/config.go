@@ -11,7 +11,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/internal/configread"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // Config is the colour part of an app's config.yaml:
@@ -100,9 +100,9 @@ func ResolveIn(path, flag string, set bool) (Choice, error) {
 	return resolve(configdoc.IDOf(path), path, flag, set)
 }
 
-// resolve is Resolve for the app id with the config.yaml at path, read by configread, the one reader of a setting.
+// resolve is Resolve for the app id with the config.yaml at path, read by settings, the one reader of a setting.
 func resolve(id, path, flag string, set bool) (Choice, error) {
-	rows, err := configread.Load(id, path, []configread.Key{{Name: "theme"}, {Name: "background"}})
+	rows, err := settings.LoadFor(id, path, []settings.Key{{Name: "theme"}, {Name: "background"}})
 	if err != nil {
 		return Choice{}, err
 	}

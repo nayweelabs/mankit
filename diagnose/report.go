@@ -21,7 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/build"
 	"go.naywee.com/mankit/v5/desktop"
 	"go.naywee.com/mankit/v5/home"
-	"go.naywee.com/mankit/v5/internal/configread"
+	"go.naywee.com/mankit/v5/internal/secretname"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
@@ -157,7 +157,7 @@ var leftOut = []string{
 }
 
 // secretName is a flag, variable or setting name whose value is never written; settings redacts its rows by the same rule.
-var secretName = configread.SecretName
+var secretName = secretname.Rule
 
 // urlUser is the user and password of a URL, after its scheme.
 var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@\s]+)@`)

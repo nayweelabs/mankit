@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"slices"
+
+	"go.naywee.com/mankit/v5/settings"
 )
 
 func TestPick(t *testing.T) {
@@ -103,5 +106,12 @@ func TestTheVariablesChangeTheColours(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	if ch, _ := Resolve("shop", "", false); !ch.Mono {
 		t.Fatal("NO_COLOR beats the variable")
+	}
+}
+
+// The names theme offers are settings' theme key's values, both from one list, in its order.
+func TestNamesAreTheSettingsValues(t *testing.T) {
+	if got, want := Names(), settings.Theme.Values; !slices.Equal(got, want) {
+		t.Fatalf("Names() = %v, settings offers %v", got, want)
 	}
 }
