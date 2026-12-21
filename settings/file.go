@@ -194,6 +194,32 @@ func (d Door) replace(path string, text []byte, version string) error {
 	})
 }
 
+// Edit changes the door's config.yaml in its folder's turn, as store.EditFile does with edit, for a writer of a part of it, such as Set, ask.EditAll or the features store:
+// the whole text edit gives back is checked as Prepare checks a whole write, against Schema and then by the app's Check, before it is written; one they refuse is refused, type refused, and nothing is written.
+// What edit refuses is given back as it is; edit giving back nil (no file) is not checked.
+func (d Door) Edit(edit func(old []byte, there bool) ([]byte, error)) error {
+	path, err := d.path()
+	if err != nil {
+		return err
+	}
+	return store.EditFile(path, func(old []byte, there bool) ([]byte, error) {
+		out, err := edit(old, there)
+		if err != nil || out == nil {
+			return out, err
+		}
+		secrets := append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...)
+		if err := d.schemaCheck(path, out); err != nil {
+			return nil, refusedAt(path, err, secrets)
+		}
+		if d.Check != nil {
+			if err := d.Check(path, out); err != nil {
+				return nil, refusedAt(path, err, secrets)
+			}
+		}
+		return out, nil
+	})
+}
+
 // Problems is every problem of text as the config against Schema (configcheck.Check), checked as the write takes it: a bare text as spec of the app's Resource, and Hidden good only as the value of a secret key, the one the write puts back; none when the door names no Schema.
 func (d Door) Problems(text string) ([]configcheck.Problem, error) {
 	if d.Schema == "" {
