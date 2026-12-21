@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	settingscli "go.naywee.com/mankit/v5/settings/cli"
@@ -407,5 +408,66 @@ func TestRememberIsCheckedByTheConfigDoor(t *testing.T) {
 	}
 	if !strings.Contains(warned.String(), "delete will still ask") {
 		t.Fatalf("no warning: %q", warned.String())
+	}
+}
+
+// Remember keeps never for a type through the asker's door: the door's Check sees the whole file it writes, and the file holds confirm.<type>: never.
+func TestAskerRememberWritesThroughTheDoor(t *testing.T) {
+	config := sandbox(t)
+	var checked string
+	k := Asker{Config: func() string { return config }, Door: settings.Door{Check: func(_ string, text []byte) error {
+		checked = string(text)
+		return nil
+	}}}
+	if err := k.Remember(ask.Delete); err != nil {
+		t.Fatal(err)
+	}
+	want := inForm(t, "confirm:\n  delete: never\n")
+	if got := readFile(t, config); got != want {
+		t.Fatalf("app config:\n%s", got)
+	}
+	if checked != want {
+		t.Fatalf("the door's Check saw:\n%s", checked)
+	}
+}
+
+// Remember through the door leaves the same file as ask.Remember, which writes without it.
+func TestAskerRememberLeavesWhatAskRememberLeaves(t *testing.T) {
+	config := sandbox(t)
+	start := inForm(t, "confirm:\n  create: name\n")
+	writeFile(t, config, start)
+	k := Asker{Config: func() string { return config }}
+	if err := k.Remember(ask.Delete); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, plain, start)
+	if err := ask.Remember(plain, ask.Delete); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFile(t, config), readFile(t, plain); got != want {
+		t.Fatalf("Asker.Remember left:\n%s\nask.Remember left:\n%s", got, want)
+	}
+}
+
+// Remember with no Config is refused with settings.ErrNoConfigDir, not a panic.
+func TestAskerRememberWithNoConfig(t *testing.T) {
+	if err := (Asker{}).Remember(ask.Delete); !errors.Is(err, settings.ErrNoConfigDir) {
+		t.Fatalf("err = %v, want %v", err, settings.ErrNoConfigDir)
+	}
+}
+
+// Remember on a config the door's schema refuses is refused, type refused, and nothing is written.
+func TestAskerRememberIsRefusedWhereTheSchemaRefuses(t *testing.T) {
+	config := sandbox(t)
+	const bad = "theme: Nord Bad\n"
+	writeFile(t, config, bad)
+	k := Asker{Config: func() string { return config }, Door: settings.Door{Schema: "mankit/v3/app-config.schema.json"}}
+	err := k.Remember(ask.Delete)
+	if !problem.Is(err, problem.TypeRefused) {
+		t.Fatalf("err = %v, want type refused", err)
+	}
+	if got := readFile(t, config); got != bad {
+		t.Fatalf("app config:\n%s", got)
 	}
 }
