@@ -1,5 +1,5 @@
 // Package redact is the one list of rules that keeps secrets out of what mankit writes: the --diagnose report, every log record and every event.
-// A name holding token, key, secret, pass, auth, credential or license marks its value secret, unless key is only part of a known harmless word such as hotkey; a credential header or a bearer token is one whatever it is called;
+// A name holding one of the secret words (token, key, secret, pass, pwd, auth, credential, license, private, session, cookie, dsn, cert) marks its value secret, in a name=value pair in a text too, unless key is only part of a known harmless word such as hotkey; a credential header or a bearer token is one whatever it is called;
 // so are a URL's user and password; and a value known to be secret (Keep), such as the server's token, a license key or a secret setting, is taken out of any text that holds it.
 package redact
 
@@ -16,13 +16,16 @@ import (
 // Redacted stands in for a value left out.
 const Redacted = "[redacted]"
 
+// secretWords are the words that mark a name secret, the one list: secretName and pairIn are made from it.
+var secretWords = []string{"token", "key", "secret", "pass", "pwd", "auth", "credential", "license", "private", "session", "cookie", "dsn", "cert"}
+
 // secretName is a flag, variable, setting or attribute name whose value is never written, the one home of the rule; settings hides its rows by it too.
-var secretName = regexp.MustCompile(`(?i)token|key|secret|pass|auth|credential|license`)
+var secretName = regexp.MustCompile(`(?i)` + strings.Join(secretWords, "|"))
 
 // harmless is the words that hold key and name no secret; a secret word counts unless it lies wholly inside one, so any other key, such as signingKey or sshkey, still counts: hiding too much is safe, missing a secret is not.
 var harmless = regexp.MustCompile(`(?i)hotkeys?|keymaps?|keyboards?|keystrokes?|keybindings?|monkeys?|turkeys?|donkeys?|keywords?`)
 
-// Name says whether name marks its value secret: it holds token, key, secret, pass, auth, credential or license, outside the harmless words.
+// Name says whether name marks its value secret: it holds one of the secret words, outside the harmless words.
 // Both are matched on name as it is, so a harmless word never eats a letter of the secret word after it, as keywordSecret's S.
 func Name(name string) bool {
 	spans := harmless.FindAllStringIndex(name, -1)
@@ -155,10 +158,13 @@ var headerIn = regexp.MustCompile(`(?i)\b([a-z0-9-]*(?:authorization|token|key|s
 // headerWords are what every credential header's name holds; a text without one of them is not read for headerIn.
 var headerWords = []string{"authorization", "token", "key", "secret", "cookie"}
 
+// pairIn is a name=value pair anywhere in a text whose name may be secret, as in a query (?token=x) or a DSN (password=x), the name in the first group; Name then decides.
+var pairIn = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:` + strings.Join(secretWords, "|") + `)[a-z0-9_.-]*)=[^\s&"',;]+`)
+
 // bearerIn is a bearer token anywhere in a text, up to a space, quote or separator.
 var bearerIn = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s"',;]+`)
 
-// String is s with every known value (Keep), a URL's user and password, the value of every credential header and every bearer token written as Redacted: what a log record or an event may hold.
+// String is s with every known value (Keep), a URL's user and password, the value of every credential header, of every name=value pair whose name is secret and every bearer token written as Redacted: what a log record or an event may hold.
 func String(s string) string {
 	known.mu.RLock()
 	s = known.v.Text(s)
@@ -170,6 +176,15 @@ func String(s string) string {
 	lower := strings.ToLower(s)
 	if strings.Contains(s, ":") && slices.ContainsFunc(headerWords, func(w string) bool { return strings.Contains(lower, w) }) {
 		s = headerIn.ReplaceAllString(s, "${1}"+Redacted)
+	}
+	if strings.Contains(s, "=") && slices.ContainsFunc(secretWords, func(w string) bool { return strings.Contains(lower, w) }) {
+		s = pairIn.ReplaceAllStringFunc(s, func(pair string) string {
+			name, _, _ := strings.Cut(pair, "=")
+			if !Name(name) {
+				return pair
+			}
+			return name + "=" + Redacted
+		})
 	}
 	if !strings.Contains(lower, "bearer") {
 		return s

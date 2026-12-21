@@ -147,7 +147,7 @@ type Variable struct {
 // leftOut is what every report says it does not hold.
 var leftOut = []string{
 	"the contents of every file",
-	"the values of flags whose name holds token, key, secret, password, passwd, pass, auth, credential or license",
+	"the values of flags whose name holds token, key, secret, pass, pwd, auth, credential, license, private, session, cookie, dsn or cert",
 	"the arguments a command marks secret, such as a license key",
 	"the user and password of a URL",
 	"the values of NW_ variables outside the safe list",

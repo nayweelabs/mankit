@@ -22,3 +22,26 @@ func TestNameMatchesKeyOnlyAsAWord(t *testing.T) {
 		}
 	}
 }
+
+// The new secret words mark a name secret too, harmless names as before.
+func TestNameHoldsEverySecretWord(t *testing.T) {
+	for name, want := range map[string]bool{"db_pwd": true, "privateKeyFile": true, "session_id": true, "Cookie": true, "DATABASE_DSN": true, "client-cert": true, "theme": false, "hotkey": false} {
+		if got := redact.Name(name); got != want {
+			t.Errorf("Name(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// A name=value pair whose name is secret, in a query or a DSN, loses its value; any other pair stays.
+func TestStringTakesOutASecretPair(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET /items?token=tok-invented-0050&page=2":                         "GET /items?token=[redacted]&page=2",
+		"host=db.example user=ann password=pw-invented-0051 sslmode=verify": "host=db.example user=ann password=[redacted] sslmode=verify",
+		"dial failed: api_key=k-invented-0052, sessionId=s-invented-0053":   "dial failed: api_key=[redacted], sessionId=[redacted]",
+		"hotkey=ctrl+k theme=dark page=2":                                   "hotkey=ctrl+k theme=dark page=2",
+	} {
+		if got := redact.String(in); got != want {
+			t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}
