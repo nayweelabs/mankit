@@ -13,19 +13,27 @@ import (
 
 // AddTo is AddToE that never fails (keeps an existing `config list` or `config set`, drops a taken -o); call it after the app defines its flags.
 func AddTo(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) {
-	_ = add(root, a, keys, path, false)
+	_ = add(root, a, keys, settings.Door{Path: path}, false)
+}
+
+// AddDoorTo is AddTo over the app's config door, whose Path is the config.yaml: `config set` writes through the door's Set, so a file its Schema or Check refuses is refused, type refused, and nothing is written.
+func AddDoorTo(root *cobra.Command, a serve.App, keys []settings.Key, d settings.Door) {
+	_ = add(root, a, keys, d, false)
 }
 
 // AddToE adds `config list` and `config set` under root's config (made when missing), after the app's flags, each answering ListKind through a's Printer; a clash adds nothing.
 func AddToE(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) error {
-	return add(root, a, keys, path, true)
+	return add(root, a, keys, settings.Door{Path: path}, true)
 }
 
 // add puts list and set under the thing config; strict refuses clashes, else it works around them.
-func add(root *cobra.Command, a serve.App, keys []settings.Key, path func() string, strict bool) error {
+func add(root *cobra.Command, a serve.App, keys []settings.Key, d settings.Door, strict bool) error {
+	if d.Path == nil {
+		d.Path = func() string { return "" }
+	}
 	verbs := []struct {
 		name  string
-		build func(serve.App, []settings.Key, func() string, string) *cobra.Command
+		build func(serve.App, []settings.Key, settings.Door, string) *cobra.Command
 	}{{"list", listConfig}, {"set", setConfig}}
 	config := child(root, "config")
 	parent := config
@@ -53,7 +61,7 @@ func add(root *cobra.Command, a serve.App, keys []settings.Key, path func() stri
 		if child(config, v.name) != nil {
 			continue // kept as it is
 		}
-		config.AddCommand(v.build(a, keys, path, shorthand))
+		config.AddCommand(v.build(a, keys, d, shorthand))
 	}
 	return nil
 }
@@ -88,7 +96,7 @@ type List struct {
 }
 
 // listConfig is `config list`; short is the -o shorthand, "" for none.
-func listConfig(a serve.App, keys []settings.Key, path func() string, short string) *cobra.Command {
+func listConfig(a serve.App, keys []settings.Key, d settings.Door, short string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "list",
 		Short: "Show every key of config.yaml, its value and whether it is set or the default",
@@ -99,7 +107,7 @@ func listConfig(a serve.App, keys []settings.Key, path func() string, short stri
 		if err := out.Check(); err != nil {
 			return err
 		}
-		p := path()
+		p := d.Path()
 		if p == "" {
 			return settings.ErrNoConfigDir
 		}
@@ -112,8 +120,8 @@ func listConfig(a serve.App, keys []settings.Key, path func() string, short stri
 	return c
 }
 
-// setConfig is `config set <key> <value>`; short is the -o shorthand, "" for none.
-func setConfig(a serve.App, keys []settings.Key, path func() string, short string) *cobra.Command {
+// setConfig is `config set <key> <value>`, written through d's Set; short is the -o shorthand, "" for none.
+func setConfig(a serve.App, keys []settings.Key, d settings.Door, short string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "set <key> <value>",
 		Short: `Change a key of config.yaml; "" puts it back to its default`,
@@ -124,8 +132,8 @@ func setConfig(a serve.App, keys []settings.Key, path func() string, short strin
 		if err := out.Check(); err != nil {
 			return err
 		}
-		p := path()
-		if err := settings.Set(p, keys, args[0], args[1]); err != nil {
+		p := d.Path()
+		if err := d.Set(keys, args[0], args[1]); err != nil {
 			return err
 		}
 		k, _ := settings.Find(keys, args[0])
