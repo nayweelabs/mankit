@@ -219,3 +219,40 @@ func TestAChangeThatFailsLeavesNoName(t *testing.T) {
 		t.Fatalf("the change before it lost its name: %+v, %v", who, ok)
 	}
 }
+
+// A change that writes one key twice is made as its last write alone: stopped after any of its writes, the disk never holds the middle version, which no change in the log names.
+func TestAKeyWrittenTwiceInOneChangeNeverShowsItsMiddleVersion(t *testing.T) {
+	const middle, last = "total: 3\n", "total: 4\n"
+	for n := 1; ; n++ {
+		dir := fresh(t)
+		s := served(t, dir)
+		putAs(t, s, actor.Actor{}, "shop/order-1.yml", "total: 2\n")
+		fired := store.CrashAfter(n)
+		_ = s.Change(actor.With(ctx, carol), "shop", "write twice", func(tx store.Tx) error {
+			if err := tx.Put("shop/order-1.yml", []byte(middle), store.Anything()); err != nil {
+				return err
+			}
+			if err := tx.Put("shop/order-2.yml", []byte("total: 1\n"), store.Anything()); err != nil {
+				return err
+			}
+			return tx.Put("shop/order-1.yml", []byte(last), store.Holds(store.SumOf([]byte(middle))))
+		})
+		stopped := fired()
+		body, err := os.ReadFile(filepath.Join(dir, "served", "shop", "order-1.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) == middle {
+			t.Fatalf("stopped after write %d, the disk holds the middle version", n)
+		}
+		if !stopped {
+			if string(body) != last {
+				t.Fatalf("the change left %q, want %q", body, last)
+			}
+			if who, ok, err := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf(body)); err != nil || !ok || who != carol {
+				t.Fatalf("what the disk holds is named %+v, %v, %v; want %+v", who, ok, err, carol)
+			}
+			return
+		}
+	}
+}
