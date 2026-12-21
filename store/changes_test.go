@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	contracts "go.naywee.com/contracts/v2"
 
@@ -315,5 +317,31 @@ func TestAKeyWrittenTwiceInOneChangeKeepsTheModeOfTheWritesInTurn(t *testing.T) 
 				}
 			})
 		}
+	}
+}
+
+// A panic inside a change ends it unmade and gives its turn up, so the next change is not held behind it.
+func TestAPanicInsideAChangeGivesItsTurnUp(t *testing.T) {
+	s := served(t, fresh(t))
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the change swallowed the panic")
+			}
+		}()
+		_ = s.Change(ctx, "", "panic", func(tx store.Tx) error {
+			if err := tx.Put("notes.txt", []byte("never\n"), store.Anything()); err != nil {
+				return err
+			}
+			panic("fn panicked")
+		})
+	}()
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.Change(wait, "", "after", func(tx store.Tx) error { return nil }); err != nil {
+		t.Fatalf("the change after a panic: %v", err)
+	}
+	if _, there, err := s.Get("notes.txt"); err != nil || there {
+		t.Fatalf("the panicked change left notes.txt: %v, %v", there, err)
 	}
 }
