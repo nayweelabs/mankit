@@ -376,7 +376,7 @@ mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
 
 ```go
 read := func() string { p, _ := home.Current("gitman", "config.yaml"); return p }
-asker := prefs.Asker{Config: configFile, Read: read, Migrate: migrate}
+asker := prefs.Asker{Config: configFile, Read: read, Migrate: migrate, Door: settings.Door{Schema: "mankit/v3/app-config.schema.json"}}
 o := prefs.Options{App: app, Config: configFile, Types: confirmTypes, Asker: asker}
 err := prefs.AddTo(root, o)
 site.Routes = append(site.Routes, prefs.Routes(o)...)
@@ -413,7 +413,7 @@ open := func(cmd *cobra.Command) (serve.Site, error) {
 			{Pattern: "POST /api/blocks", Action: ask.Action{Type: ask.Create}, Handler: addBlock},
 		},
 		UI:     page,
-		Styles:   func() (map[ask.Type]ask.Style, error) { return ask.Load(configPath) },
+		Styles:   func() (map[ask.Type]ask.Style, error) { return ask.Load(configFile()) },
 		Remember: asker.Remember, // prefs.Asker: through the app's config door
 	}, nil
 }
