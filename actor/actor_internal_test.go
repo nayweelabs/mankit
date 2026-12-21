@@ -74,3 +74,34 @@ func TestAHeaderWithAControlCharacterNamesNone(t *testing.T) {
 		}
 	}
 }
+
+// A name with a control or format character, from the variable or git, is passed over as the header's is, so the next source names the actor.
+func TestEveryNameFollowsOneRule(t *testing.T) {
+	for _, bad := range []string{"ada\x1b]52;c;aGk=\x07", "ada\nlee", "ada\u202eeve", "a\u200bda", "ada\ufeff"} {
+		if Name(bad) {
+			t.Errorf("Name(%q) is true", bad)
+		}
+		if got := resolve(env(map[string]string{Variable: bad}), named(bad), named("ada")); got != (Actor{Name: "ada", Source: FromOS}) {
+			t.Errorf("%q: got %+v", bad, got)
+		}
+		if _, ok := Header(bad); ok {
+			t.Errorf("Header(%q) names an actor", bad)
+		}
+	}
+	if !Name("Ada Lovelace-Byron") || !Name("éva") {
+		t.Error("an ordinary name is refused")
+	}
+}
+
+// SourceVariable only lowers trust: it turns env into header, and no other value changes the source.
+func TestTheSourceVariableMarksANameAsAHeaders(t *testing.T) {
+	for source, want := range map[string]string{FromHeader: FromHeader, FromGit: FromEnv, "admin": FromEnv, "": FromEnv} {
+		got := resolve(env(map[string]string{Variable: "dana", SourceVariable: source}), named(""), named(""))
+		if got != (Actor{Name: "dana", Source: want}) {
+			t.Errorf("%s=%q: got %+v, want source %s", SourceVariable, source, got, want)
+		}
+	}
+	if got := resolve(env(map[string]string{SourceVariable: FromHeader}), named("Ada Example"), named("")); got != (Actor{Name: "Ada Example", Source: FromGit}) {
+		t.Errorf("without NW_ACTOR, got %+v", got)
+	}
+}

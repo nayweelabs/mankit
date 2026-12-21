@@ -31,7 +31,12 @@ const (
 )
 
 // HeaderName is the request header a client names its actor in; a server takes it only from a request that passed its token guard.
+// Every client of a server holds the same token, so the name is a claim: who did what, for attribution, never who may do it.
 const HeaderName = "NW-Actor"
+
+// SourceVariable set to FromHeader marks NW_ACTOR as a name a request gave, so a command a server runs for it (/mcp) records it as header, not env.
+// It is honoured from anywhere, as it only ever lowers how much the name is trusted; any other value is ignored.
+const SourceVariable = "NW_MANKIT_ACTOR_SOURCE"
 
 // maxName is the longest name an event takes (contracts event/v2), so a long NW_ACTOR or git name is cut, not refused.
 const maxName = 128
@@ -50,12 +55,15 @@ var who = sync.OnceValue(func() Actor { return resolve(os.LookupEnv, gitUser, OS
 // Who is the actor of this process, read on the first call and kept.
 func Who() Actor { return who() }
 
-// resolve is the actor by the order G-STACK-20 gives: the variable, then git, then the system's user.
+// resolve is the actor by the order G-STACK-20 gives: the variable, then git, then the system's user; a name that is no Name is passed over.
 func resolve(env func(string) (string, bool), git, system func() string) Actor {
-	if v, ok := env(Variable); ok && strings.TrimSpace(v) != "" {
+	if v, ok := env(Variable); ok && Name(v) {
+		if s, _ := env(SourceVariable); s == FromHeader {
+			return Actor{Name: cut(v), Source: FromHeader}
+		}
 		return Actor{Name: cut(v), Source: FromEnv}
 	}
-	if g := git(); g != "" {
+	if g := git(); Name(g) {
 		return Actor{Name: cut(g), Source: FromGit}
 	}
 	return Actor{Name: cut(system()), Source: FromOS}
@@ -76,9 +84,15 @@ func cut(name string) string {
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
-// Header is the actor a request names in its NW-Actor header, cut as a name is; false when it names none, or a name with a control character, which no log line or event may carry.
+// Name says whether name may name an actor, from the header, NW_ACTOR or git alike: not blank, and no control character, which no log line or event may carry,
+// nor a format character such as a bidi override or a zero-width space, which would let one name look like another.
+func Name(name string) bool {
+	return strings.TrimSpace(name) != "" && !strings.ContainsFunc(name, func(r rune) bool { return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) })
+}
+
+// Header is the actor a request names in its NW-Actor header, cut as a name is; false when it names none, or no Name.
 func Header(value string) (Actor, bool) {
-	if strings.TrimSpace(value) == "" || strings.ContainsFunc(value, unicode.IsControl) {
+	if !Name(value) {
 		return Actor{}, false
 	}
 	return Actor{Name: cut(value), Source: FromHeader}, true
