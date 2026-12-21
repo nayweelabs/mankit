@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -210,7 +211,28 @@ func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) 
 	}, nil
 }
 
-// logLine is a record as a person reads it: its time, level and body, then each attribute as key=value, by key.
+// printable is s for a terminal: each control character, line or paragraph separator and format character (a bidi override, a zero-width space) written as its Go escape, such as \x1b,
+// so a text a client or another user wrote cannot move the cursor, set the title, write the clipboard or make one line look like another.
+func printable(s string) string {
+	unsafe := func(r rune) bool {
+		return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
+	}
+	if !strings.ContainsFunc(s, unsafe) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if unsafe(r) {
+			q := strconv.QuoteRuneToASCII(r)
+			b.WriteString(q[1 : len(q)-1])
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// logLine is a record as a person reads it: its time, level and body, then each attribute as key=value, by key, each made printable.
 func logLine(r logs.Record) string {
 	at := r.Timestamp
 	if t, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil {
@@ -231,7 +253,7 @@ func logLine(r logs.Record) string {
 		}
 		fmt.Fprintf(&b, "  %s=%s", k, v)
 	}
-	return b.String()
+	return printable(b.String())
 }
 
 // logPos is where a line ends in the log, for a reader that comes back to it: its file's generation, the first 12 hex digits of the sha256 of the file's first record,
@@ -477,7 +499,7 @@ event/v2), one a line.`,
 			if who == "" {
 				who = "-"
 			}
-			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), who, e.Type, e.Subject)
+			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), printable(who), printable(e.Type), printable(e.Subject))
 		}
 		err = readEvents(ctx, start+EventsPath+"?replay="+strconv.Itoa(math.MaxInt32), token, follow, print)
 		if ctx.Err() != nil {
