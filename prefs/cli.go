@@ -24,6 +24,8 @@ type Options struct {
 	System []ask.Type    // the types some verb of which changes the system itself (System: true); nil for none
 	Asker  Asker
 	Extra  func() []Location // places the app keeps besides its config and data, each with its own key; nil for none
+	// Door is the app's config door, whose Schema and Check every confirm.<type> the routes set is checked by before it is written (settings.Door.Edit); its Path is Config. The zero Door checks against no schema.
+	Door settings.Door
 }
 
 // AddTo adds `location list` and `confirm list`, answering LocationKind and ConfirmKind through the app's Printer, and makes mankit's `config set` (added first) ask and take `confirm.<type>`.

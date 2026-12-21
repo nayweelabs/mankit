@@ -47,7 +47,7 @@ func Routes(o Options) []serve.Route {
 			return
 		}
 		if err := o.set(serve.LogOf(r), pairs); err != nil {
-			serve.WriteError(w, r, http.StatusInternalServerError, err)
+			serve.WriteError(w, r, serve.StatusOf(err), err) // a write the config door refuses is 400, refused
 			return
 		}
 		writeConfirm(w, r, o)
@@ -156,7 +156,13 @@ func (o Options) set(log io.Writer, pairs []pair) error {
 			picks[i].Style = "" // ask's word for the default
 		}
 	}
-	return ask.SetAll(o.Config(), picks)
+	edit, err := ask.EditAll(o.Config(), picks)
+	if err != nil {
+		return err
+	}
+	d := o.Door
+	d.Path = o.Config
+	return d.Edit(edit)
 }
 
 // writeConfirm answers ConfirmList as `confirm list` does.
