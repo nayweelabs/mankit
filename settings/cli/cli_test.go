@@ -3,6 +3,9 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +15,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/cli"
@@ -213,5 +217,19 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	}
 	if r := released.Data.Rows[3]; r.Key != "sync-token" || r.Value != settings.Hidden {
 		t.Fatalf("the secret is not shown as %s: %+v", settings.Hidden, r)
+	}
+}
+
+// config set over the app's door is refused, type refused, where the door's check refuses the file it would write, and writes nothing.
+func TestSetConfigOverADoorIsCheckedByIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	root := &cobra.Command{Use: "app"}
+	refuse := func(string, []byte) error { return errors.New("line 1: the example app takes no dark background") }
+	cli.AddDoorTo(root, testApp, settings.Keys("app"), settings.Door{Path: func() string { return path }, Check: refuse})
+	if _, err := run(t, root, "config", "set", "background", "dark"); !problem.Is(err, problem.TypeRefused) {
+		t.Fatalf("set = %v, want refused", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a file was written: %v", err)
 	}
 }

@@ -64,7 +64,11 @@ func stylesIn(path string, doc *yaml.Node) (map[Type]Style, error) {
 }
 
 // Remember saves never for t in the config file at path, after the user asked to stop asking for it.
-func Remember(path string, t Type) error { return Set(path, t, Never) }
+// It writes without the app's config door; an app with one keeps the answer through prefs.Asker.Remember, which the door checks.
+func Remember(path string, t Type) error { return SetAll(path, []Pick{Remembered(t)}) }
+
+// Remembered is the pick "Remember my answer" keeps for t: never; the one home of a remembered answer's value.
+func Remembered(t Type) Pick { return Pick{Type: t, Style: Never} }
 
 // Keep keeps the answer only once the change worked, the one moment every door keeps it at: when worked and remember are set, keep is not nil
 // and a is not a change to the system itself, keep saves the answer for a.Type, such as with Remember; otherwise it keeps nothing, so the question stays on.
@@ -87,22 +91,31 @@ type Pick struct {
 
 // SetAll is Set for each of picks, in one edit of the file: all are written or none.
 func SetAll(path string, picks []Pick) error {
-	for _, p := range picks {
-		if !ValidType(string(p.Type)) {
-			return fmt.Errorf("%q is not a type of change", p.Type)
-		}
-		if p.Style != "" {
-			if _, err := ParseStyle(string(p.Style)); err != nil {
-				return err
-			}
-		}
+	edit, err := EditAll(path, picks)
+	if err != nil {
+		return err
 	}
 	if path == "" {
 		return errors.New("no config folder on this system")
 	}
-	adds := slices.ContainsFunc(picks, func(p Pick) bool { return p.Style != "" })
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
-	return store.EditFile(path, func(old []byte, _ bool) ([]byte, error) {
+	return store.EditFile(path, edit)
+}
+
+// EditAll is SetAll's change of the file at path, as store.EditFile takes it, for a writer that checks the whole file before it is written (settings.Door.Edit); a pick that is not a type and a style is refused before any edit.
+func EditAll(path string, picks []Pick) (func(old []byte, there bool) ([]byte, error), error) {
+	for _, p := range picks {
+		if !ValidType(string(p.Type)) {
+			return nil, fmt.Errorf("%q is not a type of change", p.Type)
+		}
+		if p.Style != "" {
+			if _, err := ParseStyle(string(p.Style)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	adds := slices.ContainsFunc(picks, func(p Pick) bool { return p.Style != "" })
+	return func(old []byte, _ bool) ([]byte, error) {
 		start := old
 		if len(bytes.TrimSpace(old)) == 0 && adds {
 			var err error
@@ -151,7 +164,7 @@ func SetAll(path string, picks []Pick) error {
 			return []byte{}, nil
 		}
 		return encode.YAML(doc)
-	})
+	}, nil
 }
 
 // read parses path into a document whose first node is a mapping; a missing or empty file is an empty one.

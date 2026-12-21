@@ -211,3 +211,28 @@ func TestTheQueueKeysRefuseWhatDurationRefuses(t *testing.T) {
 		t.Fatalf("1ms: %v", err)
 	}
 }
+
+// queue set over the app's config door is refused, type refused, where the door's schema refuses the file it would write, and writes nothing.
+func TestQueueSetOverADoorIsCheckedByItsSchema(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	const bad = "theme: Nord Bad\n"
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := serve.App{ID: "example", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "example"}}}
+	root := &cobra.Command{Use: "example", SilenceUsage: true, SilenceErrors: true}
+	door := settings.Door{Path: func() string { return path }, Schema: "mankit/v3/app-config.schema.json"}
+	root.AddCommand(queue.CommandDoor(app, door, func(*cobra.Command, ask.Action) error { return nil }))
+	root.SetOut(&bytes.Buffer{})
+	root.SetArgs([]string{"queue", "set", "wait", "45s"})
+	if err := root.Execute(); !problem.Is(err, problem.TypeRefused) {
+		t.Fatalf("set = %v, want refused", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != bad {
+		t.Fatalf("file:\n%s", b)
+	}
+}

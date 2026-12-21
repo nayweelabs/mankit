@@ -1,5 +1,5 @@
 // Package config keeps an app's feature switches in its config.yaml, as spec.features {off, on} (contracts mankit/v3 app-config says what each holds), so every app keeps them alike.
-// It writes through the store, in the config folder's turn, keeping every other key, comment and the file's form, as every writer of config.yaml does.
+// It writes through the store (settings.Door.Edit), in the config folder's turn, keeping every other key, comment and the file's form, as every writer of config.yaml does.
 package config
 
 import (
@@ -17,7 +17,6 @@ import (
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/settings"
-	"go.naywee.com/mankit/v5/store"
 )
 
 // Key is the key of config.yaml that holds the switches; Off and On are its lists.
@@ -32,13 +31,24 @@ const (
 // any other is kept in features.off while off and in neither list once on. A missing file, key or list switches nothing; a switch that changes nothing writes nothing.
 // Each func reads or writes the file when called, so the store is safe for concurrent use; path "" is settings.ErrNoConfigDir on every call.
 func Store(path string, all []features.Feature) features.Store {
+	return DoorStore(settings.Door{Path: func() string { return path }}, all)
+}
+
+// DoorStore is Store over the app's config door, whose Path is found at each call: Keep writes through the door's Edit, so a switch that leaves a file the door's Schema or Check refuses is refused, type refused, and nothing is written.
+func DoorStore(d settings.Door, all []features.Feature) features.Store {
 	waits := func(id string) bool {
 		return slices.ContainsFunc(all, func(f features.Feature) bool { return f.ID == id && f.WaitsForOn() })
 	}
+	path := func() string {
+		if d.Path == nil {
+			return ""
+		}
+		return d.Path()
+	}
 	return features.Store{
-		Off:  func() ([]string, error) { return ids(path, Off) },
-		On:   func() ([]string, error) { return ids(path, On) },
-		Keep: func(id string, off bool) error { return keep(path, id, off && !waits(id), !off && waits(id)) },
+		Off:  func() ([]string, error) { return ids(path(), Off) },
+		On:   func() ([]string, error) { return ids(path(), On) },
+		Keep: func(id string, off bool) error { return keep(d, path(), id, off && !waits(id), !off && waits(id)) },
 	}
 }
 
@@ -69,14 +79,15 @@ func ids(path, list string) ([]string, error) {
 	return out, nil
 }
 
-// keep puts id in features.off when inOff says so and takes it out otherwise, and the same for features.on, in one edit of the file at path;
+// keep puts id in features.off when inOff says so and takes it out otherwise, and the same for features.on, in one edit of the file at path, d's config, through d's Edit;
 // a list left empty is removed, and features too once both are.
-func keep(path, id string, inOff, inOn bool) error {
+func keep(d settings.Door, path, id string, inOff, inOn bool) error {
 	if path == "" {
 		return settings.ErrNoConfigDir
 	}
+	d.Path = func() string { return path }
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
-	return store.EditFile(path, func(old []byte, _ bool) ([]byte, error) {
+	return d.Edit(func(old []byte, _ bool) ([]byte, error) {
 		start := old
 		if len(bytes.TrimSpace(old)) == 0 && (inOff || inOn) {
 			var err error
