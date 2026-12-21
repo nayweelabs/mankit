@@ -258,6 +258,16 @@ func TestServerEventsEscapesControlCharacters(t *testing.T) {
 	}
 }
 
+// server events reads the stream through a limit, so a server cannot make it hold an endless line.
+func TestServerEventsRefusesAnEndlessLine(t *testing.T) {
+	dir := machine(t)
+	fakeEvents(t, dir, "data: "+strings.Repeat("x", 5<<20)+"\n\n")
+	out, err := run(t, "server", "events")
+	if err == nil || !strings.Contains(err.Error(), "more than an event holds") {
+		t.Fatalf("got %v\n%.200s", err, out)
+	}
+}
+
 // Errors
 
 func TestServerLogsRefusesAForegroundServerWhichHasNoFile(t *testing.T) {

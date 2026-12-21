@@ -529,6 +529,9 @@ func readEvents(ctx context.Context, url, token string, follow bool, print func(
 	return err
 }
 
+// maxStreamLine is the longest line of an event stream server events reads, so a server cannot make it hold an endless line.
+const maxStreamLine = 4 << 20
+
 // streamEvents reads the stream at url, putting idle off with each line it reads.
 func streamEvents(ctx context.Context, url, token string, follow bool, print func([]byte), idle *time.Timer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -545,23 +548,26 @@ func streamEvents(ctx context.Context, url, token string, follow bool, print fun
 	if resp.StatusCode != http.StatusOK {
 		return refusedStream(resp)
 	}
-	r := bufio.NewReader(resp.Body)
+	r := bufio.NewScanner(resp.Body)
+	r.Buffer(make([]byte, 0, 64<<10), maxStreamLine)
 	var data []string
 	for {
-		line, err := r.ReadString('\n')
+		more := r.Scan()
 		if idle != nil {
 			idle.Reset(replayIdle)
 		}
-		if err != nil {
-			if errors.Is(err, io.EOF) && follow {
+		if !more {
+			if err := r.Err(); errors.Is(err, bufio.ErrTooLong) {
+				return fmt.Errorf("the server sent a line over %d bytes, more than an event holds", maxStreamLine)
+			} else if err != nil {
+				return err
+			}
+			if follow {
 				return errors.New("the server ended the stream: it stopped, or live events were switched off")
 			}
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
+			return nil
 		}
-		line = strings.TrimRight(line, "\r\n")
+		line := r.Text()
 		switch {
 		case line == "" && len(data) > 0:
 			print([]byte(strings.Join(data, "\n")))
