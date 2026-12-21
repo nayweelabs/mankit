@@ -56,11 +56,15 @@ func lantern() *cobra.Command {
 	light.Flags().StringArrayP("add-header", "H", nil, "a header to send, again for each")
 	light.Flags().StringSlice("api-token", nil, "a token, again for each")
 	note := light.Flags().String("note", "", "a note the failure quotes")
+	stepErr := light.Flags().String("step-error", "", "an error a third step fails with")
 	light.Flags().String("colour", "", "the colour")
 	light.Flags().StringP("output", "o", "table", "output format")
 	light.RunE = func(_ *cobra.Command, args []string) error {
 		diagnose.Step("warm up")(nil)
 		diagnose.Step("glow")(errors.New("dim"))
+		if *stepErr != "" {
+			diagnose.Step("fetch")(errors.New(*stepErr))
+		}
 		if *fail {
 			home, _ := os.UserHomeDir()
 			return problem.Fail(problem.TypeFailed, "bulb", "lamp broke at "+filepath.Join(home, "lamps")+" with "+*token+" "+strings.Join(args, " ")+" dsn "+os.Getenv("NW_LANTERN_DSN")+" note "+*note)
@@ -437,6 +441,19 @@ func TestACredentialValueIsRedactedWhateverItsFlag(t *testing.T) {
 	rep, both := read(t, reportPath(t, run(t, "lamp", "light", "--header", header, bearer, "--diagnose")))
 	if bytes.Contains(both, []byte("tok-invented")) || rep.Spec.Command.Line != "nw-lantern lamp light --diagnose --header="+diagnose.Redacted+" "+diagnose.Redacted {
 		t.Errorf("command %q\n%s", rep.Spec.Command.Line, both)
+	}
+}
+
+// A secret no flag or setting names is taken out of error text too: a URL's user and password and a bearer token.
+func TestASecretInsideAnErrorIsRedacted(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	failure := "fetch https://bot:pw-invented-0030@lamps.example/x: 403, sent Bearer tok-invented-0031"
+	rep, both := read(t, reportPath(t, run(t, "lamp", "light", "--fail", "--step-error", failure, "--note", failure, "--diagnose")))
+	if bytes.Contains(both, []byte("invented")) {
+		t.Errorf("a secret inside an error shows:\n%s", both)
+	}
+	if s := rep.Spec.Steps; len(s) != 3 || !strings.Contains(s[2].Error, "https://lamps.example/x") {
+		t.Errorf("steps %+v", s)
 	}
 }
 
