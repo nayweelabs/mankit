@@ -158,13 +158,10 @@ crash said, is always printed.
 		w := cmd.OutOrStdout()
 		print := func(line []byte, _ logPos) {
 			line = redact.JSON(line, true)
+			// A record's texts are scrubbed in its JSON; a line that is none is scrubbed as text, by keep.
 			text, ok := keep(line, *out == "json")
 			if !ok {
 				return
-			}
-			// A record's texts are scrubbed in its JSON; a line that is none is scrubbed as text.
-			if !json.Valid(line) {
-				text = redact.String(text)
 			}
 			fmt.Fprintln(w, text)
 		}
@@ -173,7 +170,8 @@ crash said, is always printed.
 	return c
 }
 
-// logFilter is what server logs keeps of a line, and how it shows it: a record from since on, of level and above, as written (raw) or as a line a person reads.
+// logFilter is what server logs keeps of a line, and how it shows it: a record from since on, of level and above, as written (raw) or as a line a person reads;
+// a line that is no record, such as what a crash said, always, scrubbed and made printable.
 func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) (string, bool), error) {
 	var from time.Time
 	if since != "" {
@@ -196,7 +194,7 @@ func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) 
 	return func(line []byte, raw bool) (string, bool) {
 		var r logs.Record
 		if json.Unmarshal(line, &r) != nil || r.Timestamp == "" {
-			return string(line), true
+			return printable(redact.String(string(line))), true
 		}
 		if at, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil && at.Before(from) {
 			return "", false

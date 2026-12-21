@@ -212,11 +212,16 @@ func TestServerLogsEscapesControlCharacters(t *testing.T) {
 	raw, _ := json.Marshal(logs.Record{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), SeverityText: "INFO", SeverityNumber: 9, Body: "lamp\x1b]52;c;aGk=\x07 lit",
 		Attributes: map[string]any{logs.ActorKey: "ada\nfake 2026-01-01 line", "board": "a\u202eb"}, Resource: map[string]string{"service.name": "designer"}})
 	appendLine(t, logPath(rec), string(raw))
+	// A line that is no record, such as what a crash wrote, too.
+	appendLine(t, logPath(rec), "panic: lamp\x1b[2J\u2028gone")
 	out, err := run(t, "server", "logs")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.ContainsAny(out, "\x1b\x07\u202e") || strings.Contains(out, "\nfake") {
+	if !strings.Contains(out, `panic: lamp\x1b[2J\u2028gone`) {
+		t.Fatalf("want the crash line escaped:\n%q", out)
+	}
+	if strings.ContainsAny(out, "\x1b\x07\u202e\u2028") || strings.Contains(out, "\nfake") {
 		t.Fatalf("a control character reaches the terminal:\n%q", out)
 	}
 	if !strings.Contains(out, `lamp\x1b]52;c;aGk=\a lit`) || !strings.Contains(out, `actor=ada\nfake`) || !strings.Contains(out, `board=a\u202eb`) {
