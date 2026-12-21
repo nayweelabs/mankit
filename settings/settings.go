@@ -15,9 +15,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/envname"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/internal/envname"
 	"go.naywee.com/mankit/v5/internal/themenames"
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/store"

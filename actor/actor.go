@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"go.naywee.com/mankit/v5/internal/envname"
+	"go.naywee.com/mankit/v5/envname"
 	"go.naywee.com/mankit/v5/runner"
 )
 
