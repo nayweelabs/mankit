@@ -284,7 +284,8 @@ Each type has a **style**:
 The style lives in the app's own config only, as `confirm: {delete: name, move: never}`.
 `ask.Load(path)` reads it, `ask.Set(path, type, style)` writes one type (`""`
 puts it back to its default) and `ask.Remember(path, type)` saves `never` after
-"Remember my answer"; each keeps the rest of the file. `<app> config set
+"Remember my answer" (`prefs.Asker.Remember` saves it through the app's config
+door instead); each keeps the rest of the file. `<app> config set
 confirm.delete never` does the same from the command line and refuses a style
 that is not one of the three.
 
@@ -361,7 +362,9 @@ app archive 7 < /dev/null; echo $?   # refused: archive card 7; pass --yes to ma
 `prefs.Asker` is the example above, done once: it resolves the style from the
 app's config, asks with `ask.Change`, and its `done` saves `never` only once
 the app's change worked (`AskDone` and `ask.Keep`, their doc comments; serve
-keeps it at the same moment). `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
+keeps it at the same moment). `asker.Remember(type)` is that save on its own,
+through the asker's `Door`, so a config its schema refuses is refused and
+nothing is written; give it to serve as `Site.Remember`. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data and the app's `Extra` places) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
@@ -411,7 +414,7 @@ open := func(cmd *cobra.Command) (serve.Site, error) {
 		},
 		UI:     page,
 		Styles:   func() (map[ask.Type]ask.Style, error) { return ask.Load(configPath) },
-		Remember: func(t ask.Type) error { return ask.Remember(configPath, t) },
+		Remember: asker.Remember, // prefs.Asker: through the app's config door
 	}, nil
 }
 cmds, err := app.Commands(open, asker.Ask)
