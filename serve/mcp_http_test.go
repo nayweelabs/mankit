@@ -623,7 +623,7 @@ func (n naming) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// A tool call over /mcp that names its actor in the NW-Actor header runs its command as that actor, read as NW_ACTOR; one that names none runs as who runs the server.
+// A tool call over /mcp that names its actor in the NW-Actor header runs its command as that actor, still from the header; one that names none runs as who runs the server.
 func TestMCPOverHTTPRunsAsTheActorTheCallNames(t *testing.T) {
 	mcpMachine(t)
 	addr, token := mcpServe(t)
@@ -645,7 +645,7 @@ func TestMCPOverHTTPRunsAsTheActorTheCallNames(t *testing.T) {
 	if res, env := callTool(t, named, "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
 		t.Fatalf("set %v", env)
 	}
-	if got := ranAs(); got != "dana "+actor.FromEnv {
+	if got := ranAs(); got != "dana "+actor.FromHeader {
 		t.Fatalf("a call naming dana ran as %q", got)
 	}
 	if res, env := callTool(t, mcpRemote(t, addr, token), "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {

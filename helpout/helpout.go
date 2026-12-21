@@ -299,7 +299,7 @@ func write(w io.Writer, root, c *cobra.Command, info Info) {
 }
 
 // actorHelp is what NW_ACTOR does, as the help says it.
-const actorHelp = "who runs a command, such as an agent's name; otherwise the git user, otherwise the system user"
+const actorHelp = "who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login"
 
 // writeEnvironment prints the variables every command of the app reads: NW_ACTOR, then the own variable (settings.Variable) of each writable setting the app reads through settings.Load (Key.Loaded), from the keys it gave diagnose.Use; only names and what they do, never a value.
 func writeEnvironment(w io.Writer, root *cobra.Command) {
