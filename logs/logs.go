@@ -43,7 +43,8 @@ func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	// Outermost, so no handler, the telemetry feature's neither, gets a secret (redact).
 	redact.License()
 	h = redacting{next: h}
-	// Read here, as the logger is made at start, so the first record never waits for git.
+	// Read here, as the logger is made at start, so the first record never waits for git; the app is named first, as a logger may come before the app's commands, which name it too.
+	actor.SetApp(id)
 	who := actor.Who()
 	return slog.New(h).With(ActorKey, who.Name, ActorSourceKey, who.Source)
 }

@@ -44,7 +44,7 @@ func SourceVariable(app string) string { return envname.Name(app, "actor.source"
 // app is the id of the app this process runs (SetApp), "" until it is set.
 var app atomic.Value
 
-// SetApp names the app this process runs, so Who reads its SourceVariable; serve's App.Commands calls it as the app's commands are built, before any runs.
+// SetApp names the app this process runs, so Who reads its SourceVariable; logs.New and serve's App.Commands call it, so it is set before Who is first read.
 func SetApp(id string) { app.Store(id) }
 
 // maxName is the longest name an event takes (contracts event/v2), so a long NW_ACTOR or git name is cut, not refused.
