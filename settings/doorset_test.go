@@ -2,6 +2,8 @@ package settings_test
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"go.naywee.com/mankit/v5/problem"
@@ -75,5 +77,20 @@ func TestASetWithoutASchemaWritesAsBefore(t *testing.T) {
 		if got := text(t, path); got != "theme: Nord Bad\nbackground: dark\n" {
 			t.Errorf("%s wrote:\n%s", name, got)
 		}
+	}
+}
+
+// A secret's value never shows in a refusal of the door's Set, even where the app's Check quotes the text: it is shown Hidden.
+func TestASecretStaysHiddenInASetsRefusal(t *testing.T) {
+	path := inExample(t, "token: Abc-9\n")
+	d := settings.Door{Path: func() string { return path }, Check: func(_ string, text []byte) error {
+		return fmt.Errorf("line 1: example refuses %q", text)
+	}}
+	err := d.Set(settings.Keys("example", settings.Key{Name: "token", Secret: true}), "background", "dark")
+	if !problem.Is(err, problem.TypeRefused) || strings.Contains(err.Error(), "Abc-9") || !strings.Contains(err.Error(), settings.Hidden) {
+		t.Fatalf("set = %v, want refused with the secret hidden", err)
+	}
+	if got := text(t, path); got != "token: Abc-9\n" {
+		t.Fatalf("file:\n%s", got)
 	}
 }
