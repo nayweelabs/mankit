@@ -4,6 +4,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -87,10 +88,17 @@ type List struct {
 	Rows []settings.Row `json:"rows" yaml:"rows"`
 }
 
-// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list), the sets before it as List is (serve's inMankit).
+// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list),
+// the sets before it as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
 func (l List) ForMankit(set string) any {
 	if set != "v5" {
-		return l
+		out := List{File: l.File, Rows: slices.Clone(l.Rows)}
+		for i, r := range out.Rows {
+			if r.Redacted && r.Value != "" {
+				out.Rows[i].Value = settings.Hidden
+			}
+		}
+		return out
 	}
 	out := listV5{File: l.File, Rows: make([]rowV5, len(l.Rows))}
 	for i, r := range l.Rows {
