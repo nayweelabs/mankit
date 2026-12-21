@@ -1,5 +1,6 @@
 // Package redact is the one list of rules that keeps secrets out of what mankit writes: the --diagnose report, every log record and every event.
-// A name holding one of the secret words as a whole word (password, pass, pwd, secret, token, auth, credential, cookie, dsn, apikey; key last after another word, as apiKey; session before id) marks its value secret, in a name=value pair in a text too (Name);
+// A name holding a strong secret word anywhere (password, passwd, passphrase, secret, credential, pwd, apikey, privatekey, accesskey, secretkey, sshkey, signingkey, encryptionkey, token with no letter after it)
+// or a weak one as a whole word (pass, auth, authorization, cookie, dsn; key last after another word, as apiKey; session before id) marks its value secret, in a name=value pair in a text too (Name);
 // a credential header or a bearer token is one whatever it is called;
 // so are a URL's user and password; and a value known to be secret (Keep), such as the server's token, a license key or a secret setting, is taken out of any text that holds it.
 package redact
@@ -18,8 +19,16 @@ import (
 // Redacted stands in for a value left out.
 const Redacted = "[redacted]"
 
-// secretWords are the words that mark a name secret wherever they stand in it, the one list the name rule and the name=value rule read; key and session count only as Name says.
-var secretWords = []string{"password", "passwd", "pwd", "pass", "passphrase", "secret", "token", "auth", "authorization", "authorisation", "credential", "credentials", "cookie", "dsn", "apikey", "sessionid"}
+// The secret words, the one list of them that the name rule and the name=value rule read.
+var (
+	// strongWords mark a name secret anywhere in it, inside another word too, as dbpassword or clientsecret; so does token where no letter follows it, as accesstoken, but not tokens or tokenizer.
+	strongWords = []string{"password", "passwd", "passphrase", "secret", "credential", "pwd", "apikey", "privatekey", "accesskey", "secretkey", "sshkey", "signingkey", "encryptionkey"}
+	// weakWords mark a name secret only as a whole word of it, as basicAuth but not author; key and session count only as Name says.
+	weakWords = []string{"pass", "auth", "authorization", "authorisation", "cookie", "dsn", "sessionid"}
+)
+
+// strong is a strong word in a lowercase name.
+var strong = regexp.MustCompile(strings.Join(strongWords, "|") + `|token($|[^a-z])`)
 
 // wordStart is where a camelCase name starts a word: a capital after a small letter or digit, or the last capital of a run before a small letter, as APIKey's K.
 var wordStart = regexp.MustCompile(`([a-z0-9])([A-Z])|([A-Z])([A-Z][a-z])`)
@@ -30,14 +39,17 @@ func words(name string) []string {
 	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
-// Name says whether name marks its value secret, by its whole words: one of the secret words; key as the last word of a dotted part after another, as apiKey or signingKey, but not publicKey; session before id.
-// So author, passed, tokens, a bare key or keys, store.key, keyId and publicKey are no secret, and githubToken, x-api-key, client_secret and Authorization are.
+// Name says whether name marks its value secret: a strong word anywhere in it; or by its whole words, a weak word, key as the last word of a dotted part after another, as apiKey, but not publicKey, or session before id.
+// So author, passed, tokens, tokenCount, a bare key or keys, store.key, keyId and publicKey are no secret, and dbpassword, githubToken, x-api-key, client_secret and Authorization are.
 func Name(name string) bool {
+	if strong.MatchString(strings.ToLower(name)) {
+		return true
+	}
 	for _, part := range strings.Split(name, ".") {
 		w := words(part)
 		for i, word := range w {
 			switch {
-			case slices.Contains(secretWords, word):
+			case slices.Contains(weakWords, word):
 				return true
 			case word == "key" && i > 0 && i == len(w)-1 && w[i-1] != "public":
 				return true
@@ -186,7 +198,7 @@ func String(s string) string {
 	if strings.Contains(s, ":") && slices.ContainsFunc(headerWords, func(w string) bool { return strings.Contains(lower, w) }) {
 		s = headerIn.ReplaceAllString(s, "${1}"+Redacted)
 	}
-	if strings.Contains(s, "=") && slices.ContainsFunc(append(secretWords, "key", "session"), func(w string) bool { return strings.Contains(lower, w) }) {
+	if strings.Contains(s, "=") && slices.ContainsFunc(slices.Concat(strongWords, weakWords, []string{"token", "key", "session"}), func(w string) bool { return strings.Contains(lower, w) }) {
 		s = pairIn.ReplaceAllStringFunc(s, func(pair string) string {
 			m := pairIn.FindStringSubmatch(pair)
 			if !Name(m[1]) {

@@ -6,7 +6,7 @@ import (
 	"go.naywee.com/mankit/v5/redact"
 )
 
-// A name marks its value secret by its whole words, camelCase and joined by _ - . or a space alike: these are hidden.
+// A name marks its value secret by a strong word anywhere in it, as dbpassword, or a weak one as a whole word, camelCase and joined by _ - . or a space alike: these are hidden.
 func TestNameHidesTheSecretWords(t *testing.T) {
 	for _, name := range []string{
 		"password", "db_passwd", "DB_PWD", "pass", "ssh-passphrase", "client_secret", "client-secret", "keywordSecret",
@@ -14,6 +14,8 @@ func TestNameHidesTheSecretWords(t *testing.T) {
 		"credential", "credentials", "Cookie", "Set-Cookie", "sessionCookie", "DATABASE_DSN", "apikey", "apiKey", "APIKey",
 		"api-key", "API_KEY", "x-api-key", "X-Api-Key", "NW_LICENSE_KEY", "signingKey", "privateKey", "private_key", "sessionKey",
 		"keymap_key", "sessionId", "session_id", "sessionID", "sessionid", "sessionToken",
+		"dbpassword", "PGPASSWORD", "Password1", "apitoken", "accesstoken", "authtoken", "GITHUB_TOKEN", "bypass_token", "clientsecret",
+		"secretkey", "privatekey", "sshkey", "encryptionkey", "mysqlpwd", "X-Auth-Token", "secretary",
 	} {
 		if !redact.Name(name) {
 			t.Errorf("Name(%q) = false, want hidden", name)
@@ -21,12 +23,12 @@ func TestNameHidesTheSecretWords(t *testing.T) {
 	}
 }
 
-// Words that only hold a secret word, a bare key and a public key are shown.
+// Words that only hold a weak secret word, a token count, a bare key and a public key are shown.
 func TestNameShowsWhatIsNoSecret(t *testing.T) {
 	for _, name := range []string{
 		"author", "passed", "bypass", "tokens", "key", "keys", "Key", "keyId", "key_id", "publicKey", "public-key", "store.key",
 		"license", "certExpiry", "cert", "isPrivate", "private", "session", "sessions", "hotkey", "keymap", "keyboard", "monkey",
-		"keyword", "sshkey", "theme", "listen.addr",
+		"keyword", "theme", "listen.addr", "input_tokens", "tokenizer", "tokenCount", "passthrough",
 	} {
 		if redact.Name(name) {
 			t.Errorf("Name(%q) = true, want shown", name)
@@ -52,6 +54,8 @@ func TestStringTakesOutASecretPair(t *testing.T) {
 		`host=db.example password="pw invented 0055" port=5432`:                       `host=db.example password="[redacted]" port=5432`,
 		"host=db.example password='pw invented 0056' port=5432":                       "host=db.example password='[redacted]' port=5432",
 		"dial failed: api_key=k-invented-0052, sessionId=s-invented-0053":             "dial failed: api_key=[redacted], sessionId=[redacted]",
+		"PGPASSWORD=pw-invented-0057 psql":                                            "PGPASSWORD=[redacted] psql",
+		"accesstoken=t-invented-0058":                                                 "accesstoken=[redacted]",
 		"hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub": "hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub",
 	} {
 		if got := redact.String(in); got != want {
