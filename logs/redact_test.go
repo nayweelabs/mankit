@@ -82,6 +82,7 @@ func TestABareKeyUnderASecretsParentIsHidden(t *testing.T) {
 	l.Info("call", slog.Group("api", "key", "k-invented-0063"), slog.Group("store", "key", "lamps"))
 	l.WithGroup("stripe").Info("call", "key", "k-invented-0064")
 	l.Info("call", "api", map[string]any{"key": "k-invented-0065"})
+	l.Info("call", slog.Group("api", slog.Group("", "key", "k-invented-0066")))
 	if strings.Contains(b.String(), "invented") {
 		t.Fatalf("a key under api is in the record:\n%s", &b)
 	}

@@ -27,8 +27,8 @@ var (
 	weakWords = []string{"pass", "auth", "authorization", "authorisation", "cookie", "dsn", "sessionid"}
 )
 
-// harmlessParents are the parents a bare key is no secret under, as store.key; under any other, as api.key or a group named stripe, it is one.
-var harmlessParents = []string{"store", "settings", "config", "sort", "public", "primary", "map", "cache"}
+// harmlessParents are the parents a bare key is no secret under, as store.key or a store change's keys list; under any other, as api.key or a group named stripe, it is one.
+var harmlessParents = []string{"store", "settings", "config", "sort", "public", "primary", "map", "cache", "keys"}
 
 // strong is a strong word in a lowercase name.
 var strong = regexp.MustCompile(strings.Join(strongWords, "|") + `|token($|[^a-z])`)

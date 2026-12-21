@@ -54,17 +54,17 @@ func TestKeyIsNameUnderItsParent(t *testing.T) {
 
 // A dotted name's bare key is secret under a parent that is no harmless one.
 func TestNameHidesADottedKeyUnderAnyParentButAHarmlessOne(t *testing.T) {
-	for name, want := range map[string]bool{"api.key": true, "stripe.key": true, "a.b.key": true, "store.key": false, "settings.key": false, "sort.key": false, "map.key": false} {
+	for name, want := range map[string]bool{"api.key": true, "stripe.key": true, "a.b.key": true, "store.key": false, "settings.key": false, "sort.key": false, "map.key": false, "keys.key": false} {
 		if got := redact.Name(name); got != want {
 			t.Errorf("Name(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
 
-// JSON hides a bare key under an object whose key is no harmless one.
+// JSON hides a bare key under an object whose key is no harmless one; a store change's keys list, which the events page shows, stays.
 func TestJSONHidesAKeyUnderItsParent(t *testing.T) {
-	in := `{"api":{"key":"k-invented-0060"},"store":{"key":"lamps"},"key":"b"}`
-	if got := string(redact.JSON([]byte(in), true)); got != `{"api":{"key":"[redacted]"},"key":"b","store":{"key":"lamps"}}` {
+	in := `{"api":{"key":"k-invented-0060"},"store":{"key":"lamps"},"keys":[{"key":"card-1"}],"key":"b"}`
+	if got := string(redact.JSON([]byte(in), true)); got != `{"api":{"key":"[redacted]"},"key":"b","keys":[{"key":"card-1"}],"store":{"key":"lamps"}}` {
 		t.Errorf("JSON = %s", got)
 	}
 }
