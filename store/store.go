@@ -311,6 +311,18 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 	for {
 		t := s.turns(ctx, what)
 		again := false
+		ran := false
+		// logged is the id of the change's entry in the change log while its writes are under way.
+		logged := ""
+		// A panic in fn, or in the store, ends the change: its entry leaves the log and its turns are given up, and the panic goes on.
+		defer func() {
+			if !ran {
+				if logged != "" {
+					s.dropChange(t, logged)
+				}
+				_ = t.give(errPanicked)
+			}
+		}()
 		err := func() error {
 			if folder {
 				if err := t.take(""); err != nil {
@@ -345,12 +357,15 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 			// Written before the change, in its turns, so a reader that sees the change finds who made it; taken out again when the change is not made.
 			entry := s.entryFor(t, tx.ops)
 			s.addChange(t, entry)
+			logged = entry.ID
 			if err := s.a.commit(t, lastWrites(tx.ops, s.private)); err != nil {
 				s.dropChange(t, entry.ID)
 				return err
 			}
+			logged = ""
 			return nil
 		}()
+		ran = true
 		// Asked before the turns are given up, which forgets them.
 		overran := t.over()
 		err = t.give(err)
@@ -414,6 +429,9 @@ type Tx interface {
 	Remove(key Key, want Want) error
 	Move(from, to Key, want Want) error
 }
+
+// errPanicked is what a change's turns are given up with when fn or the store panics.
+var errPanicked = errors.New("store: the change panicked")
 
 // opKind is what one write of a change does.
 type opKind byte

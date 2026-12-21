@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	contracts "go.naywee.com/contracts/v2"
 
@@ -314,6 +316,67 @@ func TestAKeyWrittenTwiceInOneChangeKeepsTheModeOfTheWritesInTurn(t *testing.T) 
 					t.Fatalf("one change left %v, the writes in turn %v", got, inTurn)
 				}
 			})
+		}
+	}
+}
+
+// A panic inside a change ends it unmade and gives its turn up, so the next change is not held behind it.
+func TestAPanicInsideAChangeGivesItsTurnUp(t *testing.T) {
+	s := served(t, fresh(t))
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the change swallowed the panic")
+			}
+		}()
+		_ = s.Change(ctx, "", "panic", func(tx store.Tx) error {
+			if err := tx.Put("notes.txt", []byte("never\n"), store.Anything()); err != nil {
+				return err
+			}
+			panic("fn panicked")
+		})
+	}()
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.Change(wait, "", "after", func(tx store.Tx) error { return nil }); err != nil {
+		t.Fatalf("the change after a panic: %v", err)
+	}
+	if _, there, err := s.Get("notes.txt"); err != nil || there {
+		t.Fatalf("the panicked change left notes.txt: %v, %v", there, err)
+	}
+}
+
+// A panic inside the store's own commit, after a write, takes the change out of the log: the next change puts the disk back, and nobody is named for what the panicked change wrote.
+func TestAPanicInsideACommitLeavesNoWriterInTheLog(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	const body = "written\n"
+	// The fifth step is the first after notes.txt is on disk; the ones before it are the change's marks and journal.
+	store.PanicAfter(t, 5)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the change swallowed the store's panic")
+			}
+		}()
+		_ = s.Change(actor.With(ctx, carol), "", "panic in commit", func(tx store.Tx) error {
+			if err := tx.Put("notes.txt", []byte(body), store.Anything()); err != nil {
+				return err
+			}
+			return tx.Put("todo.txt", []byte(body), store.Anything())
+		})
+	}()
+	if got, err := os.ReadFile(filepath.Join(dir, "served", "notes.txt")); err != nil || string(got) != body {
+		t.Fatalf("the panic came before notes.txt was written: %q, %v", got, err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.Change(wait, "", "after", func(tx store.Tx) error { return nil }); err != nil {
+		t.Fatalf("the change after a panic: %v", err)
+	}
+	for _, key := range []store.Key{"notes.txt", "todo.txt"} {
+		if who, ok, err := s.WhoLeft("", key, store.SumOf([]byte(body))); err != nil || ok {
+			t.Fatalf("%s as the panicked change wrote it is named %+v, %v, %v; want nobody", key, who, ok, err)
 		}
 	}
 }
