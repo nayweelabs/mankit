@@ -63,6 +63,18 @@ func TestAGroupUnderASecretKeyIsHiddenWhole(t *testing.T) {
 	}
 }
 
+// A logger given a group under a secret key (WithGroup) hides everything under it whole, the record's attributes and what it was given after.
+func TestALoggersGroupUnderASecretKeyIsHiddenWhole(t *testing.T) {
+	var b bytes.Buffer
+	logs.New(&b, "shop", "1.0.0").With("shop", "lamps").WithGroup("auth").With("user", "ann").Info("signed in", "value", "tok-invented-0049")
+	if strings.Contains(b.String(), "invented") || strings.Contains(b.String(), "ann") {
+		t.Fatalf("the group's values are in the record:\n%s", &b)
+	}
+	if attrs := records(t, &b)[0]["attributes"].(map[string]any); attrs["auth"] != redact.Redacted || attrs["shop"] != "lamps" {
+		t.Errorf("attributes %v", attrs)
+	}
+}
+
 // A record with no secret is written as it was.
 func TestARecordWithNoSecretIsAsItWas(t *testing.T) {
 	var b bytes.Buffer

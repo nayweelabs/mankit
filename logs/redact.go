@@ -28,14 +28,18 @@ func (h redacting) Enabled(ctx context.Context, l slog.Level) bool { return h.ne
 
 func (h redacting) Handle(ctx context.Context, r slog.Record) error {
 	next := h.next
+	out := slog.NewRecord(r.Time, r.Level, redact.String(r.Message), r.PC)
 	for _, b := range h.bound {
+		if b.group != "" && redact.Key(b.group) {
+			// A group under a secret key (WithGroup("auth")) holds everything after it, the record's own attributes too, so it is written as Redacted whole.
+			return next.WithAttrs([]slog.Attr{slog.String(b.group, redact.Redacted)}).Handle(ctx, out)
+		}
 		if b.group != "" {
 			next = next.WithGroup(b.group)
 			continue
 		}
 		next = next.WithAttrs(hiddenAll(b.attrs))
 	}
-	out := slog.NewRecord(r.Time, r.Level, redact.String(r.Message), r.PC)
 	r.Attrs(func(a slog.Attr) bool {
 		out.AddAttrs(hidden(a))
 		return true
