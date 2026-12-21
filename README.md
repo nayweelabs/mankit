@@ -10,7 +10,7 @@ three, instead of being made three times.
 | `desktop` | Copy to and paste from the clipboard (OSC 52, tmux, WSL `clip.exe`, system tools), open a URL in the browser, `IsWSL` |
 | `textinput` | bubbles' text input, with paste through `desktop` |
 | `selection` | Drag with the mouse to select text on the screen and copy it |
-| `light` | The header's traffic light: 🟢 focused, 🟡 refreshing in the background, 🔴 not updating |
+| `light` | The header's traffic light: 🟢 focused, 🟡 refreshing in the background, 🔴 not updating, and 🔵 busy while work runs: a spinner and a clue (`fetching`, `pushing +1`). `Busy(label)` marks a job and returns its `Job` and the spinner's first tick, `Idle(job)` ends it on success or error; hand messages to `Update` and return `Next()`. Busy wins over green and yellow, red wins over everything; with `NO_MOTION` set the spinner stands still and the clue stays |
 | `notice` | The status line's latest message, put first for a few seconds so "copied 2 lines" shows even over a search or a running action |
 | `search` | Search the pane: every hit marked, `n`/`N` between them, the status line |
 | `theme` | The shared colours: five palettes (`default`, `nord`, `gruvbox`, `solarized`, `high-contrast`), each with a dark- and a light-terminal variant, plus `mono`. `theme.Resolve(app, flag, set)` picks one from `--theme`, then `NO_COLOR`, then `theme:` and `background:` (auto, dark, light) in `<app folder>/config.yaml` (see [Where the files are](#where-the-files-are)). An app's theme embeds `theme.Base` and builds its own colours from the chosen `Colors` |
