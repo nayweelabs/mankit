@@ -65,11 +65,11 @@ func hiddenAll(as []slog.Attr) []slog.Attr {
 	return out
 }
 
-// hidden is a without a secret: its whole value when its key is secret, else what redact.String leaves of each text in it; a Problem stays a Problem, so its shape is logged.
+// hidden is a without a secret: its whole value when its key is secret, a group too, else what redact.String leaves of each text in it; a Problem stays a Problem, so its shape is logged.
 // Any other value is handed on as its JSON, scrubbed, never as itself: a handler such as the telemetry feature's prints a value its own way, fields JSON leaves out and raw bytes too.
 func hidden(a slog.Attr) slog.Attr {
 	v := a.Value.Resolve()
-	if v.Kind() != slog.KindGroup && redact.Key(a.Key) {
+	if redact.Key(a.Key) {
 		return slog.String(a.Key, redact.Redacted)
 	}
 	switch v.Kind() {

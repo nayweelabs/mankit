@@ -51,6 +51,18 @@ func TestNoRecordHoldsASecret(t *testing.T) {
 	}
 }
 
+// A group under a secret's key is hidden whole, whatever its own keys are named.
+func TestAGroupUnderASecretKeyIsHiddenWhole(t *testing.T) {
+	var b bytes.Buffer
+	logs.New(&b, "shop", "1.0.0").Info("signed in", slog.Group("auth", "value", "tok-invented-0048", "user", "ann"))
+	if strings.Contains(b.String(), "invented") {
+		t.Fatalf("the group's value is in the record:\n%s", &b)
+	}
+	if attrs := records(t, &b)[0]["attributes"].(map[string]any); attrs["auth"] != redact.Redacted {
+		t.Errorf("attributes %v", attrs)
+	}
+}
+
 // A record with no secret is written as it was.
 func TestARecordWithNoSecretIsAsItWas(t *testing.T) {
 	var b bytes.Buffer
