@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // UseDefault, given as a style, removes the type, so its default holds.
@@ -19,6 +20,8 @@ type Asker struct {
 	Read    func() string                                                   // where the styles are read until Migrate ran, e.g. home.Current; nil is Config
 	Change  func(*cobra.Command, ask.Action, ask.Style) (ask.Answer, error) // nil is ask.Change
 	Migrate func() error                                                    // copies the app's old files once, after the yes and before anything is written; nil for none
+	// Door is the app's config door, whose Schema and Check a remembered answer, and every confirm.<type> the routes set (Options.Asker), is checked by before it is written (settings.Door.Edit); its Path is Config. The zero Door checks against no schema.
+	Door settings.Door
 }
 
 // Ask asks before cmd makes a: the app's style for its type, else a's default; a no is an ask.ErrRefused and writes nothing.
@@ -62,7 +65,7 @@ func (k Asker) AskDone(cmd *cobra.Command, a ask.Action) (done func(error), err 
 	path := k.Config()
 	return func(made error) {
 		_ = ask.Keep(a, answer.Remember, made == nil, func(t ask.Type) error {
-			if err := ask.Remember(path, t); err != nil {
+			if err := k.Remember(t); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s will still ask: %v\n", t, err)
 				return err
 			}
@@ -70,6 +73,20 @@ func (k Asker) AskDone(cmd *cobra.Command, a ask.Action) (done func(error), err 
 			return nil
 		})
 	}, nil
+}
+
+// Remember keeps ask.Remembered(t) in the app's config, under its key settings.Confirm(t).Name, through the Asker's Door (settings.Door.Set):
+// a file the Door's Schema or Check refuses is refused, type refused, and nothing is written. Use it where ask.Remember would write without the door, such as serve's Site.Remember.
+func (k Asker) Remember(t ask.Type) error {
+	p := ask.Remembered(t)
+	return k.door().Set(nil, settings.Confirm(p.Type).Name, string(p.Style))
+}
+
+// door is the Asker's Door over its Config, the one way it writes the config.
+func (k Asker) door() settings.Door {
+	d := k.Door
+	d.Path = k.Config
+	return d
 }
 
 // dryRun reports whether cmd runs with --dry-run, so it changes nothing.

@@ -127,7 +127,7 @@ type Site struct {
 	Routes   []Route                                // every API route but GET /api/version and GET CommandsPath, which serve answers
 	UI       http.Handler                           // the page and its files at /; nil serves the API alone
 	Styles   func() (map[ask.Type]ask.Style, error) // the user's asking style per type, read on every change; nil is every default
-	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (remember=yes), in the app's config, such as ask.Remember
+	Remember func(ask.Type) error                   // saves never for a type after "Remember my answer" (remember=yes), in the app's config, such as prefs.Asker.Remember (checked by the app's door) or ask.Remember
 	Features *features.List                         // the app's feature list; the Part attached to a feature adds routes and hears of changes while it is on
 	Needs    []features.Value                       // the values the app's core cannot run without; serve refuses to start while one is missing (G-CODE-8)
 	Lookup   features.Lookup                        // finds a value of Needs; nil finds none, so any Needs refuses the start

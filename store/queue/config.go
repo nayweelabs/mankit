@@ -52,6 +52,15 @@ func Waits(path string) (wait, limit string, err error) {
 // An app with a queue of its own adds its verbs, such as list, to the thing.
 // It lives here, beside the rule Settings checks, and prints through serve's Printer, so every app shows and answers it the same way.
 func Command(a serve.App, path func() string, confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
+	return CommandDoor(a, settings.Door{Path: path}, confirm)
+}
+
+// CommandDoor is Command over the app's config door, whose Path is the config.yaml: set and unset write through the door's Set, so a file its Schema or Check refuses is refused, type refused, and nothing is written.
+func CommandDoor(a serve.App, d settings.Door, confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
+	path := d.Path
+	if path == nil {
+		path = func() string { return "" }
+	}
 	cmd := &cobra.Command{
 		Use:   "queue",
 		Short: "How long a change waits for its turn and may hold it",
@@ -86,8 +95,8 @@ func Command(a serve.App, path func() string, confirm func(*cobra.Command, ask.A
 			_ = tw.Flush()
 		})
 	}
-	set := setCommand(a, path, confirm, false)
-	unset := setCommand(a, path, confirm, true)
+	set := setCommand(a, d, path, confirm, false)
+	unset := setCommand(a, d, path, confirm, true)
 	cmd.AddCommand(show, set, unset)
 	return cmd
 }
@@ -95,8 +104,8 @@ func Command(a serve.App, path func() string, confirm func(*cobra.Command, ask.A
 // rows are the queue's two rows by the word set and unset take.
 var rows = map[string]settings.Key{"wait": WaitKey, "limit": LimitKey}
 
-// setCommand is `set <wait|limit> <duration>`, checked by Settings, so a value the queue would refuse is never written; unset is `unset <wait|limit>`, which puts the default back.
-func setCommand(a serve.App, path func() string, confirm func(*cobra.Command, ask.Action) error, unset bool) *cobra.Command {
+// setCommand is `set <wait|limit> <duration>`, checked by Settings, so a value the queue would refuse is never written; unset is `unset <wait|limit>`, which puts the default back. Each writes through door's Set, at path.
+func setCommand(a serve.App, door settings.Door, path func() string, confirm func(*cobra.Command, ask.Action) error, unset bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set <wait|limit> <duration>",
 		Short: "Set queue.wait or queue.limit: " + WaitKey.Help + ", or " + LimitKey.Help,
@@ -131,7 +140,11 @@ func setCommand(a serve.App, path func() string, confirm func(*cobra.Command, as
 		if err := confirm(c, ask.Action{Type: ask.Settings, Name: key.Name, What: what}); err != nil {
 			return err
 		}
-		if err := settings.Set(path(), keys(), key.Name, value); err != nil {
+		door.Path = path
+		if err := door.Set(keys(), key.Name, value); err != nil {
+			if problem.Is(err, problem.TypeRefused) {
+				return err // the door's refusal, at its line
+			}
 			return problem.Fail(problem.TypeFailed, serve.ReasonConfigUnreadable, fmt.Sprintf("%s could not be written: %v", key.Name, err))
 		}
 		data, err := settingsAt(path())
