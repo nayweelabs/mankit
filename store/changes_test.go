@@ -348,9 +348,11 @@ func TestAPanicInsideAChangeGivesItsTurnUp(t *testing.T) {
 
 // A panic inside the store's own commit, after a write, takes the change out of the log: the next change puts the disk back, and nobody is named for what the panicked change wrote.
 func TestAPanicInsideACommitLeavesNoWriterInTheLog(t *testing.T) {
-	s := served(t, fresh(t))
+	dir := fresh(t)
+	s := served(t, dir)
 	const body = "written\n"
-	store.PanicAfter(t, 1)
+	// The fifth step is the first after notes.txt is on disk; the ones before it are the change's marks and journal.
+	store.PanicAfter(t, 5)
 	func() {
 		defer func() {
 			if recover() == nil {
@@ -364,6 +366,9 @@ func TestAPanicInsideACommitLeavesNoWriterInTheLog(t *testing.T) {
 			return tx.Put("todo.txt", []byte(body), store.Anything())
 		})
 	}()
+	if got, err := os.ReadFile(filepath.Join(dir, "served", "notes.txt")); err != nil || string(got) != body {
+		t.Fatalf("the panic came before notes.txt was written: %q, %v", got, err)
+	}
 	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := s.Change(wait, "", "after", func(tx store.Tx) error { return nil }); err != nil {
