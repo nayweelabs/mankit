@@ -65,7 +65,10 @@ func stylesIn(path string, doc *yaml.Node) (map[Type]Style, error) {
 
 // Remember saves never for t in the config file at path, after the user asked to stop asking for it.
 // It writes without the app's config door; an app with one keeps the answer through prefs.Asker.Remember, which the door checks.
-func Remember(path string, t Type) error { return Set(path, t, Never) }
+func Remember(path string, t Type) error { return SetAll(path, []Pick{Remembered(t)}) }
+
+// Remembered is the pick "Remember my answer" keeps for t: never; the one home of a remembered answer's value.
+func Remembered(t Type) Pick { return Pick{Type: t, Style: Never} }
 
 // Keep keeps the answer only once the change worked, the one moment every door keeps it at: when worked and remember are set, keep is not nil
 // and a is not a change to the system itself, keep saves the answer for a.Type, such as with Remember; otherwise it keeps nothing, so the question stays on.

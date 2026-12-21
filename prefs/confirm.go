@@ -75,10 +75,11 @@ func (k Asker) AskDone(cmd *cobra.Command, a ask.Action) (done func(error), err 
 	}, nil
 }
 
-// Remember keeps never for t in the app's config through the Asker's Door (settings.Door.Set), the one home of a remembered answer's key and value:
+// Remember keeps ask.Remembered(t) in the app's config, under its key settings.Confirm(t).Name, through the Asker's Door (settings.Door.Set):
 // a file the Door's Schema or Check refuses is refused, type refused, and nothing is written. Use it where ask.Remember would write without the door, such as serve's Site.Remember.
 func (k Asker) Remember(t ask.Type) error {
-	return k.door().Set(nil, ask.Section+"."+string(t), string(ask.Never))
+	p := ask.Remembered(t)
+	return k.door().Set(nil, settings.Confirm(p.Type).Name, string(p.Style))
 }
 
 // door is the Asker's Door over its Config, the one way it writes the config.

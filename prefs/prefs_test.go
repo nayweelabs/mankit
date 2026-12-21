@@ -431,6 +431,25 @@ func TestAskerRememberWritesThroughTheDoor(t *testing.T) {
 	}
 }
 
+// Remember through the door leaves the same file as ask.Remember, which writes without it.
+func TestAskerRememberLeavesWhatAskRememberLeaves(t *testing.T) {
+	config := sandbox(t)
+	start := inForm(t, "confirm:\n  create: name\n")
+	writeFile(t, config, start)
+	k := Asker{Config: func() string { return config }}
+	if err := k.Remember(ask.Delete); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, plain, start)
+	if err := ask.Remember(plain, ask.Delete); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFile(t, config), readFile(t, plain); got != want {
+		t.Fatalf("Asker.Remember left:\n%s\nask.Remember left:\n%s", got, want)
+	}
+}
+
 // Remember on a config the door's schema refuses is refused, type refused, and nothing is written.
 func TestAskerRememberIsRefusedWhereTheSchemaRefuses(t *testing.T) {
 	config := sandbox(t)
