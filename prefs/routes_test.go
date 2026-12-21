@@ -233,7 +233,7 @@ func TestPutRunsMigrateBeforeItWrites(t *testing.T) {
 // A PUT whose write the app's config door refuses is answered 400, refused, and writes nothing.
 func TestPutIsCheckedByTheConfigDoor(t *testing.T) {
 	o, _, config := served(t)
-	o.Door = settings.Door{Check: func(string, []byte) error { return errors.New("line 1: the example app keeps its questions") }}
+	o.Asker.Door = settings.Door{Check: func(string, []byte) error { return errors.New("line 1: the example app keeps its questions") }}
 	h, err := app.Handler(serve.Site{Routes: prefs.Routes(o)}, nil)
 	if err != nil {
 		t.Fatal(err)
