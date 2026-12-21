@@ -367,7 +367,7 @@ type part struct {
 }
 
 // Ungated is a Part whose routes only read the server itself, such as events' stream: they are served to every signed-in caller and it is told of every change, whatever its feature says,
-// as reading one's own server is no feature. Its feature gates only what it sends out of the app (ADR-E9).
+// as reading one's own server is no feature. Its feature gates only what it sends out of the app (ADR-E9), and any of its routes that is not GET, so a write route added later stays gated.
 type Ungated interface {
 	Ungated()
 }
@@ -393,7 +393,7 @@ func attached(list *features.List) ([]part, error) {
 type mounted struct {
 	Route
 	feature string
-	ungated bool // served whatever its feature (Ungated)
+	ungated bool // served whatever its feature (Ungated, a GET route)
 }
 
 // mount is every route of site: its own, then each module's, Mounted once.
@@ -408,7 +408,7 @@ func mount(site Site, parts []part) ([]mounted, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			all = append(all, mounted{Route: rt, feature: p.id, ungated: p.ungated})
+			all = append(all, mounted{Route: rt, feature: p.id, ungated: p.ungated && strings.HasPrefix(rt.Pattern, http.MethodGet+" ")})
 		}
 	}
 	return all, nil

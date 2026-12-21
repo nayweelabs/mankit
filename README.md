@@ -567,7 +567,8 @@ The feature `serve.Console`, pro (a pro or enterprise license, or the trial,
 opens it), gates only the page's console, which reads it from the feature list;
 an app adds it once its contract answers mankit/v5. The enterprise feature
 events gates only events going out to other systems (ADR-E9): its module is
-`serve.Ungated`, so its stream is served and fed whatever the feature says.
+`serve.Ungated`, so its stream is served and fed whatever the feature says; an
+Ungated module's routes other than GET stay gated by its feature.
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
