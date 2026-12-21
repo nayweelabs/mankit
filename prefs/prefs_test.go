@@ -450,6 +450,13 @@ func TestAskerRememberLeavesWhatAskRememberLeaves(t *testing.T) {
 	}
 }
 
+// Remember with no Config is refused with settings.ErrNoConfigDir, not a panic.
+func TestAskerRememberWithNoConfig(t *testing.T) {
+	if err := (Asker{}).Remember(ask.Delete); !errors.Is(err, settings.ErrNoConfigDir) {
+		t.Fatalf("err = %v, want %v", err, settings.ErrNoConfigDir)
+	}
+}
+
 // Remember on a config the door's schema refuses is refused, type refused, and nothing is written.
 func TestAskerRememberIsRefusedWhereTheSchemaRefuses(t *testing.T) {
 	config := sandbox(t)
