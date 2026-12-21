@@ -27,6 +27,9 @@ var (
 	weakWords = []string{"pass", "auth", "authorization", "authorisation", "cookie", "dsn", "sessionid"}
 )
 
+// harmlessParents are the parents a bare key is no secret under, as store.key; under any other, as api.key or a group named stripe, it is one.
+var harmlessParents = []string{"store", "settings", "config", "sort", "public", "primary", "map", "cache"}
+
 // strong is a strong word in a lowercase name.
 var strong = regexp.MustCompile(strings.Join(strongWords, "|") + `|token($|[^a-z])`)
 
@@ -39,17 +42,21 @@ func words(name string) []string {
 	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
-// Name says whether name marks its value secret: a strong word anywhere in it; or by its whole words, a weak word, key as the last word of a dotted part after another, as apiKey, but not publicKey, or session before id.
-// So author, passed, tokens, tokenCount, a bare key or keys, store.key, keyId and publicKey are no secret, and dbpassword, githubToken, x-api-key, client_secret and Authorization are.
+// Name says whether name marks its value secret: a strong word anywhere in it; or by its whole words, a weak word, key as the last word of a dotted part after another, as apiKey, but not publicKey,
+// a bare key part under a parent part that is no harmless one, as api.key but not store.key, or session before id.
+// So author, passed, tokens, tokenCount, a bare key or keys, store.key, keyId and publicKey are no secret, and dbpassword, githubToken, x-api-key, api.key, client_secret and Authorization are.
 func Name(name string) bool {
 	if strong.MatchString(strings.ToLower(name)) {
 		return true
 	}
-	for _, part := range strings.Split(name, ".") {
+	parts := strings.Split(name, ".")
+	for j, part := range parts {
 		w := words(part)
 		for i, word := range w {
 			switch {
 			case slices.Contains(weakWords, word):
+				return true
+			case word == "key" && len(w) == 1 && j > 0 && !slices.Contains(harmlessParents, strings.ToLower(parts[j-1])):
 				return true
 			case word == "key" && i > 0 && i == len(w)-1 && w[i-1] != "public":
 				return true
@@ -61,8 +68,14 @@ func Name(name string) bool {
 	return false
 }
 
-// Key says whether a log attribute or data key named name is never written: a secret Name, such as a credential header's, Cookie or X-Api-Key.
-func Key(name string) bool { return Name(name) }
+// Key says whether a log attribute or data key named name, under parent, the group or object it is in or "" at the top, is never written:
+// a secret Name, such as a credential header's, Cookie or X-Api-Key, read as parent.name, so a bare key under api is one.
+func Key(parent, name string) bool {
+	if parent != "" {
+		name = parent + "." + name
+	}
+	return Name(name)
+}
 
 // SafeVariable says whether an NW_ variable's value is written as it is: only NW_ACTOR and the _DEBUG, _THEME and _BACKGROUND ones whose name is no secret.
 func SafeVariable(name string) bool {
@@ -179,8 +192,8 @@ var headerIn = regexp.MustCompile(`(?i)\b([a-z0-9-]*(?:authorization|token|key|s
 // headerWords are what every credential header's name holds; a text without one of them is not read for headerIn.
 var headerWords = []string{"authorization", "token", "key", "secret", "cookie"}
 
-// pairIn is a name=value pair anywhere in a text, as in a query (?token=x) or a DSN (password = 'a b'): the name, the = with the spaces around it, and the value, quoted, a quote after a backslash in it too, or up to a space or separator; Name then decides.
-var pairIn = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]*)(\s*=\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&"',;]+)`)
+// pairIn is a name=value pair anywhere in a text, as in a query (?token=x) or a DSN (password = 'a b'): the ? or & of a query before it, the name, the = with the spaces around it, and the value, quoted, a quote after a backslash in it too, or up to a space or separator; Name then decides.
+var pairIn = regexp.MustCompile(`([?&]?)([A-Za-z][A-Za-z0-9_.-]*)(\s*=\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&"',;]+)`)
 
 // bearerIn is a bearer token anywhere in a text, up to a space, quote or separator.
 var bearerIn = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s"',;]+`)
@@ -201,14 +214,15 @@ func String(s string) string {
 	if strings.Contains(s, "=") && slices.ContainsFunc(slices.Concat(strongWords, weakWords, []string{"token", "key", "session"}), func(w string) bool { return strings.Contains(lower, w) }) {
 		s = pairIn.ReplaceAllStringFunc(s, func(pair string) string {
 			m := pairIn.FindStringSubmatch(pair)
-			if !Name(m[1]) {
+			// A query's bare key, as ?key=, is an API key.
+			if !Name(m[2]) && (m[1] == "" || !strings.EqualFold(m[2], "key")) {
 				return pair
 			}
 			value := Redacted
-			if q := m[3][0]; q == '"' || q == '\'' {
+			if q := m[4][0]; q == '"' || q == '\'' {
 				value = string(q) + Redacted + string(q)
 			}
-			return m[1] + m[2] + value
+			return m[1] + m[2] + m[3] + value
 		})
 	}
 	if !strings.Contains(lower, "bearer") {
@@ -217,9 +231,14 @@ func String(s string) string {
 	return bearerIn.ReplaceAllString(s, "$1 "+Redacted)
 }
 
-// JSON is raw with String applied to every string in it, the keys of objects left as they are; byKey also hides the whole value of a key that is secret (Key).
+// JSON is raw with String applied to every string in it, the keys of objects left as they are; byKey also hides the whole value of a key that is secret (Key) under the object's own key.
 // raw comes back as it is when nothing in it is secret, and when it is no JSON.
-func JSON(raw []byte, byKey bool) []byte {
+func JSON(raw []byte, byKey bool) []byte { return scrubJSON(raw, byKey, "") }
+
+// JSONIn is JSON(raw, true) for raw that is the value of the key parent, so a bare key in it is read under parent, as a log attribute's value is.
+func JSONIn(parent string, raw []byte) []byte { return scrubJSON(raw, true, parent) }
+
+func scrubJSON(raw []byte, byKey bool, top string) []byte {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var tree any
@@ -227,8 +246,8 @@ func JSON(raw []byte, byKey bool) []byte {
 		return raw
 	}
 	changed := false
-	var walk func(v any) any
-	walk = func(v any) any {
+	var walk func(parent string, v any) any
+	walk = func(parent string, v any) any {
 		switch v := v.(type) {
 		case string:
 			if s := String(v); s != v {
@@ -237,20 +256,20 @@ func JSON(raw []byte, byKey bool) []byte {
 			}
 		case []any:
 			for i := range v {
-				v[i] = walk(v[i])
+				v[i] = walk(parent, v[i])
 			}
 		case map[string]any:
 			for k := range v {
-				if byKey && Key(k) {
+				if byKey && Key(parent, k) {
 					v[k], changed = Redacted, true
 					continue
 				}
-				v[k] = walk(v[k])
+				v[k] = walk(k, v[k])
 			}
 		}
 		return v
 	}
-	tree = walk(tree)
+	tree = walk(top, tree)
 	if !changed {
 		return raw
 	}

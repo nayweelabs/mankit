@@ -75,6 +75,21 @@ func TestALoggersGroupUnderASecretKeyIsHiddenWhole(t *testing.T) {
 	}
 }
 
+// A bare key under a group or an object that is no harmless one is hidden: slog.Group("api", "key", …), WithGroup("api") and a map under api; under store it stays.
+func TestABareKeyUnderASecretsParentIsHidden(t *testing.T) {
+	var b bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0")
+	l.Info("call", slog.Group("api", "key", "k-invented-0063"), slog.Group("store", "key", "lamps"))
+	l.WithGroup("stripe").Info("call", "key", "k-invented-0064")
+	l.Info("call", "api", map[string]any{"key": "k-invented-0065"})
+	if strings.Contains(b.String(), "invented") {
+		t.Fatalf("a key under api is in the record:\n%s", &b)
+	}
+	if !strings.Contains(b.String(), "lamps") {
+		t.Errorf("the key under store is hidden:\n%s", &b)
+	}
+}
+
 // A record with no secret is written as it was.
 func TestARecordWithNoSecretIsAsItWas(t *testing.T) {
 	var b bytes.Buffer

@@ -36,12 +36,36 @@ func TestNameShowsWhatIsNoSecret(t *testing.T) {
 	}
 }
 
-// Key is the same rule for an attribute or a data key.
-func TestKeyIsName(t *testing.T) {
-	for name, want := range map[string]bool{"Cookie": true, "request.X-Api-Key": true, "author": false, "keys": false} {
-		if got := redact.Key(name); got != want {
-			t.Errorf("Key(%q) = %v, want %v", name, got, want)
+// Key is the same rule for an attribute or a data key, under its parent, a group or an object's key: a bare key under a parent that is no harmless one is secret.
+func TestKeyIsNameUnderItsParent(t *testing.T) {
+	for _, c := range []struct {
+		parent, name string
+		want         bool
+	}{
+		{"", "Cookie", true}, {"request", "X-Api-Key", true}, {"", "author", false}, {"", "keys", false}, {"", "key", false},
+		{"api", "key", true}, {"stripe", "key", true}, {"store", "key", false}, {"settings", "key", false}, {"cache", "key", false},
+		{"api", "keyId", false}, {"auth", "user", true},
+	} {
+		if got := redact.Key(c.parent, c.name); got != c.want {
+			t.Errorf("Key(%q, %q) = %v, want %v", c.parent, c.name, got, c.want)
 		}
+	}
+}
+
+// A dotted name's bare key is secret under a parent that is no harmless one.
+func TestNameHidesADottedKeyUnderAnyParentButAHarmlessOne(t *testing.T) {
+	for name, want := range map[string]bool{"api.key": true, "stripe.key": true, "a.b.key": true, "store.key": false, "settings.key": false, "sort.key": false, "map.key": false} {
+		if got := redact.Name(name); got != want {
+			t.Errorf("Name(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// JSON hides a bare key under an object whose key is no harmless one.
+func TestJSONHidesAKeyUnderItsParent(t *testing.T) {
+	in := `{"api":{"key":"k-invented-0060"},"store":{"key":"lamps"},"key":"b"}`
+	if got := string(redact.JSON([]byte(in), true)); got != `{"api":{"key":"[redacted]"},"key":"b","store":{"key":"lamps"}}` {
+		t.Errorf("JSON = %s", got)
 	}
 }
 
@@ -56,6 +80,8 @@ func TestStringTakesOutASecretPair(t *testing.T) {
 		"dial failed: api_key=k-invented-0052, sessionId=s-invented-0053":             "dial failed: api_key=[redacted], sessionId=[redacted]",
 		`password="a\"b c" port=5432`:                                                 `password="[redacted]" port=5432`,
 		`password='a\'b c' port=5432`:                                                 `password='[redacted]' port=5432`,
+		"GET /maps?key=k-invented-0061&zoom=3":                                        "GET /maps?key=[redacted]&zoom=3",
+		"GET /maps?zoom=3&key=k-invented-0062":                                        "GET /maps?zoom=3&key=[redacted]",
 		"PGPASSWORD=pw-invented-0057 psql":                                            "PGPASSWORD=[redacted] psql",
 		"accesstoken=t-invented-0058":                                                 "accesstoken=[redacted]",
 		"hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub": "hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub",

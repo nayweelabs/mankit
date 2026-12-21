@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,19 +30,21 @@ func (h redacting) Enabled(ctx context.Context, l slog.Level) bool { return h.ne
 func (h redacting) Handle(ctx context.Context, r slog.Record) error {
 	next := h.next
 	out := slog.NewRecord(r.Time, r.Level, redact.String(r.Message), r.PC)
+	// group is the group the attributes are in, the parent of their keys.
+	group := ""
 	for _, b := range h.bound {
-		if b.group != "" && redact.Key(b.group) {
+		if b.group != "" && redact.Key(group, b.group) {
 			// A group under a secret key (WithGroup("auth")) holds everything after it, the record's own attributes too, so it is written as Redacted whole.
 			return next.WithAttrs([]slog.Attr{slog.String(b.group, redact.Redacted)}).Handle(ctx, out)
 		}
 		if b.group != "" {
-			next = next.WithGroup(b.group)
+			next, group = next.WithGroup(b.group), b.group
 			continue
 		}
-		next = next.WithAttrs(hiddenAll(b.attrs))
+		next = next.WithAttrs(hiddenAll(group, b.attrs))
 	}
 	r.Attrs(func(a slog.Attr) bool {
-		out.AddAttrs(hidden(a))
+		out.AddAttrs(hidden(group, a))
 		return true
 	})
 	return next.Handle(ctx, out)
@@ -61,26 +64,28 @@ func (h redacting) WithGroup(name string) slog.Handler {
 	return redacting{h.next, append(h.bound[:len(h.bound):len(h.bound)], bound{group: name})}
 }
 
-func hiddenAll(as []slog.Attr) []slog.Attr {
+func hiddenAll(group string, as []slog.Attr) []slog.Attr {
 	out := make([]slog.Attr, len(as))
 	for i, a := range as {
-		out[i] = hidden(a)
+		out[i] = hidden(group, a)
 	}
 	return out
 }
 
-// hidden is a without a secret: its whole value when its key is secret, a group too, else what redact.String leaves of each text in it; a Problem stays a Problem, so its shape is logged.
+// hidden is a, in group ("" at the top), without a secret: its whole value when its key is secret there (redact.Key), a group too, else what redact.String leaves of each text in it; a Problem stays a Problem, so its shape is logged.
 // Any other value is handed on as its JSON, scrubbed, never as itself: a handler such as the telemetry feature's prints a value its own way, fields JSON leaves out and raw bytes too.
-func hidden(a slog.Attr) slog.Attr {
+func hidden(group string, a slog.Attr) slog.Attr {
 	v := a.Value.Resolve()
-	if redact.Key(a.Key) {
+	if redact.Key(group, a.Key) {
 		return slog.String(a.Key, redact.Redacted)
 	}
 	switch v.Kind() {
 	case slog.KindString:
 		return slog.String(a.Key, redact.String(v.String()))
 	case slog.KindGroup:
-		return slog.Attr{Key: a.Key, Value: slog.GroupValue(hiddenAll(v.Group())...)}
+		// A group with no key is inlined, so its attributes stay in group.
+		inner := cmp.Or(a.Key, group)
+		return slog.Attr{Key: a.Key, Value: slog.GroupValue(hiddenAll(inner, v.Group())...)}
 	case slog.KindAny:
 		var raw []byte
 		switch x := v.Any().(type) {
@@ -104,7 +109,7 @@ func hidden(a slog.Attr) slog.Attr {
 			}
 		}
 		var tree any
-		if json.Unmarshal(redact.JSON(raw, true), &tree) != nil {
+		if json.Unmarshal(redact.JSONIn(a.Key, raw), &tree) != nil {
 			return slog.String(a.Key, redact.String(string(raw)))
 		}
 		return slog.Any(a.Key, tree)
