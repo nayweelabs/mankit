@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -34,9 +35,18 @@ const (
 // Every client of a server holds the same token, so the name is a claim: who did what, for attribution, never who may do it.
 const HeaderName = "NW-Actor"
 
-// SourceVariable set to FromHeader marks NW_ACTOR as a name a request gave, so a command a server runs for it (/mcp) records it as header, not env.
+// SourceVariable is the app's variable that, set to FromHeader, marks NW_ACTOR as a name a request gave, so a command a server runs for it (/mcp, the same app) records it as header, not env:
+// NW_{APP}_ACTOR_SOURCE, the app id in capitals with '.' and '-' as '_', as settings.Variable names every app variable (G-STACK-20).
 // It is honoured from anywhere, as it only ever lowers how much the name is trusted; any other value is ignored.
-const SourceVariable = "NW_MANKIT_ACTOR_SOURCE"
+func SourceVariable(app string) string {
+	return "NW_" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(app)) + "_ACTOR_SOURCE"
+}
+
+// app is the id of the app this process runs (SetApp), "" until it is set.
+var app atomic.Value
+
+// SetApp names the app this process runs, so Who reads its SourceVariable; serve's App.Commands calls it as the app's commands are built, before any runs.
+func SetApp(id string) { app.Store(id) }
 
 // maxName is the longest name an event takes (contracts event/v2), so a long NW_ACTOR or git name is cut, not refused.
 const maxName = 128
@@ -50,15 +60,18 @@ type Actor struct {
 	Source string `json:"source"`
 }
 
-var who = sync.OnceValue(func() Actor { return resolve(os.LookupEnv, gitUser, OSUser) })
+var who = sync.OnceValue(func() Actor {
+	id, _ := app.Load().(string)
+	return resolve(id, os.LookupEnv, gitUser, OSUser)
+})
 
 // Who is the actor of this process, read on the first call and kept.
 func Who() Actor { return who() }
 
-// resolve is the actor by the order G-STACK-20 gives: the variable, then git, then the system's user; a name that is no Name is passed over.
-func resolve(env func(string) (string, bool), git, system func() string) Actor {
+// resolve is the actor of the app id by the order G-STACK-20 gives: the variable, then git, then the system's user; a name that is no Name is passed over.
+func resolve(id string, env func(string) (string, bool), git, system func() string) Actor {
 	if v, ok := env(Variable); ok && Name(v) {
-		if s, _ := env(SourceVariable); s == FromHeader {
+		if s, _ := env(SourceVariable(id)); id != "" && s == FromHeader {
 			return Actor{Name: cut(v), Source: FromHeader}
 		}
 		return Actor{Name: cut(v), Source: FromEnv}
