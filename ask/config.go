@@ -64,6 +64,7 @@ func stylesIn(path string, doc *yaml.Node) (map[Type]Style, error) {
 }
 
 // Remember saves never for t in the config file at path, after the user asked to stop asking for it.
+// It writes without the app's config door; an app with one keeps the answer through prefs.Asker.Remember, which the door checks.
 func Remember(path string, t Type) error { return Set(path, t, Never) }
 
 // Keep keeps the answer only once the change worked, the one moment every door keeps it at: when worked and remember are set, keep is not nil
