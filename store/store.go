@@ -312,9 +312,14 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 		t := s.turns(ctx, what)
 		again := false
 		ran := false
-		// A panic in fn, or in the store, ends the change unmade: its turns are given up, and the panic goes on.
+		// logged is the id of the change's entry in the change log while its writes are under way.
+		logged := ""
+		// A panic in fn, or in the store, ends the change: its entry leaves the log and its turns are given up, and the panic goes on.
 		defer func() {
 			if !ran {
+				if logged != "" {
+					s.dropChange(t, logged)
+				}
 				_ = t.give(errPanicked)
 			}
 		}()
@@ -352,10 +357,12 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 			// Written before the change, in its turns, so a reader that sees the change finds who made it; taken out again when the change is not made.
 			entry := s.entryFor(t, tx.ops)
 			s.addChange(t, entry)
+			logged = entry.ID
 			if err := s.a.commit(t, lastWrites(tx.ops, s.private)); err != nil {
 				s.dropChange(t, entry.ID)
 				return err
 			}
+			logged = ""
 			return nil
 		}()
 		ran = true

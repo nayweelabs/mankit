@@ -345,3 +345,33 @@ func TestAPanicInsideAChangeGivesItsTurnUp(t *testing.T) {
 		t.Fatalf("the panicked change left notes.txt: %v, %v", there, err)
 	}
 }
+
+// A panic inside the store's own commit, after a write, takes the change out of the log: the next change puts the disk back, and nobody is named for what the panicked change wrote.
+func TestAPanicInsideACommitLeavesNoWriterInTheLog(t *testing.T) {
+	s := served(t, fresh(t))
+	const body = "written\n"
+	store.PanicAfter(t, 1)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the change swallowed the store's panic")
+			}
+		}()
+		_ = s.Change(actor.With(ctx, carol), "", "panic in commit", func(tx store.Tx) error {
+			if err := tx.Put("notes.txt", []byte(body), store.Anything()); err != nil {
+				return err
+			}
+			return tx.Put("todo.txt", []byte(body), store.Anything())
+		})
+	}()
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.Change(wait, "", "after", func(tx store.Tx) error { return nil }); err != nil {
+		t.Fatalf("the change after a panic: %v", err)
+	}
+	for _, key := range []store.Key{"notes.txt", "todo.txt"} {
+		if who, ok, err := s.WhoLeft("", key, store.SumOf([]byte(body))); err != nil || ok {
+			t.Fatalf("%s as the panicked change wrote it is named %+v, %v, %v; want nobody", key, who, ok, err)
+		}
+	}
+}
