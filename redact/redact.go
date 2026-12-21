@@ -179,8 +179,8 @@ var headerIn = regexp.MustCompile(`(?i)\b([a-z0-9-]*(?:authorization|token|key|s
 // headerWords are what every credential header's name holds; a text without one of them is not read for headerIn.
 var headerWords = []string{"authorization", "token", "key", "secret", "cookie"}
 
-// pairIn is a name=value pair anywhere in a text, as in a query (?token=x) or a DSN (password = 'a b'): the name, the = with the spaces around it, and the value, quoted or up to a space or separator; Name then decides.
-var pairIn = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]*)(\s*=\s*)("[^"]*"|'[^']*'|[^\s&"',;]+)`)
+// pairIn is a name=value pair anywhere in a text, as in a query (?token=x) or a DSN (password = 'a b'): the name, the = with the spaces around it, and the value, quoted, a quote after a backslash in it too, or up to a space or separator; Name then decides.
+var pairIn = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]*)(\s*=\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&"',;]+)`)
 
 // bearerIn is a bearer token anywhere in a text, up to a space, quote or separator.
 var bearerIn = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s"',;]+`)

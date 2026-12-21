@@ -54,6 +54,8 @@ func TestStringTakesOutASecretPair(t *testing.T) {
 		`host=db.example password="pw invented 0055" port=5432`:                       `host=db.example password="[redacted]" port=5432`,
 		"host=db.example password='pw invented 0056' port=5432":                       "host=db.example password='[redacted]' port=5432",
 		"dial failed: api_key=k-invented-0052, sessionId=s-invented-0053":             "dial failed: api_key=[redacted], sessionId=[redacted]",
+		`password="a\"b c" port=5432`:                                                 `password="[redacted]" port=5432`,
+		`password='a\'b c' port=5432`:                                                 `password='[redacted]' port=5432`,
 		"PGPASSWORD=pw-invented-0057 psql":                                            "PGPASSWORD=[redacted] psql",
 		"accesstoken=t-invented-0058":                                                 "accesstoken=[redacted]",
 		"hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub": "hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub",
