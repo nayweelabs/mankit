@@ -51,6 +51,46 @@ func TestNoRecordHoldsASecret(t *testing.T) {
 	}
 }
 
+// A group under a secret's key is hidden whole, whatever its own keys are named.
+func TestAGroupUnderASecretKeyIsHiddenWhole(t *testing.T) {
+	var b bytes.Buffer
+	logs.New(&b, "shop", "1.0.0").Info("signed in", slog.Group("auth", "value", "tok-invented-0048", "user", "ann"))
+	if strings.Contains(b.String(), "invented") {
+		t.Fatalf("the group's value is in the record:\n%s", &b)
+	}
+	if attrs := records(t, &b)[0]["attributes"].(map[string]any); attrs["auth"] != redact.Redacted {
+		t.Errorf("attributes %v", attrs)
+	}
+}
+
+// A logger given a group under a secret key (WithGroup) hides everything under it whole, the record's attributes and what it was given after.
+func TestALoggersGroupUnderASecretKeyIsHiddenWhole(t *testing.T) {
+	var b bytes.Buffer
+	logs.New(&b, "shop", "1.0.0").With("shop", "lamps").WithGroup("auth").With("user", "ann").Info("signed in", "value", "tok-invented-0049")
+	if strings.Contains(b.String(), "invented") || strings.Contains(b.String(), "ann") {
+		t.Fatalf("the group's values are in the record:\n%s", &b)
+	}
+	if attrs := records(t, &b)[0]["attributes"].(map[string]any); attrs["auth"] != redact.Redacted || attrs["shop"] != "lamps" {
+		t.Errorf("attributes %v", attrs)
+	}
+}
+
+// A bare key under a group or an object that is no harmless one is hidden: slog.Group("api", "key", …), WithGroup("api") and a map under api; under store it stays.
+func TestABareKeyUnderASecretsParentIsHidden(t *testing.T) {
+	var b bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0")
+	l.Info("call", slog.Group("api", "key", "k-invented-0063"), slog.Group("store", "key", "lamps"))
+	l.WithGroup("stripe").Info("call", "key", "k-invented-0064")
+	l.Info("call", "api", map[string]any{"key": "k-invented-0065"})
+	l.Info("call", slog.Group("api", slog.Group("", "key", "k-invented-0066")))
+	if strings.Contains(b.String(), "invented") {
+		t.Fatalf("a key under api is in the record:\n%s", &b)
+	}
+	if !strings.Contains(b.String(), "lamps") {
+		t.Errorf("the key under store is hidden:\n%s", &b)
+	}
+}
+
 // A record with no secret is written as it was.
 func TestARecordWithNoSecretIsAsItWas(t *testing.T) {
 	var b bytes.Buffer

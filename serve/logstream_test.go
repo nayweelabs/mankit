@@ -188,6 +188,32 @@ func TestAResumeIsNotCutToTheReplay(t *testing.T) {
 	}
 }
 
+// A resume sends at most MaxLogReplay records, whatever place it names, so one reader cannot make the server hold the whole log; past that it is told it missed records.
+func TestAResumeIsCutToTheMostAndSaysItMissedRecords(t *testing.T) {
+	at := time.Now().Add(-time.Hour)
+	line := func(i int) string {
+		return logRecord(at.Add(time.Duration(i)*time.Millisecond), fmt.Sprintf("line-%d", i), "INFO", 9)
+	}
+	addr, path := logServer(t, consoleList(false), true, line(0))
+	ids, _ := replayed(t, addr, "", nil)
+	more := make([]string, serve.MaxLogReplay+10)
+	for i := range more {
+		more[i] = line(i + 1)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(strings.Join(more, "\n") + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	_, data := replayed(t, addr, "", map[string]string{"Last-Event-ID": ids[0]})
+	if len(data) != serve.MaxLogReplay+1 || !strings.Contains(data[0], serve.LogGapBody) || !strings.Contains(data[len(data)-1], fmt.Sprintf(`"line-%d"`, len(more))) {
+		t.Fatalf("a resume with %d records after it sends %d, want the gap and the newest %d", len(more), len(data), serve.MaxLogReplay)
+	}
+}
+
 func TestTooManyLogStreamsAreRefused(t *testing.T) {
 	addr, _ := logServer(t, consoleList(false), true, logRecord(time.Now(), "serving", "INFO", 9))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

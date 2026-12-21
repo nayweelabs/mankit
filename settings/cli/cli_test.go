@@ -202,13 +202,13 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 		t.Errorf("theme: the file still sets it: %+v", answer.Data.Rows[0])
 	}
 
-	// A contract on a mankit set before v5 answers as it did: no source, a secret shown as <hidden>.
+	// A contract on a mankit set before v5 answers as it did: no source, a secret shown as <hidden>, and a key named like one too.
 	older := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
 	r := &cobra.Command{Use: "nw-acme-app"}
 	cli.AddTo(r, older, keys, func() string { return path })
 	out, _ = run(t, r, "config", "list", "-o", "json")
 	var released struct{ Data cli.List }
-	if err := contracts.Validate("mankit/v3/config-list.schema.json", []byte(out)); err != nil || json.Unmarshal([]byte(out), &released) != nil || strings.Contains(out, invented) {
+	if err := contracts.Validate("mankit/v3/config-list.schema.json", []byte(out)); err != nil || json.Unmarshal([]byte(out), &released) != nil || strings.Contains(out, invented) || strings.Contains(out, namedLikeASecret) {
 		t.Fatalf("not the released ConfigList: %v\n%s", err, out)
 	}
 	if r := released.Data.Rows[3]; r.Key != "sync-token" || r.Value != settings.Hidden {

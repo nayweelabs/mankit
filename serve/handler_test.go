@@ -1200,6 +1200,27 @@ func TestAModuleOffIsNotServedAndHearsOnlyThatItMissedAChange(t *testing.T) {
 	}
 }
 
+// reader is an Ungated module that adds GET /api/heard and a write route, POST /api/heard.
+type reader struct{ recorder }
+
+func (m *reader) Mount(routes []serve.Route) ([]serve.Route, error) {
+	got, _ := m.recorder.Mount(routes)
+	return append(got, serve.Route{Pattern: "POST /api/heard", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) {
+		serve.Write(w, r, http.StatusOK, "Heard", 0)
+	}}), nil
+}
+
+func (*reader) Ungated() {}
+
+// An Ungated module's GET routes are served with its feature off; a route of it that writes stays gated.
+func TestAnUngatedModuleIsServedOnlyItsReads(t *testing.T) {
+	h := withModule(t, &reader{}, true)
+	if w := call(t, h, "GET", "/api/heard", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("the read answered %d with the feature off", w.Code)
+	}
+	refusal(t, call(t, h, "POST", "/api/heard", "", nil), http.StatusNotFound, problem.TypeNotFound, "")
+}
+
 // needing is the test site with a feature "hear" that needs HEAR_URL, which is not set, whose module is m; closed by public when closed is set.
 func needing(t *testing.T, m any, closed bool) http.Handler {
 	t.Helper()

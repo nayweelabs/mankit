@@ -623,7 +623,7 @@ func (n naming) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// A tool call over /mcp that names its actor in the NW-Actor header runs its command as that actor, read as NW_ACTOR; one that names none runs as who runs the server.
+// A tool call over /mcp that names its actor in the NW-Actor header runs its command as that actor, still from the header; one that names none runs as who runs the server.
 func TestMCPOverHTTPRunsAsTheActorTheCallNames(t *testing.T) {
 	mcpMachine(t)
 	addr, token := mcpServe(t)
@@ -645,7 +645,7 @@ func TestMCPOverHTTPRunsAsTheActorTheCallNames(t *testing.T) {
 	if res, env := callTool(t, named, "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
 		t.Fatalf("set %v", env)
 	}
-	if got := ranAs(); got != "dana "+actor.FromEnv {
+	if got := ranAs(); got != "dana "+actor.FromHeader {
 		t.Fatalf("a call naming dana ran as %q", got)
 	}
 	if res, env := callTool(t, mcpRemote(t, addr, token), "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
@@ -653,5 +653,26 @@ func TestMCPOverHTTPRunsAsTheActorTheCallNames(t *testing.T) {
 	}
 	if got := ranAs(); strings.HasPrefix(got, "dana ") {
 		t.Fatalf("a call naming nobody ran as %q", got)
+	}
+}
+
+// A logger made before the app's commands, as store makes one, reads the actor for the app: a call naming dana over /mcp still runs as dana from the header.
+func TestMCPOverHTTPRunsAsTheActorTheCallNamesAfterAnEarlyLogger(t *testing.T) {
+	mcpMachine(t)
+	t.Setenv(mcpEarlyLog, "1")
+	addr, token := mcpServe(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	named, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp", HTTPClient: &http.Client{Transport: naming{token, "dana"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer named.Close()
+	if res, env := callTool(t, named, "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
+		t.Fatalf("set %v", env)
+	}
+	if b, err := os.ReadFile(greetingFile() + ".actor"); err != nil || string(b) != "dana "+actor.FromHeader {
+		t.Fatalf("a call naming dana ran as %q (%v)", b, err)
 	}
 }

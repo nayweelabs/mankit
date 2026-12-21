@@ -32,9 +32,9 @@ const (
 // LogStreams is how many log streams a server keeps open at once, as many as events' (events.Config.Streams' default); one more is refused with ReasonTooManyStreams.
 const LogStreams = 64
 
-// LogGapBody is the body of the record a log stream sends first when Last-Event-ID names a place no kept file holds: what came after it is rotated away, so the reader missed records.
+// LogGapBody is the body of the record a log stream sends first when the reader missed records after Last-Event-ID: no kept file holds that place, as the log rotated past it, or more than MaxLogReplay came after it.
 // Like events' <product>.stream.gapped, it is the stream's own, a WARN record of the server (contracts mankit/v5 log-record) with lastKnown, the place the reader had, and no id.
-const LogGapBody = "log.stream.gapped: the log rotated past the last record this reader had; records were missed"
+const LogGapBody = "log.stream.gapped: records after the last one this reader had were missed"
 
 var logPlace = regexp.MustCompile(`^[0-9a-f]{12}:[0-9]+$`)
 
@@ -46,7 +46,7 @@ var logHeartbeat = 15 * time.Second
 
 // logStream is GET LogsPath, every signed-in caller's on every tier: the log at path read as server logs reads it, each record scrubbed of secrets, as Server-Sent Events (contracts mankit/v5 log-record).
 // It sends the newest ?replay records (LogReplay without it) from ?since on, of ?level and above, each with its place in the log as its id (logPos, <generation>:<offset>), then the replayed comment, then each new record, across rotations;
-// with Last-Event-ID, every record after that place, uncapped, exactly though the log rotated since; when no kept file holds it, the gap record (LogGapBody), then the newest ?replay.
+// with Last-Event-ID, every record after that place, exactly though the log rotated since, at most MaxLogReplay of them: past that, the gap record (LogGapBody), then the newest MaxLogReplay; when no kept file holds it, the gap record, then the newest ?replay.
 // ?replay is at most MaxLogReplay, and at most LogStreams streams are open at once. A line that is no record, such as what a crash wrote, is never sent: only a record went through the redacting log.
 // It ends when the client leaves or the server stops.
 func (a App) logStream(path string) http.HandlerFunc {
@@ -119,7 +119,7 @@ func (a App) logStream(path string) http.HandlerFunc {
 
 		rc := http.NewResponseController(w)
 		var history [][]byte
-		caught, found := false, false
+		caught, found, missed := false, false, false
 		beat := time.NewTicker(logHeartbeat)
 		defer beat.Stop()
 		for {
@@ -151,8 +151,14 @@ func (a App) logStream(path string) http.HandlerFunc {
 				}
 				if !f.caught {
 					history = append(history, f.text)
-					if !found && len(history) > replay {
-						history = history[len(history)-replay:]
+					keep := replay
+					if found {
+						keep = MaxLogReplay
+					}
+					if len(history) > keep {
+						history = history[len(history)-keep:]
+						// A resume past the most cut records the reader had not seen, so it is told as a gap is.
+						missed = found
 					}
 					continue
 				}
@@ -160,7 +166,7 @@ func (a App) logStream(path string) http.HandlerFunc {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.Header().Set("X-Accel-Buffering", "no")
 				w.WriteHeader(http.StatusOK)
-				if last != "" && !found {
+				if last != "" && (!found || missed) {
 					if _, err := w.Write(a.logGap(last)); err != nil {
 						return
 					}

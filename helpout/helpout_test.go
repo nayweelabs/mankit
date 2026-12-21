@@ -68,7 +68,7 @@ Flags:
   -t, --theme string   the colours
 
 Environment:
-  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user
+  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login
 
 More: https://github.com/example/demo
 `
@@ -91,7 +91,7 @@ Flags:
   -t, --theme string   the colours
 
 Environment:
-  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user
+  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login
 
 More: https://github.com/example/demo
 `

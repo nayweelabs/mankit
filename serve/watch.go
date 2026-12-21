@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -157,13 +158,10 @@ crash said, is always printed.
 		w := cmd.OutOrStdout()
 		print := func(line []byte, _ logPos) {
 			line = redact.JSON(line, true)
+			// A record's texts are scrubbed in its JSON; a line that is none is scrubbed as text, by keep.
 			text, ok := keep(line, *out == "json")
 			if !ok {
 				return
-			}
-			// A record's texts are scrubbed in its JSON; a line that is none is scrubbed as text.
-			if !json.Valid(line) {
-				text = redact.String(text)
 			}
 			fmt.Fprintln(w, text)
 		}
@@ -172,7 +170,8 @@ crash said, is always printed.
 	return c
 }
 
-// logFilter is what server logs keeps of a line, and how it shows it: a record from since on, of level and above, as written (raw) or as a line a person reads.
+// logFilter is what server logs keeps of a line, and how it shows it: a record from since on, of level and above, as written (raw) or as a line a person reads;
+// a line that is no record, such as what a crash said, always, scrubbed and made printable.
 func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) (string, bool), error) {
 	var from time.Time
 	if since != "" {
@@ -195,7 +194,7 @@ func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) 
 	return func(line []byte, raw bool) (string, bool) {
 		var r logs.Record
 		if json.Unmarshal(line, &r) != nil || r.Timestamp == "" {
-			return string(line), true
+			return printable(redact.String(string(line))), true
 		}
 		if at, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil && at.Before(from) {
 			return "", false
@@ -210,7 +209,28 @@ func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) 
 	}, nil
 }
 
-// logLine is a record as a person reads it: its time, level and body, then each attribute as key=value, by key.
+// printable is s for a terminal: each control character, line or paragraph separator and format character (a bidi override, a zero-width space) written as its Go escape, such as \x1b,
+// so a text a client or another user wrote cannot move the cursor, set the title, write the clipboard or make one line look like another.
+func printable(s string) string {
+	unsafe := func(r rune) bool {
+		return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
+	}
+	if !strings.ContainsFunc(s, unsafe) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if unsafe(r) {
+			q := strconv.QuoteRuneToASCII(r)
+			b.WriteString(q[1 : len(q)-1])
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// logLine is a record as a person reads it: its time, level and body, then each attribute as key=value, by key, each made printable.
 func logLine(r logs.Record) string {
 	at := r.Timestamp
 	if t, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil {
@@ -231,7 +251,7 @@ func logLine(r logs.Record) string {
 		}
 		fmt.Fprintf(&b, "  %s=%s", k, v)
 	}
-	return b.String()
+	return printable(b.String())
 }
 
 // logPos is where a line ends in the log, for a reader that comes back to it: its file's generation, the first 12 hex digits of the sha256 of the file's first record,
@@ -477,7 +497,7 @@ event/v2), one a line.`,
 			if who == "" {
 				who = "-"
 			}
-			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), who, e.Type, e.Subject)
+			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), printable(who), printable(e.Type), printable(e.Subject))
 		}
 		err = readEvents(ctx, start+EventsPath+"?replay="+strconv.Itoa(math.MaxInt32), token, follow, print)
 		if ctx.Err() != nil {
@@ -507,6 +527,9 @@ func readEvents(ctx context.Context, url, token string, follow bool, print func(
 	return err
 }
 
+// maxStreamLine is the longest line of an event stream server events reads, so a server cannot make it hold an endless line.
+const maxStreamLine = 4 << 20
+
 // streamEvents reads the stream at url, putting idle off with each line it reads.
 func streamEvents(ctx context.Context, url, token string, follow bool, print func([]byte), idle *time.Timer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -523,23 +546,26 @@ func streamEvents(ctx context.Context, url, token string, follow bool, print fun
 	if resp.StatusCode != http.StatusOK {
 		return refusedStream(resp)
 	}
-	r := bufio.NewReader(resp.Body)
+	r := bufio.NewScanner(resp.Body)
+	r.Buffer(make([]byte, 0, 64<<10), maxStreamLine)
 	var data []string
 	for {
-		line, err := r.ReadString('\n')
+		more := r.Scan()
 		if idle != nil {
 			idle.Reset(replayIdle)
 		}
-		if err != nil {
-			if errors.Is(err, io.EOF) && follow {
+		if !more {
+			if err := r.Err(); errors.Is(err, bufio.ErrTooLong) {
+				return fmt.Errorf("the server sent a line over %d bytes, more than an event holds", maxStreamLine)
+			} else if err != nil {
+				return err
+			}
+			if follow {
 				return errors.New("the server ended the stream: it stopped, or live events were switched off")
 			}
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
+			return nil
 		}
-		line = strings.TrimRight(line, "\r\n")
+		line := r.Text()
 		switch {
 		case line == "" && len(data) > 0:
 			print([]byte(strings.Join(data, "\n")))

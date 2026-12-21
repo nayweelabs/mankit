@@ -27,6 +27,7 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -1033,7 +1034,7 @@ func TestASourcesEventsReachEveryOpenStream(t *testing.T) {
 	}
 }
 
-// An event whose data quotes a secret sends it neither on the stream nor in a replay: the server's token, a bearer token and a URL's password are taken out, the rest stays.
+// An event whose data quotes a secret sends it neither on the stream nor in a replay: the server's token, a bearer token, a URL's password and the value of a secret key are taken out, the rest stays.
 func TestAnEventsDataHoldsNoSecret(t *testing.T) {
 	sent := make(chan func(events.Found), 1)
 	s := serving(t, true, func(c *events.Config) {
@@ -1048,6 +1049,7 @@ func TestAnEventsDataHoldsNoSecret(t *testing.T) {
 		"note":   "pasted " + token + " by mistake",
 		"header": "Authorization: Bearer tok-invented-event-0060",
 		"link":   "https://ann:pw-invented-0061@shop.example/items/item-7",
+		"apiKey": "k-invented-event-0062",
 	}})
 	first, data := live.next(t)
 	replay := s.open(t, strings.TrimSuffix(first.ID, "-1")+"-0")
@@ -1056,13 +1058,13 @@ func TestAnEventsDataHoldsNoSecret(t *testing.T) {
 		t.Fatalf("replayed %s, want %s", again.ID, first.ID)
 	}
 	for _, text := range [][]byte{data, replayed} {
-		for _, secret := range []string{token, "tok-invented-event-0060", "pw-invented-0061"} {
+		for _, secret := range []string{token, "tok-invented-event-0060", "pw-invented-0061", "k-invented-event-0062"} {
 			if strings.Contains(string(text), secret) {
 				t.Errorf("%s is in the event %s", secret, text)
 			}
 		}
 		var e struct{ Data map[string]string }
-		if err := json.Unmarshal(text, &e); err != nil || e.Data["id"] != "item-7" || e.Data["note"] != "pasted [redacted] by mistake" || e.Data["link"] != "https://shop.example/items/item-7" {
+		if err := json.Unmarshal(text, &e); err != nil || e.Data["id"] != "item-7" || e.Data["note"] != "pasted [redacted] by mistake" || e.Data["link"] != "https://shop.example/items/item-7" || e.Data["apiKey"] != redact.Redacted {
 			t.Errorf("the data keeps what is no secret: %s", text)
 		}
 	}

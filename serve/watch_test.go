@@ -204,6 +204,75 @@ func TestServerLogsPrintsNoSecret(t *testing.T) {
 	}
 }
 
+// A record's text reaches the terminal with every control and format character escaped, so a log line cannot drive the terminal or forge a line.
+func TestServerLogsEscapesControlCharacters(t *testing.T) {
+	machine(t)
+	rec := detached(t)
+	waitLogged(t, logPath(rec), "serving on")
+	raw, _ := json.Marshal(logs.Record{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), SeverityText: "INFO", SeverityNumber: 9, Body: "lamp\x1b]52;c;aGk=\x07 lit",
+		Attributes: map[string]any{logs.ActorKey: "ada\nfake 2026-01-01 line", "board": "a\u202eb"}, Resource: map[string]string{"service.name": "designer"}})
+	appendLine(t, logPath(rec), string(raw))
+	// A line that is no record, such as what a crash wrote, too.
+	appendLine(t, logPath(rec), "panic: lamp\x1b[2J\u2028gone")
+	out, err := run(t, "server", "logs")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, `panic: lamp\x1b[2J\u2028gone`) {
+		t.Fatalf("want the crash line escaped:\n%q", out)
+	}
+	if strings.ContainsAny(out, "\x1b\x07\u202e\u2028") || strings.Contains(out, "\nfake") {
+		t.Fatalf("a control character reaches the terminal:\n%q", out)
+	}
+	if !strings.Contains(out, `lamp\x1b]52;c;aGk=\a lit`) || !strings.Contains(out, `actor=ada\nfake`) || !strings.Contains(out, `board=a\u202eb`) {
+		t.Fatalf("want each escaped:\n%s", out)
+	}
+}
+
+// fakeEvents records a server at a test address whose event stream sends frames, then the replayed comment; it gives the address.
+func fakeEvents(t *testing.T, dir string, frames ...string) string {
+	t.Helper()
+	writeToken(t, dir, token)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range frames {
+			io.WriteString(w, f)
+		}
+		io.WriteString(w, ": "+serve.EventsReplayed+"\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	addr := srv.Listener.Addr().String()
+	writeRecord(t, dir, addr, os.Getpid())
+	return addr
+}
+
+func TestServerEventsEscapesControlCharacters(t *testing.T) {
+	dir := machine(t)
+	ev, _ := json.Marshal(map[string]any{"specversion": "1.0", "id": "1", "time": time.Now().UTC(), "type": "designer.board\x1b[2J.changed",
+		"subject": "plan\n2026-01-01 00:00:00  mallory  designer.board.deleted  plan", "actor": "ada\u200b\x1b]0;owned\x07"})
+	fakeEvents(t, dir, "data: "+string(ev)+"\n\n")
+	out, err := run(t, "server", "events")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.ContainsAny(out, "\x1b\x07\u200b") || strings.Count(out, "\n") != 2 {
+		t.Fatalf("a control character reaches the terminal:\n%q", out)
+	}
+	if !strings.Contains(out, `plan\n2026-01-01`) || !strings.Contains(out, `ada\u200b\x1b]0;owned\a`) || !strings.Contains(out, `designer.board\x1b[2J.changed`) {
+		t.Fatalf("want each escaped:\n%s", out)
+	}
+}
+
+// server events reads the stream through a limit, so a server cannot make it hold an endless line.
+func TestServerEventsRefusesAnEndlessLine(t *testing.T) {
+	dir := machine(t)
+	fakeEvents(t, dir, "data: "+strings.Repeat("x", 5<<20)+"\n\n")
+	out, err := run(t, "server", "events")
+	if err == nil || !strings.Contains(err.Error(), "more than an event holds") {
+		t.Fatalf("got %v\n%.200s", err, out)
+	}
+}
+
 // Errors
 
 func TestServerLogsRefusesAForegroundServerWhichHasNoFile(t *testing.T) {

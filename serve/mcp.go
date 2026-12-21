@@ -534,10 +534,10 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 		}
 		var stdout, stderr bytes.Buffer
 		run := exec.CommandContext(ctx, r.exe, argv...)
-		// A call over /mcp, past the guard, that names its actor in the NW-Actor header runs as that actor, so what the command changes names them, not who runs the server; the command reads it as NW_ACTOR, so its source is env.
+		// A call over /mcp, past the guard, that names its actor in the NW-Actor header runs as that actor, so what the command changes names them, not who runs the server; the command reads it as NW_ACTOR, its source still header.
 		if r.remote && req.Extra != nil {
 			if who, ok := actor.Header(req.Extra.Header.Get(actor.HeaderName)); ok {
-				run.Env = append(os.Environ(), actor.Variable+"="+who.Name)
+				run.Env = append(os.Environ(), actor.Variable+"="+who.Name, actor.SourceVariable(r.app.ID)+"="+actor.FromHeader)
 			}
 		}
 		run.Stdin, run.Stdout, run.Stderr = stdin, &stdout, &stderr

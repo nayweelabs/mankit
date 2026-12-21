@@ -6,19 +6,88 @@ import (
 	"go.naywee.com/mankit/v5/redact"
 )
 
-// A name marks its value secret when it holds a secret word, key anywhere among them, camelCase and joined alike; only the known harmless words that hold key, such as hotkey, do not.
-func TestNameMatchesKeyOnlyAsAWord(t *testing.T) {
-	for name, want := range map[string]bool{
-		"key": true, "api-key": true, "apikey": true, "apiKey": true, "API_KEY": true, "NW_LICENSE_KEY": true, "ssh_keys": true, "private-key": true,
-		"signingKey": true, "encryptionKey": true, "masterKey": true, "sshKey": true, "hmacKey": true, "clientKey": true, "sessionKey": true, "sshkey": true, "encryptionkey": true,
-		"sync-token": true, "client-secret": true, "password": true, "auth": true, "hotkey-token": true, "keymap_key": true,
-		"keywordSecret": true, "hotkeySecret": true, "keymapsecret": true, "monkeySecret": true, "keyboardSecret": true, "keywordsToken": true,
-		"hotkey": false, "hotkeys": false, "keymap": false, "keymaps": false, "keyboard": false, "keyboards": false, "keystroke": false, "keystrokes": false,
-		"keybinding": false, "keybindings": false, "monkey": false, "monkeys": false, "turkey": false, "donkey": false, "keyword": false, "keywords": false,
-		"theme": false, "listen.addr": false,
+// A name marks its value secret by a strong word anywhere in it, as dbpassword, or a weak one as a whole word, camelCase and joined by _ - . or a space alike: these are hidden.
+func TestNameHidesTheSecretWords(t *testing.T) {
+	for _, name := range []string{
+		"password", "db_passwd", "DB_PWD", "pass", "ssh-passphrase", "client_secret", "client-secret", "keywordSecret",
+		"token", "githubToken", "sync-token", "api.token", "hotkey-token", "auth", "basicAuth", "Authorization", "authorisation",
+		"credential", "credentials", "Cookie", "Set-Cookie", "sessionCookie", "DATABASE_DSN", "apikey", "apiKey", "APIKey",
+		"api-key", "API_KEY", "x-api-key", "X-Api-Key", "NW_LICENSE_KEY", "signingKey", "privateKey", "private_key", "sessionKey",
+		"keymap_key", "sessionId", "session_id", "sessionID", "sessionid", "sessionToken",
+		"dbpassword", "PGPASSWORD", "Password1", "apitoken", "accesstoken", "authtoken", "GITHUB_TOKEN", "bypass_token", "clientsecret",
+		"secretkey", "privatekey", "sshkey", "encryptionkey", "mysqlpwd", "X-Auth-Token", "secretary",
 	} {
+		if !redact.Name(name) {
+			t.Errorf("Name(%q) = false, want hidden", name)
+		}
+	}
+}
+
+// Words that only hold a weak secret word, a token count, a bare key and a public key are shown.
+func TestNameShowsWhatIsNoSecret(t *testing.T) {
+	for _, name := range []string{
+		"author", "passed", "bypass", "tokens", "key", "keys", "Key", "keyId", "key_id", "publicKey", "public-key", "store.key",
+		"license", "certExpiry", "cert", "isPrivate", "private", "session", "sessions", "hotkey", "keymap", "keyboard", "monkey",
+		"keyword", "theme", "listen.addr", "input_tokens", "tokenizer", "tokenCount", "passthrough",
+	} {
+		if redact.Name(name) {
+			t.Errorf("Name(%q) = true, want shown", name)
+		}
+	}
+}
+
+// Key is the same rule for an attribute or a data key, under its parent, a group or an object's key: a bare key under a parent that is no harmless one is secret.
+func TestKeyIsNameUnderItsParent(t *testing.T) {
+	for _, c := range []struct {
+		parent, name string
+		want         bool
+	}{
+		{"", "Cookie", true}, {"request", "X-Api-Key", true}, {"", "author", false}, {"", "keys", false}, {"", "key", false},
+		{"api", "key", true}, {"stripe", "key", true}, {"store", "key", false}, {"settings", "key", false}, {"cache", "key", false},
+		{"api", "keyId", false}, {"auth", "user", true},
+	} {
+		if got := redact.Key(c.parent, c.name); got != c.want {
+			t.Errorf("Key(%q, %q) = %v, want %v", c.parent, c.name, got, c.want)
+		}
+	}
+}
+
+// A dotted name's bare key is secret under a parent that is no harmless one.
+func TestNameHidesADottedKeyUnderAnyParentButAHarmlessOne(t *testing.T) {
+	for name, want := range map[string]bool{"api.key": true, "stripe.key": true, "a.b.key": true, "store.key": false, "settings.key": false, "sort.key": false, "map.key": false, "keys.key": false} {
 		if got := redact.Name(name); got != want {
 			t.Errorf("Name(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// JSON hides a bare key under an object whose key is no harmless one; a store change's keys list, which the events page shows, stays.
+func TestJSONHidesAKeyUnderItsParent(t *testing.T) {
+	in := `{"api":{"key":"k-invented-0060"},"store":{"key":"lamps"},"keys":[{"key":"card-1"}],"key":"b"}`
+	if got := string(redact.JSON([]byte(in), true)); got != `{"api":{"key":"[redacted]"},"key":"b","keys":[{"key":"card-1"}],"store":{"key":"lamps"}}` {
+		t.Errorf("JSON = %s", got)
+	}
+}
+
+// A name=value pair whose name is secret, in a query or a DSN, loses its value, quoted or not and with spaces around the =; any other pair stays.
+func TestStringTakesOutASecretPair(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET /items?token=tok-invented-0050&page=2":                                   "GET /items?token=[redacted]&page=2",
+		"host=db.example user=ann password=pw-invented-0051 sslmode=verify":           "host=db.example user=ann password=[redacted] sslmode=verify",
+		"host=db.example password = pw-invented-0054 port=5432":                       "host=db.example password = [redacted] port=5432",
+		`host=db.example password="pw invented 0055" port=5432`:                       `host=db.example password="[redacted]" port=5432`,
+		"host=db.example password='pw invented 0056' port=5432":                       "host=db.example password='[redacted]' port=5432",
+		"dial failed: api_key=k-invented-0052, sessionId=s-invented-0053":             "dial failed: api_key=[redacted], sessionId=[redacted]",
+		`password="a\"b c" port=5432`:                                                 `password="[redacted]" port=5432`,
+		`password='a\'b c' port=5432`:                                                 `password='[redacted]' port=5432`,
+		"GET /maps?key=k-invented-0061&zoom=3":                                        "GET /maps?key=[redacted]&zoom=3",
+		"GET /maps?zoom=3&key=k-invented-0062":                                        "GET /maps?zoom=3&key=[redacted]",
+		"PGPASSWORD=pw-invented-0057 psql":                                            "PGPASSWORD=[redacted] psql",
+		"accesstoken=t-invented-0058":                                                 "accesstoken=[redacted]",
+		"hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub": "hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub",
+	} {
+		if got := redact.String(in); got != want {
+			t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
 		}
 	}
 }

@@ -22,12 +22,16 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/helpout"
+	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 )
 
 // mcpChild marks this test binary started again as the app of the MCP tests: as mcp itself, and as each command a tool runs.
 const mcpChild = "NW_MANKIT_TEST_MCP_CHILD"
+
+// mcpEarlyLog, set to 1, makes the child make a logger before its commands, as store does when it logs before an app's root is built.
+const mcpEarlyLog = "NW_MANKIT_TEST_MCP_EARLY_LOG"
 
 // greetingFile is where greeting set writes, so the test sees the change a tool made.
 func greetingFile() string { return filepath.Join(os.Getenv("XDG_DATA_HOME"), "greeting") }
@@ -265,6 +269,9 @@ func mcpRoot() *cobra.Command {
 func runMCPChild() {
 	if os.Getenv(mcpChild) != "1" {
 		return
+	}
+	if os.Getenv(mcpEarlyLog) == "1" {
+		logs.New(io.Discard, app.ID, app.Version)
 	}
 	code, err := helpout.Execute(context.Background(), mcpRoot())
 	if err != nil {

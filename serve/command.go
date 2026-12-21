@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/helpout"
@@ -43,6 +44,8 @@ func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cob
 	if err := a.check(); err != nil {
 		return nil, err
 	}
+	// The app is named before any command runs, so the actor reads the app's own NW_{APP}_ACTOR_SOURCE (/mcp's child).
+	actor.SetApp(a.ID)
 	if open == nil || confirm == nil {
 		return nil, errors.New("serve: Commands needs open, which builds what serve serves, and confirm, which asks before server stop and server token renew")
 	}

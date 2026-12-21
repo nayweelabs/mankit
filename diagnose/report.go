@@ -147,7 +147,7 @@ type Variable struct {
 // leftOut is what every report says it does not hold.
 var leftOut = []string{
 	"the contents of every file",
-	"the values of flags whose name holds token, key, secret, password, passwd, pass, auth, credential or license",
+	"the values of flags whose name holds a secret word: password, passwd, passphrase, secret, credential, pwd, apikey, privatekey, accesskey, secretkey, sshkey, signingkey, encryptionkey or token anywhere (not tokens); pass, auth, cookie, dsn, a key after another word (api-key, not public-key) or session-id as a word",
 	"the arguments a command marks secret, such as a license key",
 	"the user and password of a URL",
 	"the values of NW_ variables outside the safe list",
@@ -204,7 +204,7 @@ func (r *Run) Write(cmd *cobra.Command, code int, err error) (string, error) {
 	if jerr != nil {
 		return "", jerr
 	}
-	summary := []byte(hidden.Text(summaryOf(rep)))
+	summary := []byte(redact.String(hidden.Text(summaryOf(rep))))
 	return save(id, version, base, body, summary)
 }
 
@@ -435,7 +435,7 @@ func homeAsTilde(s string) string {
 	return s
 }
 
-// scrub is the report with h.Text applied to every string in it, the keys of objects left as they are, so the JSON stays whole whatever a value holds.
+// scrub is the report with h.Text and redact.String applied to every string in it, the keys of objects left as they are, so the JSON stays whole whatever a value holds.
 func scrub(rep Report, h secrets) ([]byte, error) {
 	raw, err := json.Marshal(rep)
 	if err != nil {
@@ -451,7 +451,7 @@ func scrub(rep Report, h secrets) ([]byte, error) {
 	walk = func(v any) any {
 		switch v := v.(type) {
 		case string:
-			return h.Text(v)
+			return redact.String(h.Text(v))
 		case []any:
 			for i := range v {
 				v[i] = walk(v[i])
