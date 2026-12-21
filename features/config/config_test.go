@@ -10,6 +10,7 @@ import (
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/features/config"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -221,5 +222,63 @@ func TestCheckRefusesAFeatureStoreWouldNotKeepThere(t *testing.T) {
 	err := config.Check(path, []byte("features:\n  off:\n    - nope\n"), features.WithBuiltIn(all))
 	if err == nil || strings.Count(err.Error(), "mcp") != 1 {
 		t.Errorf("widened list: %v, want mcp named once", err)
+	}
+}
+
+// exampleDoor is the config door of the app example at path, checked against mankit's app-config schema.
+func exampleDoor(path string) settings.Door {
+	return settings.Door{Path: func() string { return path }, Schema: "mankit/v3/app-config.schema.json"}
+}
+
+// inExample is a config.yaml holding text in a folder named example.
+func inExample(t *testing.T, text string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A switch through the door's store that leaves a file its schema refuses is refused, as feature enable and disable are, and writes nothing.
+func TestADoorStoreRefusesWhatTheSchemaRefuses(t *testing.T) {
+	const bad = "theme: Nord Bad\nfeatures:\n  off: [export]\n"
+	for _, on := range []bool{true, false} {
+		path := inExample(t, bad)
+		list := features.New(all, config.DoorStore(exampleDoor(path), all))
+		id := map[bool]string{true: "export", false: "tracing"}[on]
+		if err := list.Set(id, on); !problem.Is(err, problem.TypeRefused) {
+			t.Errorf("set %s %v = %v, want refused", id, on, err)
+		}
+		if got := read(t, path); got != bad {
+			t.Errorf("set %s %v wrote:\n%s", id, on, got)
+		}
+	}
+}
+
+// A switch the door's schema takes is written.
+func TestADoorStoreWritesWhatTheSchemaTakes(t *testing.T) {
+	path := inExample(t, "theme: nord\nfeatures:\n  off: [export]\n")
+	list := features.New(all, config.DoorStore(exampleDoor(path), all))
+	if err := list.Set("export", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, path); got != "theme: nord\n" {
+		t.Fatalf("file:\n%s", got)
+	}
+}
+
+// Store, with no Schema, switches as before, on a file a schema would refuse too.
+func TestAStoreWithoutASchemaSwitchesAsBefore(t *testing.T) {
+	path := inExample(t, "theme: Nord Bad\nfeatures:\n  off: [export]\n")
+	if err := features.New(all, config.Store(path, all)).Set("export", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, path); got != "theme: Nord Bad\n" {
+		t.Fatalf("file:\n%s", got)
 	}
 }

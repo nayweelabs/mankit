@@ -129,18 +129,7 @@ func (d Door) Prepare(text []byte, version string) ([]byte, error) {
 	if err != nil {
 		return nil, refusedAt(path, err, secrets)
 	}
-	if err := d.schemaCheck(path, full); err != nil {
-		return nil, refusedAt(path, err, secrets)
-	}
-	if full, err = configdoc.Form(path, full); err != nil {
-		return nil, refusedAt(path, err, secrets)
-	}
-	if d.Check != nil {
-		if err := d.Check(path, full); err != nil {
-			return nil, refusedAt(path, err, secrets)
-		}
-	}
-	return full, nil
+	return d.checkWhole(path, full, true, secrets)
 }
 
 // Write makes text the config.yaml, whole, as Prepare checks it, through the app's Apply; version is the version Read gave (File.Version), or AnyVersion.
@@ -178,20 +167,51 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if err != nil {
 			return nil, refusedAt(path, err, secrets)
 		}
-		if err := d.schemaCheck(path, full); err != nil {
-			return nil, refusedAt(path, err, secrets)
-		}
-		if full, err = configdoc.Form(path, full); err != nil {
-			return nil, refusedAt(path, err, secrets)
-		}
-		// The secrets put back now may differ from those Prepare checked, so the app checks the text it writes.
-		if d.Check != nil {
-			if err := d.Check(path, full); err != nil {
-				return nil, refusedAt(path, err, secrets)
-			}
+		// The secrets put back now may differ from those Prepare checked, so the text it writes is checked again.
+		full, err = d.checkWhole(path, full, true, secrets)
+		if err != nil {
+			return nil, err
 		}
 		return append([]byte{}, full...), nil
 	})
+}
+
+// Edit changes the door's config.yaml in its folder's turn, as store.EditFile does with edit, for a writer of a part of it, such as Set, ask.EditAll or the features store:
+// the whole text edit gives back is checked as Prepare checks a whole write (checkWhole), against Schema and then by the app's Check, before it is written; one they refuse is refused, type refused, and nothing is written.
+// The text is checked even when edit changes nothing, so a change that does nothing, on a file the Schema or Check already refuses, is refused too.
+// What edit refuses is given back as it is; edit giving back nil (no file) is not checked. Without a config folder it is ErrNoConfigDir.
+func (d Door) Edit(edit func(old []byte, there bool) ([]byte, error)) error {
+	if d.Path == nil || d.Path() == "" {
+		return ErrNoConfigDir
+	}
+	path := d.Path()
+	return store.EditFile(path, func(old []byte, there bool) ([]byte, error) {
+		out, err := edit(old, there)
+		if err != nil || out == nil {
+			return out, err
+		}
+		return d.checkWhole(path, out, false, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
+	})
+}
+
+// checkWhole is text, a whole config about to be written at path, as it is written, or its refusal: the one check of every write of the door.
+// text is checked against Schema as typed (schemaCheck), so the lines are its own; then, when form is set, put in the Resource form (configdoc.Form), as a whole write is; then checked by the app's Check as it is written. Each refusal is as refusedAt gives it, secrets shown Hidden.
+func (d Door) checkWhole(path string, text []byte, form bool, secrets []string) ([]byte, error) {
+	if err := d.schemaCheck(path, text); err != nil {
+		return nil, refusedAt(path, err, secrets)
+	}
+	if form {
+		var err error
+		if text, err = configdoc.Form(path, text); err != nil {
+			return nil, refusedAt(path, err, secrets)
+		}
+	}
+	if d.Check != nil {
+		if err := d.Check(path, text); err != nil {
+			return nil, refusedAt(path, err, secrets)
+		}
+	}
+	return text, nil
 }
 
 // Problems is every problem of text as the config against Schema (configcheck.Check), checked as the write takes it: a bare text as spec of the app's Resource, and Hidden good only as the value of a secret key, the one the write puts back; none when the door names no Schema.
