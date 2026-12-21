@@ -16,7 +16,6 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/store"
 	"go.naywee.com/mankit/v5/theme"
 )
 
@@ -122,10 +121,18 @@ func Load(path string, keys []Key) ([]Row, error) {
 
 // Set writes value to key in path, changing only that key's line; "" removes the key.
 // It goes through the store (store.EditFile): inside a change that holds the folder's turn, such as remembering an answer in an app's change of its config folder, it joins that change.
+// It checks the file against no schema; an app's config door's Set (Door.Set) checks it against the door's Schema and Check too.
 func Set(path string, keys []Key, key, value string) error {
-	if path == "" {
+	return Door{Path: func() string { return path }}.Set(keys, key, value)
+}
+
+// Set is settings.Set on the door's config.yaml, the whole file it would write checked as the door's whole writes check it (Edit): a write the Schema or the app's Check refuses is refused, type refused, and nothing is written.
+// keys are the keys it sets, as settings.Set takes them; a Secret one among them or the door's Keys is shown Hidden in a refusal.
+func (d Door) Set(keys []Key, key, value string) error {
+	if d.Path == nil || d.Path() == "" {
 		return ErrNoConfigDir
 	}
+	path := d.Path()
 	k, ok := Find(keys, key)
 	if !ok {
 		return fmt.Errorf("unknown key %q (have: %s, %s.<type>)", key, strings.Join(names(keys), ", "), ask.Section)
@@ -133,11 +140,16 @@ func Set(path string, keys []Key, key, value string) error {
 	if err := check(k, value); err != nil {
 		return err
 	}
+	d.Keys = append(slices.Clip(d.Keys), keys...)
 	if t, ok := strings.CutPrefix(key, ask.Section+"."); ok {
-		return ask.Set(path, ask.Type(t), ask.Style(value))
+		edit, err := ask.EditAll(path, []ask.Pick{{Type: ask.Type(t), Style: ask.Style(value)}})
+		if err != nil {
+			return err
+		}
+		return d.Edit(edit)
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
-	return store.EditFile(path, func(b []byte, there bool) ([]byte, error) {
+	return d.Edit(func(b []byte, there bool) ([]byte, error) {
 		if len(bytes.TrimSpace(b)) == 0 && value != "" {
 			var err error
 			if b, err = configdoc.Form(path, b); err != nil { // a new file is a Resource

@@ -17,6 +17,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 	settingscli "go.naywee.com/mankit/v5/settings/cli"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -384,4 +385,27 @@ func inForm(t *testing.T, bare string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// "Never ask again" goes through the app's config door: where its schema refuses the file it would write, nothing is kept, the question stays on, and a warning says so.
+func TestRememberIsCheckedByTheConfigDoor(t *testing.T) {
+	config := sandbox(t)
+	const bad = "theme: Nord Bad\n"
+	writeFile(t, config, bad)
+	k := Asker{Config: func() string { return config }, Door: settings.Door{Schema: "mankit/v3/app-config.schema.json"},
+		Change: func(*cobra.Command, ask.Action, ask.Style) (ask.Answer, error) {
+			return ask.Answer{Remember: true}, nil
+		}}
+	c := command("")
+	var warned bytes.Buffer
+	c.SetErr(&warned)
+	if err := k.Ask(c, ask.Action{Type: ask.Delete, What: "delete x", Name: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, config); got != bad {
+		t.Fatalf("app config:\n%s", got)
+	}
+	if !strings.Contains(warned.String(), "delete will still ask") {
+		t.Fatalf("no warning: %q", warned.String())
+	}
 }

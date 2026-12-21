@@ -229,3 +229,20 @@ func TestPutRunsMigrateBeforeItWrites(t *testing.T) {
 		t.Fatal("not written after a failed Migrate")
 	}
 }
+
+// A PUT whose write the app's config door refuses is answered 400, refused, and writes nothing.
+func TestPutIsCheckedByTheConfigDoor(t *testing.T) {
+	o, _, config := served(t)
+	o.Asker.Door = settings.Door{Check: func(string, []byte) error { return errors.New("line 1: the example app keeps its questions") }}
+	h, err := app.Handler(serve.Site{Routes: prefs.Routes(o)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := call(t, h, "PUT", prefs.ConfirmPath+"/delete/never?confirm=yes")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"refused"`) {
+		t.Fatalf("%d %s, want 400 refused", rec.Code, rec.Body)
+	}
+	if _, err := os.Stat(config); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a file was written")
+	}
+}

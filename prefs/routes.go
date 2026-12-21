@@ -25,7 +25,7 @@ const (
 // PUT ConfirmPath/<type>/<style> is `config set confirm.<type> <style>`, one route per type the app uses: default puts the type back to its default;
 // PUT ConfirmPath with the body {"styles": {"<type>": "<style>"}} (contracts mankit/v3 confirm-put) sets several types as one change, asked once, as a page saves them.
 // It asks first with the CLI's words, as a settings change serve asks (a Question, then confirm=<id>, or confirm=yes with Bearer), and answers ConfirmList again;
-// a style that is not one, or a body not of that shape, is refused 400, out_of_range, without a question, and nothing is written. It is Gated, as mankit's own routes are, so it asks in the user's style.
+// a style that is not one, or a body not of that shape, is refused 400, out_of_range, without a question, and nothing is written; a write the app's config door refuses (Asker.Door) is refused 400, type refused, after the yes, and nothing is written. It is Gated, as mankit's own routes are, so it asks in the user's style.
 func Routes(o Options) []serve.Route {
 	routes := []serve.Route{
 		{Pattern: http.MethodGet + " " + ConfirmPath, Command: "confirm list", Machine: true, Handler: func(w http.ResponseWriter, r *http.Request) { writeConfirm(w, r, o) }},
@@ -47,7 +47,7 @@ func Routes(o Options) []serve.Route {
 			return
 		}
 		if err := o.set(serve.LogOf(r), pairs); err != nil {
-			serve.WriteError(w, r, http.StatusInternalServerError, err)
+			serve.WriteError(w, r, serve.StatusOf(err), err) // a write the config door refuses is 400, refused
 			return
 		}
 		writeConfirm(w, r, o)
@@ -156,7 +156,11 @@ func (o Options) set(log io.Writer, pairs []pair) error {
 			picks[i].Style = "" // ask's word for the default
 		}
 	}
-	return ask.SetAll(o.Config(), picks)
+	edit, err := ask.EditAll(o.Config(), picks)
+	if err != nil {
+		return err
+	}
+	return o.Asker.door().Edit(edit)
 }
 
 // writeConfirm answers ConfirmList as `confirm list` does.
