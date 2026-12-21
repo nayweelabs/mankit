@@ -12,6 +12,7 @@ import (
 	contracts "go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/actor"
+	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -253,6 +254,66 @@ func TestAKeyWrittenTwiceInOneChangeNeverShowsItsMiddleVersion(t *testing.T) {
 				t.Fatalf("what the disk holds is named %+v, %v, %v; want %+v", who, ok, err, carol)
 			}
 			return
+		}
+	}
+}
+
+// A file written twice in one change gets the mode the two writes in turn would have left it, run bit and all.
+func TestAKeyWrittenTwiceInOneChangeKeepsTheModeOfTheWritesInTurn(t *testing.T) {
+	scopes := map[string]func(t *testing.T, dir string) (*store.Scope, string){
+		"served": func(t *testing.T, dir string) (*store.Scope, string) {
+			return served(t, dir), filepath.Join(dir, "served")
+		},
+		"own": func(t *testing.T, dir string) (*store.Scope, string) {
+			s, err := store.Data(app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			return s, filepath.Join(dir, "data", "naywee", home.Folder(app.ID))
+		},
+	}
+	orders := map[string][2]bool{"PutExec then Put": {true, false}, "Put then PutExec": {false, true}}
+	write := func(tx store.Tx, run bool, body string) error {
+		if run {
+			return store.PutExec(tx, "tools/run.sh", []byte(body), store.Anything())
+		}
+		return tx.Put("tools/run.sh", []byte(body), store.Anything())
+	}
+	// modeAfter is the mode tools/run.sh is left with when its two writes are made in one change, or in two.
+	modeAfter := func(t *testing.T, open func(*testing.T, string) (*store.Scope, string), runs [2]bool, together bool) os.FileMode {
+		dir := fresh(t)
+		s, root := open(t, dir)
+		if together {
+			if err := s.Change(ctx, "", "write twice", func(tx store.Tx) error {
+				if err := write(tx, runs[0], "echo 1\n"); err != nil {
+					return err
+				}
+				return write(tx, runs[1], "echo 2\n")
+			}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			for i, run := range runs {
+				if err := s.Change(ctx, "", "write once", func(tx store.Tx) error { return write(tx, run, fmt.Sprintf("echo %d\n", i+1)) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		info, err := os.Stat(filepath.Join(root, "tools", "run.sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	for scope, open := range scopes {
+		for order, runs := range orders {
+			t.Run(scope+"/"+order, func(t *testing.T) {
+				inTurn := modeAfter(t, open, runs, false)
+				if got := modeAfter(t, open, runs, true); got != inTurn {
+					t.Fatalf("one change left %v, the writes in turn %v", got, inTurn)
+				}
+			})
 		}
 	}
 }

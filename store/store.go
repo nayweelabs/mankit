@@ -345,7 +345,7 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 			// Written before the change, in its turns, so a reader that sees the change finds who made it; taken out again when the change is not made.
 			entry := s.entryFor(t, tx.ops)
 			s.addChange(t, entry)
-			if err := s.a.commit(t, lastWrites(tx.ops)); err != nil {
+			if err := s.a.commit(t, lastWrites(tx.ops, s.private)); err != nil {
 				s.dropChange(t, entry.ID)
 				return err
 			}
@@ -435,8 +435,8 @@ type op struct {
 }
 
 // lastWrites is ops with every file put that a later put or removal of the same key replaces taken out, nothing touching that key in between, so the disk never holds a version the change does not leave and its log does not name.
-// What is left takes the want of the write it replaces, the one checked against the disk; ops on other keys keep their order.
-func lastWrites(ops []op) []op {
+// What is left takes the want of the write it replaces, the one checked against the disk, and the run bit the writes in turn would have left: a served file keeps the mode on the disk, so one run bit stays; a private file gets only the last write's; ops on other keys keep their order.
+func lastWrites(ops []op, private bool) []op {
 	out := make([]op, 0, len(ops))
 	for _, o := range ops {
 		if o.kind != opMove {
@@ -446,6 +446,7 @@ func lastWrites(ops []op) []op {
 				}
 				if out[i].kind == opPut && out[i].key == o.key {
 					o.want = out[i].want
+					o.exec = o.exec || out[i].exec && !private
 					out = slices.Delete(out, i, i+1)
 				}
 				break
