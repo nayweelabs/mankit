@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.naywee.com/mankit/v5/internal/envname"
 	"go.naywee.com/mankit/v5/runner"
 )
 
@@ -36,11 +37,9 @@ const (
 const HeaderName = "NW-Actor"
 
 // SourceVariable is the app's variable that, set to FromHeader, marks NW_ACTOR as a name a request gave, so a command a server runs for it (/mcp, the same app) records it as header, not env:
-// NW_{APP}_ACTOR_SOURCE, the app id in capitals with '.' and '-' as '_', as settings.Variable names every app variable (G-STACK-20).
+// NW_{APP}_ACTOR_SOURCE, named as every app variable is (envname, G-STACK-20).
 // It is honoured from anywhere, as it only ever lowers how much the name is trusted; any other value is ignored.
-func SourceVariable(app string) string {
-	return "NW_" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(app)) + "_ACTOR_SOURCE"
-}
+func SourceVariable(app string) string { return envname.Name(app, "actor.source") }
 
 // app is the id of the app this process runs (SetApp), "" until it is set.
 var app atomic.Value
