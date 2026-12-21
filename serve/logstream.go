@@ -151,7 +151,11 @@ func (a App) logStream(path string) http.HandlerFunc {
 				}
 				if !f.caught {
 					history = append(history, f.text)
-					if keep := map[bool]int{false: replay, true: MaxLogReplay}[found]; len(history) > keep {
+					keep := replay
+					if found {
+						keep = MaxLogReplay
+					}
+					if len(history) > keep {
 						history = history[len(history)-keep:]
 						// A resume past the most cut records the reader had not seen, so it is told as a gap is.
 						missed = found
