@@ -7,4 +7,4 @@ spec:
   to: CMP-FEATURES
   label: calls
   description: |
-    list.Attach(events, module); Set tells it SwitchedOff at once; list.On(events) on each heartbeat ends a stream another closer closed.
+    list.Attach(events, module); nothing else: the feature never gates the stream or ends one.

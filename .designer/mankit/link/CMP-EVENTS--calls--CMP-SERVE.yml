@@ -7,4 +7,4 @@ spec:
   to: CMP-SERVE
   label: calls
   description: |
-    a serve.Part: Mount adds GET /api/events behind the guard, Changed hears each change, Skipped one missed while off; serve.Stopping ends a stream.
+    a serve.Part: Mount adds GET /api/events behind the guard, Changed hears each change, whatever its feature says (Ungated); serve.Stopping ends a stream.

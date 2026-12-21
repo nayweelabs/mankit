@@ -34,7 +34,7 @@ spec:
     its address without the token. Stopping tells a long answer, such as
     a stream, that the server is stopping. A switchable module is reached
     only through Site.Features: the serve.Part attached to a feature adds
-    routes, served only while it is on, and hears of each change whose
+    routes, served only while it is on (an Ungated part's GET routes, such as events', whatever it says), and hears of each change whose
     answer was good (Route.Changes names the thing), or that it missed one
     while off or broken; a broken feature answers 503 failed (feature_needs_values)
     and is logged at start. Site.Needs are the values the core cannot run
