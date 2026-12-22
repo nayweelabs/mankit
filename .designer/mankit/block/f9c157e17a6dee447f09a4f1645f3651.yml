@@ -1,0 +1,21 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: f9c157e17a6dee447f09a4f1645f3651
+  name: CMP-DEP-FILES
+  title: "The org's folders"
+spec:
+  place:
+    views:
+      - deployment
+    group: 64da195f1cc66a18badaef0ae66f3893
+  caption:
+    - "`~/.config/elderlygate/<product id>/`"
+    - "`~/.local/share/elderlygate/<product id>/`"
+  description: |
+    The one place every app keeps its files, written by mankit's code inside
+    each binary: config.yaml, split, favorites, and the app's data folder.
+    No server, no port: files under the person's own account.
+  source:
+    where:
+      - README.md#where-the-files-are

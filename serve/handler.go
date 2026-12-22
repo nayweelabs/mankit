@@ -154,11 +154,12 @@ var writing = map[string]bool{http.MethodPost: true, http.MethodPut: true, http.
 
 // Handler serves site behind the guard, with this machine's token read on every request, so server token renew counts at once.
 func (a App) Handler(site Site, hosts []string) (http.Handler, error) {
-	return a.handler(site, hosts, nil)
+	return a.handler(site, hosts, nil, "")
 }
 
-// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands.
-func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler) (http.Handler, error) {
+// handler is Handler, with the MCP door at mcpPath that mcpDoor gives for the routes served, when it is given: serve gives it, as the door runs the app's commands;
+// and the log stream of the log file at logPath, empty for a server that logs to its terminal: serve gives it, as only a detached server has a file.
+func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http.Handler, logPath string) (http.Handler, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
@@ -226,6 +227,15 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 		if err := add(m.Route, h); err != nil {
 			return nil, err
 		}
+	}
+	// The log stream is mankit's own feature streaming-logs (features.StreamingLogs), in every app's list, gated here like a part's route; an app without a list has no switch to read.
+	logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(site.Features, logPath)}
+	h := http.Handler(logRoute.Handler)
+	if site.Features != nil {
+		h = a.feature(site.Features, features.StreamingLogs.ID, h)
+	}
+	if err := add(logRoute, h); err != nil {
+		return nil, err
 	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
 	for _, c := range a.served(all) {
@@ -442,6 +452,7 @@ func (a App) served(all []mounted) []servedCommand {
 }
 
 // feature serves next only while the feature id is on; off, the route answers as if it were not there, and broken, it names the values it misses.
+// Off by a lock or this machine's variable, the answer carries Closed's reason and names what closes it, so a reader such as server events says so by the reason.
 func (a App) feature(list *features.List, id string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		on, err := list.On(id)
@@ -456,7 +467,13 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 			return
 		}
 		if !on {
-			WriteError(w, r, http.StatusNotFound, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s has no %s %s: the feature %s is off", a.command(), r.Method, r.URL.Path, id)))
+			what := fmt.Sprintf("%s has no %s %s", a.command(), r.Method, r.URL.Path)
+			off := problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s: the feature %s is off; `%s feature enable %s` switches it on", what, id, a.command(), id))
+			var closed *problem.Problem
+			if errors.As(a.Closed(list, id, what), &closed) {
+				off = problem.Fail(problem.TypeNotFound, closed.Reason, closed.Detail)
+			}
+			WriteError(w, r, http.StatusNotFound, off)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -488,22 +505,20 @@ func (a App) Closed(list *features.List, id, result string) error {
 	return nil
 }
 
-// CheckFeatures refuses list when it holds a pro feature and a contract of the app answers a mankit set before v5, whose FeatureList and LicenseShow have no pro tier,
-// so an app cannot break a released contract by adding a pro feature (CT-RULE-1): it lists one once each contract it answers declares Mankit v5.
+// CheckFeatures refuses list when it holds a pro feature and no contract of the app answers mankit/v5, the one set whose FeatureList and LicenseShow have a pro tier.
+// A contract on a set before v5 answers both without the pro features (features.StateList and licenses.Show ForMankit), so a released contract keeps its shape (CT-RULE-1); the license still gates the feature whatever contract a reader asks for.
 // Handler checks the Site's list before it serves, and the things feature and license check theirs before they answer; a nil list holds nothing.
 // It reads only the wiring (List.Features), never the store or a closer, so a store that cannot be read still fails per request, not here.
 func (a App) CheckFeatures(list *features.List) error {
 	if list == nil {
 		return nil
 	}
+	if slices.ContainsFunc(a.Contracts, func(c Contract) bool { return c.mankit() == "v5" }) {
+		return nil
+	}
 	for _, f := range list.Features() {
-		if f.Tier != features.Pro {
-			continue
-		}
-		for _, c := range a.Contracts {
-			if set := c.mankit(); set != "v5" {
-				return fmt.Errorf("serve: the feature %s is %s, and contract %s answers mankit/%s, whose feature list has no %s tier; a contract that answers a %s feature declares Mankit: \"v5\", which a released contract cannot, so it comes with the app's next contract version (CT-RULE-1)", f.ID, features.Pro, c.Version, set, features.Pro, features.Pro)
-			}
+		if f.Tier == features.Pro {
+			return fmt.Errorf("serve: the feature %s is %s, and no contract of the app answers mankit/v5, the one feature list with a %s tier; an older contract answers without it, so a contract that declares Mankit: \"v5\" comes with the app's next contract version (CT-RULE-1)", f.ID, features.Pro, features.Pro)
 		}
 	}
 	return nil
@@ -521,7 +536,7 @@ func (a App) CLIOnlyVariable(command string) string {
 }
 
 // FeatureOffVariable is the environment variable that switches the feature id off on this machine (ADR-E9): NW_{PRODUCT}_FEATURE_{FEATURE}_OFF,
-// PRODUCT as envProduct says, FEATURE the feature's id in capitals with dashes as _: events on nw-designer is NW_DESIGNER_FEATURE_EVENTS_OFF.
+// PRODUCT as envProduct says, FEATURE the feature's id in capitals with dashes as _: streaming-events on nw-designer is NW_DESIGNER_FEATURE_STREAMING_EVENTS_OFF.
 // An app hands it to features.EnvOff, which reads each once at start.
 func (a App) FeatureOffVariable(id string) string {
 	return a.envProduct() + "_FEATURE_" + envWord(id) + "_OFF"

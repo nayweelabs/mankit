@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: eab28d4899ca2c7fe9b689344b93b544
+  name: LNK-34
+spec:
+  from: 65c896d2bf45728c36d6e35f5b780d35
+  to: de59ed0215bc895369ab1fdf74e52ab1
+  label: ships
+  sides: b-t
+  badge:
+    text: "2"
+    description: |
+      The module source at the version the app's go.mod names.

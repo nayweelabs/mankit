@@ -1,14 +1,22 @@
-// Package envname reads an environment variable that was renamed: the new
-// name first, else the old one with a one-line notice on stderr (G-STACK-20).
-// A product uses it for one release after the rename, then drops the old name.
+// Package envname is how an app's environment variable is named, the one home of the rule (Name),
+// and reads one that was renamed: the new name first, else the old one with a one-line notice on stderr (G-STACK-20).
+// A product uses Lookup for one release after the rename, then drops the old name.
 package envname
 
 import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 )
+
+// Name is the environment variable of key for the product id: NW_{PRODUCT}_{KEY}, both in capitals with '.' and '-' as '_', such as NW_DESIGNER_THEME.
+// settings.Variable and actor.SourceVariable name theirs here.
+func Name(id, key string) string {
+	upper := strings.NewReplacer(".", "_", "-", "_")
+	return "NW_" + strings.ToUpper(upper.Replace(id)) + "_" + strings.ToUpper(upper.Replace(key))
+}
 
 // noticed holds the old names Lookup has already told the user about (keyed by
 // the old name alone), so a variable read many times says it once.

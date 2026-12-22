@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,12 +21,15 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store"
 )
 
 var app = serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
@@ -167,7 +171,7 @@ func shopHandler(t *testing.T, withEvents bool, tweak ...func(*events.Config)) (
 	if withEvents {
 		all = append(all, events.Feature)
 	}
-	list := features.New(all, sw.store(), sw.license())
+	list := features.New(all, sw.store(), sw.license(), features.EnvOff(all, app.FeatureOffVariable))
 	if withEvents {
 		cfg := events.Config{Product: "shop", Thing: "main", Catalog: catalog, Causes: causes, Heartbeat: 20 * time.Millisecond}
 		for _, f := range tweak {
@@ -271,11 +275,16 @@ func (st *stream) next(t *testing.T) (events.Event, []byte) {
 			if e.ID != id {
 				t.Fatalf("id: %q, the event's id %q", id, e.ID)
 			}
-			if err := contracts.Validate("event/v1/event.schema.json", []byte(data)); err != nil {
+			// An event that names its actor is event/v2, and its gapped event mankit/v5's.
+			envelope, gapped := "event/v1/event.schema.json", "mankit/v1/stream.gapped.schema.json"
+			if e.Actor != "" {
+				envelope, gapped = "event/v2/event.schema.json", "mankit/v5/stream.gapped.schema.json"
+			}
+			if err := contracts.Validate(envelope, []byte(data)); err != nil {
 				t.Fatalf("%s: %v", data, err)
 			}
 			if strings.HasSuffix(e.Type, "."+events.Gapped) {
-				if err := contracts.Validate("mankit/v1/stream.gapped.schema.json", []byte(data)); err != nil {
+				if err := contracts.Validate(gapped, []byte(data)); err != nil {
 					t.Fatalf("%s: %v", data, err)
 				}
 			}
@@ -382,8 +391,11 @@ func TestARouteMayShapeTheEventsData(t *testing.T) {
 func TestAnIdleStreamGetsAHeartbeat(t *testing.T) {
 	s := serving(t, true)
 	st := s.open(t, "")
-	if line, err := st.r.ReadString('\n'); err != nil || line != ": heartbeat\n" {
-		t.Fatalf("line %q, %v", line, err)
+	// The stream opens with the replayed comment and its blank line; the heartbeat comes after.
+	for _, want := range []string{": " + events.Replayed + "\n", "\n", ": heartbeat\n"} {
+		if line, err := st.r.ReadString('\n'); err != nil || line != want {
+			t.Fatalf("line %q, %v; want %q", line, err, want)
+		}
 	}
 }
 
@@ -490,6 +502,202 @@ func TestALastEventIDFromAnotherServerGetsAGap(t *testing.T) {
 	gap, _ := st.next(t)
 	if gap.Type != "shop."+events.Gapped || string(gap.Data) != `{"lastKnown":""}` {
 		t.Fatalf("gap %+v", gap)
+	}
+}
+
+func withActor(c *events.Config) { c.Actor = true }
+
+func TestWithActorEveryEventNamesWhoRunsTheServer(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	e, _ := live.next(t)
+	gap, _ := s.open(t, "0123456789abcdef-7").next(t)
+	for _, got := range []events.Event{e, gap} {
+		if who := actor.Who(); got.Actor != who.Name || got.ActorSource != who.Source {
+			t.Fatalf("event %+v, want actor %+v", got, who)
+		}
+	}
+}
+
+// A change a signed-in request names an actor for is that actor's, with source header.
+func TestARequestsNWActorHeaderNamesTheEventsActor(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	s.change(t, http.MethodPost, "/api/items/item-1", map[string]string{actor.HeaderName: "carol"})
+	if e, _ := live.next(t); e.Actor != "carol" || e.ActorSource != actor.FromHeader {
+		t.Fatalf("event %+v, want carol from the header", e)
+	}
+}
+
+// A file another process wrote as alice, found by a server run as bob, is alice's: the Source reads who made it from the store.
+func TestAChangeAnotherProcessMadeNamesThatProcesssActor(t *testing.T) {
+	if who := actor.Who(); who.Name != serverActor {
+		t.Fatalf("the server runs as %+v, want %s", who, serverActor)
+	}
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	e, _ := live.next(t)
+	if e.Actor != "alice" || e.ActorSource != actor.FromEnv || e.Subject != "order-1.yml" {
+		t.Fatalf("event %+v, want alice's order-1.yml", e)
+	}
+}
+
+// Two writers close together never swap names: an event names the change that left exactly the bytes found, so each file is its own writer's.
+func TestTwoQuickWritersAreNeverTakenForEachOther(t *testing.T) {
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	writeAs(t, dir, "carol", "order-2.yml", "total: 4\n")
+	got := map[string]events.Event{}
+	for len(got) < 2 {
+		e, _ := live.next(t)
+		got[e.Subject] = e
+	}
+	if e := got["order-1.yml"]; e.Actor != "alice" || e.ActorSource != actor.FromEnv {
+		t.Fatalf("alice's file is named %+v", e)
+	}
+	if e := got["order-2.yml"]; e.Actor != "carol" || e.ActorSource != actor.FromEnv {
+		t.Fatalf("carol's file is named %+v", e)
+	}
+}
+
+// Two writers of the same file close together: each event names the writer whose bytes it found, never the other.
+func TestTwoQuickWritersOfOneFileEachNameTheirOwn(t *testing.T) {
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	e, _ := live.next(t)
+	writeAs(t, dir, "carol", "order-1.yml", "total: 4\n")
+	f, _ := live.next(t)
+	if e.Actor != "alice" || f.Actor != "carol" {
+		t.Fatalf("events name %q then %q, want alice then carol", e.Actor, f.Actor)
+	}
+}
+
+// A file a writer outside the store left names nobody the store kept: the event has no actor, not even the server's.
+func TestAnOutsideEditHasNoActor(t *testing.T) {
+	dir, live := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	live.next(t)
+	if err := os.WriteFile(filepath.Join(dir, "order-1.yml"), []byte("edited by hand\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, data := live.next(t)
+	if e.Actor != "" || e.ActorSource != "" || strings.Contains(string(data), `"actor`) {
+		t.Fatalf("event %s names an actor", data)
+	}
+}
+
+// A request without the token is refused before its NW-Actor header is read, so it names nobody, and the next change is the server's.
+func TestTheNWActorHeaderOfARequestWithoutTheTokenIsIgnored(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	resp, cancel := s.do(t, http.MethodPost, "/api/items/item-1?confirm=yes", map[string]string{actor.HeaderName: "mallory"})
+	resp.Body.Close()
+	cancel()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("without the token: %d", resp.StatusCode)
+	}
+	s.add(t, "item-2")
+	if e, _ := live.next(t); e.Subject != "item-2" || e.Actor != serverActor {
+		t.Fatalf("event %+v, want item-2 by %s", e, serverActor)
+	}
+}
+
+// watchedFolder is a served folder whose server's Source sends an event for each file changed in it, naming who made it when the store's last change covers it.
+func watchedFolder(t *testing.T) (string, *stream) {
+	t.Helper()
+	dir := t.TempDir()
+	scope, err := store.Served(store.App{ID: "shop", Version: "1.0.0", Log: io.Discard}, dir, func(store.Key) string { return dir })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { scope.Close() })
+	watch := func(ctx context.Context, send func(events.Found)) {
+		seen := map[string]time.Time{}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			entries, _ := os.ReadDir(dir)
+			for _, en := range entries {
+				info, err := en.Info()
+				// A file is reported once it has settled, so the writer has left who it is, as an app's watcher waits out a burst of writes.
+				if err != nil || en.IsDir() || strings.HasPrefix(en.Name(), ".") || info.ModTime().Equal(seen[en.Name()]) || time.Since(info.ModTime()) < 100*time.Millisecond {
+					continue
+				}
+				seen[en.Name()] = info.ModTime()
+				f := events.Found{Type: "shop.item.added", Subject: en.Name()}
+				// Named by the change that left exactly what is there now, else by who runs the server.
+				if item, there, err := scope.Get(store.Key(en.Name())); err == nil && there {
+					if who, ok, err := scope.WhoLeft("", store.Key(en.Name()), item.Sum); err == nil && ok {
+						f.Actor = who
+					}
+				}
+				send(f)
+			}
+		}
+	}
+	s := serving(t, true, withActor, func(c *events.Config) { c.Source = watch })
+	live := s.open(t, "")
+	// Given time to take its first look, so every write after is a change it sees.
+	time.Sleep(100 * time.Millisecond)
+	return dir, live
+}
+
+// writeAs is another process, run as name, writing body to file in dir through the store, as a CLI does.
+func writeAs(t *testing.T, dir, name, file, body string) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), "NW_ACTOR="+name, writeIn+"="+dir, writeFile+"="+file, writeBody+"="+body)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s's process: %v\n%s", name, err, out)
+	}
+}
+
+func TestWithoutActorAnEventIsEventV1(t *testing.T) {
+	s := serving(t, true)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	if e, _ := live.next(t); e.Actor != "" || e.ActorSource != "" {
+		t.Fatalf("event %+v names an actor", e)
+	}
+}
+
+func TestReplayGivesANewStreamTheNewestKeptEvents(t *testing.T) {
+	s := serving(t, true)
+	s.add(t, "item-1")
+	s.add(t, "item-2")
+	s.add(t, "item-3")
+	header := map[string]string{"Authorization": "Bearer " + token}
+	resp, cancel := s.do(t, http.MethodGet, events.Path+"?"+events.Replay+"=2", header)
+	t.Cleanup(func() { cancel(); resp.Body.Close() })
+	st := &stream{resp: resp, r: bufio.NewReader(resp.Body), stop: cancel}
+	for _, want := range []string{"item-2", "item-3"} {
+		if e, _ := st.next(t); e.Subject != want {
+			t.Fatalf("event %+v, want %s", e, want)
+		}
+	}
+	s.add(t, "item-4")
+	if e, _ := st.next(t); e.Subject != "item-4" {
+		t.Fatalf("event %+v, want the new one", e)
+	}
+}
+
+func TestLastEventIDWinsOverReplay(t *testing.T) {
+	s := serving(t, true)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	s.add(t, "item-2")
+	sent := live.ids(t, 2)
+	header := map[string]string{"Authorization": "Bearer " + token, "Last-Event-ID": sent[1]}
+	resp, cancel := s.do(t, http.MethodGet, events.Path+"?"+events.Replay+"=2", header)
+	t.Cleanup(func() { cancel(); resp.Body.Close() })
+	st := &stream{resp: resp, r: bufio.NewReader(resp.Body), stop: cancel}
+	s.add(t, "item-3")
+	if e, _ := st.next(t); e.Subject != "item-3" {
+		t.Fatalf("event %+v, want only what came after Last-Event-ID", e)
 	}
 }
 
@@ -653,12 +861,36 @@ func TestAChangeMissedWhileAnotherCloserHeldTheFeatureGivesAGap(t *testing.T) {
 	}
 }
 
-func TestAnotherCloserEndsAnOpenStreamWithinAFewHeartbeats(t *testing.T) {
+// A free feature is never locked by the license (ADR-E9): a license that would close it leaves the stream served and fed.
+func TestALicenseNeverClosesTheFreeFeature(t *testing.T) {
 	s := serving(t, true)
 	st := s.open(t, "")
 	s.sw.licensed(false)
-	if !st.ended(t) {
-		t.Fatal("the stream sent an event after the license closed the feature")
+	s.add(t, "item-1")
+	if e, _ := st.next(t); e.Subject != "item-1" {
+		t.Fatalf("event %+v, want item-1 on the stream still open", e)
+	}
+	s.open(t, "")
+}
+
+// NW_<PRODUCT>_FEATURE_STREAMING_EVENTS_OFF=true closes the stream on the machine: 404, reason feature_env_off (the code, on the shop's envelope/v1), the detail naming the feature and the variable.
+func TestTheVariableClosesTheStream(t *testing.T) {
+	name := app.FeatureOffVariable(events.Feature.ID)
+	if name != "NW_SHOP_FEATURE_STREAMING_EVENTS_OFF" {
+		t.Fatalf("variable %s", name)
+	}
+	t.Setenv(name, features.OffValue)
+	s := serving(t, true)
+	resp, cancel := s.do(t, http.MethodGet, events.Path, map[string]string{"Authorization": "Bearer " + token})
+	defer cancel()
+	defer resp.Body.Close()
+	var env serve.Envelope
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusNotFound || len(env.Errors) != 1 || !(env.Errors[0].Type == problem.TypeNotFound && env.Errors[0].Reason == features.ReasonEnvOff || env.Errors[0].Type == features.ReasonEnvOff) ||
+		!strings.Contains(env.Errors[0].Detail, events.Feature.ID) || !strings.Contains(env.Errors[0].Detail, name) {
+		t.Fatalf("status %d, errors %+v", resp.StatusCode, env.Errors)
 	}
 }
 
@@ -877,6 +1109,42 @@ func TestASourcesEventsReachEveryOpenStream(t *testing.T) {
 		e, data := live.next(t)
 		if e.Source != want || e.Subject != "item-9" || !validTrace(e.TraceParent) {
 			t.Fatalf("event %s", data)
+		}
+	}
+}
+
+// An event whose data quotes a secret sends it neither on the stream nor in a replay: the server's token, a bearer token, a URL's password and the value of a secret key are taken out, the rest stays.
+func TestAnEventsDataHoldsNoSecret(t *testing.T) {
+	sent := make(chan func(events.Found), 1)
+	s := serving(t, true, func(c *events.Config) {
+		c.Source = func(ctx context.Context, send func(events.Found)) {
+			sent <- send
+			<-ctx.Done()
+		}
+	})
+	live := s.open(t, "")
+	(<-sent)(events.Found{Type: "shop.item.added", Subject: "item-7", Data: map[string]any{
+		"id":     "item-7",
+		"note":   "pasted " + token + " by mistake",
+		"header": "Authorization: Bearer tok-invented-event-0060",
+		"link":   "https://ann:pw-invented-0061@shop.example/items/item-7",
+		"apiKey": "k-invented-event-0062",
+	}})
+	first, data := live.next(t)
+	replay := s.open(t, strings.TrimSuffix(first.ID, "-1")+"-0")
+	again, replayed := replay.next(t)
+	if again.ID != first.ID {
+		t.Fatalf("replayed %s, want %s", again.ID, first.ID)
+	}
+	for _, text := range [][]byte{data, replayed} {
+		for _, secret := range []string{token, "tok-invented-event-0060", "pw-invented-0061", "k-invented-event-0062"} {
+			if strings.Contains(string(text), secret) {
+				t.Errorf("%s is in the event %s", secret, text)
+			}
+		}
+		var e struct{ Data map[string]string }
+		if err := json.Unmarshal(text, &e); err != nil || e.Data["id"] != "item-7" || e.Data["note"] != "pasted [redacted] by mistake" || e.Data["link"] != "https://shop.example/items/item-7" || e.Data["apiKey"] != redact.Redacted {
+			t.Errorf("the data keeps what is no secret: %s", text)
 		}
 	}
 }

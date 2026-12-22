@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -609,5 +610,69 @@ func TestMCPRefusesAFlagNamedTextBesideATextFlag(t *testing.T) {
 	r.SetArgs([]string{"mcp"})
 	if err := r.Execute(); err == nil || !strings.Contains(err.Error(), "a flag named text beside its flag marked TextFlag") {
 		t.Fatalf("mcp started with a flag named text beside a TextFlag: %v", err)
+	}
+}
+
+// naming sends the token, and who in the NW-Actor header, on every request, as a client whose HTTP config sets both headers.
+type naming struct{ token, who string }
+
+func (n naming) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+n.token)
+	r.Header.Set(actor.HeaderName, n.who)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// A tool call over /mcp that names its actor in the NW-Actor header runs its command as that actor, still from the header; one that names none runs as who runs the server.
+func TestMCPOverHTTPRunsAsTheActorTheCallNames(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	named, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp", HTTPClient: &http.Client{Transport: naming{token, "dana"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer named.Close()
+	ranAs := func() string {
+		b, err := os.ReadFile(greetingFile() + ".actor")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if res, env := callTool(t, named, "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
+		t.Fatalf("set %v", env)
+	}
+	if got := ranAs(); got != "dana "+actor.FromHeader {
+		t.Fatalf("a call naming dana ran as %q", got)
+	}
+	if res, env := callTool(t, mcpRemote(t, addr, token), "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
+		t.Fatalf("set %v", env)
+	}
+	if got := ranAs(); strings.HasPrefix(got, "dana ") {
+		t.Fatalf("a call naming nobody ran as %q", got)
+	}
+}
+
+// A logger made before the app's commands, as store makes one, reads the actor for the app: a call naming dana over /mcp still runs as dana from the header.
+func TestMCPOverHTTPRunsAsTheActorTheCallNamesAfterAnEarlyLogger(t *testing.T) {
+	mcpMachine(t)
+	t.Setenv(mcpEarlyLog, "1")
+	addr, token := mcpServe(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	named, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp", HTTPClient: &http.Client{Transport: naming{token, "dana"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer named.Close()
+	if res, env := callTool(t, named, "greeting_set", map[string]any{"args": []string{"hi"}}); res.IsError {
+		t.Fatalf("set %v", env)
+	}
+	if b, err := os.ReadFile(greetingFile() + ".actor"); err != nil || string(b) != "dana "+actor.FromHeader {
+		t.Fatalf("a call naming dana ran as %q (%v)", b, err)
 	}
 }

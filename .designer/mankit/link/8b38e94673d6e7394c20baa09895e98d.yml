@@ -1,0 +1,12 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 8b38e94673d6e7394c20baa09895e98d
+  name: LNK-55
+spec:
+  from: e7779dad253e9b6cab6777983b2c50e3
+  to: 198ab0dd2655b04a90afb4de5a6d131e
+  label: calls
+  sides: l-t
+  description: |
+    confirm.<type> keys; Set hands them to ask.Set.

@@ -1,220 +1,790 @@
-version: 3
-views:
-  structure:
-    boxes:
-      CMP-APP:
-        x: 4408
-        y: 0
-      CMP-ASK:
-        x: 248
-        y: 608
-      CMP-CONFIGFILE:
-        x: 1372
-        y: 608
-      CMP-CONFIRM:
-        x: 2496
-        y: 608
-      CMP-DESKTOP:
-        x: 3620
-        y: 608
-      CMP-EVENTS:
-        x: 248
-        y: 1076
-      CMP-FEATURES:
-        x: 1372
-        y: 1093
-      CMP-HEADER:
-        x: 2788
-        y: 608
-      CMP-HELPOUT:
-        x: 540
-        y: 608
-      CMP-HOME:
-        x: 1664
-        y: 608
-      CMP-LIGHT:
-        x: 3080
-        y: 608
-      CMP-LIST:
-        x: 2496
-        y: 855
-      CMP-NOTICE:
-        x: 2788
-        y: 855
-      CMP-PALETTE:
-        x: 3080
-        y: 855
-      CMP-PREFS:
-        x: 832
-        y: 608
-      CMP-QUEUE:
-        x: 540
-        y: 1076
-      CMP-SEARCH:
-        x: 2496
-        y: 1102
-      CMP-SELECTION:
-        x: 2788
-        y: 1102
-      CMP-SERVE:
-        x: 686
-        y: 842
-      CMP-SETTINGS:
-        x: 1956
-        y: 608
-      CMP-SETTINGSCLI:
-        x: 394
-        y: 842
-      CMP-SPLIT:
-        x: 3080
-        y: 1102
-      CMP-TEXTINPUT:
-        x: 2788
-        y: 1349
-      CMP-THEME:
-        x: 1518
-        y: 859
-      CMP-USERCMD:
-        x: 1810
-        y: 859
-      CMP-USERCMDCLI:
-        x: 686
-        y: 842
-      GRP-CLI:
-        x: 124
-        y: 304
-      GRP-CONFIG:
-        x: 1248
-        y: 304
-      GRP-MANKIT:
-        x: 0
-        y: 0
-      GRP-OS:
-        x: 3496
-        y: 304
-      GRP-TUI:
-        x: 2372
-        y: 304
-  context:
-    boxes:
-      CMP-CTX-BROWSER:
-        x: 124
-        y: 2269
-      CMP-CTX-CHECKMAN:
-        x: 124
-        y: 304
-      CMP-CTX-CLIP:
-        x: 416
-        y: 2269
-      CMP-CTX-CONTROLROOM:
-        x: 124
-        y: 1295
-      CMP-CTX-DCMAN:
-        x: 416
-        y: 304
-      CMP-CTX-DESIGNER:
-        x: 416
-        y: 1295
-      CMP-CTX-DEV:
-        x: 1080
-        y: 0
-      CMP-CTX-FILES:
-        x: 270
-        y: 2533
-      CMP-CTX-GITMAN:
-        x: 124
-        y: 517
-      CMP-CTX-GOMODS:
-        x: 1372
-        y: 0
-      CMP-CTX-HUBMAN:
-        x: 416
-        y: 517
-      CMP-CTX-KANBAN:
-        x: 270
-        y: 1508
-      CMP-MANKIT:
-        x: 1664
-        y: 0
-      GRP-CTX-APPS:
-        x: 0
-        y: 991
-      GRP-CTX-MACHINE:
-        x: 0
-        y: 1965
-      GRP-CTX-XMAN:
-        x: 0
-        y: 0
-  deployment:
-    boxes:
-      CMP-DEP-BUILD:
-        x: 1372
-        y: 0
-      CMP-DEP-CHECKMAN:
-        x: 124
-        y: 1137
-      CMP-DEP-CONTROLROOM:
-        x: 416
-        y: 1137
-      CMP-DEP-DCMAN:
-        x: 708
-        y: 1137
-      CMP-DEP-DESIGNER:
-        x: 248
-        y: 2114
-      CMP-DEP-FILES:
-        x: 124
-        y: 1350
-      CMP-DEP-GITMAN:
-        x: 416
-        y: 1350
-      CMP-DEP-HUBMAN:
-        x: 708
-        y: 1350
-      CMP-DEP-KANBAN:
-        x: 416
-        y: 1597
-      CMP-DEP-PROXY:
-        x: 1664
-        y: 0
-      CMP-DEP-REPO:
-        x: 124
-        y: 304
-      GRP-DEP-CONTAINER:
-        x: 124
-        y: 1810
-      GRP-DEP-GITHUB:
-        x: 0
-        y: 0
-      GRP-DEP-MACHINE:
-        x: 0
-        y: 833
-  runtime:
-    boxes:
-      CMP-APP:
-        x: 0
-        y: 0
-      CMP-ASK:
-        x: 261
-        y: 0
-      CMP-CONFIGFILE:
-        x: 522
-        y: 0
-      CMP-HELPOUT:
-        x: 783
-        y: 0
-      CMP-HOME:
-        x: 1044
-        y: 0
-      CMP-PREFS:
-        x: 1305
-        y: 0
-      CMP-SETTINGS:
-        x: 0
-        y: 220
-      CMP-SETTINGSCLI:
-        x: 261
-        y: 220
-      CMP-THEME:
-        x: 522
-        y: 220
+apiVersion: naywee/designer/layout/v2
+kind: Layout
+metadata:
+  id: mankit
+spec:
+  views:
+    structure:
+      boxes:
+        103aee5ad05c1ce159c8e0637588aca0:
+          x: 3080
+          y: 1102
+        198ab0dd2655b04a90afb4de5a6d131e:
+          x: 248
+          y: 608
+        1adabf56db5780efda3dd468ca687fba:
+          x: 248
+          y: 1076
+        2ebd026ec0e7ca0afb6ebbb6f798c0a8:
+          x: 2788
+          y: 608
+        503b85a48c640b2d8122b74ccae7db59:
+          x: 686
+          y: 842
+        51391bd0a7a8ad22191d279f93946ccb:
+          x: 1248
+          y: 304
+        5c6ea519fbfe369f52c94d92dd3784f7:
+          x: 394
+          y: 842
+        63ef070ea0ebe3e0761f24608f0aa9eb:
+          x: 1664
+          y: 608
+        66b9fffbb67aa954e15f3be5e6661159:
+          x: 2496
+          y: 1102
+        68a9af7ecd683f6d60d11b78f7904c6e:
+          x: 124
+          y: 304
+        6f1833a9cdc8db43203d1de9531cff76:
+          x: 2788
+          y: 1349
+        77cae558852c8421bd9684c7e51afbde:
+          x: 2788
+          y: 855
+        7a2df184614b22773cacf80bdfdcbe4d:
+          x: 1372
+          y: 608
+        8921cfdb4b2990264fda74012c8d19fc:
+          x: 0
+          y: 0
+        8bc877f796fc4f8a944b301ebcc241ca:
+          x: 3080
+          y: 855
+        93ed1479a8b1816bd07adeb1cc093fd4:
+          x: 1372
+          y: 1093
+        944498c2c9861bbba9df4e1cfd64081d:
+          x: 1810
+          y: 859
+        97d7b98dba171d8a3e3d29ce379dbf74:
+          x: 540
+          y: 608
+        9f467e4a6cf0d4bbcad259b1f3c7a3ba:
+          x: 2496
+          y: 608
+        a8f914f8760d5c36a8561d72b952e63d:
+          x: 3620
+          y: 608
+        abb7e7177fadf1321993d12a32528a9c:
+          x: 1518
+          y: 859
+        ae1e460b4164461540eb5304108a75af:
+          x: 2496
+          y: 855
+        b998dcf557efd3ff75672e4c4c6c2b64:
+          x: 3496
+          y: 304
+        e1ca5281feb9c356549794365a5d7da2:
+          x: 4408
+          y: 0
+        e6ce0fa7b4bf396a98b401c485631c26:
+          x: 2788
+          y: 1102
+        e7779dad253e9b6cab6777983b2c50e3:
+          x: 1956
+          y: 608
+        e779ae2b39487399a30240ec6458afbf:
+          x: 686
+          y: 842
+        ed46a0c5348722c39ce4a46c1528dfd5:
+          x: 540
+          y: 1076
+        f1dac6494da526818f026ee313a9bfc8:
+          x: 832
+          y: 608
+        f67bf2ff1cb27d8ebddd9097dd99339c:
+          x: 3080
+          y: 608
+        f6c4f942ea13ddc9ecea16a936d21263:
+          x: 2372
+          y: 304
+      lines:
+        00404ee9c4487cccd3af028395cb8adb:
+          bends:
+            - x: 1428
+              y: 889
+          sides: r-t
+        00761ef1bf9e49d5ea5eceb0f5dba6b5:
+          bends:
+            - x: 440
+              y: 1123
+            - x: 440
+              y: 1076
+            - x: 1348
+              y: 1076
+            - x: 1348
+              y: 1123
+        011486b0cf8faa59cbcfd4e8b339d955:
+          bends:
+            - x: 1024
+              y: 639
+            - x: 1024
+              y: 748
+            - x: 1664
+              y: 748
+        041c543518bc25c3e1d05c71c2ccb177:
+          bends:
+            - x: 478
+              y: 820
+            - x: 1998
+              y: 820
+          sides: t-b
+        06e59584e3ad1085c371508622b9b93c:
+          bends:
+            - x: 728
+              y: 756
+            - x: 412
+              y: 756
+          sides: t-b
+        0bb693ebe59d1231b2872ce31337e9f7:
+          bends:
+            - x: 440
+              y: 679
+            - x: 440
+              y: 608
+            - x: 1348
+              y: 608
+            - x: 1348
+              y: 679
+        0fc3aaf60cf6ee147e51739fe011d042:
+          bends:
+            - x: 4400
+              y: 85
+            - x: 4400
+              y: 1069
+            - x: 1484
+              y: 1069
+          sides: l-t
+        13cfeb75621c02d187c9b9e68c90d6b9:
+          bends:
+            - x: 796
+              y: 655
+            - x: 796
+              y: 704
+            - x: 416
+              y: 704
+        1af1f72c21511b781edf7dab12b58b9c:
+          sides: b-l
+        1e36f862529b6d7a91b6e64ec89bc170:
+          bends:
+            - x: 770
+              y: 788
+            - x: 1706
+              y: 788
+          label:
+            along: 0.9466
+          sides: t-b
+        1e9cb1922cb2a3348127d55cef43fb6b:
+          bends:
+            - x: 2764
+              y: 902
+            - x: 2764
+              y: 843
+            - x: 1710
+              y: 843
+            - x: 1710
+              y: 902
+        27e4952a2ac2612a10ce9ce516b463e5:
+          bends:
+            - x: 2040
+              y: 34
+          sides: l-t
+        3362d23c5f2ead36ecbd0279a6ef964d:
+          bends:
+            - x: 1602
+              y: 651
+            - x: 1602
+              y: 671
+        33ef45457a5343cfbbf363ac173dbc57:
+          bends:
+            - x: 3704
+              y: 1375
+          sides: r-b
+        49d4ee87a70bc125d813df94b203c55a:
+          bends:
+            - x: 1814
+              y: 804
+            - x: 1484
+              y: 804
+          sides: t-b
+        6869aae7a14a8c79a801c22d5bc6dc88:
+          bends:
+            - x: 4384
+              y: 68
+            - x: 4384
+              y: 1052
+            - x: 360
+              y: 1052
+          sides: l-t
+        7056ed837cd334d26910ad24eda4c8b4:
+          bends:
+            - x: 3136
+              y: 779
+            - x: 1748
+              y: 779
+          sides: t-b
+        717824051a5fc1834fee038260889498:
+          bends:
+            - x: 1630
+              y: 60
+          sides: l-t
+        7b0c55f83e6cd7ba10a9bd2c71533d67:
+          bends:
+            - x: 798
+              y: 1123
+          sides: r-b
+        81906db2c5310f4adda5a11775562a62:
+          bends:
+            - x: 854
+              y: 965
+            - x: 1786
+              y: 965
+            - x: 1786
+              y: 866
+        82e64a72e174083831dd1b4552257f0b:
+          bends:
+            - x: 1932
+              y: 671
+            - x: 1932
+              y: 702
+            - x: 1564
+              y: 702
+            - x: 1564
+              y: 693
+        86c7ff36fe0a00183bcb9ccdd2736bfe:
+          bends:
+            - x: 812
+              y: 43
+          sides: l-t
+        8b38e94673d6e7394c20baa09895e98d:
+          bends:
+            - x: 1932
+              y: 639
+            - x: 1932
+              y: 584
+            - x: 332
+              y: 584
+        995a1da722c636b8bd2a3ded2a9e8087:
+          bends:
+            - x: 3018
+              y: 945
+            - x: 3018
+              y: 1400
+          sides: l-r
+        a262af3e95c37cc07f6e92218cb8ac12:
+          bends:
+            - x: 304
+              y: 1006
+            - x: 742
+              y: 1006
+          sides: t-b
+        a5dc292af1522310ca0bb39fd49309d7:
+          bends:
+            - x: 916
+              y: 26
+          sides: l-t
+        bc5fa8593e949743bed85457b2bf2e21:
+          bends:
+            - x: 3192
+              y: 763
+            - x: 2082
+              y: 763
+          sides: t-b
+        c15d6b73438f8aa6c28f5cfb308a8482:
+          bends:
+            - x: 1428
+              y: 906
+          sides: l-b
+        c28fa528acca889ec97f0513a01e838f:
+          bends:
+            - x: 4368
+              y: 77
+            - x: 4368
+              y: 1036
+            - x: 624
+              y: 1036
+          sides: l-t
+        c35db4c606d2373e881ff5fa3112f839:
+          bends:
+            - x: 1748
+              y: 17
+          sides: l-t
+        dd59b68222dea9b68933a0a4d2e75fa9:
+          bends:
+            - x: 624
+              y: 9
+          sides: l-t
+        e025e1ec806bd289177d24516ca601a5:
+          bends:
+            - x: 520
+              y: 51
+          sides: l-t
+        e746c51c5b5e1049cbc918216c8a05a0:
+          bends:
+            - x: 3080
+              y: 726
+            - x: 1790
+              y: 726
+          label:
+            along: 0.9706
+          sides: l-b
+        ea4d51cb28a573863426848f492dcf28:
+          bends:
+            - x: 836
+              y: 772
+            - x: 436
+              y: 772
+          sides: b-t
+        f262d005d7353dcc0834dbe22233184e:
+          bends:
+            - x: 2040
+              y: 804
+            - x: 1574
+              y: 804
+          sides: b-t
+    context:
+      boxes:
+        0d4ce000b13e972057ce2f22336ac12d:
+          x: 124
+          y: 304
+        0ea6fc951445d280c9ef766f7ad882c2:
+          x: 0
+          y: 991
+        3af269372d827a4c5da1ff75298f88fd:
+          x: 1372
+          y: 0
+        41ced513e226d51d1b78faedb5089f7e:
+          x: 124
+          y: 1295
+        430dbf1958b0ded18cd6ec92d9b0203d:
+          x: 0
+          y: 0
+        4df06a737f76f465918c2d5d4f5202e5:
+          x: 270
+          y: 1508
+        514fc46f1cf2756ccdaf89a16c19966c:
+          x: 1664
+          y: 0
+        6d837f8dd65af3c6c4bf93847a07a404:
+          x: 416
+          y: 517
+        75c346cd5e39b3b9073309a222d2ccb1:
+          x: 124
+          y: 517
+        a21348b5920ae5ddaf72304b43324bfa:
+          x: 1080
+          y: 0
+        b54afe182ce8048185ae48aa60f558fb:
+          x: 416
+          y: 304
+        b5d920655efd5573872a4894cfa35068:
+          x: 270
+          y: 2533
+        bd47698a41d13900f89516cf980cf843:
+          x: 416
+          y: 1295
+        d19589634532d9364169bf7de00ddd82:
+          x: 0
+          y: 1965
+        f99890278cb16ccf002f109bb06e73a5:
+          x: 416
+          y: 2269
+        fd1d5810a365bd720b96302b32f157c3:
+          x: 124
+          y: 2269
+      lines:
+        238baa30bd56ad9363a639133323314a:
+          bends:
+            - x: 392
+              y: 308
+            - x: 392
+              y: 120
+            - x: 1832
+              y: 120
+        33c4e25852532278cd1bb8e54ef57010:
+          bends:
+            - x: 416
+              y: 144
+            - x: 1872
+              y: 144
+            - x: 1872
+              y: 83
+        900a661075882d9bb1028829e21a818d:
+          bends:
+            - x: 100
+              y: 1299
+            - x: 100
+              y: 1367
+            - x: 1856
+              y: 1367
+            - x: 1856
+              y: 69
+        9c901da3d89c98f98b9560dbd30421e2:
+          bends:
+            - x: 1272
+              y: 47
+            - x: 1272
+              y: -28
+            - x: 1640
+              y: -28
+            - x: 1640
+              y: 47
+        ae046830efb3df806f4a5f638bb0f3fd:
+          bends:
+            - x: 84
+              y: 521
+            - x: 84
+              y: -48
+            - x: 1872
+              y: -48
+            - x: 1872
+              y: 42
+        b22f5249b8902aef74367ae2da12c4c1:
+          bends:
+            - x: 1706
+              y: 1704
+            - x: 288
+              y: 1704
+        c0f39881ff11713071b57412160d67d0:
+          bends:
+            - x: 1748
+              y: 160
+            - x: 720
+              y: 160
+            - x: 720
+              y: 2509
+            - x: 434
+              y: 2509
+        c724641b2f6ee87aa37b89b738c8e836:
+          bends:
+            - x: 1790
+              y: 1720
+            - x: 580
+              y: 1720
+        ddcc791ef2a9a5e07d02414f10b6ba99:
+          bends:
+            - x: 376
+              y: 521
+            - x: 376
+              y: -72
+            - x: 1892
+              y: -72
+            - x: 1892
+              y: 56
+          label:
+            along: 0.9566
+        e22f15217687053af8de37ec6224d2b3:
+          bends:
+            - x: 1748
+              y: 176
+            - x: 1456
+              y: 176
+        fc9559290eb3d63b940be7a03b1c83ea:
+          bends:
+            - x: 100
+              y: 308
+            - x: 100
+              y: -12
+            - x: 1856
+              y: -12
+            - x: 1856
+              y: 14
+        ffbc6aca668277051f2eb615c90dd455:
+          bends:
+            - x: -12
+              y: 1512
+            - x: -12
+              y: -96
+            - x: 1916
+              y: -96
+            - x: 1916
+              y: 97
+          label:
+            along: 0.9537
+    runtime:
+      boxes:
+        198ab0dd2655b04a90afb4de5a6d131e:
+          x: 261
+          y: 0
+        5c6ea519fbfe369f52c94d92dd3784f7:
+          x: 261
+          y: 220
+        63ef070ea0ebe3e0761f24608f0aa9eb:
+          x: 1044
+          y: 0
+        7a2df184614b22773cacf80bdfdcbe4d:
+          x: 522
+          y: 0
+        97d7b98dba171d8a3e3d29ce379dbf74:
+          x: 783
+          y: 0
+        abb7e7177fadf1321993d12a32528a9c:
+          x: 522
+          y: 220
+        e1ca5281feb9c356549794365a5d7da2:
+          x: 0
+          y: 0
+        e7779dad253e9b6cab6777983b2c50e3:
+          x: 0
+          y: 220
+        f1dac6494da526818f026ee313a9bfc8:
+          x: 1305
+          y: 0
+      lines:
+        041c543518bc25c3e1d05c71c2ccb177:
+          bends:
+            - x: 215
+              y: 283
+            - x: 215
+              y: 283
+        13cfeb75621c02d187c9b9e68c90d6b9:
+          bends:
+            - x: 1281
+              y: 47
+            - x: 1281
+              y: 348
+            - x: 453
+              y: 348
+            - x: 453
+              y: 47
+        3362d23c5f2ead36ecbd0279a6ef964d:
+          bends:
+            - x: 714
+              y: 63
+            - x: 714
+              y: 96
+            - x: 1004
+              y: 96
+            - x: 1004
+              y: 63
+        5fc3831d62eb684c7cc4803018952011:
+          bends:
+            - x: 759
+              y: 63
+            - x: 759
+              y: 324
+            - x: 429
+              y: 324
+        717824051a5fc1834fee038260889498:
+          bends:
+            - x: 112
+              y: 157
+            - x: 578
+              y: 157
+          sides: b-t
+        82e64a72e174083831dd1b4552257f0b:
+          bends:
+            - x: 112
+              y: 189
+            - x: 578
+              y: 189
+          sides: t-b
+        8b38e94673d6e7394c20baa09895e98d:
+          bends:
+            - x: -24
+              y: 267
+            - x: -24
+              y: -44
+            - x: 345
+              y: -44
+        a5dc292af1522310ca0bb39fd49309d7:
+          bends:
+            - x: 168
+              y: -28
+            - x: 1281
+              y: -28
+            - x: 1281
+              y: 24
+        c15d6b73438f8aa6c28f5cfb308a8482:
+          label:
+            along: 0.5
+        c35db4c606d2373e881ff5fa3112f839:
+          bends:
+            - x: 192
+              y: 38
+            - x: 192
+              y: 132
+            - x: 1020
+              y: 132
+            - x: 1020
+              y: 31
+        dd59b68222dea9b68933a0a4d2e75fa9:
+          bends:
+            - x: 192
+              y: 19
+            - x: 192
+              y: -12
+            - x: 759
+              y: -12
+            - x: 759
+              y: 31
+        e025e1ec806bd289177d24516ca601a5:
+          bends:
+            - x: 215
+              y: 75
+            - x: 215
+              y: 251
+        ea4d51cb28a573863426848f492dcf28:
+          bends:
+            - x: 1389
+              y: 173
+            - x: 345
+              y: 173
+          sides: b-t
+        f262d005d7353dcc0834dbe22233184e:
+          bends:
+            - x: 192
+              y: 251
+            - x: 192
+              y: 364
+            - x: 498
+              y: 364
+            - x: 498
+              y: 251
+    deployment:
+      boxes:
+        0a5e5c0924547cc603a47a9a52feca78:
+          x: 124
+          y: 304
+        14c8c22bf53578c2654f0f81e453fd03:
+          x: 248
+          y: 2114
+        55cfe0e8bc366d47816d983891ebc580:
+          x: 124
+          y: 1137
+        64da195f1cc66a18badaef0ae66f3893:
+          x: 0
+          y: 833
+        65c896d2bf45728c36d6e35f5b780d35:
+          x: 1664
+          y: 0
+        791ed65491edfcd6afa3a068794840dd:
+          x: 416
+          y: 1137
+        878cddf7ec28292925184e86d1e643c9:
+          x: 416
+          y: 1597
+        8ab38cc596371a7bd3bdd3ad220b362f:
+          x: 708
+          y: 1350
+        968c2c1d90a4629adfcab8e433ad0e36:
+          x: 124
+          y: 1810
+        a5ee1e5ee74746d8cee163f7a7ce5914:
+          x: 708
+          y: 1137
+        ac2df16c3fe99eedc109be5ef0fbfc27:
+          x: 0
+          y: 0
+        acf17e07ec021b79fe61dc65c08aee65:
+          x: 416
+          y: 1350
+        de59ed0215bc895369ab1fdf74e52ab1:
+          x: 1372
+          y: 0
+        f9c157e17a6dee447f09a4f1645f3651:
+          x: 124
+          y: 1350
+      lines:
+        0ddb74deb170ae51be3d4f943dda3a0f:
+          bends:
+            - x: 1548
+              y: 24
+            - x: 1548
+              y: 1109
+            - x: 392
+              y: 1109
+            - x: 392
+              y: 1141
+        263d76f3dc6c195beb4a71abde05b528:
+          label:
+            along: 0.4565
+        3e6170a9ba96b29b8abd3677df31bd38:
+          bends:
+            - x: 584
+              y: 1406
+            - x: 584
+              y: 1417
+        437038b24fce4a4f2f8926be30a02090:
+          bends:
+            - x: 354
+              y: 1193
+            - x: 354
+              y: 1377
+        44ae05df74edb8716c524da3603f82cc:
+          bends:
+            - x: 1158
+              y: 71
+            - x: 1158
+              y: 1601
+        7c98cfbac9f909bcb90671071e2025f2:
+          bends:
+            - x: 900
+              y: 1193
+            - x: 900
+              y: 1209
+            - x: 100
+              y: 1209
+            - x: 100
+              y: 1390
+        9a7e4886afc75368853e6fa5a40a50b5:
+          bends:
+            - x: 1140
+              y: 59
+            - x: 1140
+              y: 1354
+        a065f52a1afe52a6869b73412a0bfbec:
+          bends:
+            - x: 1580
+              y: 47
+            - x: 1580
+              y: 1338
+            - x: 392
+              y: 1338
+            - x: 392
+              y: 1354
+        bade1cf3d025eb78105c007c82ef2567:
+          bends:
+            - x: 114
+              y: 1601
+            - x: 114
+              y: 1431
+        bc5f1dd812290f67f77114e4b3778ee7:
+          bends:
+            - x: 1564
+              y: 12
+            - x: 1564
+              y: 1125
+            - x: 100
+              y: 1125
+            - x: 100
+              y: 1141
+        d8d9143d20bacba20d579aeaecc6bcf8:
+          bends:
+            - x: 702
+              y: 82
+            - x: 702
+              y: 2118
+        ea37822de0ee192cf53b72c0217f38af:
+          bends:
+            - x: 1124
+              y: 35
+            - x: 1124
+              y: 1141
+        eab28d4899ca2c7fe9b689344b93b544:
+          bends:
+            - x: 1748
+              y: -4
+            - x: 1456
+              y: -4
+        ecac7836856e4dc88b08c436c4fdbc19:
+          bends:
+            - x: 208
+              y: -24
+            - x: 1748
+              y: -24
+        ff55de5ebc1b25537040de084534e6cd:
+          bends:
+            - x: 124
+              y: 1193

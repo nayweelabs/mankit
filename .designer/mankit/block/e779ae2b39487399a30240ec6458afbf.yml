@@ -1,0 +1,17 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: e779ae2b39487399a30240ec6458afbf
+  name: CMP-USERCMDCLI
+  title: "usercmd/cli"
+spec:
+  place:
+    group: 68a9af7ecd683f6d60d11b78f7904c6e
+  code:
+    implements: usercmd/cli/cli.go
+  caption:
+    - "<app> commands"
+  description: |
+    <app> commands and its verbs path, init (write the starter file when
+    it is missing), check and edit. CommandAt serves it for any config.yaml
+    path.

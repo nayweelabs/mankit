@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: a5ee1e5ee74746d8cee163f7a7ce5914
+  name: CMP-DEP-DCMAN
+  title: "dcman"
+spec:
+  place:
+    views:
+      - deployment
+    group: 64da195f1cc66a18badaef0ae66f3893
+  caption:
+    - "binary, every mankit package"
+  description: |
+    The dcman binary, with mankit compiled in.

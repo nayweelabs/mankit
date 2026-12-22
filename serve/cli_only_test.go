@@ -45,7 +45,7 @@ func TestFeatureOffVariableIsBuiltFromTheFeature(t *testing.T) {
 		id   string
 		want string
 	}{
-		{serve.App{ID: "designer", Command: "nw-designer"}, "events", "NW_DESIGNER_FEATURE_EVENTS_OFF"},
+		{serve.App{ID: "designer", Command: "nw-designer"}, "streaming-events", "NW_DESIGNER_FEATURE_STREAMING_EVENTS_OFF"},
 		// An invented feature, for a dash inside an id.
 		{serve.App{ID: "designer", Command: "nw-designer"}, "live-share", "NW_DESIGNER_FEATURE_LIVE_SHARE_OFF"},
 		{serve.App{ID: "control-room", Command: "e-control-room"}, "sync", "NW_E_CONTROL_ROOM_FEATURE_SYNC_OFF"},

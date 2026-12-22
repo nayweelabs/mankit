@@ -1,0 +1,17 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 103aee5ad05c1ce159c8e0637588aca0
+  name: CMP-SPLIT
+  title: "split"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: split/split.go
+  caption:
+    - "the border between list and pane"
+    - "saved in <app folder>/split"
+  description: |
+    [ widens the pane, ] the list, = resets, or drag the border; the list
+    keeps its width when the window grows.

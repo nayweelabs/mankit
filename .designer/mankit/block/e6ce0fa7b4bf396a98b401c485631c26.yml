@@ -1,0 +1,16 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: e6ce0fa7b4bf396a98b401c485631c26
+  name: CMP-SELECTION
+  title: "selection"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: selection/selection.go
+  caption:
+    - "drag to select text and copy it"
+  description: |
+    Drag with the mouse to select text on the screen. It imports no mankit
+    package: the app hands the selection to desktop to copy.

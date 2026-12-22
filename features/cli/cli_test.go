@@ -35,7 +35,7 @@ const token = "s3cret"
 var all = []features.Feature{
 	{ID: "edit", Title: "Change a design", Covers: "apply and edit"},
 	{ID: "export", Title: "Export and import", Covers: "export, import and PDF"},
-	{ID: "events", Title: "Live events", Covers: "the /api/events stream", StartsOff: true, Tier: features.Enterprise},
+	{ID: "publishing-events", Title: "Live events", Covers: "the /api/events stream", StartsOff: true, Tier: features.Enterprise},
 	{ID: "sync", Title: "Sync designs", Covers: "designs on several machines", StartsOff: true, Tier: features.Enterprise},
 }
 
@@ -55,7 +55,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	return &world{t: t, on: []string{"events"}, locked: []string{"sync"},
+	return &world{t: t, on: []string{"publishing-events"}, locked: []string{"sync"},
 		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}}
 }
 
@@ -217,7 +217,7 @@ func TestListAnswersTheContract(t *testing.T) {
 		}
 		if o == "json" {
 			ss := states(t, []byte(out))
-			if len(ss) != len(all)+1 || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.License {
+			if len(ss) != len(all)+2 || !on(ss, "edit") || !on(ss, "publishing-events") || ss[3].By != features.License {
 				t.Fatalf("states = %+v", ss)
 			}
 		} else if !bytes.Contains([]byte(out), []byte("kind: FeatureList")) {
@@ -297,7 +297,7 @@ func TestSwitchRefusesUnasked(t *testing.T) {
 		t.Fatalf("err %v, asked %q", err, w.asked)
 	}
 	_, err = w.run("disable", "nope", "--yes")
-	if !errors.As(err, &p) || p.Type != problem.TypeNotFound || w.asked != "" || !bytes.Contains([]byte(p.Detail), []byte("edit, export, events, sync")) {
+	if !errors.As(err, &p) || p.Type != problem.TypeNotFound || w.asked != "" || !bytes.Contains([]byte(p.Detail), []byte("edit, export, publishing-events, sync, mcp, streaming-logs")) {
 		t.Fatalf("err %v, asked %q", err, w.asked)
 	}
 }
@@ -536,15 +536,15 @@ func TestHTTPListWithAProFeatureMeetsMankitV5(t *testing.T) {
 	}
 }
 
-// An app whose contract answers mankit/v4 cannot list a pro feature, as mankit/v4's FeatureList has no pro tier: feature list, a switch and serve refuse it, naming the feature and the contract; declaring Mankit v5 takes it.
-func TestAProFeatureNeedsEveryContractOnMankitV5(t *testing.T) {
+// An app with no contract on mankit/v5 cannot list a pro feature, as only mankit/v5's FeatureList has a pro tier: feature list, a switch and serve refuse it, naming the feature; one contract on Mankit v5 takes it.
+func TestAProFeatureNeedsAContractOnMankitV5(t *testing.T) {
 	newWorld(t)
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}}}
 	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
 	list := features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }})
 	says := func(err error) bool {
-		return err != nil && strings.Contains(err.Error(), "the feature export is pro") && strings.Contains(err.Error(), "contract v1 answers mankit/v4")
+		return err != nil && strings.Contains(err.Error(), "the feature export is pro") && strings.Contains(err.Error(), "no contract of the app answers mankit/v5")
 	}
 	for _, words := range [][]string{{"list"}, {"disable", "export", "--yes"}} {
 		root := &cobra.Command{Use: "acme-app", SilenceUsage: true, SilenceErrors: true}
@@ -560,8 +560,41 @@ func TestAProFeatureNeedsEveryContractOnMankitV5(t *testing.T) {
 	if _, err := app.Handler(serve.Site{Features: list}, nil); !says(err) {
 		t.Fatalf("serve: got %v", err)
 	}
-	app.Contracts[0].Mankit = "v5"
+	app.Contracts = append(app.Contracts, serve.Contract{Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"})
 	if err := app.CheckFeatures(list); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An app answering mankit/v4 and mankit/v5 lists a pro feature: a reader of the v4 contract gets the list without it, meeting mankit/v4 feature-list, and one of the v5 contract gets it, the license gating it either way.
+func TestAnOlderContractListsNoProFeature(t *testing.T) {
+	w := newWorld(t)
+	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
+	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"export"}, nil }}
+	list := features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, license)
+	h := w.serverOf(list, nil, nil)
+	for _, c := range []struct {
+		contract, schema string
+		pro              bool
+	}{{"v1", "mankit/v4/feature-list.schema.json", false}, {"v2", "mankit/v5/feature-list.schema.json", true}} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(serve.ContractHeader, c.contract)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if err := contracts.Validate(c.schema, rec.Body.Bytes()); err != nil {
+			t.Fatalf("contract %s: not %s: %v\n%s", c.contract, c.schema, err, rec.Body)
+		}
+		var e struct{ Data []features.State }
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(e.Data, func(s features.State) bool { return s.ID == "export" }); got != c.pro {
+			t.Fatalf("contract %s lists export: %v, want %v: %+v", c.contract, got, c.pro, e.Data)
+		}
+	}
+	if on, _ := list.On("export"); on {
+		t.Fatal("export is open with no license")
 	}
 }

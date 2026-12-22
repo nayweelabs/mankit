@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: ea4d51cb28a573863426848f492dcf28
+  name: LNK-49
+spec:
+  from: f1dac6494da526818f026ee313a9bfc8
+  to: 5c6ea519fbfe369f52c94d92dd3784f7
+  label: calls
+  description: |
+    Not an import: AddTo finds settings/cli's set config command in the cobra tree, wraps its RunE, and calls it after the yes.

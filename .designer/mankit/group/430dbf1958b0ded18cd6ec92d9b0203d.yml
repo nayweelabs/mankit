@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: 430dbf1958b0ded18cd6ec92d9b0203d
+  name: GRP-CTX-XMAN
+  title: The -man apps (x-man)
+spec:
+  order: 1
+  ui-design:
+    styles:
+      - soft

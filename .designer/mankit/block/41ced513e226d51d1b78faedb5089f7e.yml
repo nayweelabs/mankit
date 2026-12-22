@@ -1,0 +1,18 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 41ced513e226d51d1b78faedb5089f7e
+  name: CMP-CTX-CONTROLROOM
+  title: control-room
+spec:
+  place:
+    views:
+      - context
+    group: 0ea6fc951445d280c9ef766f7ad882c2
+  ui-design:
+    styles:
+      - soft
+  caption:
+    - "ask, helpout, home, settings"
+  description: |
+    Imports ask, helpout, home and settings. Product ID control-room.

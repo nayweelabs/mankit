@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -83,7 +84,8 @@ machine's own commands, which stay on the CLI and here.
        request came over https (X-Forwarded-Proto: https), as most do
     3. ` + a.command() + ` server link --base https://<address> prints the links; the MCP
        block has the URL, the request header and the sign-in
-    4. in the assistant, add a custom connector with those values
+    4. in the assistant, add a custom connector with those values; a second
+       header, NW-Actor: <your name>, makes its changes name you, not the server
   Each time:
     1. cd <project> && ` + a.command() + ` serve --detach --host <address>
     2. start the tunnel to the port ` + a.command() + ` server list shows
@@ -532,6 +534,12 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 		}
 		var stdout, stderr bytes.Buffer
 		run := exec.CommandContext(ctx, r.exe, argv...)
+		// A call over /mcp, past the guard, that names its actor in the NW-Actor header runs as that actor, so what the command changes names them, not who runs the server; the command reads it as NW_ACTOR, its source still header.
+		if r.remote && req.Extra != nil {
+			if who, ok := actor.Header(req.Extra.Header.Get(actor.HeaderName)); ok {
+				run.Env = append(os.Environ(), actor.Variable+"="+who.Name, actor.SourceVariable(r.app.ID)+"="+actor.FromHeader)
+			}
+		}
 		run.Stdin, run.Stdout, run.Stderr = stdin, &stdout, &stderr
 		run.WaitDelay = waitDelay
 		runErr := run.Run()

@@ -1,0 +1,9 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 13cfeb75621c02d187c9b9e68c90d6b9
+  name: LNK-47
+spec:
+  from: f1dac6494da526818f026ee313a9bfc8
+  to: 198ab0dd2655b04a90afb4de5a6d131e
+  label: calls

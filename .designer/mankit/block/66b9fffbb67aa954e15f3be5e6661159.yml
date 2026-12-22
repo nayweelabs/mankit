@@ -1,0 +1,17 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 66b9fffbb67aa954e15f3be5e6661159
+  name: CMP-SEARCH
+  title: "search"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: search/search.go
+  caption:
+    - "search the pane"
+    - "every hit marked, n and N"
+  description: |
+    Searches the pane: every hit marked, n and N between them, and the
+    status line.

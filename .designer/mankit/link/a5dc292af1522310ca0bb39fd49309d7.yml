@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: a5dc292af1522310ca0bb39fd49309d7
+  name: LNK-5
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: f1dac6494da526818f026ee313a9bfc8
+  label: calls
+  description: |
+    prefs.AddTo and prefs.Asker.Ask in its own verbs (README, prefs).

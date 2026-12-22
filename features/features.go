@@ -67,8 +67,12 @@ func (f Feature) TierOrFree() Tier { return f.Tier.orFree() }
 // No app names it: New, EnvOff and a license's closer add it to the app's features with WithBuiltIn.
 var MCP = Feature{ID: "mcp", Title: "Assistant apps", Covers: "the mcp command: the Model Context Protocol on standard input and output, for a local assistant app", Tier: Enterprise}
 
-// WithBuiltIn is all, an app's features, and after them mankit's own every app has (MCP): the one home of which features mankit adds.
-func WithBuiltIn(all []Feature) []Feature { return append(slices.Clip(all), MCP) }
+// StreamingLogs is mankit's own feature in every app: GET /api/logs, the live stream of the server's own log, which serve serves (serve.App's log stream), free on every tier (its Tier left zero, features.Free) and on until switched off (ADR-E9).
+// No app names it: New, EnvOff and a license's closer add it to the app's features with WithBuiltIn.
+var StreamingLogs = Feature{ID: "streaming-logs", Title: "Streaming logs", Covers: "GET /api/logs, the live stream of the server's own log"}
+
+// WithBuiltIn is all, an app's features, and after them mankit's own every app has (MCP, StreamingLogs): the one home of which features mankit adds.
+func WithBuiltIn(all []Feature) []Feature { return append(slices.Clip(all), MCP, StreamingLogs) }
 
 // Value is one value a feature needs, such as an environment variable or a settings row, and what it is for.
 type Value struct {
@@ -91,6 +95,14 @@ type State struct {
 
 // StateList is the feature states an answer gives, as a FeatureList: each with its Variable on envelope/v3, without it in the released forms (serve's inReleased).
 type StateList []State
+
+// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: without the pro features in a set before v5, whose feature list has no pro tier (serve's inMankit).
+func (l StateList) ForMankit(set string) any {
+	if set == "v5" {
+		return l
+	}
+	return slices.DeleteFunc(slices.Clone(l), func(s State) bool { return s.Tier == Pro })
+}
 
 // Released is l without each state's Variable, as mankit/v1 defs' featureState holds it.
 func (l StateList) Released() any {
@@ -241,8 +253,8 @@ func (l *List) WithLookup(lookup Lookup) *List {
 func (l *List) wired() error {
 	for i, f := range l.all {
 		if slices.ContainsFunc(l.all[:i], func(g Feature) bool { return g.ID == f.ID }) {
-			if f.ID == MCP.ID {
-				return fmt.Errorf("features: %s is in the list twice (mankit adds %s to every app itself)", f.ID, MCP.ID)
+			if slices.ContainsFunc(WithBuiltIn(nil), func(b Feature) bool { return b.ID == f.ID }) {
+				return fmt.Errorf("features: %s is in the list twice (mankit adds %s to every app itself)", f.ID, f.ID)
 			}
 			return fmt.Errorf("features: %s is in the list twice", f.ID)
 		}

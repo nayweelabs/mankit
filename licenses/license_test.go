@@ -51,11 +51,11 @@ func day(s string) time.Time {
 	return d
 }
 
-// license is a license for designer's events until a day (ADR-L10).
-var license = licenses.License{ID: "acme-2026", Kind: licenses.KindLicense, For: "Acme Ltd", Products: map[string][]string{"designer": {"events"}}, Issued: day("2026-11-06"), Until: day("2027-11-06"), KeyID: "test-2026"}
+// license is a license for designer's publishing-events until a day (ADR-L10).
+var license = licenses.License{ID: "acme-2026", Kind: licenses.KindLicense, For: "Acme Ltd", Products: map[string][]string{"designer": {"publishing-events"}}, Issued: day("2026-11-06"), Until: day("2027-11-06"), KeyID: "test-2026"}
 
-// perpetual is a license that never ends and opens designer's events and sync in Designer 1 (ADR-L10).
-var perpetual = licenses.License{ID: "acme-perpetual", Kind: licenses.KindLicense, For: "Acme Ltd", Products: map[string][]string{"designer": {"events", "sync"}}, Lines: map[string][]int{"designer": {1}}, Issued: day("2026-11-06"), KeyID: "test-2026"}
+// perpetual is a license that never ends and opens designer's publishing-events and sync in Designer 1 (ADR-L10).
+var perpetual = licenses.License{ID: "acme-perpetual", Kind: licenses.KindLicense, For: "Acme Ltd", Products: map[string][]string{"designer": {"publishing-events", "sync"}}, Lines: map[string][]int{"designer": {1}}, Issued: day("2026-11-06"), KeyID: "test-2026"}
 
 // oldTrial is the payload of a trial key of the retired form a dev build wrote before the trial became a rule (ADR-L9).
 const oldTrial = `{"id":"designer-1-trial","kind":"trial","for":"Designer 1","lines":{"designer":[1]},"issued":"2026-11-23","days":14,"keyId":"test-2026"}`
@@ -63,7 +63,7 @@ const oldTrial = `{"id":"designer-1-trial","kind":"trial","for":"Designer 1","li
 // oldAPIVersion and oldOrg are the form mankit v4 read for one release and an org license of it, as nw-license signed them before (ADR-L8).
 const (
 	oldAPIVersion = "elderlygate/mankit/license/v1"
-	oldOrg        = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
+	oldOrg        = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["publishing-events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
 )
 
 // signAs is a license file of the form apiVersion holding body as it is, signed by k with the key test-2026, as no Sign of today writes it.
@@ -104,7 +104,7 @@ func TestASignedLicenseVerifiesAsSigned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Kind != licenses.KindLicense || got.For != "Acme Ltd" || !got.Names("designer", "events") || !got.Until.Equal(license.Until) || got.KeyID != "test-2026" {
+	if got.Kind != licenses.KindLicense || got.For != "Acme Ltd" || !got.Names("designer", "publishing-events") || !got.Until.Equal(license.Until) || got.KeyID != "test-2026" {
 		t.Fatalf("license = %+v", got)
 	}
 	got, err = licenses.Verify(sign(t, k, perpetual), release)
@@ -131,12 +131,12 @@ func TestAnOldFileOrATrialKeyIsUnreadable(t *testing.T) {
 }
 
 // oldPayload is a license payload of the forms before license/v4 (mankit/v3 license-payload): each product a list of feature ids.
-const oldPayload = `{"id":"acme-2026","kind":"license","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
+const oldPayload = `{"id":"acme-2026","kind":"license","for":"Acme Ltd","products":{"designer":["publishing-events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
 
 // A license signed before license/v4, in naywee/mankit/license/v3 or the released elderlygate/mankit/license/v2, is read as before and opens the features it names: an issued license is never rewritten.
 func TestALicenseOfAnOlderFormIsReadForGood(t *testing.T) {
 	k, release, _ := signer(t)
-	events := features.Feature{ID: "events", Tier: features.Enterprise}
+	events := features.Feature{ID: "publishing-events", Tier: features.Enterprise}
 	for form, schema := range map[string]string{licenses.FileAPIVersion: "mankit/v4/license-file.schema.json", "elderlygate/mankit/license/v2": "mankit/v3/license-file.schema.json"} {
 		raw := signAs(t, k, form, oldPayload)
 		if err := contracts.Validate(schema, raw); err != nil {
@@ -281,7 +281,7 @@ func TestCheckRefusesExactlyWhatSignRefuses(t *testing.T) {
 	k, _, _ := signer(t)
 	lic := func(change func(*licenses.License)) licenses.License {
 		l := license
-		l.Products = map[string][]string{"designer": {"events"}}
+		l.Products = map[string][]string{"designer": {"publishing-events"}}
 		change(&l)
 		return l
 	}
@@ -302,10 +302,12 @@ func TestCheckRefusesExactlyWhatSignRefuses(t *testing.T) {
 		{"no key", lic(func(l *licenses.License) { l.KeyID = "" }), false},
 		{"a last day before its first", lic(func(l *licenses.License) { l.Until = day("2026-01-01") }), false},
 		{"a license naming no product", lic(func(l *licenses.License) { l.Products = nil }), false},
-		{"a product with no id", lic(func(l *licenses.License) { l.Products = map[string][]string{"": {"events"}} }), false},
+		{"a product with no id", lic(func(l *licenses.License) { l.Products = map[string][]string{"": {"publishing-events"}} }), false},
 		{"a product naming no feature", lic(func(l *licenses.License) { l.Products = map[string][]string{"designer": {}} }), false},
-		{"a product naming an empty feature", lic(func(l *licenses.License) { l.Products = map[string][]string{"designer": {"events", ""}} }), false},
-		{"a product naming a feature twice", lic(func(l *licenses.License) { l.Products = map[string][]string{"designer": {"events", "events"}} }), false},
+		{"a product naming an empty feature", lic(func(l *licenses.License) { l.Products = map[string][]string{"designer": {"publishing-events", ""}} }), false},
+		{"a product naming a feature twice", lic(func(l *licenses.License) {
+			l.Products = map[string][]string{"designer": {"publishing-events", "publishing-events"}}
+		}), false},
 		{"a product naming a tier", tiered(features.Enterprise), true},
 		{"a product naming a tier and a feature", tiered(features.Pro, "sync"), true},
 		{"a product naming the tier free", tiered(features.Free), false},
@@ -322,7 +324,7 @@ func TestCheckRefusesExactlyWhatSignRefuses(t *testing.T) {
 		{"a license with both until and lines", lic(func(l *licenses.License) { l.Lines = map[string][]int{"designer": {1}} }), false},
 		{"lines of another product", lic(func(l *licenses.License) { l.Until, l.Lines = time.Time{}, map[string][]int{"kanban": {1}} }), false},
 		{"lines of fewer products", lic(func(l *licenses.License) {
-			l.Until, l.Products, l.Lines = time.Time{}, map[string][]string{"designer": {"events"}, "kanban": {"sync"}}, map[string][]int{"designer": {1}}
+			l.Until, l.Products, l.Lines = time.Time{}, map[string][]string{"designer": {"publishing-events"}, "kanban": {"sync"}}, map[string][]int{"designer": {1}}
 		}), false},
 		{"a line below 1", lic(func(l *licenses.License) { l.Until, l.Lines = time.Time{}, map[string][]int{"designer": {0}} }), false},
 		{"a line twice", lic(func(l *licenses.License) { l.Until, l.Lines = time.Time{}, map[string][]int{"designer": {1, 1}} }), false},
@@ -377,14 +379,14 @@ func TestASignedFileMeetsItsSchema(t *testing.T) {
 // A field a newer nw-license adds to the spec or the signed payload is passed over, and the signature still covers the payload's every byte (ADR-S15, CT-RULE-4).
 func TestANewerFileWithFieldsItDoesNotKnowIsTaken(t *testing.T) {
 	k, release, _ := signer(t)
-	body := []byte(`{"id":"acme-2026","kind":"license","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026","note":"issued for testing"}`)
+	body := []byte(`{"id":"acme-2026","kind":"license","for":"Acme Ltd","products":{"designer":["publishing-events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026","note":"issued for testing"}`)
 	sig, _ := k.Sign("test-2026", body)
 	raw, _ := json.Marshal(map[string]any{
 		"apiVersion": licenses.FileAPIVersion, "kind": licenses.FileKind, "metadata": map[string]any{"id": "acme-2026"},
 		"spec": map[string]any{"payload": body, "signature": sig, "note": "from a newer nw-license"},
 	})
 	got, err := licenses.Verify(raw, release)
-	if err != nil || got.ID != "acme-2026" || !got.Names("designer", "events") {
+	if err != nil || got.ID != "acme-2026" || !got.Names("designer", "publishing-events") {
 		t.Fatalf("license = %+v, %v", got, err)
 	}
 	changed := edit(t, raw, func(f map[string]any) {
@@ -406,7 +408,7 @@ func TestShowReleasedLeavesOutEachVariable(t *testing.T) {
 }
 
 // license show of an app with a pro feature counts it and meets mankit/v5 license-show on a contract that declares it; an app without one meets mankit/v4 with no count,
-// as v4 has no pro (an app with a pro feature and a v4 contract is refused by CheckFeatures); the released forms leave the count out.
+// as v4 has no pro (an app with a pro feature answers its v4 contract without it, TestAnOlderContractShowsNoProFeature); the released forms leave the count out.
 func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 	org(t)
 	_, release, _ := signer(t)
@@ -417,7 +419,7 @@ func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Counts != (licenses.Counts{Free: 1, Pro: 1, Enterprise: 2, On: 1, Locked: 3}) {
+	if s.Counts != (licenses.Counts{Free: 2, Pro: 1, Enterprise: 2, On: 2, Locked: 3}) {
 		t.Fatalf("counts = %+v", s.Counts)
 	}
 	noPro := []features.Feature{tiered[0], tiered[2]}
@@ -447,6 +449,48 @@ func TestShowCountsAProFeatureOnEnvelopeV3(t *testing.T) {
 	}
 	if strings.Contains(string(released), `"pro":`) || !strings.Contains(string(released), `"enterprise":2`) {
 		t.Fatalf("released = %s, want counts without pro", released)
+	}
+}
+
+// An app with a pro feature answers license show in a contract on mankit/v4 without the pro feature, its counts without it too, meeting mankit/v4 license-show; its mankit/v5 contract shows it.
+func TestAnOlderContractShowsNoProFeature(t *testing.T) {
+	org(t)
+	_, release, _ := signer(t)
+	store := features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}
+	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
+	c := checkerOf(t, "acme-app", release, "2026-11-19", 1)
+	s, err := c.Show(features.New(tiered, store, c.Closer(tiered)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v2", Org: "naywee", Envelope: "v3"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	for _, tc := range []struct {
+		contract, schema string
+		export           bool
+	}{{"v2", "mankit/v4/license-show.schema.json", false}, {"v3", "mankit/v5/license-show.schema.json", true}} {
+		var out bytes.Buffer
+		if err := serve.Encode(&out, app.Answer("", tc.contract, licenses.ShowKind, s)); err != nil {
+			t.Fatal(err)
+		}
+		if err := contracts.Validate(tc.schema, out.Bytes()); err != nil {
+			t.Fatalf("contract %s: not %s: %v\n%s", tc.contract, tc.schema, err, out.Bytes())
+		}
+		var e struct {
+			Data struct {
+				Counts   struct{ Locked int }
+				Features []struct{ ID string }
+			}
+		}
+		if err := json.Unmarshal(out.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(e.Data.Features, func(f struct{ ID string }) bool { return f.ID == "export" }); got != tc.export {
+			t.Fatalf("contract %s shows export: %v\n%s", tc.contract, got, out.Bytes())
+		}
+		// Export, sync and mankit's own mcp are locked with no license; a contract without export counts the two left.
+		if want := map[bool]int{true: 3, false: 2}[tc.export]; e.Data.Counts.Locked != want {
+			t.Fatalf("contract %s: locked %d, want %d\n%s", tc.contract, e.Data.Counts.Locked, want, out.Bytes())
+		}
 	}
 }
 

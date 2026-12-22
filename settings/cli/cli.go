@@ -4,6 +4,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -86,7 +87,7 @@ func inheritsO(c *cobra.Command) bool {
 	return false
 }
 
-// ListKind is the kind of the `config list` answer, and of `config set`'s with the key it set; contracts mankit/v3 config-list says what each field of List means.
+// ListKind is the kind of the `config list` answer, and of `config set`'s with the key it set; contracts mankit/v3 config-list says what each field of List means, and mankit/v5 config-list what a row's source is.
 const ListKind = "ConfigList"
 
 // List is the `config list` answer: the app's config.yaml and one row per key.
@@ -95,11 +96,52 @@ type List struct {
 	Rows []settings.Row `json:"rows" yaml:"rows"`
 }
 
+// ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list),
+// the sets before it as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
+func (l List) ForMankit(set string) any {
+	if set != "v5" {
+		out := List{File: l.File, Rows: slices.Clone(l.Rows)}
+		for i, r := range out.Rows {
+			if r.Redacted && r.Value != "" {
+				out.Rows[i].Value = settings.Hidden
+			}
+		}
+		return out
+	}
+	out := listV5{File: l.File, Rows: make([]rowV5, len(l.Rows))}
+	for i, r := range l.Rows {
+		out.Rows[i] = rowV5{Key: r.Key, Redacted: r.Redacted, Set: r.Set, Source: r.Source, Default: r.Default, Values: r.Values, ReadOnly: r.ReadOnly, Help: r.Help}
+		if !r.Redacted {
+			out.Rows[i].Value = &l.Rows[i].Value
+		}
+	}
+	return out
+}
+
+// listV5 is List as mankit/v5 answers it.
+type listV5 struct {
+	File string  `json:"file" yaml:"file"`
+	Rows []rowV5 `json:"rows" yaml:"rows"`
+}
+
+// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it.
+type rowV5 struct {
+	Key      string   `json:"key" yaml:"key"`
+	Value    *string  `json:"value,omitempty" yaml:"value,omitempty"`
+	Redacted bool     `json:"redacted" yaml:"redacted"`
+	Set      bool     `json:"set" yaml:"set"`
+	Source   string   `json:"source" yaml:"source"`
+	Default  string   `json:"default" yaml:"default"`
+	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
+	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
+	Help     string   `json:"help" yaml:"help"`
+}
+
 // listConfig is `config list`; short is the -o shorthand, "" for none.
 func listConfig(a serve.App, keys []settings.Key, d settings.Door, short string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "list",
-		Short: "Show every key of config.yaml, its value and whether it is set or the default",
+		Short: "Show every key of config.yaml, its value and where it came from: flag, environment, file or default",
 		Args:  cobra.NoArgs,
 	}
 	out := a.PrinterShort(c, short)
@@ -111,11 +153,11 @@ func listConfig(a serve.App, keys []settings.Key, d settings.Door, short string)
 		if p == "" {
 			return settings.ErrNoConfigDir
 		}
-		rows, err := settings.Load(p, keys)
+		rows, err := settings.LoadFor(a.ID, p, keys)
 		if err != nil {
 			return err
 		}
-		return printList(cmd.OutOrStdout(), out, p, rows)
+		return printList(cmd.OutOrStdout(), out, p, settings.Flags(rows, keys, cmd.Flags()))
 	}
 	return c
 }
@@ -137,7 +179,7 @@ func setConfig(a serve.App, keys []settings.Key, d settings.Door, short string) 
 			return err
 		}
 		k, _ := settings.Find(keys, args[0])
-		rows, err := settings.Load(p, []settings.Key{k})
+		rows, err := settings.LoadFor(a.ID, p, []settings.Key{k})
 		if err != nil {
 			return err
 		}
@@ -152,11 +194,11 @@ func printList(w io.Writer, out serve.Printer, path string, rows []settings.Row)
 		fmt.Fprintf(w, "file: %s\n", path)
 		fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tHELP")
 		for _, r := range rows {
-			source := "default"
-			if r.Set {
-				source = "set"
+			value := r.Value
+			if r.Redacted && value != "" {
+				value = settings.Hidden // a key named like a secret, as the v5 answer and the diagnostics report leave it out
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, r.Value, source, r.Help)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, value, r.Source, r.Help)
 		}
 	})
 }

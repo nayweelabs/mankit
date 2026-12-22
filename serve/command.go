@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/helpout"
@@ -43,6 +44,8 @@ func (a App) Commands(open func(*cobra.Command) (Site, error), confirm func(*cob
 	if err := a.check(); err != nil {
 		return nil, err
 	}
+	// The app is named before any command runs, so the actor reads the app's own NW_{APP}_ACTOR_SOURCE (/mcp's child).
+	actor.SetApp(a.ID)
 	if open == nil || confirm == nil {
 		return nil, errors.New("serve: Commands needs open, which builds what serve serves, and confirm, which asks before server stop and server token renew")
 	}
@@ -204,7 +207,7 @@ command a tool runs, and no tool can change them.`,
 			ln.Close()
 			return err
 		}
-		handler, err := a.handler(site, hosts, func(all []mounted) http.Handler { return a.mcpHTTP(cmd.Root(), all, r) })
+		handler, err := a.handler(site, hosts, func(all []mounted) http.Handler { return a.mcpHTTP(cmd.Root(), all, r) }, logPath)
 		if err != nil {
 			ln.Close()
 			return err
@@ -239,7 +242,9 @@ command a tool runs, and no tool can change them.`,
 		} else if !child {
 			log.Info(a.linkCommandFor(bound)+" prints the link that opens the page", "link", strings.Trim(a.linkCommandFor(bound), "`"))
 		}
-		return run(cmd.Context(), &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}, ln, drop)
+		return run(cmd.Context(), &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+			// What net/http says, a broken request say, goes to the log without a secret.
+			ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError)}, ln, drop)
 	}
 	c.Flags().StringVar(&addr, "addr", a.Addr, "address to bind (this machine's own address by default)")
 	c.Flags().StringSliceVar(&hosts, "host", nil, "a name besides localhost this server answers to, such as a tunnel's host name; a name given here is taken over https only")
@@ -388,11 +393,11 @@ func childArgs(cmd *cobra.Command) []string {
 	return args
 }
 
-// serverCommand is the thing server: list, stop, link and token renew.
+// serverCommand is the thing server: list, stop, link, logs, events and token renew.
 func (a App) serverCommand(open func(*cobra.Command) (Site, error), confirm func(*cobra.Command, ask.Action) error) *cobra.Command {
 	server := &cobra.Command{Use: "server", Short: "The servers of this app on this machine"}
 	token := a.tokenCommand(open, confirm)
-	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(open), token)
+	server.AddCommand(a.listCommand(), a.stopCommand(confirm), a.linkCommand(open), a.logsCommand(), a.eventsCommand(), token)
 	return server
 }
 
@@ -401,7 +406,8 @@ func (a App) listCommand() *cobra.Command {
 		Use:   "list",
 		Short: "List the servers on this machine",
 		Long: `List every server of this app on this machine, in the foreground or detached
-(serve --detach), and say which.
+(serve --detach), and say which, with where each detached one logs
+(` + "`server logs`" + ` prints it).
 
 A record is a claim, not proof, so every one is asked as it is listed, and a
 record whose address refuses a connection is removed.
@@ -469,11 +475,16 @@ that address and fails unless the server answers.`,
 				fmt.Fprintf(w, "no server is running; `%s serve --detach` starts one\n", a.command())
 				return
 			}
-			fmt.Fprintln(w, "ADDRESS\tNAME\tPID\tUP\tVERSION\tDETACHED\tANSWERING")
+			fmt.Fprintln(w, "ADDRESS\tNAME\tPID\tUP\tVERSION\tDETACHED\tANSWERING\tLOG")
 			for _, s := range live {
 				r := s.Record
-				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%t\t%t\n", r.Metadata.Addr, r.Spec.Name, r.Metadata.PID,
-					time.Since(r.Spec.StartedAt).Round(time.Second), r.Spec.Version, r.Spec.Detached, s.Answering)
+				// A foreground server logs to its own terminal, so it has no file to show.
+				log := r.Spec.Log
+				if log == "" {
+					log = "-"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%t\t%t\t%s\n", r.Metadata.Addr, r.Spec.Name, r.Metadata.PID,
+					time.Since(r.Spec.StartedAt).Round(time.Second), r.Spec.Version, r.Spec.Detached, s.Answering, log)
 			}
 		}); err != nil || len(problems) == 0 {
 			return err

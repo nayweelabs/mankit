@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: ac2df16c3fe99eedc109be5ef0fbfc27
+  name: GRP-DEP-GITHUB
+  title: GitHub
+spec:
+  order: 20
+  ui-design:
+    styles:
+      - soft

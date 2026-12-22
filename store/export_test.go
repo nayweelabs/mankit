@@ -25,3 +25,10 @@ func BeforeReadBack(t interface{ Cleanup(func()) }, fn func()) {
 	beforeReadBack = fn
 	t.Cleanup(func() { beforeReadBack = nil })
 }
+
+// PanicAfter makes the next change panic inside the store after its n-th write, until the test ends.
+func PanicAfter(t interface{ Cleanup(func()) }, n int) {
+	onCrash = func() { panic("the store panicked, as a test asked") }
+	crashAfter.Store(int64(n))
+	t.Cleanup(func() { onCrash = nil; crashAfter.Store(0) })
+}

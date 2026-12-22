@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 7b0c55f83e6cd7ba10a9bd2c71533d67
+  name: LNK-50
+spec:
+  from: ed46a0c5348722c39ce4a46c1528dfd5
+  to: 503b85a48c640b2d8122b74ccae7db59
+  label: calls
+  description: |
+    serve.Fail: its errors carry codes in the one error an answer carries.

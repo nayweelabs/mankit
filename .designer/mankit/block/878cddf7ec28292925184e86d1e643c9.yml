@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 878cddf7ec28292925184e86d1e643c9
+  name: CMP-DEP-KANBAN
+  title: "kanban"
+spec:
+  place:
+    views:
+      - deployment
+    group: 64da195f1cc66a18badaef0ae66f3893
+  caption:
+    - "binary: ask, helpout, home"
+  description: |
+    The kanban binary (repository kanban-app), with those mankit packages compiled in.

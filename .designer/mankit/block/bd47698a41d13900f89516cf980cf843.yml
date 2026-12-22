@@ -1,0 +1,18 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: bd47698a41d13900f89516cf980cf843
+  name: CMP-CTX-DESIGNER
+  title: designer (e-designer)
+spec:
+  place:
+    views:
+      - context
+    group: 0ea6fc951445d280c9ef766f7ad882c2
+  ui-design:
+    styles:
+      - soft
+  caption:
+    - "ask, home"
+  description: |
+    Imports ask and home. Product ID designer, repository e-designer.

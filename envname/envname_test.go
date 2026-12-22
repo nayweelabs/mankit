@@ -89,3 +89,9 @@ func TestTheNoticePrintsOnceAcrossCallsEvenAfterTheNewNameWasSet(t *testing.T) {
 		t.Fatalf("notice %q, want exactly one line naming %s", n, newName)
 	}
 }
+
+func TestNameIsInCapitalsWithUnderscores(t *testing.T) {
+	if got := Name("acme-app.x", "actor.source"); got != "NW_ACME_APP_X_ACTOR_SOURCE" {
+		t.Errorf("Name = %s", got)
+	}
+}

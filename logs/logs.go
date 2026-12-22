@@ -16,7 +16,9 @@ import (
 
 	"golang.org/x/term"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 )
 
 // Record is one log record in OpenTelemetry's log data model, the fields a local reader and an OTLP collector both know.
@@ -29,7 +31,8 @@ type Record struct {
 	Resource       map[string]string `json:"resource"`
 }
 
-// New is a logger writing records to w for the app id at version, at Info and above; more handlers, such as the telemetry feature's, get every record too.
+// New is a logger writing records to w for the app id at version, at Info and above, each with the actor and where it was read; more handlers, such as the telemetry feature's, get every record too.
+// No record holds a secret: every one goes through redacting, which takes out what the redact package says is secret, the license key in NW_LICENSE_KEY among it.
 // A person at a terminal reads each record as one plain line, "<id>: <body>", with a Problem's detail after it; anything else, a pipe, a file or a container's log, gets the JSON lines.
 func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	var h slog.Handler = &handler{out: &out{w: w}, level: slog.LevelInfo, human: terminal(w),
@@ -37,8 +40,20 @@ func New(w io.Writer, id, version string, more ...slog.Handler) *slog.Logger {
 	if len(more) > 0 {
 		h = fan(append([]slog.Handler{h}, more...))
 	}
-	return slog.New(h)
+	// Outermost, so no handler, the telemetry feature's neither, gets a secret (redact).
+	redact.License()
+	h = redacting{next: h}
+	// Read here, as the logger is made at start, so the first record never waits for git; the app is named first, as a logger may come before the app's commands, which name it too.
+	actor.SetApp(id)
+	who := actor.Who()
+	return slog.New(h).With(ActorKey, who.Name, ActorSourceKey, who.Source)
 }
+
+// ActorKey is the attribute every record carries: who runs the process (actor, G-STACK-20), so a reader of the log sees who did what.
+const ActorKey = "actor"
+
+// ActorSourceKey is the attribute beside ActorKey on every record: where the actor was read, env, git or os (contracts mankit/v5 log-record, as event/v2's actorsource).
+const ActorSourceKey = "actorsource"
 
 // out is a writer shared by a handler and every one derived from it, written one record at a time.
 type out struct {

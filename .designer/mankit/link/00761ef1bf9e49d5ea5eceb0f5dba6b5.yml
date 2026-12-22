@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 00761ef1bf9e49d5ea5eceb0f5dba6b5
+  name: LNK-36
+spec:
+  from: 1adabf56db5780efda3dd468ca687fba
+  to: 93ed1479a8b1816bd07adeb1cc093fd4
+  label: calls
+  description: |
+    list.Attach(events, module); nothing else: the feature never gates the stream or ends one.

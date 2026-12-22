@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 011486b0cf8faa59cbcfd4e8b339d955
+  name: LNK-48
+spec:
+  from: f1dac6494da526818f026ee313a9bfc8
+  to: 63ef070ea0ebe3e0761f24608f0aa9eb
+  label: calls
+  description: |
+    Locations calls home.ProductData.

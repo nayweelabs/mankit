@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 3362d23c5f2ead36ecbd0279a6ef964d
+  name: LNK-12
+spec:
+  from: 7a2df184614b22773cacf80bdfdcbe4d
+  to: 63ef070ea0ebe3e0761f24608f0aa9eb
+  label: calls
+  description: |
+    Path is home.File(app, "config.yaml") unless a folder is given.

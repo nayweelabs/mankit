@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: c28fa528acca889ec97f0513a01e838f
+  name: LNK-6
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: ed46a0c5348722c39ce4a46c1528dfd5
+  label: calls
+  description: |
+    queue.Change(ctx, change, write, readBack) for every change to the served thing, from its CLI and its server alike; List for <app> queue (README, Change queue).

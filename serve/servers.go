@@ -21,6 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -283,6 +284,8 @@ func (a App) readToken(dir string) (string, error) {
 	if t == "" {
 		return "", fmt.Errorf("%s holds no token: %s", path, renew)
 	}
+	// Known from here on, so no log record or event of this process ever holds it.
+	redact.Keep(t)
 	return t, nil
 }
 

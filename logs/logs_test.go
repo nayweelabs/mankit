@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -47,6 +48,16 @@ func TestARecordIsInOpenTelemetrysLogShape(t *testing.T) {
 	res := r["resource"].(map[string]any)
 	if res["service.name"] != "designer" || res["service.version"] != "9.0.0" {
 		t.Errorf("resource: %v", res)
+	}
+}
+
+// Every record names who runs the process (G-STACK-20), so a reader of the log sees who did what.
+func TestEveryRecordNamesTheActor(t *testing.T) {
+	var b bytes.Buffer
+	logs.New(&b, "shop", "1.0.0").With("addr", "127.0.0.1:7480").Info("serving")
+	attrs := records(t, &b)[0]["attributes"].(map[string]any)
+	if want := actor.Who().Name; want == "" || attrs[logs.ActorKey] != want {
+		t.Errorf("actor: %v, want %q", attrs[logs.ActorKey], want)
 	}
 }
 

@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: a065f52a1afe52a6869b73412a0bfbec
+  name: LNK-25
+spec:
+  from: de59ed0215bc895369ab1fdf74e52ab1
+  to: acf17e07ec021b79fe61dc65c08aee65
+  label: ships
+  sides: r-l
+  badge:
+    text: "3"
+    description: |
+      mankit compiled into the app's binary: no library file, no process of its own on the machine. A new mankit reaches an app only when the app is built again.

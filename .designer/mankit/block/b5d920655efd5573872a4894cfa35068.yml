@@ -1,0 +1,28 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: b5d920655efd5573872a4894cfa35068
+  name: CMP-CTX-FILES
+  title: The org's config and data folders
+spec:
+  place:
+    views:
+      - context
+    group: d19589634532d9364169bf7de00ddd82
+  ui-design:
+    styles:
+      - soft
+  caption:
+    - "`~/.config/elderlygate/<product id>/`"
+    - "`~/.local/share/elderlygate/<product id>/`"
+  description: |
+    Each app's files: `config.yaml`, `split`, `favorites` in its config
+    folder, and its data folder (`home`). `$XDG_CONFIG_HOME` and
+    `$XDG_DATA_HOME` move them; the same on Linux and macOS. `home.Migrate`
+    copies the old files once from the system's config folder
+    (`~/.config/<app>/` on Linux, `~/Library/Application Support/<app>/` on
+    macOS).
+  source:
+    where:
+      - README.md#where-the-files-are
+      - home/home.go

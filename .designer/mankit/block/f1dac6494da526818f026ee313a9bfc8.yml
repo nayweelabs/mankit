@@ -1,0 +1,20 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: f1dac6494da526818f026ee313a9bfc8
+  name: CMP-PREFS
+  title: "prefs"
+spec:
+  place:
+    group: 68a9af7ecd683f6d60d11b78f7904c6e
+  code:
+    implements: prefs/cli.go
+  caption:
+    - "get confirm, get locations"
+    - "Asker: ask, migrate, remember"
+  description: |
+    What every app adds beside settings/cli: get confirm, get locations,
+    and set config made to ask first and to take confirm.<type>. Asker
+    resolves the style, asks with ask.Change, runs the app's Migrate after
+    the yes, and saves never when the user asks to stop asking. --dry-run
+    asks and writes nothing.

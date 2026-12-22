@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 8ab38cc596371a7bd3bdd3ad220b362f
+  name: CMP-DEP-HUBMAN
+  title: "hubman"
+spec:
+  place:
+    views:
+      - deployment
+    group: 64da195f1cc66a18badaef0ae66f3893
+  caption:
+    - "binary, all but usercmd/cli"
+  description: |
+    The hubman binary, with mankit compiled in.

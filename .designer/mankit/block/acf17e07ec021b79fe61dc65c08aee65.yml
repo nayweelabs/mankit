@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: acf17e07ec021b79fe61dc65c08aee65
+  name: CMP-DEP-GITMAN
+  title: "gitman"
+spec:
+  place:
+    views:
+      - deployment
+    group: 64da195f1cc66a18badaef0ae66f3893
+  caption:
+    - "binary, every mankit package"
+  description: |
+    The gitman binary, with mankit compiled in.

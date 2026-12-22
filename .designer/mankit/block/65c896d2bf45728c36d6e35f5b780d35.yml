@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 65c896d2bf45728c36d6e35f5b780d35
+  name: CMP-DEP-PROXY
+  title: Go module proxy
+spec:
+  place:
+    views:
+      - deployment
+  caption:
+    - "`proxy.golang.org`"
+  description: |
+    Shared infrastructure outside every place: the Go toolchain fetches the
+    tagged module through it by default.

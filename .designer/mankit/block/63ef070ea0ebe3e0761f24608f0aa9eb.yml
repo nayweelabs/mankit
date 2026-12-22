@@ -1,0 +1,21 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 63ef070ea0ebe3e0761f24608f0aa9eb
+  name: CMP-HOME
+  title: "home"
+spec:
+  place:
+    group: 51391bd0a7a8ad22191d279f93946ccb
+  code:
+    implements: home/home.go
+  caption:
+    - "the org's config and data folders"
+    - "Migrate, Current, CopyOnce"
+  description: |
+    Dir, Data, Product, ProductData and File name the org's folders (XDG,
+    the same on Linux and macOS); a path and nothing more. Migrate copies
+    an app's old files once from the system's config folder and leaves a
+    mark; Current reads the old file until then; CopyOnce copies a file or
+    folder only where nothing is. The folder name is the one constant
+    home.Org.
