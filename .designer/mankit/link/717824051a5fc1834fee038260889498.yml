@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 717824051a5fc1834fee038260889498
+  name: LNK-10
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: abb7e7177fadf1321993d12a32528a9c
+  label: calls
+  description: |
+    theme.Resolve(app, flag, set) at start (README, theme).

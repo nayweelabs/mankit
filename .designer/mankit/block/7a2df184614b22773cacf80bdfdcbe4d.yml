@@ -1,0 +1,19 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 7a2df184614b22773cacf80bdfdcbe4d
+  name: CMP-CONFIGFILE
+  title: "internal/configfile"
+spec:
+  place:
+    group: 51391bd0a7a8ad22191d279f93946ccb
+  code:
+    implements: internal/configfile/configfile.go
+  caption:
+    - "where config.yaml is, and writing it whole"
+    - "temp file, sync, rename"
+  description: |
+    Path is the app's config.yaml (home.File unless a folder is given).
+    WriteFile replaces the real file behind any symlink through a synced
+    temp file and a rename, keeping its mode. Shared by ask, settings,
+    theme and usercmd.

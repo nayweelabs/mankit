@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 14c8c22bf53578c2654f0f81e453fd03
+  name: CMP-DEP-DESIGNER
+  title: "e-designer"
+spec:
+  place:
+    views:
+      - deployment
+    group: 968c2c1d90a4629adfcab8e433ad0e36
+  caption:
+    - "binary: ask, home"
+  description: |
+    The e-designer binary, run in its project's container (one board per project, Docker only), with those mankit packages compiled in.

@@ -1,0 +1,17 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 77cae558852c8421bd9684c7e51afbde
+  name: CMP-NOTICE
+  title: "notice"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: notice/notice.go
+  caption:
+    - "the status line's latest message"
+    - "first for a few seconds"
+  description: |
+    Puts the latest message first on the status line for a few seconds, so
+    copied 2 lines shows even over a search or a running action.

@@ -1,0 +1,10 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: ea37822de0ee192cf53b72c0217f38af
+  name: LNK-23
+spec:
+  from: de59ed0215bc895369ab1fdf74e52ab1
+  to: a5ee1e5ee74746d8cee163f7a7ce5914
+  label: ships
+  sides: r-l

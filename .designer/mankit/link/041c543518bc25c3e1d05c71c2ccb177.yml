@@ -1,0 +1,9 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 041c543518bc25c3e1d05c71c2ccb177
+  name: LNK-58
+spec:
+  from: 5c6ea519fbfe369f52c94d92dd3784f7
+  to: e7779dad253e9b6cab6777983b2c50e3
+  label: calls

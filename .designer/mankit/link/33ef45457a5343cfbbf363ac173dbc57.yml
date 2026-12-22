@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 33ef45457a5343cfbbf363ac173dbc57
+  name: LNK-60
+spec:
+  from: 6f1833a9cdc8db43203d1de9531cff76
+  to: a8f914f8760d5c36a8561d72b952e63d
+  label: calls
+  description: |
+    paste calls desktop.Paste().

@@ -1,0 +1,10 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 33c4e25852532278cd1bb8e54ef57010
+  name: LNK-16
+spec:
+  from: bd47698a41d13900f89516cf980cf843
+  to: 514fc46f1cf2756ccdaf89a16c19966c
+  label: imports
+  sides: l-r

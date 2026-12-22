@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: e746c51c5b5e1049cbc918216c8a05a0
+  name: LNK-59
+spec:
+  from: 103aee5ad05c1ce159c8e0637588aca0
+  to: 63ef070ea0ebe3e0761f24608f0aa9eb
+  label: calls
+  description: |
+    the split file is home.File(app, "split").

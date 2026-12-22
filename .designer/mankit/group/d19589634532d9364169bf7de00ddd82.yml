@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: d19589634532d9364169bf7de00ddd82
+  name: GRP-CTX-MACHINE
+  title: On the person's machine
+spec:
+  order: 3
+  ui-design:
+    styles:
+      - soft

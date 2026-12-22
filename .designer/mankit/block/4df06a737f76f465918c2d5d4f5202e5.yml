@@ -1,0 +1,18 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 4df06a737f76f465918c2d5d4f5202e5
+  name: CMP-CTX-KANBAN
+  title: kanban (kanban-app)
+spec:
+  place:
+    views:
+      - context
+    group: 0ea6fc951445d280c9ef766f7ad882c2
+  ui-design:
+    styles:
+      - soft
+  caption:
+    - "ask, helpout, home"
+  description: |
+    Imports ask, helpout and home. Product ID kanban, repository kanban-app.

@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 0fc3aaf60cf6ee147e51739fe011d042
+  name: LNK-2
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: 93ed1479a8b1816bd07adeb1cc093fd4
+  label: calls
+  description: |
+    features.New(list, store, closers...).WithLookup(lookup) is the app's feature list; a switchable part of the app is reached only through it (README, Features).

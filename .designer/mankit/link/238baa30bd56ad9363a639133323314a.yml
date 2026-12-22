@@ -1,0 +1,10 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 238baa30bd56ad9363a639133323314a
+  name: LNK-15
+spec:
+  from: b54afe182ce8048185ae48aa60f558fb
+  to: 514fc46f1cf2756ccdaf89a16c19966c
+  label: imports
+  sides: l-r

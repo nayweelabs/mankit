@@ -1,0 +1,13 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: 51391bd0a7a8ad22191d279f93946ccb
+  name: GRP-CONFIG
+  title: Config and files
+spec:
+  place:
+    group: 8921cfdb4b2990264fda74012c8d19fc
+  order: 12
+  ui-design:
+    styles:
+      - soft

@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 06e59584e3ad1085c371508622b9b93c
+  name: LNK-52
+spec:
+  from: 503b85a48c640b2d8122b74ccae7db59
+  to: 198ab0dd2655b04a90afb4de5a6d131e
+  label: calls
+  description: |
+    ask.Resolve picks the style of a change's type for the 428 gate; servers stop takes --yes (ask.Flag).

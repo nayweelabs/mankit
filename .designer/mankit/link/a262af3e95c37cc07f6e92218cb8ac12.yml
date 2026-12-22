@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: a262af3e95c37cc07f6e92218cb8ac12
+  name: LNK-37
+spec:
+  from: 1adabf56db5780efda3dd468ca687fba
+  to: 503b85a48c640b2d8122b74ccae7db59
+  label: calls
+  description: |
+    a serve.Part: Mount adds GET /api/events behind the guard, Changed hears each change, whatever its feature says (Ungated); serve.Stopping ends a stream.

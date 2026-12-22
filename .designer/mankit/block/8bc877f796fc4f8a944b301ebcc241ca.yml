@@ -1,0 +1,19 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 8bc877f796fc4f8a944b301ebcc241ca
+  name: CMP-PALETTE
+  title: "palette"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: palette/palette.go
+  caption:
+    - "command palette (: or ctrl+p)"
+    - "favorites; every setting a command"
+  description: |
+    The command palette over the app's own command type, and the footer's
+    favorites (saved in <app folder>/favorites). Settings makes a command
+    of every setting row; running one opens the Settings view on that row;
+    a setting is never starred.

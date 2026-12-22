@@ -1,0 +1,10 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 7c98cfbac9f909bcb90671071e2025f2
+  name: LNK-30
+spec:
+  from: a5ee1e5ee74746d8cee163f7a7ce5914
+  to: f9c157e17a6dee447f09a4f1645f3651
+  label: data
+  sides: r-l

@@ -1,0 +1,13 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: f6c4f942ea13ddc9ecea16a936d21263
+  name: GRP-TUI
+  title: TUI parts (bubbletea)
+spec:
+  place:
+    group: 8921cfdb4b2990264fda74012c8d19fc
+  order: 13
+  ui-design:
+    styles:
+      - soft

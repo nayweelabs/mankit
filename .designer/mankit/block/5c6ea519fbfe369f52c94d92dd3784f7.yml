@@ -1,0 +1,19 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 5c6ea519fbfe369f52c94d92dd3784f7
+  name: CMP-SETTINGSCLI
+  title: "settings/cli"
+spec:
+  place:
+    group: 68a9af7ecd683f6d60d11b78f7904c6e
+  code:
+    implements: settings/cli/cli.go
+  caption:
+    - "<app> get config, <app> set config"
+    - "-o table, json or yaml"
+  description: |
+    Adds get config (every key, its value and whether it is set or the
+    default) and set config <key> <value> under the app's get and set.
+    AddToE reports a clash with an existing config command or -o flag
+    instead of working around it.

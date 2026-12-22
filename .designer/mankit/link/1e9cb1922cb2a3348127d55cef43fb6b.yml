@@ -1,0 +1,9 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 1e9cb1922cb2a3348127d55cef43fb6b
+  name: LNK-43
+spec:
+  from: 77cae558852c8421bd9684c7e51afbde
+  to: abb7e7177fadf1321993d12a32528a9c
+  label: calls

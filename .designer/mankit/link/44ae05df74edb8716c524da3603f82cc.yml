@@ -1,0 +1,10 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 44ae05df74edb8716c524da3603f82cc
+  name: LNK-27
+spec:
+  from: de59ed0215bc895369ab1fdf74e52ab1
+  to: 878cddf7ec28292925184e86d1e643c9
+  label: ships
+  sides: r-l

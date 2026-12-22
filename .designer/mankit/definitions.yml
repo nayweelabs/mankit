@@ -1,14 +1,18 @@
-apiVersion: elderlygate/designer/design/v2
+apiVersion: naywee/designer/design/v4
 kind: Definitions
 metadata:
   id: definitions
 spec:
   vocabulary:
     link-label:
-      - calls
-      - imports
-      - data
-      - ships
+      - value: calls
+        note: one package imports and calls another
+      - value: imports
+        note: an app or a developer takes mankit's packages into its Go module
+      - value: data
+        note: files, clipboard text or a URL handed to something on the machine
+      - value: ships
+        note: a tagged version travels towards an app's build, or is compiled into its binary
       - related
   features:
     edges:
@@ -29,3 +33,329 @@ spec:
           by: link-label
           values:
             - related
+  colors:
+    blocker-bar:
+      light: "#ff2d46"
+      dark: "#ff2d46"
+    critical-bar:
+      light: "#e5484d"
+      dark: "#e5484d"
+    high-bar:
+      light: "#f76b15"
+      dark: "#f76b15"
+    medium-bar:
+      light: "#ffcc00"
+      dark: "#ffcc00"
+    low-bar:
+      light: "#6b7280"
+      dark: "#6b7280"
+  styles:
+    link-calls:
+      line-color: ink
+      line-style: solid
+      line-width: thin
+      text: calls
+    link-imports:
+      line-color: warn
+      line-style: solid
+      line-width: thin
+      text: imports
+    link-data:
+      line-color: teal
+      line-style: solid
+      line-width: thin
+      text: data
+    link-ships:
+      line-color: violet
+      line-style: solid
+      line-width: thin
+      text: ships
+    severity-blocker:
+      edge-color: blocker-bar
+    severity-critical:
+      edge-color: critical-bar
+    severity-high:
+      edge-color: high-bar
+    severity-medium:
+      edge-color: medium-bar
+    severity-low:
+      edge-color: low-bar
+  rules:
+    - id: kind-block
+      description: A building block is drawn plain, a panel with a line border.
+      given:
+        kind: Block
+      when: "*"
+      then:
+        styles: plain
+    - id: kind-block-icon
+      description: A building block's icon, the plain block's built-in icon, before its title and where its kind is listed, such as the menu, a count or a group's list; a rule by its role gives another.
+      given:
+        kind: Block
+      when: "*"
+      then:
+        styles: kind-block-icon
+    - id: kind-contradiction
+      description: A contradiction is drawn in its kind's palette.
+      given:
+        kind: Contradiction
+      when: "*"
+      then:
+        styles: kind-contradiction
+    - id: kind-risk
+      description: A risk is drawn in its kind's palette.
+      given:
+        kind: Risk
+      when: "*"
+      then:
+        styles: kind-risk
+    - id: kind-open
+      description: An open point is drawn in its kind's palette.
+      given:
+        kind: Open
+      when: "*"
+      then:
+        styles: kind-open
+    - id: kind-question
+      description: A question is drawn in its kind's palette.
+      given:
+        kind: Question
+      when: "*"
+      then:
+        styles: kind-question
+    - id: kind-suggestion
+      description: A suggestion is drawn in its kind's palette.
+      given:
+        kind: Suggestion
+      when: "*"
+      then:
+        styles: kind-suggestion
+    - id: kind-adr
+      description: An ADR is drawn in its kind's palette.
+      given:
+        kind: Adr
+      when: "*"
+      then:
+        styles: kind-adr
+    - id: kind-group
+      description: A group is drawn soft, the canvas inside a thin line, so the blocks it holds stand out; a project's rule after it, or a group's own styles, change it.
+      given:
+        kind: Group
+      when: "*"
+      then:
+        styles: soft
+    - id: role-actor
+      description: A block with the role actor is not drawn by its role in this design.
+      given:
+        kind: Block
+      when: "*"
+      then: {}
+    - id: role-interface
+      description: A block that is a way in, an interface, shows a screen before its title.
+      given:
+        kind: Block
+        role: interface
+      when: "*"
+      then:
+        styles: role-interface
+    - id: role-handler
+      description: A block that does the work, a handler, shows a service before its title.
+      given:
+        kind: Block
+        role: handler
+      when: "*"
+      then:
+        styles: role-handler
+    - id: role-adapter
+      description: A block that talks to the outside, an adapter, shows a plug before its title.
+      given:
+        kind: Block
+        role: adapter
+      when: "*"
+      then:
+        styles: role-adapter
+    - id: severity-blocker
+      description: A blocker thing has a bar down its edge in blocker-bar, as design/v2 drew it.
+      given: "*"
+      when:
+        severity: blocker
+      then:
+        styles: severity-blocker
+    - id: severity-critical
+      description: A critical thing has a bar down its edge in critical-bar, as design/v2 drew it.
+      given: "*"
+      when:
+        severity: critical
+      then:
+        styles: severity-critical
+    - id: severity-high
+      description: A high thing has a bar down its edge in high-bar, as design/v2 drew it.
+      given: "*"
+      when:
+        severity: high
+      then:
+        styles: severity-high
+    - id: severity-medium
+      description: A medium thing has a bar down its edge in medium-bar, as design/v2 drew it.
+      given: "*"
+      when:
+        severity: medium
+      then:
+        styles: severity-medium
+    - id: severity-low
+      description: A low thing has a bar down its edge in low-bar, as design/v2 drew it.
+      given: "*"
+      when:
+        severity: low
+      then:
+        styles: severity-low
+    - id: status-open
+      description: An open thing carries its letter.
+      given:
+        kind:
+          - Block
+          - Contradiction
+          - Risk
+          - Open
+          - Question
+          - Suggestion
+          - Adr
+      when:
+        status: open
+      then:
+        styles: status-open
+    - id: status-decided
+      description: A decided thing is ticked.
+      given:
+        kind:
+          - Block
+          - Contradiction
+          - Risk
+          - Open
+          - Question
+          - Suggestion
+          - Adr
+      when:
+        status: decided
+      then:
+        styles: status-decided
+    - id: status-parked
+      description: A parked thing is set aside.
+      given:
+        kind:
+          - Block
+          - Contradiction
+          - Risk
+          - Open
+          - Question
+          - Suggestion
+          - Adr
+      when:
+        status: parked
+      then:
+        styles: status-parked
+    - id: status-dropped
+      description: A dropped thing is struck through and faded hardest.
+      given:
+        kind:
+          - Block
+          - Contradiction
+          - Risk
+          - Open
+          - Question
+          - Suggestion
+          - Adr
+      when:
+        status: dropped
+      then:
+        styles: status-dropped
+    - id: border-parked
+      description: A parked thing has a dashed border, as v10 drew it.
+      given:
+        kind:
+          - Block
+          - Contradiction
+          - Risk
+          - Open
+          - Question
+          - Suggestion
+          - Adr
+      when:
+        status: parked
+      then:
+        styles: border-aside
+    - id: border-dropped
+      description: A dropped thing has a dotted border, as v10 drew it.
+      given:
+        kind:
+          - Block
+          - Contradiction
+          - Risk
+          - Open
+          - Question
+          - Suggestion
+          - Adr
+      when:
+        status: dropped
+      then:
+        styles: border-gone
+    - id: border-block
+      description: A block's border stays solid whatever its status, as v10 drew it; it comes after the two rules above.
+      given:
+        kind: Block
+      when: "*"
+      then:
+        styles: border-solid
+    - id: link-calls
+      description: "A calls line: one package imports and calls another."
+      given:
+        kind: Link
+      when:
+        label: calls
+      then:
+        styles: link-calls
+    - id: link-related
+      description: A related line is dashed, since it bears on a finding rather than carrying a request.
+      given:
+        kind: Link
+      when:
+        label: related
+      then:
+        styles: link-related
+    - id: settled-off-block
+      description: Every settled thing is off the blocks it is attached to, their count and their chips; a later rule with onBlock shown brings it back.
+      given: "*"
+      when:
+        settled: true
+      then:
+        onBlock: hidden
+    - id: tags-labels
+      description: Each label a person writes on a thing (its tags) shows as a style label beside its title.
+      given: "*"
+      when: "*"
+      then:
+        styles: tags-labels
+    - id: link-imports
+      description: "A imports line: an app or a developer takes mankit's packages into its Go module."
+      given:
+        kind: Link
+      when:
+        label: imports
+      then:
+        styles: link-imports
+    - id: link-data
+      description: "A data line: files, clipboard text or a URL handed to something on the machine."
+      given:
+        kind: Link
+      when:
+        label: data
+      then:
+        styles: link-data
+    - id: link-ships
+      description: "A ships line: a tagged version travels towards an app's build, or is compiled into its binary."
+      given:
+        kind: Link
+      when:
+        label: ships
+      then:
+        styles: link-ships

@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 5fc3831d62eb684c7cc4803018952011
+  name: LNK-38
+spec:
+  from: 97d7b98dba171d8a3e3d29ce379dbf74
+  to: 198ab0dd2655b04a90afb4de5a6d131e
+  label: calls
+  description: |
+    Execute checks errors.Is(err, ask.ErrRefused) for exit 3.

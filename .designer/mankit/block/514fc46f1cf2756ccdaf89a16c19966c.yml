@@ -1,0 +1,24 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 514fc46f1cf2756ccdaf89a16c19966c
+  name: CMP-MANKIT
+  title: "**mankit**"
+spec:
+  place:
+    views:
+      - context
+  ui-design:
+    styles:
+      - emphasis
+  caption:
+    - "Go module `github.com/tugbayatilla/mankit/v3`"
+    - "settings, help, asking, widgets, palette"
+  description: |
+    The Go library the org's apps share: a change here reaches every app
+    instead of being made in each. No binary, no process of its own; it runs
+    inside whichever app imports it.
+  source:
+    where:
+      - README.md
+      - go.mod

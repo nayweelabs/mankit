@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: e025e1ec806bd289177d24516ca601a5
+  name: LNK-9
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: 5c6ea519fbfe369f52c94d92dd3784f7
+  label: calls
+  description: |
+    cli.AddTo(root, keys, path) (README, Settings).

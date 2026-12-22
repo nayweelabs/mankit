@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: 0ea6fc951445d280c9ef766f7ad882c2
+  name: GRP-CTX-APPS
+  title: Other products that import it
+spec:
+  order: 2
+  ui-design:
+    styles:
+      - soft

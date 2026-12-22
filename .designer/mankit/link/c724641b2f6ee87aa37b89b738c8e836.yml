@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: c724641b2f6ee87aa37b89b738c8e836
+  name: LNK-40
+spec:
+  from: 514fc46f1cf2756ccdaf89a16c19966c
+  to: f99890278cb16ccf002f109bb06e73a5
+  label: data
+  sides: b-t
+  badge:
+    text: "4"
+    description: |
+      Copied text out as OSC 52 on the terminal and to the system clipboard tool; pasted text back from that tool.

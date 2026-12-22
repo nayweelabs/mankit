@@ -1,0 +1,16 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: f67bf2ff1cb27d8ebddd9097dd99339c
+  name: CMP-LIGHT
+  title: "light"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: light/light.go
+  caption:
+    - "the header's traffic light"
+    - "focused, refreshing, not updating"
+  description: |
+    Green focused, yellow refreshing in the background, red not updating.

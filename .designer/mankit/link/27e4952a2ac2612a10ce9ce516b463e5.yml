@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 27e4952a2ac2612a10ce9ce516b463e5
+  name: LNK-8
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: e7779dad253e9b6cab6777983b2c50e3
+  label: calls
+  description: |
+    settings.Keys and settings.Path (README, Settings).
