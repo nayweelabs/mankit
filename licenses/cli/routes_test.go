@@ -115,7 +115,7 @@ func TestHTTPShowIsTheCLIAnswer(t *testing.T) {
 	}{
 		{"free", func(*world) {}, licenses.StateFree},
 		{"trial", func(w *world) { w.note("2026-12-03") }, licenses.StateTrial},
-		{"licensed", func(w *world) { w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06")) }, licenses.StateLicensed},
+		{"licensed", func(w *world) { w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06")) }, licenses.StateLicensed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t, "2026-12-07")
@@ -144,7 +144,7 @@ func TestHTTPShowIsTheCLIAnswer(t *testing.T) {
 // GET .../licenses and .../licenses/{id} are the CLI's `license list -o json` and `license show <id> -o json`, byte for byte, a LicenseList and a License of contracts mankit/v3; an id with no license is a problem/v1 not_found.
 func TestHTTPListAndShowIDAreTheCLIAnswers(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	w.putApp(w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06"))
 	w.write(filepath.Join(w.appDir(), "licenses", "junk.license"), []byte("garbage"))
 	h := w.server()
@@ -280,7 +280,7 @@ func TestHTTPAddRefusesWhatItCannotTake(t *testing.T) {
 // POST .../{id}/use asks the CLI's question and makes the license active on the yes; a license not there is not_found and one refused is refused, unasked.
 func TestHTTPUseAsksAndChooses(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	w.putApp(w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06"))
 	w.putApp([]byte(`{"metadata":{"id":"broken"}}`))
 	h := w.server()
@@ -312,7 +312,7 @@ func TestHTTPUseAsksAndChooses(t *testing.T) {
 // DELETE .../{id} asks the CLI's question, takes the license away on the yes and leaves the trial; a license not there is not_found, unasked.
 func TestHTTPRemoveAsksAndLeavesTheTrial(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	w.note("2026-12-03")
 	h := w.server()
 	target := cli.ListPath + "/acme-2026"
@@ -340,7 +340,7 @@ func TestHTTPRemoveAsksAndLeavesTheTrial(t *testing.T) {
 // A failure that is not a refusal or a missing license, here a config folder that cannot be found, still asks, and a script's yes is answered with the error: nothing is kept or removed.
 func TestHTTPChangeWithAnotherFailureWritesNothing(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	kept := w.license([]string{"events"}, "2026-11-06", "2027-11-06")
+	kept := w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06")
 	w.putOrg(kept)
 	h := w.server()
 	file := filepath.Join(w.org, "licenses", "acme-2026.license")
@@ -367,7 +367,7 @@ func TestHTTPChangeWithAnotherFailureWritesNothing(t *testing.T) {
 // A license arriving between serve's look at a use or remove of a license not there and the handler changes nothing: the request was never asked, so it is refused, reason changed, and sending it again asks.
 func TestHTTPUnaskedChangeIsRefusedWhenTheLicenseArrivesMeanwhile(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	h := w.server()
 	ada := w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06")
 	for _, c := range []struct{ method, target string }{{http.MethodPost, cli.ListPath + "/ada-2026/use"}, {http.MethodDelete, cli.ListPath + "/ada-2026"}} {

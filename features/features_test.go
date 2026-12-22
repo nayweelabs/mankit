@@ -38,7 +38,7 @@ func states(t *testing.T, l *features.List) []features.State {
 }
 
 func TestEveryFeatureIsOnUntilSomethingClosesIt(t *testing.T) {
-	want := []features.State{{Feature: all[0], On: true}, {Feature: all[1], On: true}, {Feature: features.MCP, On: true}}
+	want := []features.State{{Feature: all[0], On: true}, {Feature: all[1], On: true}, {Feature: features.MCP, On: true}, {Feature: features.StreamingLogs, On: true}}
 	if got := states(t, features.New(all, memory())); !reflect.DeepEqual(got, want) {
 		t.Fatalf("states = %+v", got)
 	}
@@ -69,7 +69,7 @@ func TestTheSwitchIsNamedFirstWhenSeveralClose(t *testing.T) {
 func TestAnUnknownIdIsRefusedWithTheListAndNothingIsKept(t *testing.T) {
 	kept := false
 	l := features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { kept = true; return nil }})
-	if err := l.Set("nope", false); err == nil || err.Error() != `unknown feature "nope"; the features are edit, export, mcp` || kept {
+	if err := l.Set("nope", false); err == nil || err.Error() != `unknown feature "nope"; the features are edit, export, mcp, streaming-logs` || kept {
 		t.Fatalf("err = %v, kept = %v", err, kept)
 	}
 }
@@ -479,14 +479,14 @@ func TestTierOrFreeNamesAnEmptyTierFree(t *testing.T) {
 
 // Locked is true only for an enterprise feature a closer by License closes, never a free one, nor the switch or the default, whatever the order of the closers.
 func TestLockedIsWhatNoSwitchOpensInAnyOrderOfClosers(t *testing.T) {
-	feats := []features.Feature{{ID: "edit"}, {ID: "sync", StartsOff: true, Tier: features.Enterprise}, {ID: "events", Tier: features.Enterprise}}
+	feats := []features.Feature{{ID: "edit"}, {ID: "sync", StartsOff: true, Tier: features.Enterprise}, {ID: "publishing-events", Tier: features.Enterprise}}
 	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"edit", "sync"}, nil }}
-	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"sync", "events"}, nil }}
+	public := features.Closer{By: "public", Closed: func() ([]string, error) { return []string{"sync", "publishing-events"}, nil }}
 	for name, closers := range map[string][]features.Closer{"license first": {license, public}, "license last": {public, license}} {
 		store := memory("edit", "sync")
 		store.On = func() ([]string, error) { return nil, nil }
 		list := features.New(feats, store, closers...)
-		for id, want := range map[string]bool{"edit": false, "sync": true, "events": false} {
+		for id, want := range map[string]bool{"edit": false, "sync": true, "publishing-events": false} {
 			if locked, err := list.Locked(id); err != nil || locked != want {
 				t.Fatalf("%s: %s locked %v, %v; want %v", name, id, locked, err, want)
 			}
@@ -633,7 +633,23 @@ func TestEveryListHoldsMCP(t *testing.T) {
 	}
 	t.Setenv(offVariable("mcp"), "true")
 	got := states(t, features.New(all, memory(), features.EnvOff(all, offVariable)))
-	if last := got[len(got)-1]; last.ID != "mcp" || last.On || last.By != features.Env || last.Tier != features.Enterprise {
+	if last := got[len(got)-2]; last.ID != "mcp" || last.On || last.By != features.Env || last.Tier != features.Enterprise {
 		t.Fatalf("mcp = %+v, want enterprise, off by env", last)
+	}
+}
+
+// streaming-logs is mankit's own free feature in every list (ADR-E9): an app naming it too is refused, its variable closes it, and a license never does.
+func TestEveryListHoldsStreamingLogs(t *testing.T) {
+	if _, err := features.New([]features.Feature{{ID: features.StreamingLogs.ID, Title: "Mine", Covers: "free"}}, memory()).States(); err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatalf("an app naming streaming-logs: %v", err)
+	}
+	locking := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{features.StreamingLogs.ID}, nil }}
+	if on, err := features.New(all, memory(), locking).On(features.StreamingLogs.ID); err != nil || !on {
+		t.Fatalf("a license closing streaming-logs: on %v, %v", on, err)
+	}
+	t.Setenv(offVariable(features.StreamingLogs.ID), "true")
+	got := states(t, features.New(all, memory(), features.EnvOff(all, offVariable)))
+	if last := got[len(got)-1]; last.ID != features.StreamingLogs.ID || last.On || last.By != features.Env || last.TierOrFree() != features.Free {
+		t.Fatalf("streaming-logs = %+v, want free, off by env", last)
 	}
 }

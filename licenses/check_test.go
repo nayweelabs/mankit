@@ -22,7 +22,7 @@ import (
 
 var all = []features.Feature{
 	{ID: "edit", Title: "Change a design", Covers: "apply and edit"},
-	{ID: "events", Title: "Live events", Covers: "the /api/events stream", Tier: features.Enterprise},
+	{ID: "publishing-events", Title: "Live events", Covers: "the /api/events stream", Tier: features.Enterprise},
 	{ID: "sync", Title: "Sync designs", Covers: "designs on several machines", Tier: features.Enterprise},
 }
 
@@ -151,7 +151,7 @@ func noteOn(app, on string) []byte {
 func TestWithNoLicenseOnlyFreeFeaturesRun(t *testing.T) {
 	org(t)
 	_, release, _ := signer(t)
-	if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit"}) {
+	if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", features.StreamingLogs.ID}) {
 		t.Fatalf("on = %v", got)
 	}
 }
@@ -161,10 +161,10 @@ func TestALicenseOpensWhatItNamesUntilItsLastDay(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	put(t, orgFile(t, "acme-2026"), sign(t, k, license))
-	if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "events"}) {
+	if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "publishing-events", features.StreamingLogs.ID}) {
 		t.Fatalf("on = %v", got)
 	}
-	if got := on(t, list(checker(t, release, "2027-11-07"))); !slices.Equal(got, []string{"edit"}) {
+	if got := on(t, list(checker(t, release, "2027-11-07"))); !slices.Equal(got, []string{"edit", features.StreamingLogs.ID}) {
 		t.Fatalf("on after its last day = %v", got)
 	}
 	f := found(t, release, "2026-11-19")
@@ -187,11 +187,11 @@ func TestMCPOpensByTheTrialOrALicenseNamingIt(t *testing.T) {
 	if !open("2026-11-19") {
 		t.Fatal("mcp closed while the trial runs")
 	}
-	put(t, appFile(t, "designer", "no-mcp"), sign(t, k, named("no-mcp", "2026-11-01", "events")))
+	put(t, appFile(t, "designer", "no-mcp"), sign(t, k, named("no-mcp", "2026-11-01", "publishing-events")))
 	if open("2026-12-01") {
 		t.Fatal("mcp open after the trial by a license that does not name it")
 	}
-	put(t, appFile(t, "designer", "with-mcp"), sign(t, k, named("with-mcp", "2026-11-02", "events", "mcp")))
+	put(t, appFile(t, "designer", "with-mcp"), sign(t, k, named("with-mcp", "2026-11-02", "publishing-events", "mcp")))
 	if !open("2026-12-01") {
 		t.Fatal("mcp closed by a license that names it")
 	}
@@ -206,11 +206,11 @@ func TestAProFeatureIsLockedWithoutALicenseAndOpenedByTheTrial(t *testing.T) {
 		c := checkerOf(t, "acme-app", release, today, 1)
 		return on(t, features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(tiered)))
 	}
-	if got := open("2026-11-19"); !slices.Equal(got, []string{"edit"}) {
+	if got := open("2026-11-19"); !slices.Equal(got, []string{"edit", features.StreamingLogs.ID}) {
 		t.Fatalf("on with no license and no trial = %v", got)
 	}
 	put(t, appPath(t, "acme-app", "trial"), noteOn("acme-app", "2026-11-15"))
-	if got := open("2026-11-19"); !slices.Equal(got, []string{"edit", "export", "sync", features.MCP.ID}) {
+	if got := open("2026-11-19"); !slices.Equal(got, []string{"edit", "export", "sync", features.MCP.ID, features.StreamingLogs.ID}) {
 		t.Fatalf("on while the trial runs = %v", got)
 	}
 	f, err := checkerOf(t, "acme-app", release, "2026-11-19", 1).Read()
@@ -229,7 +229,7 @@ func TestALicenseNamingATierOpensItsFeatures(t *testing.T) {
 	tiers := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}, {ID: "sync", Title: "Sync", Covers: "copies", Tier: features.Enterprise}}
 	put(t, appFile(t, "acme-app", "acme-tier"), sign(t, k, tiered(features.Pro)))
 	c := checkerOf(t, "acme-app", release, "2026-12-02", 1)
-	if got := on(t, features.New(tiers, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(tiers))); !slices.Equal(got, []string{"edit", "export"}) {
+	if got := on(t, features.New(tiers, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(tiers))); !slices.Equal(got, []string{"edit", "export", features.StreamingLogs.ID}) {
 		t.Fatalf("on with tier pro = %v", got)
 	}
 	f, err := c.Read()
@@ -246,11 +246,11 @@ func TestALicenseThatNamesLinesOpensThoseLinesOnly(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	put(t, appFile(t, "designer", "acme-perpetual"), sign(t, k, perpetual))
-	if got := on(t, list(checkerOf(t, "designer", release, "2030-01-01", 1))); !slices.Equal(got, []string{"edit", "events", "sync"}) {
+	if got := on(t, list(checkerOf(t, "designer", release, "2030-01-01", 1))); !slices.Equal(got, []string{"edit", "publishing-events", "sync", features.StreamingLogs.ID}) {
 		t.Fatalf("on in Designer 1 = %v", got)
 	}
 	c := checkerOf(t, "designer", release, "2030-01-01", 2)
-	if got := on(t, list(c)); !slices.Equal(got, []string{"edit"}) {
+	if got := on(t, list(c)); !slices.Equal(got, []string{"edit", features.StreamingLogs.ID}) {
 		t.Fatalf("on in Designer 2 = %v", got)
 	}
 	if f, _ := c.Read(); active(f) != "acme-perpetual" || f.Taken[0].Running() {
@@ -303,13 +303,13 @@ func TestAFileItCannotTakeIsRefusedWithItsFile(t *testing.T) {
 func TestWithNoChoiceTheNewestIsActive(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
-	put(t, orgFile(t, "newest"), sign(t, k, named("newest", "2026-11-10", "events")))
+	put(t, orgFile(t, "newest"), sign(t, k, named("newest", "2026-11-10", "publishing-events")))
 	put(t, appFile(t, "designer", "older"), sign(t, k, named("older", "2026-11-01", "sync")))
 	f := found(t, release, "2026-11-19")
 	if active(f) != "newest" || f.Chosen != "" || len(f.Taken) != 2 || f.Taken[0].ID != "older" || f.Taken[0].Place != licenses.PlaceApp {
 		t.Fatalf("found = %+v", f)
 	}
-	if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "events"}) {
+	if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "publishing-events", features.StreamingLogs.ID}) {
 		t.Fatalf("on = %v, want only what the active license opens", got)
 	}
 }
@@ -321,12 +321,12 @@ func TestTheChosenLicenseNeverSwitchesByItself(t *testing.T) {
 		want string
 	}{
 		"ended": {func(t *testing.T, k keys) {
-			l := named("chosen", "2026-01-01", "events")
+			l := named("chosen", "2026-01-01", "publishing-events")
 			l.Until = day("2026-11-01")
 			put(t, appFile(t, "designer", "chosen"), sign(t, k, l))
 		}, "chosen"},
 		"refused": {func(t *testing.T, k keys) {
-			put(t, appFile(t, "designer", "chosen"), edit(t, sign(t, k, named("chosen", "2026-01-01", "events")), func(f map[string]any) {
+			put(t, appFile(t, "designer", "chosen"), edit(t, sign(t, k, named("chosen", "2026-01-01", "publishing-events")), func(f map[string]any) {
 				f["spec"].(map[string]any)["signature"] = "AAAA"
 			}))
 		}, ""},
@@ -335,7 +335,7 @@ func TestTheChosenLicenseNeverSwitchesByItself(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			org(t)
 			k, release, _ := signer(t)
-			put(t, orgFile(t, "other"), sign(t, k, named("other", "2026-11-10", "events", "sync")))
+			put(t, orgFile(t, "other"), sign(t, k, named("other", "2026-11-10", "publishing-events", "sync")))
 			c.put(t, k)
 			put(t, appPath(t, "designer", "license-active"), []byte("chosen\n"))
 			put(t, appPath(t, "designer", "trial"), noteOn("designer", "2026-11-15"))
@@ -343,7 +343,7 @@ func TestTheChosenLicenseNeverSwitchesByItself(t *testing.T) {
 			if f.Chosen != "chosen" || active(f) != c.want {
 				t.Fatalf("found = %+v", f)
 			}
-			if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "events", "sync", "mcp"}) {
+			if got := on(t, list(checker(t, release, "2026-11-19"))); !slices.Equal(got, []string{"edit", "publishing-events", "sync", "mcp", features.StreamingLogs.ID}) {
 				t.Fatalf("on = %v, want the trial's", got)
 			}
 			for _, ft := range all[1:] {
@@ -432,7 +432,7 @@ func TestAddKeepsTheLicenseInItsPlaceAndChoosesItHere(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	ctx := context.Background()
-	both := named("both", "2026-11-01", "events")
+	both := named("both", "2026-11-01", "publishing-events")
 	both.Products["kanban"] = []string{"sync"}
 	put(t, appPath(t, "kanban", "license-active"), []byte("kanban-own\n"))
 	for _, c := range []struct {
@@ -469,7 +469,7 @@ func TestAddWritesNothingItCannotTake(t *testing.T) {
 	k, release, _ := signer(t)
 	other := named("acme-kanban", "2026-11-01")
 	other.Products = map[string][]string{"kanban": {"sync"}}
-	slash := named("acme/2026", "2026-11-01", "events")
+	slash := named("acme/2026", "2026-11-01", "publishing-events")
 	for raw, want := range map[string]string{
 		string(signAs(t, k, oldAPIVersion, oldOrg)):             licenses.ReasonUnreadable,
 		string(sign(t, k, other)):                               licenses.ReasonWrongPlace,
@@ -529,7 +529,7 @@ func TestUseChoosesOneOfTheAppsLicenses(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	ctx := context.Background()
-	put(t, orgFile(t, "newest"), sign(t, k, named("newest", "2026-11-10", "events")))
+	put(t, orgFile(t, "newest"), sign(t, k, named("newest", "2026-11-10", "publishing-events")))
 	put(t, appFile(t, "designer", "older"), sign(t, k, named("older", "2026-11-01", "sync")))
 	put(t, appFile(t, "designer", "broken"), []byte("not json"))
 	c := checker(t, release, "2026-11-19")
@@ -556,7 +556,7 @@ func TestRemoveTakesOneLicenseAndClearsItsChoice(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	ctx := context.Background()
-	put(t, orgFile(t, "newest"), sign(t, k, named("newest", "2026-11-10", "events")))
+	put(t, orgFile(t, "newest"), sign(t, k, named("newest", "2026-11-10", "publishing-events")))
 	put(t, appFile(t, "designer", "older"), sign(t, k, named("older", "2026-11-01", "sync")))
 	put(t, appPath(t, "designer", "trial"), noteOn("designer", "2026-11-15"))
 	put(t, appPath(t, "kanban", "license-active"), []byte("older\n"))
@@ -635,7 +635,7 @@ func TestRemoveTakesOnlyWhatWasShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := named("acme-2026", "2026-11-02", "events")
+	changed := named("acme-2026", "2026-11-02", "publishing-events")
 	put(t, orgFile(t, "acme-2026"), sign(t, k, changed))
 	var p *problem.Problem
 	if err := c.Remove(context.Background(), shown); !errors.As(err, &p) || p.Reason != store.ReasonChanged {
@@ -656,7 +656,7 @@ func TestALicenseBeforeItsFirstDayOpensNothing(t *testing.T) {
 	org(t)
 	k, release, _ := signer(t)
 	put(t, orgFile(t, "acme-2026"), sign(t, k, license))
-	if got := on(t, list(checker(t, release, "2026-11-05"))); !slices.Equal(got, []string{"edit"}) {
+	if got := on(t, list(checker(t, release, "2026-11-05"))); !slices.Equal(got, []string{"edit", features.StreamingLogs.ID}) {
 		t.Fatalf("on before its first day = %v", got)
 	}
 }
@@ -723,7 +723,7 @@ func TestAChoiceThatIsAFolderNamesNothing(t *testing.T) {
 	if err != nil || active(f) != "" || f.Chosen != "" || len(f.Taken) != 1 {
 		t.Fatalf("found = %+v, %v", f, err)
 	}
-	if got := on(t, list(c)); !slices.Equal(got, []string{"edit"}) {
+	if got := on(t, list(c)); !slices.Equal(got, []string{"edit", features.StreamingLogs.ID}) {
 		t.Fatalf("on = %v, want no license active", got)
 	}
 	shown, err := c.Removing("acme-2026")
@@ -782,7 +782,7 @@ func TestAChoiceTheStoreCannotReadRefusesUseAndAdd(t *testing.T) {
 			if err != nil || active(f) != "" || f.Chosen != "" || len(f.Taken) != 1 {
 				t.Fatalf("found = %+v, %v", f, err)
 			}
-			if got := on(t, list(c)); !slices.Equal(got, []string{"edit"}) {
+			if got := on(t, list(c)); !slices.Equal(got, []string{"edit", features.StreamingLogs.ID}) {
 				t.Fatalf("on = %v, want no license active", got)
 			}
 			refusesByHand(t, c, path, sign(t, k, license))

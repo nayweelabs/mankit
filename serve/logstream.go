@@ -18,7 +18,7 @@ import (
 )
 
 // Console is the feature of the page's console for an app's list: the Events and Logs tabs in the page, a pro feature, so a pro or enterprise license or the trial opens it.
-// It gates the page alone, which reads it from the feature list: GET LogsPath and GET EventsPath are every signed-in caller's on every tier, as server logs and server events are.
+// It gates the page alone, which reads it from the feature list: GET LogsPath and GET EventsPath are gated by their own free features, streaming-logs (features.StreamingLogs) and streaming-events (events.Feature).
 // An app adds it to its features once its contract answers mankit/v5 (CheckFeatures).
 var Console = features.Feature{ID: "console", Title: "Console in the page", Covers: "the page's console: its live events and the server's log", Tier: features.Pro}
 
@@ -41,15 +41,15 @@ var logPlace = regexp.MustCompile(`^[0-9a-f]{12}:[0-9]+$`)
 // ReasonBadLogFilter is the reason a log stream is refused with when ?since or ?level is not one server logs takes.
 const ReasonBadLogFilter = "bad_log_filter"
 
-// logHeartbeat is how often an idle log stream gets a comment.
+// logHeartbeat is how often an idle log stream gets a comment, and the feature streaming-logs is asked again.
 var logHeartbeat = 15 * time.Second
 
-// logStream is GET LogsPath, every signed-in caller's on every tier: the log at path read as server logs reads it, each record scrubbed of secrets, as Server-Sent Events (contracts mankit/v5 log-record).
+// logStream is GET LogsPath, served while the feature streaming-logs is on (features.StreamingLogs), free on every tier: the log at path read as server logs reads it, each record scrubbed of secrets, as Server-Sent Events (contracts mankit/v5 log-record).
 // It sends the newest ?replay records (LogReplay without it) from ?since on, of ?level and above, each with its place in the log as its id (logPos, <generation>:<offset>), then the replayed comment, then each new record, across rotations;
 // with Last-Event-ID, every record after that place, exactly though the log rotated since, at most MaxLogReplay of them: past that, the gap record (LogGapBody), then the newest MaxLogReplay; when no kept file holds it, the gap record, then the newest ?replay.
 // ?replay is at most MaxLogReplay, and at most LogStreams streams are open at once. A line that is no record, such as what a crash wrote, is never sent: only a record went through the redacting log.
-// It ends when the client leaves or the server stops.
-func (a App) logStream(path string) http.HandlerFunc {
+// It ends when the client leaves, the server stops or the feature is switched off; list nil is an app without a list, whose stream nothing switches off.
+func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 	var open atomic.Int32
 	return func(w http.ResponseWriter, r *http.Request) {
 		if path == "" {
@@ -181,6 +181,11 @@ func (a App) logStream(path string) http.HandlerFunc {
 					return
 				}
 			case <-beat.C:
+				if list != nil {
+					if on, err := list.On(features.StreamingLogs.ID); err != nil || !on {
+						return
+					}
+				}
 				if !caught {
 					continue
 				}
