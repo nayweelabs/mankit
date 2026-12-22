@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: b22f5249b8902aef74367ae2da12c4c1
+  name: LNK-39
+spec:
+  from: 514fc46f1cf2756ccdaf89a16c19966c
+  to: fd1d5810a365bd720b96302b32f157c3
+  label: data
+  sides: b-t
+  badge:
+    text: "5"
+    description: |
+      A URL handed to the system's opener; mankit waits for nothing back.

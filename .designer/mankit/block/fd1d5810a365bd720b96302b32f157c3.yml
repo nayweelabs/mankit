@@ -1,0 +1,22 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: fd1d5810a365bd720b96302b32f157c3
+  name: CMP-CTX-BROWSER
+  title: Web browser
+spec:
+  place:
+    views:
+      - context
+    group: d19589634532d9364169bf7de00ddd82
+  ui-design:
+    styles:
+      - soft
+  caption:
+    - "`open`, `wslview`, `xdg-open`"
+  description: |
+    `desktop.Open` opens a URL with `open` on macOS, `wslview` under WSL when
+    it is installed, else `xdg-open`.
+  source:
+    where:
+      - desktop/open.go

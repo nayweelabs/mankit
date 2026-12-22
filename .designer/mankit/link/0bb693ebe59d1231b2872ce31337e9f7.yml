@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 0bb693ebe59d1231b2872ce31337e9f7
+  name: LNK-11
+spec:
+  from: 198ab0dd2655b04a90afb4de5a6d131e
+  to: 7a2df184614b22773cacf80bdfdcbe4d
+  label: calls
+  description: |
+    Set writes the confirm: section with configfile.WriteFile.

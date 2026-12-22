@@ -36,7 +36,7 @@ const (
 
 var all = []features.Feature{
 	{ID: "edit", Title: "Change a design", Covers: "apply and edit"},
-	{ID: "events", Title: "Live events", Covers: "the /api/events stream", StartsOff: true, Tier: features.Enterprise},
+	{ID: "publishing-events", Title: "Live events", Covers: "the /api/events stream", StartsOff: true, Tier: features.Enterprise},
 	{ID: "multi-design", Title: "Many designs", Covers: "more than one design", Tier: features.Enterprise},
 	{ID: "sync", Title: "Sync designs", Covers: "designs on several machines", Tier: features.Enterprise},
 }
@@ -92,9 +92,9 @@ func (w *world) licenseOf(id, whom string, features []string, issued, until stri
 	return w.signed(licenses.License{ID: id, For: whom, Kind: licenses.KindLicense, Products: map[string][]string{"designer": features}, Issued: day(issued), Until: day(until), KeyID: "test-2026"})
 }
 
-// perpetual is a license that never ends, opening designer's events in Designer 1 (ADR-L10).
+// perpetual is a license that never ends, opening designer's publishing-events in Designer 1 (ADR-L10).
 func (w *world) perpetual() []byte {
-	return w.signed(licenses.License{ID: "acme-perpetual", Kind: licenses.KindLicense, For: "Acme Ltd", Products: map[string][]string{"designer": {"events"}}, Lines: map[string][]int{"designer": {1}}, Issued: day("2026-11-06"), KeyID: "test-2026"})
+	return w.signed(licenses.License{ID: "acme-perpetual", Kind: licenses.KindLicense, For: "Acme Ltd", Products: map[string][]string{"designer": {"publishing-events"}}, Lines: map[string][]int{"designer": {1}}, Issued: day("2026-11-06"), KeyID: "test-2026"})
 }
 
 // note writes designer's trial note, started on the day (contracts mankit/v3 trial-started).
@@ -147,7 +147,7 @@ func (w *world) write(path string, raw []byte) {
 	}
 }
 
-// door is the Checker and the feature list an app mounts the thing license with, on the world's day and line, with the machine's variables (EnvOff); the events feature is switched on, as an owner would.
+// door is the Checker and the feature list an app mounts the thing license with, on the world's day and line, with the machine's variables (EnvOff); the publishing-events feature is switched on, as an owner would.
 func (w *world) door() (*licenses.Checker, *features.List) {
 	w.t.Helper()
 	cli.SetNow(w.t, func() time.Time { return day(w.today) })
@@ -156,11 +156,11 @@ func (w *world) door() (*licenses.Checker, *features.List) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	store := features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return []string{"events"}, nil }}
+	store := features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return []string{"publishing-events"}, nil }}
 	return c, features.New(all, store, c.Closer(all), features.EnvOff(all, w.app.FeatureOffVariable))
 }
 
-// run runs `license` words as an app mounts the thing; the events feature is switched on, as an owner would.
+// run runs `license` words as an app mounts the thing; the publishing-events feature is switched on, as an owner would.
 func (w *world) run(words ...string) (string, error) {
 	w.t.Helper()
 	c, list := w.door()
@@ -248,8 +248,8 @@ func TestShowTheStateAndWarnOfEachCase(t *testing.T) {
 	if licenses.LicenseExpiring.Paid != paid || licenses.LicenseExpiring.Trial != trialWarn {
 		t.Fatalf("LicenseExpiring = %+v", licenses.LicenseExpiring)
 	}
-	running := func(w *world) { w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06")) }
-	ended := func(w *world) { w.putOrg(w.license([]string{"events"}, "2026-11-06", "2026-12-01")) }
+	running := func(w *world) { w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06")) }
+	ended := func(w *world) { w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2026-12-01")) }
 	for _, c := range []struct {
 		name, today   string
 		put           func(*world)
@@ -293,7 +293,7 @@ func TestShowTheStateAndWarnOfEachCase(t *testing.T) {
 		}, licenses.StateFree, true, "2026-12-01", "The license for Acme Ltd ended on 2026-12-01"},
 		{"the chosen license ended beside one running: no switch", "2026-12-07", func(w *world) {
 			ended(w)
-			w.putApp(w.licenseOf("ada-2026", "Ada", []string{"events"}, "2026-01-01", "2027-12-01"))
+			w.putApp(w.licenseOf("ada-2026", "Ada", []string{"publishing-events"}, "2026-01-01", "2027-12-01"))
 			w.choose("acme-2026")
 		}, licenses.StateFree, true, "2026-12-01", "The license for Acme Ltd ended on 2026-12-01"},
 		{"the chosen license refused", "2026-12-07", func(w *world) {
@@ -307,7 +307,7 @@ func TestShowTheStateAndWarnOfEachCase(t *testing.T) {
 			w.choose("ada-2026")
 		}, licenses.StateFree, false, "", "The chosen license ada-2026 is not among this app's licenses"},
 		{"the newest of two", "2026-12-07", func(w *world) {
-			w.putApp(w.licenseOf("ada-2026", "Ada", []string{"events"}, "2026-01-01", "2026-12-01"))
+			w.putApp(w.licenseOf("ada-2026", "Ada", []string{"publishing-events"}, "2026-01-01", "2026-12-01"))
 			running(w)
 		}, licenses.StateLicensed, false, "", licensed},
 	} {
@@ -335,7 +335,7 @@ func TestShowWithNoLicense(t *testing.T) {
 	if l := newWorld(t, "2026-11-19").list(); len(l.Licenses) != 0 || len(l.Refused) != 0 {
 		t.Fatalf("list = %+v", l)
 	}
-	if s.State != licenses.StateFree || !s.Build.Release || s.License != nil || s.Trial != nil || s.Counts != (licenses.Counts{Free: 1, Enterprise: 4, On: 1, Locked: 4}) {
+	if s.State != licenses.StateFree || !s.Build.Release || s.License != nil || s.Trial != nil || s.Counts != (licenses.Counts{Free: 2, Enterprise: 4, On: 2, Locked: 4}) {
 		t.Fatalf("show = %+v", s)
 	}
 }
@@ -343,11 +343,11 @@ func TestShowWithNoLicense(t *testing.T) {
 // Each license shows its id, place, issued day and whether it is active; each feature where it is unlocked from: the active license where it names it, else the trial.
 func TestShowSaysWhereEachFeatureIsUnlockedFrom(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events", "multi-design"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events", "multi-design"}, "2026-11-06", "2027-11-06"))
 	w.putApp(w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06"))
 	w.note("2026-12-03")
 	s := w.show()
-	if got := from(s); got != "edit=none events=license multi-design=license sync=trial mcp=trial" {
+	if got := from(s); got != "edit=none publishing-events=license multi-design=license sync=trial mcp=trial streaming-logs=none" {
 		t.Fatalf("from = %s", got)
 	}
 	if s.Features[0].Until != "" || s.Features[1].Until != "2027-11-06" || s.Features[3].Until != "2026-12-16" || s.Counts.Locked != 0 {
@@ -365,7 +365,7 @@ func TestShowSaysWhereEachFeatureIsUnlockedFrom(t *testing.T) {
 		t.Fatalf("trial = %+v", s.Trial)
 	}
 	table, err := w.run("show")
-	if err != nil || !regexp.MustCompile(`(?m)^\* +acme-2026 +org +Acme Ltd`).MatchString(table) || !strings.Contains(table, "multi-design  enterprise") || !strings.Contains(table, "TRIAL") {
+	if err != nil || !regexp.MustCompile(`(?m)^\* +acme-2026 +org +Acme Ltd`).MatchString(table) || !regexp.MustCompile(`(?m)^multi-design +enterprise`).MatchString(table) || !strings.Contains(table, "TRIAL") {
 		t.Fatalf("table %q, %v", table, err)
 	}
 	if out := w.mustRun("show", "-o", "json"); strings.Contains(out, `"licenses"`) || strings.Contains(out, `"refused"`) {
@@ -441,7 +441,7 @@ func TestShowSaysTheAppsName(t *testing.T) {
 	}{{"Designer", 1, "Licensed to Acme Ltd · Designer 1"}, {"", 1, "Licensed to Acme Ltd · designer 1"}, {"Designer", 0, "Licensed to Acme Ltd · Designer"}} {
 		w := newWorld(t, "2026-12-07")
 		w.app.Title, w.line = c.title, c.line
-		w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+		w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 		if s := w.show(); s.Sentence != c.says {
 			t.Fatalf("title %q, line %d: sentence %q", c.title, c.line, s.Sentence)
 		}
@@ -464,7 +464,7 @@ func TestShowARefusedFile(t *testing.T) {
 // The form v4 read for one release and its payloads, as nw-license signed them before (ADR-L8).
 const (
 	oldAPIVersion  = "elderlygate/mankit/license/v1"
-	oldOrg         = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
+	oldOrg         = `{"id":"acme-2026","kind":"org","for":"Acme Ltd","products":{"designer":["publishing-events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`
 	oldPersonTrial = `{"id":"ada-trial","kind":"trial","for":"ada@acme.example","issued":"2026-11-19","until":"2026-12-02","keyId":"test-2026"}`
 )
 
@@ -487,7 +487,7 @@ func TestAddChecksAsksAndKeeps(t *testing.T) {
 		{[]string{"--org"}, func(w *world) string { return filepath.Join(w.org, "licenses", "acme-2026.license") }, "shared by every app it names"},
 	} {
 		w := newWorld(t, "2026-11-19")
-		w.putApp(w.licenseOf("ada-2026", "Ada", []string{"events"}, "2026-11-10", "2027-11-06"))
+		w.putApp(w.licenseOf("ada-2026", "Ada", []string{"publishing-events"}, "2026-11-10", "2027-11-06"))
 		file := w.file(w.license([]string{"sync"}, "2026-11-06", "2027-11-06"))
 		if _, err := w.run(append([]string{"add", file}, c.flags...)...); !errors.Is(err, ask.ErrRefused) {
 			t.Fatalf("without a yes: %v", err)
@@ -541,7 +541,7 @@ func TestAddNamesTheLicenseItReplaces(t *testing.T) {
 // use asks first, naming the license it replaces as the active one, and makes the license active; a license not there is not found.
 func TestUseAsksAndChooses(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	w.putApp(w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06"))
 	if _, err := w.run("use", "ada-2026"); !errors.Is(err, ask.ErrRefused) {
 		t.Fatalf("without a yes: %v", err)
@@ -556,7 +556,7 @@ func TestUseAsksAndChooses(t *testing.T) {
 	if err != nil || contracts.Validate(schema, []byte(out)) != nil {
 		t.Fatalf("err = %v, out =\n%s", err, out)
 	}
-	if s, l := w.show(), w.list(); !l.Licenses[0].Active || l.Licenses[1].Active || from(s) != "edit=none events=none multi-design=none sync=license mcp=none" {
+	if s, l := w.show(), w.list(); !l.Licenses[0].Active || l.Licenses[1].Active || from(s) != "edit=none publishing-events=none multi-design=none sync=license mcp=none streaming-logs=none" {
 		t.Fatalf("show = %+v", s)
 	}
 	var p *problem.Problem
@@ -568,7 +568,7 @@ func TestUseAsksAndChooses(t *testing.T) {
 // remove asks, naming the license and its file, takes it away, clears the choice that named it and leaves the trial.
 func TestRemoveAsksAndLeavesTheTrial(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	w.choose("acme-2026")
 	w.note("2026-12-03")
 	if _, err := w.run("remove", "acme-2026"); !errors.Is(err, ask.ErrRefused) {
@@ -597,7 +597,7 @@ func TestRemoveAsksAndLeavesTheTrial(t *testing.T) {
 // A choice that cannot be read, here a folder, names nothing: no license is active, the sentence says why, and use writes over it.
 func TestAChoiceThatCannotBeReadNamesNothing(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	at := filepath.Join(w.appDir(), "license-active")
 	if err := os.MkdirAll(at, 0o700); err != nil {
 		t.Fatal(err)
@@ -636,7 +636,7 @@ func TestAddAndUseSayWhenTheLicenseDoesNotRunHere(t *testing.T) {
 // remove names a file of the app's own as this app's.
 func TestRemoveNamesTheAppsOwnFile(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putApp(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putApp(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	w.run("remove", "acme-2026")
 	if want := "remove the license acme-2026, the file " + filepath.Join(w.appDir(), "licenses", "acme-2026.license") + " of this app; the trial stays"; w.asked != want {
 		t.Fatalf("asked %q", w.asked)
@@ -646,7 +646,7 @@ func TestRemoveNamesTheAppsOwnFile(t *testing.T) {
 // list, show and show <id> give a license in one row: show's license is list's active row, show <id> is list's row of that id, a refused file's id is its file name, never the id it claims, and an id with no license is not_found.
 func TestListShowAndShowIDGiveOneRow(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
-	w.putOrg(w.license([]string{"events"}, "2026-11-06", "2027-11-06"))
+	w.putOrg(w.license([]string{"publishing-events"}, "2026-11-06", "2027-11-06"))
 	w.putApp(w.licenseOf("ada-2026", "Ada", []string{"sync"}, "2026-01-01", "2027-11-06"))
 	w.write(filepath.Join(w.appDir(), "licenses", "junk.license"), []byte(`{"metadata":{"id":"acme-2026"}}`))
 	w.note("2026-12-03")
@@ -682,13 +682,13 @@ func TestTheLicenseTableSaysWhatEachLicenseOpens(t *testing.T) {
 	w := newWorld(t, "2026-12-07")
 	w.putOrg(w.signed(licenses.License{ID: "acme-tier", Kind: licenses.KindLicense, For: "Acme Ltd", Tiers: map[string]features.Tier{"designer": features.Pro}, Issued: day("2026-12-01"), Until: day("2027-12-01"), KeyID: "test-2026"}))
 	w.putApp(w.signed(licenses.License{ID: "ada-tier", Kind: licenses.KindLicense, For: "Ada Lovelace", Tiers: map[string]features.Tier{"designer": features.Pro}, Products: map[string][]string{"designer": {"export"}, "kanban": {"sync"}}, Issued: day("2026-12-01"), Until: day("2027-12-01"), KeyID: "test-2026"}))
-	w.putApp(w.formed(licenses.FileAPIVersion, `{"id":"acme-old","kind":"license","for":"Acme Ltd","products":{"designer":["events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`))
+	w.putApp(w.formed(licenses.FileAPIVersion, `{"id":"acme-old","kind":"license","for":"Acme Ltd","products":{"designer":["publishing-events"]},"issued":"2026-11-06","until":"2027-11-06","keyId":"test-2026"}`))
 	w.choose("acme-tier")
 	list := w.mustRun("list")
 	if !regexp.MustCompile(`(?m)^ACTIVE +ID +PLACE +FOR +ISSUED +UNTIL +DAYS LEFT +KEY +OPENS$`).MatchString(list) {
 		t.Fatalf("no OPENS column:\n%s", list)
 	}
-	for id, opens := range map[string]string{"acme-tier": "designer: pro", "ada-tier": "designer: pro + export; kanban: sync", "acme-old": "designer: events"} {
+	for id, opens := range map[string]string{"acme-tier": "designer: pro", "ada-tier": "designer: pro + export; kanban: sync", "acme-old": "designer: publishing-events"} {
 		row := regexp.MustCompile(`(?m)^.*\b` + id + ` .*test-2026 +` + regexp.QuoteMeta(opens) + `$`)
 		if !row.MatchString(list) {
 			t.Fatalf("list: %s does not open %q:\n%s", id, opens, list)

@@ -1,0 +1,18 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: a8f914f8760d5c36a8561d72b952e63d
+  name: CMP-DESKTOP
+  title: "desktop"
+spec:
+  place:
+    group: b998dcf557efd3ff75672e4c4c6c2b64
+  code:
+    implements: desktop/clipboard.go
+  caption:
+    - "clipboard copy and paste, open a URL"
+    - "OSC 52, tmux, WSL, system tools"
+  description: |
+    Copy sends OSC 52 (through SSH and tmux) and to the system clipboard
+    where there is one; Paste reads the system clipboard; Open opens a URL
+    in the browser; IsWSL. The tools are looked up only when used.

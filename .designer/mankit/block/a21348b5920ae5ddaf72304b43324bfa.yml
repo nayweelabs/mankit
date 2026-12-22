@@ -1,0 +1,22 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: a21348b5920ae5ddaf72304b43324bfa
+  name: CMP-CTX-DEV
+  title: App developer
+spec:
+  place:
+    views:
+      - context
+    role: actor
+  caption:
+    - "`go get …/mankit/v3@vX.Y.Z`"
+    - "or a `go.work` beside the apps"
+  description: |
+    Builds an app on mankit. A merge releases mankit, then each app
+    runs `go get github.com/tugbayatilla/mankit/v3@vX.Y.Z && go mod tidy`; while
+    developing, a `go.work` in the folder above the repos points the apps at
+    this checkout.
+  source:
+    where:
+      - README.md#develop-alongside-the-apps

@@ -1,0 +1,13 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: b998dcf557efd3ff75672e4c4c6c2b64
+  name: GRP-OS
+  title: To the system
+spec:
+  place:
+    group: 8921cfdb4b2990264fda74012c8d19fc
+  order: 14
+  ui-design:
+    styles:
+      - soft

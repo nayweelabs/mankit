@@ -1,4 +1,4 @@
-apiVersion: elderlygate/designer/design/v2
+apiVersion: naywee/designer/design/v4
 kind: Design
 metadata:
   id: mankit
@@ -23,24 +23,3 @@ spec:
         groups: 3
         components: 3
         tidy: 2
-    links:
-      calls:
-        color: ink
-        width: 1.4
-        label: calls
-        meaning: one package imports and calls another
-      imports:
-        color: accent
-        width: 1.4
-        label: imports
-        meaning: an app or a developer takes mankit's packages into its Go module
-      data:
-        color: teal
-        width: 1.4
-        label: data
-        meaning: files, clipboard text or a URL handed to something on the machine
-      ships:
-        color: violet
-        width: 1.4
-        label: ships
-        meaning: a tagged version travels towards an app's build, or is compiled into its binary

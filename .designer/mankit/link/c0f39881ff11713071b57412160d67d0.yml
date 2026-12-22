@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: c0f39881ff11713071b57412160d67d0
+  name: LNK-41
+spec:
+  from: 514fc46f1cf2756ccdaf89a16c19966c
+  to: b5d920655efd5573872a4894cfa35068
+  label: data
+  sides: b-t
+  badge:
+    text: "3"
+    description: |
+      Reads and writes each app's config.yaml, split and favorites (a temp file synced, then renamed), and names its data folder. Plain files under the person's own account; no token.

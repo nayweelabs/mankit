@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 55cfe0e8bc366d47816d983891ebc580
+  name: CMP-DEP-CHECKMAN
+  title: "checkman"
+spec:
+  place:
+    views:
+      - deployment
+    group: 64da195f1cc66a18badaef0ae66f3893
+  caption:
+    - "binary, every mankit package"
+  description: |
+    The checkman binary, with mankit compiled in.

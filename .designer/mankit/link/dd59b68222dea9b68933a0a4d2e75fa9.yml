@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: dd59b68222dea9b68933a0a4d2e75fa9
+  name: LNK-3
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: 97d7b98dba171d8a3e3d29ce379dbf74
+  label: calls
+  description: |
+    helpout.Apply(root, Info) and helpout.Execute(ctx, root) (README, Help).

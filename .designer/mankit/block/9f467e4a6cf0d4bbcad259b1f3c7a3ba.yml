@@ -1,0 +1,17 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 9f467e4a6cf0d4bbcad259b1f3c7a3ba
+  name: CMP-CONFIRM
+  title: "confirm"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: confirm/confirm.go
+  caption:
+    - "asking in the TUI"
+    - "y or enter says yes"
+  description: |
+    Asking before acting in a dashboard: y or enter says yes, any other key
+    cancels.

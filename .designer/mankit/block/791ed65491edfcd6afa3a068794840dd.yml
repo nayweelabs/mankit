@@ -1,0 +1,15 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 791ed65491edfcd6afa3a068794840dd
+  name: CMP-DEP-CONTROLROOM
+  title: "control-room"
+spec:
+  place:
+    views:
+      - deployment
+    group: 64da195f1cc66a18badaef0ae66f3893
+  caption:
+    - "binary: ask, helpout, home, settings"
+  description: |
+    The control-room binary, with those mankit packages compiled in.

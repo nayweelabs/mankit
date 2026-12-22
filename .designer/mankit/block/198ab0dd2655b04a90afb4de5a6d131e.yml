@@ -1,0 +1,22 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 198ab0dd2655b04a90afb4de5a6d131e
+  name: CMP-ASK
+  title: "ask"
+spec:
+  place:
+    group: 68a9af7ecd683f6d60d11b78f7904c6e
+  code:
+    implements: ask/ask.go
+  caption:
+    - "asks before a CLI verb changes anything"
+    - "styles name, yes-no, never; --yes"
+  description: |
+    Every change has a type (create, edit, move, focus, archive, close,
+    delete, settings, connect, run) and the user picks a style per type in
+    the app's config.yaml (confirm: ...). Change asks in that style; with
+    --yes it goes ahead; with no terminal on stdin and stderr it refuses
+    (ErrRefused). A change to the system itself (System: true) still asks
+    for the name. Load, Set and Remember read and write the confirm:
+    section.

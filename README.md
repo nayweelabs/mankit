@@ -32,7 +32,7 @@ three, instead of being made three times.
 | `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`); a tool call over `/mcp` with that header runs its command with `NW_ACTOR` set to it, its source still `header` (the app's `NW_{APP}_ACTOR_SOURCE=header`, `actor.SourceVariable`, which only ever lowers trust). A name with a control or format character is passed over, from the header, `NW_ACTOR` or git alike (`actor.Name`). The actor is attribution, not authentication: every client of a server holds the same token, so a name is a claim of who did a thing, never a check of who may. Every log record (`actor` and `actorsource`), every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
-| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve` to every signed-in caller; its feature, enterprise, gates only events going out (see [Events](#events)) |
+| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: names holding a strong secret word anywhere (password, passwd, passphrase, secret, credential, pwd, apikey, privatekey, accesskey, secretkey, sshkey, signingkey, encryptionkey; token with no letter after it), as dbpassword or accesstoken, or a weak one as a whole word (pass, auth, authorization, cookie, dsn; key last after another word, as apiKey but not publicKey; a bare key under a parent, as api.key, a group or an object, but not under store, settings, config, sort, public, primary, map, cache or keys; session before id), so author, tokens, tokenCount, a bare key and keyId stay, a query's `?key=` too, in a `name=value` pair in a text too, quoted or with spaces; credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
@@ -564,14 +564,20 @@ newest 2000, or the newest `?replay` when the place is gone.
 At most 64 log streams are open at once; one more gets 503 `refused`, reason
 `too_many_streams`.
 
-Both streams are every signed-in caller's on every tier, the page's and
-`server logs`/`server events`' alike: reading one's own server is no feature.
-The feature `serve.Console`, pro (a pro or enterprise license, or the trial,
-opens it), gates only the page's console, which reads it from the feature list;
-an app adds it once its contract answers mankit/v5. The enterprise feature
-events gates only events going out to other systems (ADR-E9): its module is
-`serve.Ungated`, so its stream is served and fed whatever the feature says; an
-Ungated module's routes other than GET stay gated by its feature.
+Each stream is a free feature of its own, on every tier and on until switched
+off (ADR-E9): `GET /api/events` is `streaming-events` (`events.Feature`), and
+`GET /api/logs` is `streaming-logs` (`features.StreamingLogs`), mankit's own
+in every app's list beside `mcp`, gated by `serve` itself. Off, by the owner's
+switch or by `NW_<PRODUCT>_FEATURE_STREAMING_EVENTS_OFF=true` or
+`NW_<PRODUCT>_FEATURE_STREAMING_LOGS_OFF=true`, its stream answers 404
+`not_found`, an open one ends at its next heartbeat, and the events broker is
+not fed; a free feature is never locked by a license. Closed by the variable,
+the answer's reason is `feature_env_off` and its detail names the feature and
+the variable, and `server events` prints that one line. `server logs` reads the
+log file, not the stream. The feature `serve.Console`, pro (a pro or
+enterprise license, or the trial, opens it), gates only the page's console,
+which reads it from the feature list; an app adds it once its contract answers
+mankit/v5.
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
@@ -700,7 +706,9 @@ answers mankit/v5 (`serve.App.CheckFeatures`, `Contract.Mankit`). A contract on
 a set before v5 answers `feature list` and `license show` without the pro
 features, their counts too, as those sets have no pro tier; the license gates
 the feature whatever contract a reader asks for.
-`events.Feature` is enterprise (ADR-E9).
+`events.Feature` (`streaming-events`) and mankit's own `features.StreamingLogs`
+(`streaming-logs`), which `features.WithBuiltIn` adds beside `features.MCP`,
+are free (ADR-E9).
 `WithLookup` and `Attach` come before serving; the store's funcs, the lookup
 and the closers are called on every request and must be safe for concurrent
 use.
@@ -920,11 +928,10 @@ Source: func(ctx context.Context, send func(events.Found)) {
 },
 ```
 
-`events.Feature` is enterprise and gates only events going out of the app to
-other systems (ADR-E9). `GET /api/events` is every signed-in caller's on every
-tier, whatever the feature says: reading one's own server is no feature, so the
-module is `serve.Ungated` and serve serves its stream and tells it of every
-change. Taking events out is taking out `events.Feature` and the `Attach`
+`events.Feature` is `streaming-events`, free on every tier and on until
+switched off (ADR-E9): serve serves `GET /api/events` and tells the module of a
+change only while it is on, so off there is no stream and nothing is kept.
+Sending events out to other systems is not built. Taking events out is taking out `events.Feature` and the `Attach`
 call: the routes stay as they are, and `GET /api/events` answers 404.
 
 - `type` is `<product>.<thing>.<verb>`, the verb in the past. `Attach` refuses

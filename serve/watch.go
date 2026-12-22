@@ -3,6 +3,7 @@ package serve
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
@@ -34,7 +36,7 @@ const EventsPath = "/api/events"
 // EventsReplayed is the comment a stream sends once the kept events it replays are sent, so server events without --follow knows where the history ends; the log stream sends it too.
 const EventsReplayed = "replayed"
 
-// LogsPath is where a detached server streams its own log to the page, the feature console (Console).
+// LogsPath is where a detached server streams its own log, while the feature streaming-logs is on (features.StreamingLogs); the page shows it in its console (Console).
 const LogsPath = "/api/logs"
 
 // ReasonBadReplay is the reason a stream is refused with when ?replay is not a whole number of 0 or more, the events' and the log's.
@@ -435,8 +437,8 @@ It prints the events the server still keeps, then, with --follow, every new one
 as it happens, until Ctrl+C, which stops only the watching: the server runs on.
 
 Without addr, it reads the only server running; with several running, it names
-them and reads none. Reading a server's own events is free on every tier; an
-app that sends no events says so, and nothing is printed.
+them and reads none. The stream is the free feature streaming-events: a server
+where it is off, or an app that sends no events, says so, and nothing is printed.
 
 Each event is one line: when, who (the actor: NW_ACTOR, else the git user, else
 the system's user), what happened (its type) and what it is about (its
@@ -476,8 +478,11 @@ event/v2), one a line.`,
 		ctx, stop := untilInterrupted(cmd)
 		defer stop()
 		w := cmd.OutOrStdout()
-		if *out == "table" {
-			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", "TIME", "ACTOR", "WHAT", "ON")
+		// The header waits for the stream, so a server that refuses it gets its one line alone.
+		opened := func() {
+			if *out == "table" {
+				fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", "TIME", "ACTOR", "WHAT", "ON")
+			}
 		}
 		print := func(data []byte) {
 			// The server sends none, but one on an older mankit may.
@@ -499,7 +504,7 @@ event/v2), one a line.`,
 			}
 			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), printable(who), printable(e.Type), printable(e.Subject))
 		}
-		err = readEvents(ctx, start+EventsPath+"?replay="+strconv.Itoa(math.MaxInt32), token, follow, print)
+		err = readEvents(ctx, start+EventsPath+"?replay="+strconv.Itoa(math.MaxInt32), token, follow, opened, print)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -508,9 +513,9 @@ event/v2), one a line.`,
 	return c
 }
 
-// readEvents opens the stream at url with token and gives each event's data to print: the kept ones, then, following, each new one until ctx ends or the server stops.
+// readEvents opens the stream at url with token, calls opened once the server serves it, and gives each event's data to print: the kept ones, then, following, each new one until ctx ends or the server stops.
 // Without follow it stops at the replayed comment, or once the stream is idle for replayIdle, as an older server never sends the comment.
-func readEvents(ctx context.Context, url, token string, follow bool, print func([]byte)) error {
+func readEvents(ctx context.Context, url, token string, follow bool, opened func(), print func([]byte)) error {
 	var idle *time.Timer
 	if !follow {
 		var stop context.CancelFunc
@@ -519,7 +524,7 @@ func readEvents(ctx context.Context, url, token string, follow bool, print func(
 		idle = time.AfterFunc(replayIdle, stop)
 		defer idle.Stop()
 	}
-	err := streamEvents(ctx, url, token, follow, print, idle)
+	err := streamEvents(ctx, url, token, follow, opened, print, idle)
 	if idle != nil && ctx.Err() != nil {
 		// Stopped for being idle: the history is read.
 		return nil
@@ -531,7 +536,7 @@ func readEvents(ctx context.Context, url, token string, follow bool, print func(
 const maxStreamLine = 4 << 20
 
 // streamEvents reads the stream at url, putting idle off with each line it reads.
-func streamEvents(ctx context.Context, url, token string, follow bool, print func([]byte), idle *time.Timer) error {
+func streamEvents(ctx context.Context, url, token string, follow bool, opened func(), print func([]byte), idle *time.Timer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -546,6 +551,7 @@ func streamEvents(ctx context.Context, url, token string, follow bool, print fun
 	if resp.StatusCode != http.StatusOK {
 		return refusedStream(resp)
 	}
+	opened()
 	r := bufio.NewScanner(resp.Body)
 	r.Buffer(make([]byte, 0, 64<<10), maxStreamLine)
 	var data []string
@@ -586,7 +592,13 @@ func refusedStream(resp *http.Response) error {
 	if json.Unmarshal(body, &env) == nil && len(env.Errors) > 0 {
 		p = env.Errors[0]
 	}
-	// The stream is not there when the app sends no events, or the server is an older mankit's with the feature off.
+	// Closed by this machine's variable or a lock, the server's detail is the one line that names the feature and what closes it.
+	// envelope/v1 carries the reason as its code, which its upgrade reads as the type.
+	closedBy := func(reason string) bool { return p.Reason == reason || p.Reason == "" && p.Type == reason }
+	if closedBy(features.ReasonEnvOff) || closedBy(features.ReasonLocked) {
+		return problem.Fail(problem.TypeNotFound, cmp.Or(p.Reason, p.Type), p.Detail)
+	}
+	// The stream is not there when the app sends no events, or the feature is switched off.
 	if resp.StatusCode == http.StatusNotFound {
 		p.Type, p.Detail = problem.TypeNotFound, "this server sends no live events: "+p.Detail
 	}

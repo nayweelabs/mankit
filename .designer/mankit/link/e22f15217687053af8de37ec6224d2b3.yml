@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: e22f15217687053af8de37ec6224d2b3
+  name: LNK-42
+spec:
+  from: 514fc46f1cf2756ccdaf89a16c19966c
+  to: 3af269372d827a4c5da1ff75298f88fd
+  label: imports
+  sides: t-b
+  badge:
+    text: "6"
+    description: |
+      mankit's own dependencies, from go.mod.

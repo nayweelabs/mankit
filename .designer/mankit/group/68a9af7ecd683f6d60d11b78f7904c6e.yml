@@ -1,0 +1,13 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: 68a9af7ecd683f6d60d11b78f7904c6e
+  name: GRP-CLI
+  title: CLI verbs (cobra)
+spec:
+  place:
+    group: 8921cfdb4b2990264fda74012c8d19fc
+  order: 11
+  ui-design:
+    styles:
+      - soft

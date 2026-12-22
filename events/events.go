@@ -26,9 +26,9 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 )
 
-// Feature is the events feature for the app's list: events going out of the app to other systems (ADR-E9), not built yet, an enterprise feature that starts on once the trial or a license unlocks it.
-// Its Covers says so, as the feature list shows it. It never gates GET /api/events: reading one's own server is every signed-in caller's on every tier (serve.Ungated), so the stream is served and fed whatever the feature says.
-var Feature = features.Feature{ID: "events", Title: "Live events", Covers: "outbound events (not built yet); reading a server's own events is free", Tier: features.Enterprise}
+// Feature is streaming events for the app's list: GET /api/events, the live stream of the server's own events, free on every tier (its Tier left zero, features.Free) and on until switched off (ADR-E9).
+// serve gates the stream and Changed by it like any part's: off, there is no stream and the broker is not fed; NW_<PRODUCT>_FEATURE_STREAMING_EVENTS_OFF=true closes it on a machine.
+var Feature = features.Feature{ID: "streaming-events", Title: "Streaming events", Covers: "GET /api/events, the live stream of the server's own events"}
 
 // Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1),
 // and with Config.Actor, who caused it (contracts event/v2).
@@ -73,7 +73,7 @@ type Config struct {
 	Causes   map[string]Cause // the event each change route causes, by the route's pattern
 	// Source finds events no route causes, such as a change made outside the server; the broker runs it while a stream is open.
 	Source    Source
-	Heartbeat time.Duration // how often an idle stream gets a comment; zero is 15s
+	Heartbeat time.Duration // how often an idle stream gets a comment, and the feature is asked again; zero is 15s
 	Keep      int           // how many events are kept for Last-Event-ID; zero is 256
 	Streams   int           // how many streams may be open at once; zero is 64
 	// Actor stamps every event with who made the change it reports (G-STACK-20), as contracts event/v2 says: a route's, the actor of its request
@@ -228,11 +228,17 @@ func (b *broker) Changed(a serve.Answered) {
 	}
 }
 
-// Skipped forgets everything: a change went by unseen, so every stream that comes back gets the gapped event. An Ungated part is told of every change, so serve calls it only for a part that is not.
+// Skipped forgets everything: a change went by while the feature was off, so every stream that comes back gets the gapped event.
 func (b *broker) Skipped(serve.Answered) { b.forget() }
 
-// Ungated has serve serve the stream to every signed-in caller and tell the broker of every change, whatever the feature says (serve.Ungated).
-func (b *broker) Ungated() {}
+// SwitchedOff lets go of every stream and kept event as soon as the owner switches the feature off.
+func (b *broker) SwitchedOff() { b.forget() }
+
+// served says whether the stream runs: the feature is on.
+func (b *broker) served() bool {
+	on, err := b.list.On(Feature.ID)
+	return err == nil && on
+}
 
 // publish builds the event typ about subject with data, traced by the request that caused it, and sends it to every open stream.
 // An event that cannot be built takes its place as a gapped event.

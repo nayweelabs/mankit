@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 6869aae7a14a8c79a801c22d5bc6dc88
+  name: LNK-1
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: 1adabf56db5780efda3dd468ca687fba
+  label: calls
+  description: |
+    events.Attach(list, config) with the cause of each change route by its pattern; nothing else (README, Events).

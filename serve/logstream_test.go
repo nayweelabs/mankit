@@ -20,10 +20,11 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/logs"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 )
 
-// The page's log stream: GET /api/logs, the feature console.
+// The page's log stream: GET /api/logs, the free feature streaming-logs; the console gates the page alone.
 
 // consoleApp answers mankit/v5 in every contract, as an app with the pro feature console must (CheckFeatures).
 var consoleApp = serve.App{ID: "acme-app", Version: "1.0.0", Addr: "127.0.0.1:0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
@@ -311,16 +312,47 @@ func TestTheLogStreamIsEveryCallersOnEveryTierAndNeedsAFile(t *testing.T) {
 	}
 }
 
+// streaming-logs is free (ADR-E9): on by default, a license never locks it, and NW_<PRODUCT>_FEATURE_STREAMING_LOGS_OFF=true closes it on the machine.
+func TestTheLogStreamIsTheFreeFeatureStreamingLogs(t *testing.T) {
+	record := logRecord(time.Now(), "serving", "INFO", 9)
+	locking := features.New([]features.Feature{serve.Console}, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }},
+		features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{features.StreamingLogs.ID}, nil }})
+	locked, _ := logServer(t, locking, true, record)
+	if _, data := replayed(t, locked, "", nil); len(data) != 1 {
+		t.Errorf("a license closing streaming-logs: sends %q, want the record", data)
+	}
+	name := consoleApp.FeatureOffVariable(features.StreamingLogs.ID)
+	if name != "NW_ACME_APP_FEATURE_STREAMING_LOGS_OFF" {
+		t.Fatalf("variable %s", name)
+	}
+	t.Setenv(name, features.OffValue)
+	all := []features.Feature{serve.Console}
+	list := features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }},
+		features.EnvOff(all, consoleApp.FeatureOffVariable))
+	addr, _ := logServer(t, list, true, record)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	resp := logStream(t, ctx, addr, "", nil)
+	var env serve.Envelope
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusNotFound || len(env.Errors) != 1 || env.Errors[0].Type != problem.TypeNotFound || env.Errors[0].Reason != features.ReasonEnvOff ||
+		!strings.Contains(env.Errors[0].Detail, features.StreamingLogs.ID) || !strings.Contains(env.Errors[0].Detail, name) {
+		t.Fatalf("status %d, errors %s", resp.StatusCode, envJSON(env))
+	}
+}
+
 // envJSON is the envelope's errors as JSON, where a reason is named whatever the envelope's form.
 func envJSON(e serve.Envelope) string {
 	raw, _ := json.Marshal(e.Errors)
 	return string(raw)
 }
 
-// The console's Events tab, and server events, read GET /api/events whatever the features say: the feature events gates only what goes out.
-func TestTheEventsStreamRunsWithEventsAndTheConsoleOff(t *testing.T) {
+// The console gates its page alone: GET /api/events is streaming-events', and runs with the console off.
+func TestTheEventsStreamRunsWithTheConsoleOff(t *testing.T) {
 	list := features.New([]features.Feature{events.Feature, serve.Console}, features.Store{
-		Off:  func() ([]string, error) { return []string{events.Feature.ID, serve.Console.ID}, nil },
+		Off:  func() ([]string, error) { return []string{serve.Console.ID}, nil },
 		Keep: func(string, bool) error { return nil },
 		On:   func() ([]string, error) { return nil, nil },
 	})

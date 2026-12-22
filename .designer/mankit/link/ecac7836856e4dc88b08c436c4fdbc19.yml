@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: ecac7836856e4dc88b08c436c4fdbc19
+  name: LNK-35
+spec:
+  from: 0a5e5c0924547cc603a47a9a52feca78
+  to: 65c896d2bf45728c36d6e35f5b780d35
+  label: ships
+  sides: b-t
+  badge:
+    text: "1"
+    description: |
+      A version tag, fetched by module path. What proves it is the module's checksum, recorded in each app's go.sum.

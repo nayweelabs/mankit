@@ -1,0 +1,18 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: b54afe182ce8048185ae48aa60f558fb
+  name: CMP-CTX-DCMAN
+  title: dcman
+spec:
+  place:
+    views:
+      - context
+    group: 430dbf1958b0ded18cd6ec92d9b0203d
+  ui-design:
+    styles:
+      - soft
+  caption:
+    - "a Docker Compose dashboard"
+  description: |
+    Imports every mankit package. Product ID dcman.

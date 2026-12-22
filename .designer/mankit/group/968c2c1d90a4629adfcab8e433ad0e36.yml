@@ -1,0 +1,13 @@
+apiVersion: naywee/designer/design/v4
+kind: Group
+metadata:
+  id: 968c2c1d90a4629adfcab8e433ad0e36
+  name: GRP-DEP-CONTAINER
+  title: "Container e-designer-<project>"
+spec:
+  order: 22
+  place:
+    group: 64da195f1cc66a18badaef0ae66f3893
+  ui-design:
+    styles:
+      - soft

@@ -221,16 +221,20 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 			told = nil
 		}
 		h := a.cliOnly(m.Route, a.gate(site, m.Route, told, questions))
-		if m.feature != "" && !m.ungated {
+		if m.feature != "" {
 			h = a.feature(site.Features, m.feature, h)
 		}
 		if err := add(m.Route, h); err != nil {
 			return nil, err
 		}
 	}
-	// Reading the server's own log is no feature: every signed-in caller may, on every tier, as server logs reads the file.
-	logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(logPath)}
-	if err := add(logRoute, logRoute.Handler); err != nil {
+	// The log stream is mankit's own feature streaming-logs (features.StreamingLogs), in every app's list, gated here like a part's route; an app without a list has no switch to read.
+	logRoute := Route{Pattern: http.MethodGet + " " + LogsPath, Handler: a.logStream(site.Features, logPath)}
+	h := http.Handler(logRoute.Handler)
+	if site.Features != nil {
+		h = a.feature(site.Features, features.StreamingLogs.ID, h)
+	}
+	if err := add(logRoute, h); err != nil {
 		return nil, err
 	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
@@ -361,15 +365,8 @@ func (a App) choose(name string, next http.Handler) http.Handler {
 }
 
 type part struct {
-	id      string
-	part    Part
-	ungated bool // its routes are served and it is told of every change whatever its feature (Ungated)
-}
-
-// Ungated is a Part whose routes only read the server itself, such as events' stream: they are served to every signed-in caller and it is told of every change, whatever its feature says,
-// as reading one's own server is no feature. Its feature gates only what it sends out of the app (ADR-E9), and any of its routes that is not GET, so a write route added later stays gated.
-type Ungated interface {
-	Ungated()
+	id   string
+	part Part
 }
 
 // attached is every module on the list that serve can use; a module serve cannot use is refused, so a wrong wiring shows at start.
@@ -383,8 +380,7 @@ func attached(list *features.List) ([]part, error) {
 		if !ok {
 			return nil, fmt.Errorf("serve: the module of feature %s is not a serve.Part", p.ID)
 		}
-		_, ungated := sp.(Ungated)
-		out = append(out, part{id: p.ID, part: sp, ungated: ungated})
+		out = append(out, part{id: p.ID, part: sp})
 	}
 	return out, nil
 }
@@ -393,7 +389,6 @@ func attached(list *features.List) ([]part, error) {
 type mounted struct {
 	Route
 	feature string
-	ungated bool // served whatever its feature (Ungated, a GET route)
 }
 
 // mount is every route of site: its own, then each module's, Mounted once.
@@ -408,7 +403,7 @@ func mount(site Site, parts []part) ([]mounted, error) {
 			return nil, fmt.Errorf("serve: feature %s: %w", p.id, err)
 		}
 		for _, rt := range routes {
-			all = append(all, mounted{Route: rt, feature: p.id, ungated: p.ungated && strings.HasPrefix(rt.Pattern, http.MethodGet+" ")})
+			all = append(all, mounted{Route: rt, feature: p.id})
 		}
 	}
 	return all, nil
@@ -457,6 +452,7 @@ func (a App) served(all []mounted) []servedCommand {
 }
 
 // feature serves next only while the feature id is on; off, the route answers as if it were not there, and broken, it names the values it misses.
+// Off by a lock or this machine's variable, the answer carries Closed's reason and names what closes it, so a reader such as server events says so by the reason.
 func (a App) feature(list *features.List, id string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		on, err := list.On(id)
@@ -471,7 +467,13 @@ func (a App) feature(list *features.List, id string, next http.Handler) http.Han
 			return
 		}
 		if !on {
-			WriteError(w, r, http.StatusNotFound, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s has no %s %s: the feature %s is off", a.command(), r.Method, r.URL.Path, id)))
+			what := fmt.Sprintf("%s has no %s %s", a.command(), r.Method, r.URL.Path)
+			off := problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("%s: the feature %s is off; `%s feature enable %s` switches it on", what, id, a.command(), id))
+			var closed *problem.Problem
+			if errors.As(a.Closed(list, id, what), &closed) {
+				off = problem.Fail(problem.TypeNotFound, closed.Reason, closed.Detail)
+			}
+			WriteError(w, r, http.StatusNotFound, off)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -534,7 +536,7 @@ func (a App) CLIOnlyVariable(command string) string {
 }
 
 // FeatureOffVariable is the environment variable that switches the feature id off on this machine (ADR-E9): NW_{PRODUCT}_FEATURE_{FEATURE}_OFF,
-// PRODUCT as envProduct says, FEATURE the feature's id in capitals with dashes as _: events on nw-designer is NW_DESIGNER_FEATURE_EVENTS_OFF.
+// PRODUCT as envProduct says, FEATURE the feature's id in capitals with dashes as _: streaming-events on nw-designer is NW_DESIGNER_FEATURE_STREAMING_EVENTS_OFF.
 // An app hands it to features.EnvOff, which reads each once at start.
 func (a App) FeatureOffVariable(id string) string {
 	return a.envProduct() + "_FEATURE_" + envWord(id) + "_OFF"
@@ -600,7 +602,7 @@ func told(h http.HandlerFunc, rt Route, list *features.List, parts []part, log i
 			fmt.Fprintf(log, "%s %s: the features cannot be read, so every module missed this change: %v\n", r.Method, r.URL.Path, err)
 		}
 		for _, p := range parts {
-			if i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == p.id }); p.ungated || i >= 0 && states[i].On && !states[i].Broken() {
+			if i := slices.IndexFunc(states, func(s features.State) bool { return s.ID == p.id }); i >= 0 && states[i].On && !states[i].Broken() {
 				p.part.Changed(*c)
 			} else {
 				p.part.Skipped(*c)

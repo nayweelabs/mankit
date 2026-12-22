@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: f262d005d7353dcc0834dbe22233184e
+  name: LNK-57
+spec:
+  from: e7779dad253e9b6cab6777983b2c50e3
+  to: abb7e7177fadf1321993d12a32528a9c
+  label: calls
+  description: |
+    theme.Names() are the allowed values of the theme key.

@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 263d76f3dc6c195beb4a71abde05b528
+  name: LNK-31
+spec:
+  from: acf17e07ec021b79fe61dc65c08aee65
+  to: f9c157e17a6dee447f09a4f1645f3651
+  label: data
+  sides: r-l
+  badge:
+    text: "4"
+    description: |
+      Plain files read and written by mankit's code in the binary (temp file, sync, rename). No token; the person's own account.

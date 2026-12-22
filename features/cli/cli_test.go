@@ -35,7 +35,7 @@ const token = "s3cret"
 var all = []features.Feature{
 	{ID: "edit", Title: "Change a design", Covers: "apply and edit"},
 	{ID: "export", Title: "Export and import", Covers: "export, import and PDF"},
-	{ID: "events", Title: "Live events", Covers: "the /api/events stream", StartsOff: true, Tier: features.Enterprise},
+	{ID: "publishing-events", Title: "Live events", Covers: "the /api/events stream", StartsOff: true, Tier: features.Enterprise},
 	{ID: "sync", Title: "Sync designs", Covers: "designs on several machines", StartsOff: true, Tier: features.Enterprise},
 }
 
@@ -55,7 +55,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	return &world{t: t, on: []string{"events"}, locked: []string{"sync"},
+	return &world{t: t, on: []string{"publishing-events"}, locked: []string{"sync"},
 		app: serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}}
 }
 
@@ -217,7 +217,7 @@ func TestListAnswersTheContract(t *testing.T) {
 		}
 		if o == "json" {
 			ss := states(t, []byte(out))
-			if len(ss) != len(all)+1 || !on(ss, "edit") || !on(ss, "events") || ss[3].By != features.License {
+			if len(ss) != len(all)+2 || !on(ss, "edit") || !on(ss, "publishing-events") || ss[3].By != features.License {
 				t.Fatalf("states = %+v", ss)
 			}
 		} else if !bytes.Contains([]byte(out), []byte("kind: FeatureList")) {
@@ -297,7 +297,7 @@ func TestSwitchRefusesUnasked(t *testing.T) {
 		t.Fatalf("err %v, asked %q", err, w.asked)
 	}
 	_, err = w.run("disable", "nope", "--yes")
-	if !errors.As(err, &p) || p.Type != problem.TypeNotFound || w.asked != "" || !bytes.Contains([]byte(p.Detail), []byte("edit, export, events, sync")) {
+	if !errors.As(err, &p) || p.Type != problem.TypeNotFound || w.asked != "" || !bytes.Contains([]byte(p.Detail), []byte("edit, export, publishing-events, sync, mcp, streaming-logs")) {
 		t.Fatalf("err %v, asked %q", err, w.asked)
 	}
 }

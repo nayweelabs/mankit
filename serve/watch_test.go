@@ -378,17 +378,17 @@ func TestServerEventsSaysWhenTheAppSendsNoEvents(t *testing.T) {
 	}
 }
 
-// Reading one's own server is no feature: a free server, the feature events locked and the console too, answers server events and the log stream (server logs reads the file).
+// The streams are free features (ADR-E9): a free server whose license would close them answers server events and the log stream (server logs reads the file).
 func TestAFreeServerAnswersServerEventsAndTheLogStream(t *testing.T) {
 	dir := machine(t)
 	list := features.New([]features.Feature{events.Feature}, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }},
-		features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{events.Feature.ID}, nil }})
+		features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{events.Feature.ID, features.StreamingLogs.ID}, nil }})
 	if err := events.Attach(list, events.Config{Product: "designer", Thing: "shop", Catalog: []string{"designer.greeting.changed"},
 		Causes: map[string]events.Cause{"POST /api/greeting": {Type: "designer.greeting.changed"}}, Actor: true, Heartbeat: 50 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
-	if on, _ := list.On(events.Feature.ID); on {
-		t.Fatal("the feature events is open on a free server")
+	if on, _ := list.On(events.Feature.ID); !on {
+		t.Fatal("a license closed the free feature streaming-events")
 	}
 	addr := answeringAt(t, dir, list)
 	change(t, addr)
@@ -407,6 +407,24 @@ func TestAFreeServerAnswersServerEventsAndTheLogStream(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "only a detached server") {
 		t.Fatalf("status %d: %s", resp.StatusCode, body)
+	}
+}
+
+// A server whose streaming-events is off on its machine: server events says so in one line naming the feature and the variable.
+func TestServerEventsSaysTheVariableThatClosedTheStream(t *testing.T) {
+	dir := machine(t)
+	name := app.FeatureOffVariable(events.Feature.ID)
+	t.Setenv(name, features.OffValue)
+	all := []features.Feature{events.Feature}
+	list := features.New(all, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }},
+		features.EnvOff(all, app.FeatureOffVariable))
+	if err := events.Attach(list, events.Config{Product: "designer", Thing: "shop", Catalog: []string{"designer.greeting.changed"}}); err != nil {
+		t.Fatal(err)
+	}
+	answeringAt(t, dir, list)
+	out, err := run(t, "server", "events")
+	if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), events.Feature.ID) || !strings.Contains(err.Error(), name) || strings.TrimSpace(out) != "" {
+		t.Fatalf("got %v\n%s", err, out)
 	}
 }
 

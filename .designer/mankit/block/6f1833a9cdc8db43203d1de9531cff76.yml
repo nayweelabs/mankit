@@ -1,0 +1,17 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 6f1833a9cdc8db43203d1de9531cff76
+  name: CMP-TEXTINPUT
+  title: "textinput"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: textinput/textinput.go
+  caption:
+    - "bubbles' text input"
+    - "paste through desktop"
+  description: |
+    bubbles' text input, vendored so atotto/clipboard stays out of the
+    Linux build; paste goes through desktop.

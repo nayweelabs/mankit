@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: c35db4c606d2373e881ff5fa3112f839
+  name: LNK-4
+spec:
+  from: e1ca5281feb9c356549794365a5d7da2
+  to: 63ef070ea0ebe3e0761f24608f0aa9eb
+  label: calls
+  description: |
+    home.Migrate before its first write, home.Current, home.CopyOnce (README, Where the files are).

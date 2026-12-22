@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: 9c901da3d89c98f98b9560dbd30421e2
+  name: LNK-17
+spec:
+  from: a21348b5920ae5ddaf72304b43324bfa
+  to: 514fc46f1cf2756ccdaf89a16c19966c
+  label: imports
+  sides: r-l
+  badge:
+    text: "1"
+    description: |
+      A tagged version, fetched with `go get` into an app's go.mod, or this checkout through a `go.work` while developing. Nothing proves who is talking beyond the Go module checksum (go.sum).

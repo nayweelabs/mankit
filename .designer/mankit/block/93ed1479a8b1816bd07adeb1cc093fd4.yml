@@ -1,0 +1,26 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 93ed1479a8b1816bd07adeb1cc093fd4
+  name: CMP-FEATURES
+  title: "features"
+spec:
+  place:
+    group: 51391bd0a7a8ad22191d279f93946ccb
+  code:
+    implements: features/features.go
+  caption:
+    - "an app's switchable features"
+    - "the owner's switch, then each closer"
+    - "each names the values it needs"
+  description: |
+    New takes the app's features, each starting on or off and naming the
+    values it needs, the Store where the owner's switches are kept (On
+    too, for a feature that starts off), and further closers (public mode,
+    a license); WithLookup hands it how a value is found. States says
+    which are on, for one that is off what keeps it off, and for one that
+    is on the values it misses (broken); Set switches one, refuses on
+    without every needed value (feature_needs_values), and never opens
+    what another closer closed; Broken is the start log's list; Known
+    refuses an id the list does not hold. It knows no app and keeps no
+    file itself.

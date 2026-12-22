@@ -1,0 +1,16 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: 2ebd026ec0e7ca0afb6ebbb6f798c0a8
+  name: CMP-HEADER
+  title: "header"
+spec:
+  place:
+    group: f6c4f942ea13ddc9ecea16a936d21263
+  code:
+    implements: header/header.go
+  caption:
+    - "pieces of the top line"
+    - "Location shortens a path"
+  description: |
+    Pieces of the top line: Location shortens a path from the left.

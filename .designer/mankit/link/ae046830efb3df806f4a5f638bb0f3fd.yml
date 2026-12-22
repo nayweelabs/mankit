@@ -1,0 +1,14 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: ae046830efb3df806f4a5f638bb0f3fd
+  name: LNK-18
+spec:
+  from: 75c346cd5e39b3b9073309a222d2ccb1
+  to: 514fc46f1cf2756ccdaf89a16c19966c
+  label: imports
+  sides: l-r
+  badge:
+    text: "2"
+    description: |
+      Each app imports mankit's packages as Go code at build time. No channel at run time: mankit runs inside the app.

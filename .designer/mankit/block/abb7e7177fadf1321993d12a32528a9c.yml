@@ -1,0 +1,19 @@
+apiVersion: naywee/designer/design/v4
+kind: Block
+metadata:
+  id: abb7e7177fadf1321993d12a32528a9c
+  name: CMP-THEME
+  title: "theme"
+spec:
+  place:
+    group: 51391bd0a7a8ad22191d279f93946ccb
+  code:
+    implements: theme/config.go
+  caption:
+    - "five palettes, dark and light, plus mono"
+    - "--theme, NO_COLOR, then config.yaml"
+  description: |
+    The shared colours: default, nord, gruvbox, solarized, high-contrast,
+    each with a dark- and a light-terminal variant, plus mono. Resolve
+    picks one from --theme, then NO_COLOR, then theme: and background: in
+    the app's config.yaml.

@@ -1,0 +1,37 @@
+apiVersion: naywee/designer/design/v4
+kind: Flow
+metadata:
+  id: 322c0a05e35c74e7883f55c29e51bd8b
+  name: pick-theme
+  title: An app picks its colours at start
+spec:
+  entry:
+    method: EXEC
+    path: /<app> --theme <name>
+  steps:
+    - id: caller
+      at: e1ca5281feb9c356549794365a5d7da2
+      phase: caller
+      label: The app starts, with or without --theme
+    - id: resolve
+      at: abb7e7177fadf1321993d12a32528a9c
+      phase: pre
+      label: theme.Resolve(app, flag, set)
+    - id: path
+      at: 7a2df184614b22773cacf80bdfdcbe4d
+      phase: pre
+      label: "configfile.Path: the app's config.yaml"
+    - id: folder
+      at: 63ef070ea0ebe3e0761f24608f0aa9eb
+      phase: pre
+      label: "home.File: <config folder>/<product id>/config.yaml"
+      note: A path and nothing more; no file is made or copied, so starting the app changes nothing.
+    - id: pick
+      at: abb7e7177fadf1321993d12a32528a9c
+      phase: execute
+      label: "--theme wins, then NO_COLOR (mono), then theme: and background:"
+      note: "background: auto asks the terminal whether it is dark; each of the five palettes has a dark and a light variant."
+    - id: answer
+      at: e1ca5281feb9c356549794365a5d7da2
+      phase: return
+      label: "a Choice: the app builds its colours on theme.Base"

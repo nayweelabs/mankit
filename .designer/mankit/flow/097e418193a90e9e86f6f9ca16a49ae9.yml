@@ -1,0 +1,26 @@
+apiVersion: naywee/designer/design/v4
+kind: Flow
+metadata:
+  id: 097e418193a90e9e86f6f9ca16a49ae9
+  name: print-help
+  title: An app prints its help, or a usage mistake
+spec:
+  entry:
+    method: EXEC
+    path: /<app> help
+  steps:
+    - id: caller
+      at: e1ca5281feb9c356549794365a5d7da2
+      phase: caller
+      label: "<app> help, <app> --help, or a wrong word or flag"
+      note: The app called helpout.Apply(root, Info) when it built its cobra root, and runs it with helpout.Execute.
+    - id: execute
+      at: 97d7b98dba171d8a3e3d29ce379dbf74
+      phase: execute
+      label: Execute runs the root in the one help layout
+      note: "Help prints what the app is, how to start it, its commands (hidden and deprecated left out), its flags and the repository. A usage mistake prints error: <msg> and the layout (or the verb's usage) to stderr."
+    - id: answer
+      at: e1ca5281feb9c356549794365a5d7da2
+      phase: return
+      label: "exit 0; 2 after a mistake; 3 refused; 1 with the error"
+      note: A run-time error never shows the layout; it comes back untouched for the app to print with its own message and exit code.

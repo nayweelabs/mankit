@@ -1,0 +1,11 @@
+apiVersion: naywee/designer/design/v4
+kind: Link
+metadata:
+  id: bc5fa8593e949743bed85457b2bf2e21
+  name: LNK-45
+spec:
+  from: 8bc877f796fc4f8a944b301ebcc241ca
+  to: e7779dad253e9b6cab6777983b2c50e3
+  label: calls
+  description: |
+    palette.Settings(rows) makes a command of every setting row.
