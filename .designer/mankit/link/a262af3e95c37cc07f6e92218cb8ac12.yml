@@ -8,4 +8,4 @@ spec:
   to: 503b85a48c640b2d8122b74ccae7db59
   label: calls
   description: |
-    a serve.Part: Mount adds GET /api/events behind the guard, Changed hears each change, whatever its feature says (Ungated); serve.Stopping ends a stream.
+    a serve.Part: Mount adds GET /api/events behind the guard, Changed hears each change, both only while its free feature streaming-events is on; serve.Stopping ends a stream.
