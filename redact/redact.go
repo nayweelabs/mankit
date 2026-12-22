@@ -68,6 +68,13 @@ func Name(name string) bool {
 	return false
 }
 
+// Rule is Name's rule in words a person reads, built from the same lists, so what a report says it hides is what Name hides.
+func Rule() string {
+	return strings.Join(strongWords, ", ") + " or token anywhere (not tokens); " +
+		strings.Join(weakWords, ", ") + " or session-id as a word; " +
+		"key as the last word after another (api-key, not public-key) or under a parent other than " + strings.Join(harmlessParents, ", ") + " (api.key, not store.key)"
+}
+
 // Key says whether a log attribute or data key named name, under parent, the group or object it is in or "" at the top, is never written:
 // a secret Name, such as a credential header's, Cookie or X-Api-Key, read as parent.name, so a bare key under api is one.
 func Key(parent, name string) bool {
