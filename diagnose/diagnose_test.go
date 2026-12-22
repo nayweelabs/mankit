@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/internal/testhome"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -175,6 +177,9 @@ func TestAReportOnSuccess(t *testing.T) {
 	}
 	if len(spec.LeftOut) == 0 {
 		t.Error("the report says what it left out")
+	}
+	if want := "the values of flags whose name holds a secret word: " + redact.Rule(); !slices.Contains(spec.LeftOut, want) {
+		t.Errorf("left out %q, want the line %q", spec.LeftOut, want)
 	}
 }
 

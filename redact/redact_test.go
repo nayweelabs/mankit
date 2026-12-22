@@ -1,6 +1,7 @@
 package redact_test
 
 import (
+	"strings"
 	"testing"
 
 	"go.naywee.com/mankit/v5/redact"
@@ -88,6 +89,21 @@ func TestStringTakesOutASecretPair(t *testing.T) {
 	} {
 		if got := redact.String(in); got != want {
 			t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+}
+
+// Rule says in words what Name hides: every word it names, and the parents a bare key is no secret under.
+func TestRuleNamesWhatNameHides(t *testing.T) {
+	rule := redact.Rule()
+	for _, word := range []string{"password", "encryptionkey", "token", "authorization", "authorisation", "cookie", "dsn", "sessionid", "session-id", "api-key", "api.key, not store.key", "settings"} {
+		if !strings.Contains(rule, word) {
+			t.Errorf("the rule %q leaves out %q", rule, word)
+		}
+	}
+	for _, name := range []string{"authorization", "api.key", "apiKey", "session-id"} {
+		if !redact.Name(name) {
+			t.Errorf("the rule says %q is hidden, Name shows it", name)
 		}
 	}
 }
