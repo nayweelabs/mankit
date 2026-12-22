@@ -4,7 +4,9 @@ package licenses
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"slices"
@@ -230,6 +232,11 @@ func Sign(l License, s Signer) ([]byte, error) {
 
 // Verify is the license raw holds once its signature over the payload's stored bytes checks against a key t trusts for this build; otherwise a Problem refused with the reason why.
 func Verify(raw []byte, t Trust) (License, error) {
+	return verify(raw, t, "<app>")
+}
+
+// verify is Verify, its refusal of a signing key naming app in the command that makes a license instead.
+func verify(raw []byte, t Trust, app string) (License, error) {
 	if err := t.check(); err != nil {
 		return License{}, err
 	}
@@ -247,6 +254,9 @@ func Verify(raw []byte, t Trust) (License, error) {
 		return License{}, refused(ReasonUnreadable, fmt.Sprintf("it is a license of the old form %s, which mankit v5 no longer reads; ask for a new license file", forms.RefusedLicense))
 	}
 	if err := decode(raw, &head, true); err != nil || !forms.Reads(FileForm, head.APIVersion) || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
+		if what := keyText(raw); what != "" {
+			return License{}, refused(ReasonUnreadable, fmt.Sprintf("This is a signing key's %s, not a license. Make a license with `nw-licenser license create <file> --product %s …` and paste that file's text.", what, app))
+		}
 		return License{}, refused(ReasonUnreadable, "it is not a license file")
 	}
 	f.Metadata.ID = head.Metadata.ID
@@ -390,6 +400,29 @@ func decode(raw []byte, v any, closed bool) error {
 		return fmt.Errorf("more after the license")
 	}
 	return nil
+}
+
+// keyText is what kind of signing key raw is, as nw-licenser shows or keeps one: "public key" for an Ed25519 public key in base64 (`key list`, or its .pub file), alone or in its `key list` row, "private key" for a PEM file holding one (its .pem), "public key" for a PEM public key; "" when raw is none of them.
+func keyText(raw []byte) string {
+	text := bytes.TrimSpace(raw)
+	if block, _ := pem.Decode(text); block != nil {
+		switch {
+		case strings.Contains(block.Type, "PRIVATE KEY"):
+			return "private key"
+		case block.Type == "PUBLIC KEY":
+			return "public key"
+		}
+		return ""
+	}
+	if bytes.ContainsAny(text, "\n") {
+		return ""
+	}
+	for _, field := range strings.Fields(string(text)) {
+		if b, err := base64.StdEncoding.DecodeString(field); err == nil && len(b) == ed25519.PublicKeySize {
+			return "public key"
+		}
+	}
+	return ""
 }
 
 func refused(reason, detail string) *problem.Problem {
