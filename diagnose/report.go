@@ -147,7 +147,7 @@ type Variable struct {
 // leftOut is what every report says it does not hold.
 var leftOut = []string{
 	"the contents of every file",
-	"the values of flags whose name holds a secret word: password, passwd, passphrase, secret, credential, pwd, apikey, privatekey, accesskey, secretkey, sshkey, signingkey, encryptionkey or token anywhere (not tokens); pass, auth, cookie, dsn, a key after another word (api-key, not public-key) or session-id as a word",
+	"the values of flags whose name holds a secret word: " + redact.Rule(),
 	"the arguments a command marks secret, such as a license key",
 	"the user and password of a URL",
 	"the values of NW_ variables outside the safe list",
