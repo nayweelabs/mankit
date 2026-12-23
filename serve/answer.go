@@ -27,6 +27,7 @@ type App struct {
 	Contracts []Contract // the contract versions it answers, each with its envelope, oldest first; the last is the default
 	Addr      string     // the address serve binds by default, such as 127.0.0.1:7480
 	DataFlag  string     // the flag, without its dashes, that names where the app's data is, such as project, for mcp's help; empty for an app that needs none
+	Carrier   string     // the product that carries this app, such as a library answering in its own form inside a product: source.app names it; empty is ID
 }
 
 // Contract is one contract version an app answers, the org word its answers' apiVersion starts with, and the envelope they come in.
@@ -219,10 +220,14 @@ func (a App) Answer(name, contract, kind string, data any) Envelope {
 		}
 		data = files.WithForms(mapped)
 	}
+	app := a.ID
+	if a.Carrier != "" {
+		app = a.Carrier
+	}
 	return Envelope{
 		APIVersion: a.APIVersion(contract),
 		Kind:       kind,
-		Source:     Source{Name: name, App: a.ID, Version: a.Version, Contract: contract},
+		Source:     Source{Name: name, App: app, Version: a.Version, Contract: contract},
 		Data:       data,
 		Errors:     []problem.Problem{},
 		form:       a.form(contract),
