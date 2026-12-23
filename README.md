@@ -628,7 +628,8 @@ decides by its type and reason as a reader of an answer does.
   says otherwise), and a detached server to its file.
 - `serve.Site.Started`, when set, is called once as serve starts, after its
   start warnings and before it serves, with the server's own logger, so an
-  app's start warning is a record in the same log.
+  app's start warning is a record in the same log. serve waits for it before
+  it serves, so it must return quickly.
 - A person at a terminal reads each record as one plain line,
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
   Problem's detail after it; JSON lines go to anything else: a pipe, a file,
