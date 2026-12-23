@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"slices"
 	"strings"
@@ -127,6 +129,43 @@ func TestAnOldFileOrATrialKeyIsUnreadable(t *testing.T) {
 	_, err := licenses.Verify(signAs(t, k, oldAPIVersion, oldOrg), release)
 	if want := "a license of the old form " + oldAPIVersion + ", which mankit v5 no longer reads; ask for a new license file"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("an old org license: err = %v, want %q", err, want)
+	}
+}
+
+// A signing key pasted where a license goes, as `nw-licenser key list` prints its public key or as its key files keep it, is refused as unreadable with words that say what it is and how to make a license; other text stays "not a license file".
+func TestASigningKeySaysWhatItIs(t *testing.T) {
+	_, release, _ := signer(t)
+	pub, private, _ := ed25519.GenerateKey(rand.Reader)
+	b64 := base64.StdEncoding.EncodeToString(pub)
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDer, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const then = ", not a license. Make a license with `nw-licenser license create <file> --product <app> …` and paste that file's text."
+	for name, tc := range map[string]struct{ raw, want string }{
+		"a public key as key list prints it": {b64, "This is a signing key's public key" + then},
+		"its .pub file":                      {b64 + "\n", "This is a signing key's public key" + then},
+		"its key list row":                   {"dev-2026\t" + b64 + "\tfile\n", "This is a signing key's public key" + then},
+		"a PEM public key":                   {string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDer})), "This is a signing key's public key" + then},
+		"its .pem file":                      {string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), "This is a signing key's private key" + then},
+		"garbage":                            {"garbage", "it is not a license file"},
+		"base64 of another length":           {base64.StdEncoding.EncodeToString([]byte("not thirty-two bytes")), "it is not a license file"},
+		"two lines each with a key":          {b64 + "\n" + b64, "it is not a license file"},
+	} {
+		_, err := licenses.Verify([]byte(tc.raw), release)
+		var p *problem.Problem
+		if reason(err) != licenses.ReasonUnreadable || !errors.As(err, &p) || p.Detail != tc.want {
+			t.Errorf("%s: err = %v, want unreadable %q", name, err, tc.want)
+		}
+	}
+	// An app's checker names the app in the command.
+	_, err = checker(t, release, "2026-11-19").Check([]byte(b64), false)
+	if want := "--product designer …"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Check: err = %v, want it to name %q", err, want)
 	}
 }
 

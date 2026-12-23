@@ -182,7 +182,7 @@ func (c *Checker) read(f *Found, path string, pl Place) {
 	}
 	var l License
 	if err == nil {
-		l, err = Verify(raw, c.c.Trust)
+		l, err = verify(raw, c.c.Trust, c.c.ID)
 	}
 	if err == nil && !l.names(c.c.ID) {
 		if pl == PlaceOrg {
@@ -231,7 +231,7 @@ func (c *Checker) moveOld(f *Found, pl Place) error {
 		return refuse(fmt.Sprintf("it cannot be read (%v)", err))
 	}
 	id := ""
-	if l, err := Verify(raw, c.c.Trust); err == nil {
+	if l, err := verify(raw, c.c.Trust, c.c.ID); err == nil {
 		id = l.ID // the signed id
 	} else {
 		var head struct {
@@ -363,7 +363,7 @@ func (c *Checker) trial() (*TrialRun, error) {
 // Check is the license raw holds as Add would keep it, in the org's licenses folder or the app's own, or the Problem why not: what add shows before it asks. Only a license Verify reads that names this app is kept.
 func (c *Checker) Check(raw []byte, org bool) (Taken, error) {
 	pl := placeOf(org)
-	l, err := Verify(raw, c.c.Trust)
+	l, err := verify(raw, c.c.Trust, c.c.ID)
 	if err != nil {
 		return Taken{}, err
 	}
