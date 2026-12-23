@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -398,6 +399,18 @@ func (b *syncBuffer) String() string {
 
 var _ io.Writer = (*syncBuffer)(nil)
 
+// startedWarnEnv, set in a test, is the warning the detached child's Started hook writes; unset, the child's site has no hook.
+const startedWarnEnv = "NW_MANKIT_TEST_STARTED_WARN"
+
+// childOpen is the detached child's site: the test site, with a Started hook writing startedWarnEnv's warning when it is set.
+func childOpen(*cobra.Command) (serve.Site, error) {
+	s := site(nil)
+	if warn := os.Getenv(startedWarnEnv); warn != "" {
+		s.Started = func(log *slog.Logger) { log.Warn(warn) }
+	}
+	return s, nil
+}
+
 func TestMain(m *testing.M) {
 	runMCPChild()
 	// The child of serve --detach is this test binary started again: it runs the app's root, as a real app's binary would.
@@ -410,7 +423,7 @@ func TestMain(m *testing.M) {
 			}
 			os.Exit(1)
 		}()
-		if err := root(nil).Execute(); err != nil {
+		if err := root(childOpen).Execute(); err != nil {
 			os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}

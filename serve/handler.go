@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -134,6 +135,8 @@ type Site struct {
 	Log      io.Writer                              // the app's log, for what goes wrong after an answer is sent; nil is standard error
 	// Telemetry, when set, starts what also sends the server's log records elsewhere, such as otlp.For(list, id, version) for the telemetry feature (ADR-E5); nil sends nothing, and the server links no OpenTelemetry.
 	Telemetry logs.Exporter
+	// Started, when set, is called once as serve starts, after its start warnings and before it serves, with the server's own logger: its file when detached, else stdout; nil changes nothing.
+	Started func(*slog.Logger)
 	// UserStyles is the user's real asking style per type, read on every Gated change; nil is every default, so a Gated change asks until the app hands the user's styles here.
 	// Styles is never read for a Gated change: an app whose own routes ask themselves may set Styles Never for those, and mankit's own routes still ask.
 	UserStyles func() (map[ask.Type]ask.Style, error)
