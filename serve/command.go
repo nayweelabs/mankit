@@ -216,6 +216,9 @@ command a tool runs, and no tool can change them.`,
 			ln.Close()
 			return err
 		}
+		if site.Started != nil {
+			site.Started(log)
+		}
 		// Every server leaves a record, in the foreground too (ADR-S12); a crash leaves it behind, which is why nothing believes one without asking its address.
 		rec := record{
 			APIVersion: recordAPIVersion(), Kind: recordKind,

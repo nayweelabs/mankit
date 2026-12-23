@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -134,6 +135,87 @@ func TestServeLogsEachBrokenFeatureAtStartAndServes(t *testing.T) {
 	}
 	if err := contracts.Validate("problem/v2/problem.schema.json", mustJSON(t, rec.Attributes.Problem)); err != nil {
 		t.Fatalf("the logged Problem is not problem/v2: %v", err)
+	}
+}
+
+// startedRecords serves site in the foreground until it says where it serves, and gives its records, one a line, and how often Started ran.
+func startedRecords(t *testing.T, s serve.Site) ([]string, int) {
+	t.Helper()
+	machine(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	calls := 0
+	if hook := s.Started; hook != nil {
+		s.Started = func(log *slog.Logger) { calls++; hook(log) }
+	}
+	out := &syncBuffer{}
+	r := root(func(*cobra.Command) (serve.Site, error) { return s, nil })
+	r.SetOut(out)
+	r.SetErr(out)
+	r.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- r.ExecuteContext(ctx) }()
+	for servingAt(out.String()) == "" && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(out.String()), "\n"), calls
+}
+
+// A record's level and body.
+type startedRecord struct{ SeverityText, Body string }
+
+func TestServeHandsStartedItsLoggerOnceBeforeItServes(t *testing.T) {
+	s := site(nil)
+	s.Started = func(log *slog.Logger) { log.Warn("the folder is not on the project list") }
+	lines, calls := startedRecords(t, s)
+	if calls != 1 {
+		t.Fatalf("Started ran %d times, want once", calls)
+	}
+	var first startedRecord
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil || first.SeverityText != "WARN" || first.Body != "the folder is not on the project list" {
+		t.Fatalf("the first record %q, want the hook's warning before serving on", lines[0])
+	}
+}
+
+func TestServeWithoutStartedLogsServingOnFirst(t *testing.T) {
+	lines, calls := startedRecords(t, site(nil))
+	if calls != 0 || servingAt(lines[0]) == "" {
+		t.Fatalf("Started ran %d times; the first record %q, want serving on", calls, lines[0])
+	}
+}
+
+// A detached server hands Started the logger of its file, so the warning is a record in the file and on GET /api/logs, once.
+func TestADetachedServersStartedWarningReachesItsLogAndTheLogStream(t *testing.T) {
+	const warn = "the folder is not on the project list"
+	writeToken(t, machine(t), token)
+	t.Setenv(startedWarnEnv, warn)
+	rec := detached(t)
+	path, _ := rec["spec"].(map[string]any)["log"].(string)
+	var raw []byte
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if raw, _ = os.ReadFile(path); servingAt(string(raw)) != "" {
+			break
+		}
+	}
+	warned := func(lines []string) int {
+		n := 0
+		for _, line := range lines {
+			var r startedRecord
+			if json.Unmarshal([]byte(line), &r) == nil && r.SeverityText == "WARN" && r.Body == warn {
+				n++
+			}
+		}
+		return n
+	}
+	if n := warned(strings.Split(string(raw), "\n")); n != 1 {
+		t.Fatalf("the log holds the warning as a record %d times, want once:\n%s", n, raw)
+	}
+	if _, data := replayed(t, addrOf(rec), "", nil); warned(data) != 1 {
+		t.Fatalf("GET /api/logs sends the warning %d times, want once: %v", warned(data), data)
 	}
 }
 
