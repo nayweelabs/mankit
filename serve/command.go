@@ -98,6 +98,26 @@ func (p *printing) printWith(w io.Writer, name, kind string, data any, problems 
 	for _, err := range problems {
 		env.Errors = append(env.Errors, problemOf(err))
 	}
+	return p.write(w, env)
+}
+
+// fail writes err as kind Error with json and yaml, in the contract asked; a table writes nothing and gives err back.
+func (p *printing) fail(w io.Writer, name string, err error) error {
+	if p.output == "table" {
+		return err
+	}
+	if cerr := p.app.check(); cerr != nil {
+		return cerr
+	}
+	contract, cerr := p.app.Contract(p.contract)
+	if cerr != nil {
+		return cerr
+	}
+	return p.write(w, p.app.Failure(name, contract, err))
+}
+
+// write writes env as JSON, or as YAML through its JSON.
+func (p *printing) write(w io.Writer, env Envelope) error {
 	if p.output == "json" {
 		return Encode(w, env)
 	}
@@ -694,4 +714,10 @@ func (p Printer) Check() error { return p.p.check() }
 // Print writes data as kind in the envelope for json and yaml, else as the table rows draws.
 func (p Printer) Print(w io.Writer, name, kind string, data any, rows func(io.Writer)) error {
 	return p.p.print(w, name, kind, data, rows)
+}
+
+// Fail writes err as kind Error with -o json or yaml, in the contract asked with --contract, each problem of a problem.Problems in errors; nil once written, so the caller keeps err for its exit code.
+// With a table it writes nothing and gives err back for the caller to report.
+func (p Printer) Fail(w io.Writer, name string, err error) error {
+	return p.p.fail(w, name, err)
 }
