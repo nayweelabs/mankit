@@ -598,9 +598,16 @@ The tests check the real answers against the schemas in
 Any command can be made CLI only on a machine (ADR-S04): its HTTP route
 refuses, and the CLI still runs it. Each `serve.Route` names the thing-first
 command it runs in `Route.Command`; a route naming none is never CLI only.
-`App.CLIOnlyVariable(command)` builds the variable from it, so no app keeps a
-list; its doc comment says how the name is made.
+A route that runs one of several commands, picked from each request, names
+them in `Route.Commands` and picks with `Route.CommandFor`, which reads a copy
+of the body: each command has its own variable, which refuses only the requests
+that run it; while any is CLI only, a request whose command `CommandFor`
+cannot tell is refused too. `App.CLIOnlyVariable(command)` builds the variable
+from it, so no app keeps a list; its doc comment says how the name is made.
 `Handler` refuses at start two commands that give the same variable.
+`Route.NoTool` keeps a route's commands off MCP, such as a change no command
+undoes: no tool over `/mcp` nor `mcp` runs them, and each is still served,
+listed and can be made CLI only.
 
 `Handler` reads each variable once, when the server starts, so a change needs
 a restart. A CLI-only route answers 403 `refused`, reason `cli_only`, before

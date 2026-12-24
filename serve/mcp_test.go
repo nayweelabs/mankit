@@ -95,6 +95,7 @@ func mcpSite() serve.Site {
 		{Pattern: "POST /api/greeting", Command: "greeting set", Action: ask.Action{Type: ask.Edit}, Handler: h},
 		{Pattern: "DELETE /api/greeting", Command: "greeting remove", Action: ask.Action{Type: ask.Delete}, Handler: h},
 		{Pattern: "GET /api/greeting/hidden", Command: "greeting hide", Handler: h},
+		{Pattern: "POST /api/greeting/migrate", Command: "greeting migrate", NoTool: true, Action: ask.Action{Type: ask.Edit}, Handler: h},
 		{Pattern: "GET /api/greeting/broken", Command: "greeting fail", Handler: h},
 		{Pattern: "GET /api/greeting/export", Command: "greeting export", Handler: h},
 		{Pattern: "GET /api/greeting/slow", Command: "greeting slow", Handler: h},
@@ -256,7 +257,8 @@ func mcpRoot() *cobra.Command {
 		}
 		return loadOut.Print(cmd.OutOrStdout(), "shop", "Greeting", greeting{Text: string(b)}, func(w io.Writer) { fmt.Fprintln(w, string(b)) })
 	}
-	thing.AddCommand(show, set, remove, hide, fail, export, slow, check, load)
+	migrate := &cobra.Command{Use: "migrate", Short: "Never a tool: kept off MCP", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
+	thing.AddCommand(show, set, remove, hide, fail, export, slow, check, load, migrate)
 	machine := &cobra.Command{Use: "machine", Short: "The machine itself"}
 	machineSet := &cobra.Command{Use: "set", Short: "Change the machine", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return os.WriteFile(machineFile(), nil, 0o600) }}
 	ask.Flag(machineSet)
