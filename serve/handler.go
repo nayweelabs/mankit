@@ -231,7 +231,7 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 		if m.feature != "" {
 			told = nil
 		}
-		h := a.cliOnly(m.Route, a.gate(site, m.Route, told, questions))
+		h := a.cliOnly(site, m.Route, a.gate(site, m.Route, told, questions))
 		if m.feature != "" {
 			h = a.feature(site.Features, m.feature, h)
 		}
@@ -580,7 +580,7 @@ func (a App) cliOnlyHere(command string) bool {
 
 // cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed; the variable is read here, once, as the server starts, so changing it needs a restart.
 // A route of Commands refuses only the requests whose command, as CommandFor names it, is CLI only, and, while any is, every request whose command CommandFor cannot tell.
-func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
+func (a App) cliOnly(site Site, rt Route, next http.Handler) http.Handler {
 	refuse := map[string]http.Handler{}
 	for _, command := range rt.commands() {
 		if a.cliOnlyHere(command) {
@@ -599,8 +599,12 @@ func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 	}
 	// The page names the app's command alone, as which of the route's commands the request meant is not known.
 	unknown := a.refusing(a.command(), problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s: this route's command could not be told from the request, and %s makes some of its commands CLI only on this machine: run the command in a terminal", rt.Pattern, strings.Join(names, ", "))))
+	log := site.Log
+	if log == nil {
+		log = os.Stderr
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		command, err := rt.commandOf(r)
+		command, err := rt.commandOf(r, log)
 		if err != nil {
 			writeBodyError(w, r, err)
 			return
@@ -636,8 +640,8 @@ func (a App) refusing(run string, refusal error) http.Handler {
 	})
 }
 
-// commandOf is the command CommandFor names for r, read from a copy of the body as actionOf reads it, so the handler still gets it whole; a CommandFor that panics names none.
-func (rt Route) commandOf(r *http.Request) (command string, err error) {
+// commandOf is the command CommandFor names for r, read from a copy of the body as actionOf reads it, so the handler still gets it whole; a CommandFor that panics is said on log and names none.
+func (rt Route) commandOf(r *http.Request, log io.Writer) (command string, err error) {
 	body, err := readBody(r)
 	if err != nil {
 		return "", err
@@ -646,6 +650,7 @@ func (rt Route) commandOf(r *http.Request) (command string, err error) {
 	read.Body = io.NopCloser(bytes.NewReader(body))
 	defer func() {
 		if p := recover(); p != nil {
+			fmt.Fprintf(log, "%s %s: the route's CommandFor failed: %v\n", r.Method, r.URL.Path, p)
 			command, err = "", nil
 		}
 	}()

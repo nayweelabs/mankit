@@ -242,8 +242,9 @@ func TestARouteOfCommandsRefusesOnlyTheCLIOnlyOne(t *testing.T) {
 func TestARouteOfCommandsRefusesAnUnknownPickWhileOneIsCLIOnly(t *testing.T) {
 	const wordRename = "NW_DESIGNER_COMMAND_WORD_RENAME_CLI_ONLY"
 	var ran int
+	var log strings.Builder
 	site := func(pick func(*http.Request) string) serve.Site {
-		return serve.Site{Routes: []serve.Route{{
+		return serve.Site{Log: &log, Routes: []serve.Route{{
 			Pattern: "POST /api/words", Commands: []string{"word add", "word rename"}, CommandFor: pick, Action: ask.Action{Type: ask.Edit},
 			Handler: func(w http.ResponseWriter, r *http.Request) {
 				ran++
@@ -265,6 +266,9 @@ func TestARouteOfCommandsRefusesAnUnknownPickWhileOneIsCLIOnly(t *testing.T) {
 	}
 	if ran != 0 {
 		t.Fatalf("the handler ran %d times", ran)
+	}
+	if !strings.Contains(log.String(), "POST /api/words: the route's CommandFor failed: no op") {
+		t.Fatalf("the panic is not logged: %q", log.String())
 	}
 	t.Setenv(wordRename, "")
 	h, err := serveHandler(t, cliApp, site(unknown), nil)
