@@ -238,7 +238,7 @@ func TestARouteOfCommandsRefusesOnlyTheCLIOnlyOne(t *testing.T) {
 	}
 }
 
-// A route of Commands fails closed: while one of its commands is CLI only, a request whose command CommandFor cannot tell (an unknown name, or a panic) is refused cli_only, naming the variable; while none is, it runs.
+// A route of Commands fails closed: while one of its commands is CLI only, a request whose command CommandFor cannot tell (an unknown name, none, or a panic) is refused cli_only, naming the variable; while none is, it runs.
 func TestARouteOfCommandsRefusesAnUnknownPickWhileOneIsCLIOnly(t *testing.T) {
 	const wordRename = "NW_DESIGNER_COMMAND_WORD_RENAME_CLI_ONLY"
 	var ran int
@@ -253,9 +253,10 @@ func TestARouteOfCommandsRefusesAnUnknownPickWhileOneIsCLIOnly(t *testing.T) {
 		}}}
 	}
 	unknown := func(*http.Request) string { return "word fly" }
+	empty := func(*http.Request) string { return "" }
 	panics := func(*http.Request) string { panic("no op") }
 	t.Setenv(wordRename, "true")
-	for name, pick := range map[string]func(*http.Request) string{"unknown": unknown, "panic": panics} {
+	for name, pick := range map[string]func(*http.Request) string{"unknown": unknown, "empty": empty, "panic": panics} {
 		h, err := serveHandler(t, cliApp, site(pick), nil)
 		if err != nil {
 			t.Fatal(err)
