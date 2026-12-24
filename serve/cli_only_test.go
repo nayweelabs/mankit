@@ -3,6 +3,7 @@ package serve_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -182,6 +183,58 @@ func TestACLIOnlyRefusalIsAPageInABrowser(t *testing.T) {
 	// What to do names the whole command to run, not the app's command alone.
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "This command runs from the terminal only") || !strings.Contains(w.Body.String(), "Run `nw-designer greeting show` in a terminal") {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+}
+
+// A route of Commands takes its command per request: CommandFor picks it from the body, and one command's variable refuses only that command's requests; the others run with the body whole, and the list names each command.
+func TestARouteOfCommandsRefusesOnlyTheCLIOnlyOne(t *testing.T) {
+	const wordRename = "NW_DESIGNER_COMMAND_WORD_RENAME_CLI_ONLY"
+	t.Setenv(wordRename, "true")
+	var bodies []string
+	op := func(r *http.Request) string {
+		var b struct{ Op string }
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		if b.Op == "" {
+			return ""
+		}
+		return "word " + b.Op
+	}
+	s := serve.Site{Routes: []serve.Route{{
+		Pattern: "POST /api/words", Commands: []string{"word add", "word rename", "word remove"}, CommandFor: op, Action: ask.Action{Type: ask.Edit},
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(b))
+			serve.Write(w, r, http.StatusOK, "Greeting", greeting{Text: "hello"})
+		},
+	}}}
+	h, err := serveHandler(t, cliApp, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cliOnly(t, call(t, h, http.MethodPost, "/api/words?confirm=yes", `{"op":"rename"}`, nil))
+	if !strings.Contains(p.Detail, wordRename+"=true") || !strings.Contains(p.Detail, "nw-designer word rename") {
+		t.Fatalf("detail %q names neither the variable nor the command", p.Detail)
+	}
+	for _, body := range []string{`{"op":"add"}`, `{"op":"remove"}`, `{}`} {
+		if w := call(t, h, http.MethodPost, "/api/words?confirm=yes", body, nil); w.Code != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", body, w.Code, w.Body)
+		}
+	}
+	if want := []string{`{"op":"add"}`, `{"op":"remove"}`, `{}`}; !slices.Equal(bodies, want) {
+		t.Fatalf("the handler got %v, want %v", bodies, want)
+	}
+	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "word add=false,word remove=false,word rename=true" {
+		t.Fatalf("got %v", got)
+	}
+	for _, bad := range []serve.Route{
+		{Pattern: "POST /api/words", Commands: []string{"word add"}, Action: ask.Action{Type: ask.Edit}, Handler: s.Routes[0].Handler},
+		{Pattern: "POST /api/words", CommandFor: op, Action: ask.Action{Type: ask.Edit}, Handler: s.Routes[0].Handler},
+		{Pattern: "POST /api/words", Command: "word add", Commands: []string{"word add"}, CommandFor: op, Action: ask.Action{Type: ask.Edit}, Handler: s.Routes[0].Handler},
+		{Pattern: "POST /api/words", Commands: []string{"Word add"}, CommandFor: op, Action: ask.Action{Type: ask.Edit}, Handler: s.Routes[0].Handler},
+	} {
+		if _, err := serveHandler(t, cliApp, serve.Site{Routes: []serve.Route{bad}}, nil); err == nil {
+			t.Errorf("%+v served", bad)
+		}
 	}
 }
 

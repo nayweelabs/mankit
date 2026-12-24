@@ -269,6 +269,32 @@ func TestMCPOverHTTPLeavesTheMachineCommandsOut(t *testing.T) {
 	}
 }
 
+// A command kept off MCP (Route.NoTool) is no tool over /mcp nor standard input and output, and a call to it runs nothing; its route is still served and listed.
+func TestMCPLeavesACommandKeptOffMCPOut(t *testing.T) {
+	mcpMachine(t)
+	addr, token := mcpServe(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for door, s := range map[string]*mcp.ClientSession{"/mcp": mcpRemote(t, addr, token), "standard input and output": mcpSession(t)} {
+		if names := toolNamesOf(t, s); slices.Contains(names, "greeting_migrate") || !slices.Contains(names, "greeting_set") {
+			t.Errorf("%s gives %v", door, names)
+		}
+		if res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "greeting_migrate"}); err == nil && !res.IsError {
+			t.Fatalf("a command kept off MCP ran over %s: %+v", door, res)
+		}
+	}
+	if _, err := os.Stat(machineFile()); err == nil {
+		t.Fatal("a call to a command kept off MCP ran it")
+	}
+	h, err := serveHandler(t, v3App(), mcpSite(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, h, http.MethodGet, serve.CommandsPath, "", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"greeting migrate"`) {
+		t.Fatalf("commands %d: %s", w.Code, w.Body)
+	}
+}
+
 // Over /mcp a tool that changes data is marked as changing data, and a read as changing nothing.
 func TestMCPOverHTTPMarksTheChangingTools(t *testing.T) {
 	mcpMachine(t)

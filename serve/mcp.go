@@ -59,10 +59,11 @@ assistant app, such as Claude Desktop, can use ` + a.command() + `.
 It is the enterprise feature mcp: it needs a license or the trial that opens it.
 
 Every command the HTTP door serves is one tool, with its flags and words as the
-tool's input; a command this machine makes CLI only is no tool, and a tool whose
-feature is off answers as the command would. A tool answers with the command's
--o json answer, in the contract --contract names (the newest by default); one
-that fails is a tool error carrying that answer, whose errors say why.
+tool's input; a command this machine makes CLI only, or the app keeps off MCP,
+is no tool, and a tool whose feature is off answers as the command would. A
+tool answers with the command's -o json answer, in the contract --contract
+names (the newest by default); one that fails is a tool error carrying that
+answer, whose errors say why.
 
 A tool that changes data says so, and is marked as changing data: the assistant
 app asks you before each call, and your yes counts as --yes, as an agent's does
@@ -163,11 +164,11 @@ func (a App) mcpRunner(site Site, chosen string, given, names []string) (runner,
 
 // mcpServer is the MCP server of the commands the routes in all name, each a tool of the command root has, saying changes of a tool that changes data.
 // A command this machine makes CLI only gives no tool, nor does one whose feature is off, or cannot run, now; one that goes off later refuses its calls.
-// A command for the machine itself (Route.Machine) is no tool over /mcp, nor is a flag the HTTP route does not take (ADR-S24).
+// A command for the machine itself (Route.Machine) is no tool over /mcp, nor is a flag the HTTP route does not take (ADR-S24); a command kept off MCP (Route.NoTool) is no tool at all.
 func (a App) mcpServer(root *cobra.Command, all []mounted, r runner, changes string) (*mcp.Server, error) {
 	server := mcp.NewServer(&mcp.Implementation{Name: a.command(), Version: a.Version}, nil)
 	for _, sc := range a.served(all) {
-		if sc.cliOnly || sc.machine && r.remote {
+		if sc.cliOnly || sc.noTool || sc.machine && r.remote {
 			continue
 		}
 		found, _, err := root.Find(strings.Fields(sc.name))
