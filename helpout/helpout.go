@@ -26,7 +26,7 @@ type Info struct {
 	What  string   // one line: what the app is
 	Start []string // how to start it and where to run it
 	More  string   // the repository URL
-	// Answer, when set, gives c the app's -o and --contract flags and prints c's answer as the app's other commands do, so help -o json is the app's envelope: an app passes func(c *cobra.Command) helpout.Answerer { return app.Printer(c) }.
+	// Answer, when set, gives c the app's -o and --contract flags and prints c's answer as the app's other commands do, so help -o json is the app's envelope: an app passes func(c *cobra.Command) helpout.Answerer { return app.Printer(c) }; it must not hold its root (use c.Root()), or that root is kept for good.
 	Answer func(c *cobra.Command) Answerer
 }
 
