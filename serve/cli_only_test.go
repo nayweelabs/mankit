@@ -236,6 +236,10 @@ func TestARouteOfCommandsRefusesOnlyTheCLIOnlyOne(t *testing.T) {
 			t.Errorf("%+v served", bad)
 		}
 	}
+	twice := serve.Route{Pattern: "POST /api/words", Commands: []string{"word add", "word rename", "word add"}, CommandFor: op, Action: ask.Action{Type: ask.Edit}, Handler: s.Routes[0].Handler}
+	if _, err := serveHandler(t, cliApp, serve.Site{Routes: []serve.Route{twice}}, nil); err == nil || !strings.Contains(err.Error(), `"word add" twice`) {
+		t.Errorf("a command twice in Commands: err %v", err)
+	}
 }
 
 // A route of Commands fails closed: while one of its commands is CLI only, a request whose command CommandFor cannot tell (an unknown name, none, or a panic) is refused cli_only, naming the variable; while none is, it runs.

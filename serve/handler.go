@@ -911,7 +911,7 @@ func (rt Route) changes() bool { return writing[rt.method()] && !rt.Reads }
 // commandWords is the form of Route.Command: thing-first words in small letters, one space apart, as a CLI-only variable is built from them.
 var commandWords = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`)
 
-// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, a read with what only a change takes, a Machine or NoTool route without its command, Commands without CommandFor or beside a Command, or a command not in thing-first words.
+// check refuses a route serve cannot guard: one without a method, outside /api/, a change without its action type, a read with what only a change takes, a Machine or NoTool route without its command, Commands without CommandFor, beside a Command or naming one twice, or a command not in thing-first words.
 func (rt Route) check() error {
 	method, path, ok := strings.Cut(rt.Pattern, " ")
 	changes := rt.changes()
@@ -947,9 +947,12 @@ func (rt Route) check() error {
 	case rt.NoTool && len(rt.commands()) == 0:
 		return fmt.Errorf("serve: route %q is NoTool but names no command", rt.Pattern)
 	}
-	for _, command := range rt.commands() {
+	for i, command := range rt.commands() {
 		if !commandWords.MatchString(command) {
 			return fmt.Errorf("serve: route %q names the command %q, which is not thing-first words in small letters, such as config apply", rt.Pattern, command)
+		}
+		if slices.Contains(rt.Commands[:i], command) {
+			return fmt.Errorf("serve: route %q names the command %q twice in Commands", rt.Pattern, command)
 		}
 	}
 	return nil
