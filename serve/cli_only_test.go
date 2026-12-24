@@ -215,12 +215,12 @@ func TestARouteOfCommandsRefusesOnlyTheCLIOnlyOne(t *testing.T) {
 	if !strings.Contains(p.Detail, wordRename+"=true") || !strings.Contains(p.Detail, "nw-designer word rename") {
 		t.Fatalf("detail %q names neither the variable nor the command", p.Detail)
 	}
-	for _, body := range []string{`{"op":"add"}`, `{"op":"remove"}`, `{}`} {
+	for _, body := range []string{`{"op":"add"}`, `{"op":"remove"}`} {
 		if w := call(t, h, http.MethodPost, "/api/words?confirm=yes", body, nil); w.Code != http.StatusOK {
 			t.Fatalf("%s: status %d: %s", body, w.Code, w.Body)
 		}
 	}
-	if want := []string{`{"op":"add"}`, `{"op":"remove"}`, `{}`}; !slices.Equal(bodies, want) {
+	if want := []string{`{"op":"add"}`, `{"op":"remove"}`}; !slices.Equal(bodies, want) {
 		t.Fatalf("the handler got %v, want %v", bodies, want)
 	}
 	if got := commandList(t, call(t, h, http.MethodGet, serve.CommandsPath, "", nil), cliApp.Command); got != "word add=false,word remove=false,word rename=true" {
@@ -235,6 +235,44 @@ func TestARouteOfCommandsRefusesOnlyTheCLIOnlyOne(t *testing.T) {
 		if _, err := serveHandler(t, cliApp, serve.Site{Routes: []serve.Route{bad}}, nil); err == nil {
 			t.Errorf("%+v served", bad)
 		}
+	}
+}
+
+// A route of Commands fails closed: while one of its commands is CLI only, a request whose command CommandFor cannot tell (an unknown name, or a panic) is refused cli_only, naming the variable; while none is, it runs.
+func TestARouteOfCommandsRefusesAnUnknownPickWhileOneIsCLIOnly(t *testing.T) {
+	const wordRename = "NW_DESIGNER_COMMAND_WORD_RENAME_CLI_ONLY"
+	var ran int
+	site := func(pick func(*http.Request) string) serve.Site {
+		return serve.Site{Routes: []serve.Route{{
+			Pattern: "POST /api/words", Commands: []string{"word add", "word rename"}, CommandFor: pick, Action: ask.Action{Type: ask.Edit},
+			Handler: func(w http.ResponseWriter, r *http.Request) {
+				ran++
+				serve.Write(w, r, http.StatusOK, "Greeting", greeting{Text: "hello"})
+			},
+		}}}
+	}
+	unknown := func(*http.Request) string { return "word fly" }
+	panics := func(*http.Request) string { panic("no op") }
+	t.Setenv(wordRename, "true")
+	for name, pick := range map[string]func(*http.Request) string{"unknown": unknown, "panic": panics} {
+		h, err := serveHandler(t, cliApp, site(pick), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := cliOnly(t, call(t, h, http.MethodPost, "/api/words?confirm=yes", `{}`, nil)); !strings.Contains(p.Detail, wordRename+"=true") || !strings.Contains(p.Detail, "could not be told") {
+			t.Fatalf("%s: detail %q", name, p.Detail)
+		}
+	}
+	if ran != 0 {
+		t.Fatalf("the handler ran %d times", ran)
+	}
+	t.Setenv(wordRename, "")
+	h, err := serveHandler(t, cliApp, site(unknown), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, h, http.MethodPost, "/api/words?confirm=yes", `{}`, nil); w.Code != http.StatusOK || ran != 1 {
+		t.Fatalf("status %d, ran %d: %s", w.Code, ran, w.Body)
 	}
 }
 

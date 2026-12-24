@@ -91,7 +91,8 @@ type Route struct {
 	// each has its own CLI-only variable and is one command of GET CommandsPath and mcp, and CommandFor names the one a request runs, so a variable refuses only its own command's requests.
 	Commands []string
 	// CommandFor names the one of Commands the request r runs; Commands and CommandFor come together. It may read the body: it gets a copy, and the handler gets the body whole.
-	// A name not among Commands, or empty, is no command, never CLI only, so the handler answers a request that runs none itself; a CommandFor that panics is answered failed, and nothing is changed.
+	// It fails closed: while any of Commands is CLI only on this machine, a request whose command it cannot tell (a name not among Commands, empty, or a panic) is refused cli_only, so the gate never rests on the handler refusing the verb.
+	// While none is CLI only, CommandFor is not called and the handler answers every request.
 	CommandFor func(r *http.Request) string
 	// Gated marks a change whose only question is serve's, such as mankit's own license and feature routes: it asks in the style Site.UserStyles gives, never Site.Styles,
 	// so an app whose Styles say Never because its own routes ask themselves cannot let a Gated change through unasked by forgetting a field.
@@ -578,7 +579,7 @@ func (a App) cliOnlyHere(command string) bool {
 }
 
 // cliOnly refuses every request to rt with 403 while this machine makes its command CLI only, so nothing is asked or changed; the variable is read here, once, as the server starts, so changing it needs a restart.
-// A route of Commands refuses only the requests whose command, as CommandFor names it, is CLI only.
+// A route of Commands refuses only the requests whose command, as CommandFor names it, is CLI only, and, while any is, every request whose command CommandFor cannot tell.
 func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 	refuse := map[string]http.Handler{}
 	for _, command := range rt.commands() {
@@ -592,6 +593,11 @@ func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 	case rt.CommandFor == nil:
 		return refuse[rt.Command]
 	}
+	var names []string
+	for _, command := range slices.Sorted(maps.Keys(refuse)) {
+		names = append(names, a.CLIOnlyVariable(command)+"="+CLIOnlyValue)
+	}
+	unknown := problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s: this route's command could not be told from the request, and %s makes some of its commands CLI only on this machine: run the command in a terminal", rt.Pattern, strings.Join(names, ", ")))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		command, err := rt.commandOf(r)
 		if err != nil {
@@ -600,6 +606,10 @@ func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 		}
 		if h, ok := refuse[command]; ok {
 			h.ServeHTTP(w, r)
+			return
+		}
+		if !slices.Contains(rt.Commands, command) {
+			WriteError(w, r, http.StatusForbidden, unknown)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -621,7 +631,7 @@ func (a App) cliOnlyRefusal(command string) http.Handler {
 	})
 }
 
-// commandOf is the command CommandFor names for r, read from a copy of the body as actionOf reads it, so the handler still gets it whole; a CommandFor that panics is answered failed.
+// commandOf is the command CommandFor names for r, read from a copy of the body as actionOf reads it, so the handler still gets it whole; a CommandFor that panics names none.
 func (rt Route) commandOf(r *http.Request) (command string, err error) {
 	body, err := readBody(r)
 	if err != nil {
@@ -631,7 +641,7 @@ func (rt Route) commandOf(r *http.Request) (command string, err error) {
 	read.Body = io.NopCloser(bytes.NewReader(body))
 	defer func() {
 		if p := recover(); p != nil {
-			command, err = "", problem.Fail(problem.TypeFailed, "", fmt.Sprintf("nothing was changed: %s %s could not say which command it runs", r.Method, r.URL.Path))
+			command, err = "", nil
 		}
 	}()
 	return rt.CommandFor(read), nil

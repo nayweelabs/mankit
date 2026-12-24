@@ -601,7 +601,8 @@ command it runs in `Route.Command`; a route naming none is never CLI only.
 A route that runs one of several commands, picked from each request, names
 them in `Route.Commands` and picks with `Route.CommandFor`, which reads a copy
 of the body: each command has its own variable, which refuses only the requests
-that run it. `App.CLIOnlyVariable(command)` builds the variable from it, so no
+that run it; while any is CLI only, a request whose command `CommandFor`
+cannot tell is refused too. `App.CLIOnlyVariable(command)` builds the variable from it, so no
 app keeps a list; its doc comment says how the name is made.
 `Handler` refuses at start two commands that give the same variable.
 `Route.NoTool` keeps a route's commands off MCP, such as a change no command
