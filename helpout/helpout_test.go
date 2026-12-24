@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -424,5 +426,24 @@ func TestAPrintedFailureExitsOneAndPrintsNothingMore(t *testing.T) {
 	out, errOut, code, err := execute(root)
 	if code != 1 || err != nil || out != "{\"errors\":[{\"detail\":\"no server is listed\"}]}\n" || errOut != "" {
 		t.Errorf("code %d, err %v, stdout %q, stderr %q", code, err, out, errOut)
+	}
+}
+
+func TestARootThatIsDoneIsNotKept(t *testing.T) {
+	var roots []weak.Pointer[cobra.Command]
+	for range 20 {
+		root := sample(true)
+		if _, _, code, err := execute(root, "status"); code != 0 || err != nil {
+			t.Fatalf("code %d, err %v", code, err)
+		}
+		roots = append(roots, weak.Make(root))
+	}
+	for range 5 {
+		runtime.GC()
+	}
+	for i, r := range roots {
+		if r.Value() != nil {
+			t.Fatalf("root %d is still reachable after Apply and Execute", i)
+		}
 	}
 }
