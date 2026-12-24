@@ -597,7 +597,8 @@ func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 	for _, command := range slices.Sorted(maps.Keys(refuse)) {
 		names = append(names, a.CLIOnlyVariable(command)+"="+CLIOnlyValue)
 	}
-	unknown := problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s: this route's command could not be told from the request, and %s makes some of its commands CLI only on this machine: run the command in a terminal", rt.Pattern, strings.Join(names, ", ")))
+	// The page names the app's command alone, as which of the route's commands the request meant is not known.
+	unknown := a.refusing(a.command(), problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s: this route's command could not be told from the request, and %s makes some of its commands CLI only on this machine: run the command in a terminal", rt.Pattern, strings.Join(names, ", "))))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		command, err := rt.commandOf(r)
 		if err != nil {
@@ -609,7 +610,7 @@ func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 			return
 		}
 		if !slices.Contains(rt.Commands, command) {
-			WriteError(w, r, http.StatusForbidden, unknown)
+			unknown.ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -620,9 +621,13 @@ func (a App) cliOnly(rt Route, next http.Handler) http.Handler {
 func (a App) cliOnlyRefusal(command string) http.Handler {
 	name := a.CLIOnlyVariable(command)
 	run := a.command() + " " + command
-	refusal := problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s in a terminal; unset %s and restart the server to run it here", command, name, CLIOnlyValue, run, name))
+	// A browser's page names the whole command to run, not the app's command alone.
+	return a.refusing(run, problem.Fail(problem.TypeRefused, ReasonCLIOnly, fmt.Sprintf("%s is CLI only on this machine, as %s=%s says: run %s in a terminal; unset %s and restart the server to run it here", command, name, CLIOnlyValue, run, name)))
+}
+
+// refusing answers 403 with refusal, or to a person's browser as a page naming run, the command to run in a terminal.
+func (a App) refusing(run string, refusal error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A browser's page names the whole command to run, not the app's command alone.
 		if wantsPage(r) {
 			writePage(w, http.StatusForbidden, a.command(), run, "", problemOf(refusal))
 			return

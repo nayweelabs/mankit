@@ -276,6 +276,23 @@ func TestARouteOfCommandsRefusesAnUnknownPickWhileOneIsCLIOnly(t *testing.T) {
 	}
 }
 
+// A browser gets the refusal of a request whose command cannot be told as a readable page too, with the same status.
+func TestAnUnknownPickRefusalIsAPageInABrowser(t *testing.T) {
+	t.Setenv("NW_DESIGNER_COMMAND_WORD_RENAME_CLI_ONLY", "true")
+	s := serve.Site{Routes: []serve.Route{{
+		Pattern: "POST /api/words", Commands: []string{"word add", "word rename"}, CommandFor: func(*http.Request) string { return "word fly" }, Action: ask.Action{Type: ask.Edit},
+		Handler: func(http.ResponseWriter, *http.Request) { t.Error("the handler ran") },
+	}}}
+	h, err := serveHandler(t, cliApp, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, h, http.MethodPost, "/api/words", "{}", map[string]string{"Accept": "text/html"})
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "This command runs from the terminal only") || !strings.Contains(w.Body.String(), "Run `nw-designer` in a terminal") {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+}
+
 // A command that is not thing-first words in small letters is refused at start, as its variable could not be read back.
 func TestARouteCommandMustBeThingFirstWords(t *testing.T) {
 	for _, command := range []string{"Config apply", "config  apply", "config_apply", " config apply", "config apply ", "config/apply"} {
