@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/spf13/cobra"
 )
@@ -175,5 +177,32 @@ func TestFlagHelp(t *testing.T) {
 	f := cmd.Flags().Lookup("yes")
 	if f == nil || f.Usage != "make the change without asking" || f.Shorthand != "" {
 		t.Fatalf("--yes = %+v, want the one help text and no shorthand", f)
+	}
+}
+
+func TestACommandThatAskedIsNotKeptOnceDone(t *testing.T) {
+	was := isTerminal
+	isTerminal = func(io.Reader, io.Writer) bool { return true }
+	t.Cleanup(func() { isTerminal = was })
+	var roots []weak.Pointer[cobra.Command]
+	for range 20 {
+		root := &cobra.Command{Use: "app"}
+		verb := &cobra.Command{Use: "change"}
+		Flag(verb)
+		root.AddCommand(verb)
+		verb.SetIn(strings.NewReader("y\n"))
+		verb.SetErr(io.Discard)
+		if _, err := Change(verb, moveCard, YesNo); err != nil {
+			t.Fatalf("change: %v", err)
+		}
+		roots = append(roots, weak.Make(root))
+	}
+	for range 5 {
+		runtime.GC()
+	}
+	for i, r := range roots {
+		if r.Value() != nil {
+			t.Fatalf("root %d is still reachable after its verb asked", i)
+		}
 	}
 }

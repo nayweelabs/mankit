@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/spf13/cobra"
 
@@ -39,11 +41,15 @@ var isTerminal = func(in io.Reader, out io.Writer) bool {
 	return logs.Terminal(in) && logs.Terminal(out)
 }
 
-// readers is one reader per command, so a verb that asks twice loses no typed line to a buffer.
-var readers sync.Map // *cobra.Command -> *bufio.Reader
+// readers is one reader per command, so a verb that asks twice loses no typed line to a buffer; the key is weak, so a command that is done is not kept.
+var readers sync.Map // weak.Pointer[cobra.Command] -> *bufio.Reader
 
 func reader(cmd *cobra.Command) *bufio.Reader {
-	r, _ := readers.LoadOrStore(cmd, bufio.NewReader(cmd.InOrStdin()))
+	key := weak.Make(cmd)
+	r, had := readers.LoadOrStore(key, bufio.NewReader(cmd.InOrStdin()))
+	if !had {
+		runtime.AddCleanup(cmd, func(k weak.Pointer[cobra.Command]) { readers.Delete(k) }, key)
+	}
 	return r.(*bufio.Reader)
 }
 
