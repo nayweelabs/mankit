@@ -35,6 +35,7 @@ three, instead of being made three times.
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: a name holding a secret word marks its value secret (`redact.Name`; `redact.Rule` says the words, and the report's left-out line is built from it), in a `name=value` pair in a text too; credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
+| `retention` | Which whole files of a stream go, by age and then by size, oldest first, never the open one (ADR-E10): `retention.Doomed` and `retention.Clean`; each stream lists its files and deletes them its own way |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
@@ -78,6 +79,11 @@ hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml: Confi
 hubman config set theme nord
 hubman config set theme ""   # back to the default
 ```
+
+`settings.Keys` gives every app mankit's keys: `theme`, `background`,
+`commands`, the app's own, then `retention.logs.days` (whole days, 1 to 3650)
+and `retention.logs.size-mb` (whole megabytes, 10 to 100000), whose `Check`
+refuses any other value (contracts mankit/v5 app-config).
 
 `settings.Path(app, dir)` is `<dir>/<app>/config.yaml`, the app folder
 (`home.File(app, "config.yaml")`) when `dir` is empty; `theme.ResolveIn(path, flag, set)` reads the colours from
@@ -641,9 +647,18 @@ decides by its type and reason as a reader of an answer does.
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
   Problem's detail after it; JSON lines go to anything else: a pipe, a file,
   a container's log.
-- `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB with
-  the five before it kept as `<name>.1` (the newest) to `<name>.5` (G-STACK-8).
-  Logs are the one thing an app writes outside the store (ADR-S22).
+- `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB to a
+  file named by the UTC time it closed, `<name>.<YYYYMMDDTHHMMSSZ>` such as
+  `127.0.0.1-5174.log.20261230T101500Z`, so a rotation is one rename
+  (G-STACK-8). `logs.Files(path)` lists them oldest first, the files named
+  `<name>.1`..`<name>.<n>` before that first. Logs are the one thing an app
+  writes outside the store (ADR-S22).
+- A detached server keeps its logs folder within `retention.logs.days` (90)
+  and `retention.logs.size-mb` (500), all its servers' files together
+  (ADR-E10): at its start, after each rotation and once an hour, `logs.Clean`
+  deletes whole files, oldest first by modification time, first those past
+  the age, then until under the size, never a `<name>.log` being written. A
+  value the key refuses stops the server from starting.
 - Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
   process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
   no record waits for git.

@@ -190,7 +190,8 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &answer); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"}}
+	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"},
+		"retention.logs.days": {"90", "default"}, "retention.logs.size-mb": {"500", "default"}}
 	for _, r := range answer.Data.Rows {
 		if r.Key == "sync-token" || r.Key == "api-key" {
 			if !r.Redacted || r.Value != nil || r.Source != map[string]string{"sync-token": "environment", "api-key": "file"}[r.Key] {
