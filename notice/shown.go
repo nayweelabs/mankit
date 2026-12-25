@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/trace"
@@ -31,8 +35,9 @@ const (
 )
 
 var (
-	kinds  = []string{KindQuestion, KindToast, KindStandard}
-	places = []string{"center", "top-center", "top-right", "bottom-right", "bottom-left"}
+	meanings = []string{Question, Success, Info, Warning, Error}
+	kinds    = []string{KindQuestion, KindToast, KindStandard}
+	places   = []string{"center", "top-center", "top-right", "bottom-right", "bottom-left"}
 )
 
 // Keys are the notify settings every app adds to its own, the one home of their defaults (contracts mankit/v5 app-config); notify.as.<word>.show for a new word is read by its name alone, as no list can hold every word.
@@ -43,7 +48,7 @@ var Keys = []settings.Key{
 	showKey(Info, KindToast),
 	showKey(Warning, KindStandard),
 	showKey(Error, KindStandard),
-	{Name: FallbackKey, Default: Warning, Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps", Loaded: true, Check: checkWord},
+	{Name: FallbackKey, Default: Warning, Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
 	placeKey(KindQuestion, "center"),
 	placeKey(KindToast, "bottom-right"),
 	{Name: TimeKey, Default: "10s", Help: "how long a toast stays before it leaves", Loaded: true, Check: checkTime},
@@ -86,12 +91,38 @@ func checkTime(k settings.Key, value string) error {
 	return err
 }
 
-// checkWord is FallbackKey's Check: a word of the meanings' form; whether a notify.as.<word>.show maps it is read when a message falls back, as a Check sees no other key.
+// checkWord is FallbackKey's Check: a word of the meanings' form; whether a notify.as.<word>.show maps it is Check's, which sees the whole file, as a key's Check sees no other key.
 func checkWord(k settings.Key, value string) error {
 	if !settings.Word(value) {
 		return problem.Fail(problem.TypeRefused, "wrong_type", fmt.Sprintf("%s is %q, not a lowercase word such as %s", k.Name, value, k.Default))
 	}
 	return nil
+}
+
+// Check refuses text, a whole config.yaml about to be written at path, in either form, where a notify key holds a value Set would refuse (settings.CheckText),
+// or notify.as.fallback is a meaning the app cannot show: not one of the five meanings, and no notify.as.<word>.show in text maps it to a display kind (contracts mankit/v5 app-config), naming the line.
+// An app's config door check (settings.Door.Check) calls it, as it does settings.CheckText, so a write it refuses writes nothing and the last good value stays in effect.
+func Check(path string, text []byte) error {
+	if err := settings.CheckText(path, text, Keys); err != nil {
+		return err
+	}
+	doc, err := configdoc.Parse(path, text)
+	if err != nil {
+		return err
+	}
+	m := configdoc.Keys(doc.Content[0])
+	if m == nil {
+		return nil
+	}
+	v := configdoc.Lookup(m, FallbackKey)
+	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || slices.Contains(meanings, v.Value) {
+		return nil
+	}
+	if show := configdoc.Lookup(m, ShowKey(v.Value)); show != nil && show.Kind == yaml.ScalarNode && slices.Contains(kinds, show.Value) {
+		return nil
+	}
+	return fmt.Errorf("%s: line %d: %s is %q, which is not one of %s and which no %s maps to one of %s",
+		path, v.Line, FallbackKey, v.Value, strings.Join(meanings, ", "), ShowKey(v.Value), strings.Join(kinds, ", "))
 }
 
 // Note is what a sender hands the module (contracts mankit/v5 notice): plain text, a meaning and, when it has any, technical details; its trace comes with the sender's context.
@@ -162,8 +193,12 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 	if n.Log == nil {
 		return e, nil
 	}
-	if fell != nil && fell.bad != "" {
-		n.Log.Log(ctx, slog.LevelWarn, fmt.Sprintf("%s is '%s', which no notify.as.<word>.show maps; shown as %s", FallbackKey, fell.bad, fell.meaning), slog.String(SenderKey, sender))
+	if fell != nil && fell.key != "" {
+		why := "which no notify.as.<word>.show maps"
+		if fell.key != FallbackKey {
+			why = "which is no display kind"
+		}
+		n.Log.Log(ctx, slog.LevelWarn, fmt.Sprintf("%s is '%s', %s; shown as %s", fell.key, fell.value, why, fell.meaning), slog.String(SenderKey, sender))
 	}
 	level, body, attrs := slog.LevelInfo, note.Text, []any{slog.String(SenderKey, sender), slog.Any(NoticeKey, e)}
 	switch {
@@ -179,10 +214,12 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 	return e, nil
 }
 
-// fallen is how a message the settings do not map fell back: the meaning whose display it took, and the fallback setting that maps to no kind, when it was one.
+// fallen is how a message the settings do not map fell back: the meaning whose display it took, or standard when none maps, and, when the fallback maps to no kind,
+// the key that failed and its value: notify.as.fallback, a word no notify.as.<word>.show maps, or that word's notify.as.<word>.show, set to no kind.
 type fallen struct {
 	meaning string
-	bad     string
+	key     string
+	value   string
 }
 
 // display is note shown as the settings say, and, when they do not map its meaning, how it fell back: to the fallback meaning's kind,
@@ -193,10 +230,14 @@ func (n Notices) display(note Note) (Shown, *fallen) {
 	if !mapped {
 		fell = &fallen{meaning: n.setting(FallbackKey)}
 		if kind, mapped = n.kind(fell.meaning); !mapped {
+			fell.key, fell.value = FallbackKey, fell.meaning
+			if v := n.setting(ShowKey(fell.meaning)); v != "" {
+				fell.key, fell.value = ShowKey(fell.meaning), v
+			}
 			k, _ := settings.Find(Keys, FallbackKey)
-			fell.bad, fell.meaning = fell.meaning, k.Default
+			fell.meaning = k.Default
 			if kind, mapped = n.kind(k.Default); !mapped {
-				kind = KindStandard
+				kind, fell.meaning = KindStandard, KindStandard
 			}
 		}
 	}

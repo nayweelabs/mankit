@@ -349,6 +349,42 @@ func TestAFallbackANewWordMapsIsTakenAndABadOneIsSaid(t *testing.T) {
 		recs[1].Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as warning" {
 		t.Fatalf("lines %+v", recs)
 	}
+	// With the fallback unset and warning's own mapping to no kind, the line names notify.as.warning.show and says standard, what it is shown as.
+	n, out = shop(map[string]string{notice.ShowKey(notice.Warning): "popup"})
+	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindStandard {
+		t.Fatalf("shown as %+v, want standard", s)
+	}
+	recs = lines(t, out)
+	if len(recs) != 2 || recs[0].Body != "notify.as.warning.show is 'popup', which is no display kind; shown as standard" ||
+		recs[1].Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as standard" {
+		t.Fatalf("lines %+v", recs)
+	}
+}
+
+func TestAFallbackNoShowKeyMapsIsRefusedAndTheLastGoodKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop", "config.yaml")
+	for text, want := range map[string]string{
+		"notify.as.fallback: info\n":                                   "",
+		"notify.as.fallback: harvest\nnotify.as.harvest.show: toast\n": "",
+		"notify.as.fallback: harvest\n":                                "line 1: notify.as.fallback is \"harvest\", which is not one of question, success, info, warning, error",
+		"notify.as.fallback: harvest\nnotify.as.harvest.show: popup\n": "line 1: notify.as.fallback",
+		"notify.as.info.show: popup\n":                                 "line 1: notify.as.info.show: \"popup\" is not one of",
+	} {
+		err := notice.Check(path, []byte(text))
+		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
+		}
+	}
+	door := settings.Door{Path: func() string { return path }, Check: notice.Check}
+	if err := door.Set(notice.Keys, notice.FallbackKey, notice.Info); err != nil {
+		t.Fatal(err)
+	}
+	if err := door.Set(notice.Keys, notice.FallbackKey, "harvest"); err == nil {
+		t.Fatal("a fallback no notify.as.<word>.show maps was taken")
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "notify.as.fallback: info") {
+		t.Fatalf("config %q (%v), want the last good fallback, info", b, err)
+	}
 }
 
 func TestTheUndoAfterArrangeTakesItsKindsPlaceAndTheToastTime(t *testing.T) {
