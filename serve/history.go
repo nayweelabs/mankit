@@ -2,13 +2,18 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
@@ -177,5 +182,94 @@ func (a App) logHistory(path string) http.HandlerFunc {
 			items = append(items, page[i].line)
 		}
 		WriteHistoryPage(w, items, next, oldest)
+	}
+}
+
+// pageFlags are the flags with which server events and server logs read a history page instead of the stream or the file.
+type pageFlags struct {
+	before, until string
+	limit         int
+}
+
+func addPageFlags(c *cobra.Command, what string) *pageFlags {
+	f := &pageFlags{}
+	c.Flags().StringVar(&f.before, "before", "", "print a page of "+what+" older than this place, the one a page gave")
+	c.Flags().StringVar(&f.until, "until", "", "print a page of "+what+" before this time: a duration such as 10m, or an RFC 3339 time")
+	c.Flags().IntVar(&f.limit, "limit", HistoryLimit, fmt.Sprintf("print a page of at most this many %s, 1 to %d", what, MaxHistoryLimit))
+	return f
+}
+
+// paged is whether one of the page flags is given; with --follow it is refused, as a page is what the server kept.
+func (f *pageFlags) paged(c *cobra.Command, follow bool) (bool, error) {
+	on := c.Flags().Changed("before") || c.Flags().Changed("until") || c.Flags().Changed("limit")
+	if !on {
+		return false, nil
+	}
+	if follow {
+		return false, errors.New("--follow reads what comes; --before, --until and --limit read a page of what was kept: give one or the other")
+	}
+	if f.limit < 1 || f.limit > MaxHistoryLimit {
+		return false, fmt.Errorf("--limit %d is not a whole number from 1 to %d", f.limit, MaxHistoryLimit)
+	}
+	return true, nil
+}
+
+// query is the page's query with the filters given, each one only when set.
+func (f *pageFlags) query(filters ...string) string {
+	q := url.Values{}
+	q.Set("limit", strconv.Itoa(f.limit))
+	if f.before != "" {
+		q.Set("before", f.before)
+	}
+	if f.until != "" {
+		q.Set("until", f.until)
+	}
+	for i := 0; i+1 < len(filters); i += 2 {
+		if filters[i+1] != "" {
+			q.Set(filters[i], filters[i+1])
+		}
+	}
+	return "?" + q.Encode()
+}
+
+// readPage reads the history page at url with token: the page as the server sent it, and the page read; a server that sends none is refused as its stream is.
+func readPage(ctx context.Context, url, token, what string) ([]byte, historyPage, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, historyPage{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, historyPage{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, historyPage{}, refusedStream(resp, what)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, historyPage{}, err
+	}
+	var p historyPage
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, historyPage{}, fmt.Errorf("the server's page is no history page: %w", err)
+	}
+	return raw, p, nil
+}
+
+// printPage prints a page: as the server sent it with -o json; otherwise header, then each item by line, oldest first as the stream and the file are, and, while older ones are kept, on stderr how to read them.
+func printPage(c *cobra.Command, out string, raw []byte, p historyPage, header func(), line func([]byte)) {
+	w := c.OutOrStdout()
+	if out == "json" {
+		fmt.Fprint(w, string(raw))
+		return
+	}
+	header()
+	for i := len(p.Items) - 1; i >= 0; i-- {
+		line(p.Items[i])
+	}
+	if p.Next != "" {
+		fmt.Fprintf(c.ErrOrStderr(), "older: %s --before %s\n", c.CommandPath(), p.Next)
 	}
 }

@@ -127,10 +127,20 @@ or a time such as 2026-12-18T09:00:00Z. --level keeps the records of a level
 and above: debug, info, warn or error. A line that is no record, such as what a
 crash said, is always printed.
 
--o json prints each record as the server wrote it, one JSON object a line.`,
+-o json prints each record as the server wrote it, one JSON object a line.
+
+--before, --until or --limit print one page of the log the server keeps instead,
+asked of the running server (GET ` + LogsHistoryPath + `) with this machine's token,
+gated as its log stream is by the free feature streaming-logs: at most --limit
+records (200; at most 1000), of --level and above, from --since on, before
+--until and before the place --before gives. Records are printed oldest first;
+while older ones are kept, the command that reads the next page is printed on
+stderr. -o json prints the page as the server sent it (contracts mankit/v5
+log-history), its next place included.`,
 		Args: cobra.MaximumNArgs(1),
 	}
-	out := streamOutput(c, "each record as written, one a line")
+	out := streamOutput(c, "each record as written, one a line; a page as sent")
+	page := addPageFlags(c, "records")
 	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines until Ctrl+C")
 	c.Flags().StringVar(&since, "since", "", "only records from this time on: a duration such as 10m, or an RFC 3339 time")
 	c.Flags().StringVar(&level, "level", "", "only records of this level and above: debug, info, warn or error")
@@ -139,6 +149,10 @@ crash said, is always printed.
 			return err
 		}
 		keep, err := logFilter(since, level, time.Now())
+		if err != nil {
+			return err
+		}
+		paged, err := page.paged(cmd, follow)
 		if err != nil {
 			return err
 		}
@@ -154,10 +168,26 @@ crash said, is always printed.
 			return problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("the server on %s runs in the foreground and logs to its own terminal; only a detached server has a log file", rec.Metadata.Addr))
 		}
 		// A line a crash wrote went to the file as it was, so each is printed without the token or any other secret.
-		_, _ = a.readToken(dir)
+		token, _ := a.readToken(dir)
 		ctx, stop := untilInterrupted(cmd)
 		defer stop()
 		w := cmd.OutOrStdout()
+		if paged {
+			start, err := startOf(rec.Metadata.Addr, "")
+			if err != nil {
+				return err
+			}
+			raw, p, err := readPage(ctx, start+LogsHistoryPath+page.query("since", since, "level", level), token, "log")
+			if err != nil {
+				return err
+			}
+			printPage(cmd, *out, raw, p, func() {}, func(line []byte) {
+				if text, ok := keep(line, false); ok {
+					fmt.Fprintln(w, text)
+				}
+			})
+			return nil
+		}
 		print := func(line []byte, _ logPos) {
 			line = redact.JSON(line, true)
 			// A record's texts are scrubbed in its JSON; a line that is none is scrubbed as text, by keep.
@@ -448,15 +478,28 @@ change done; <product>.stream.gapped says events were missed.
 (designer.board.changed) or without the product (board.changed).
 
 -o json prints each event as the server sent it, a CloudEvent (contracts
-event/v2), one a line.`,
+event/v2), one a line.
+
+--before, --until or --limit print one page of the events the server keeps
+instead, those it wrote to disk too (GET ` + EventsHistoryPath + `), gated as the
+stream is: at most --limit events (200; at most 1000) of --actor and --type,
+before --until and older than the event --before names (its id). Events are
+printed oldest first; while older ones are kept, the command that reads the next
+page is printed on stderr. -o json prints the page as the server sent it
+(contracts mankit/v5 event-history), its next id included.`,
 		Args: cobra.MaximumNArgs(1),
 	}
-	out := streamOutput(c, "each event as sent, one a line")
+	out := streamOutput(c, "each event as sent, one a line; a page as sent")
+	page := addPageFlags(c, "events")
 	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new events until Ctrl+C")
 	c.Flags().StringVar(&actor, "actor", "", "only the events of this actor")
 	c.Flags().StringVar(&typ, "type", "", "only the events of this type, such as board.changed")
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := checkStreamOutput(*out); err != nil {
+			return err
+		}
+		paged, err := page.paged(cmd, follow)
+		if err != nil {
 			return err
 		}
 		dir, err := a.serversDir()
@@ -504,6 +547,14 @@ event/v2), one a line.`,
 			}
 			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), printable(who), printable(e.Type), printable(e.Subject))
 		}
+		if paged {
+			raw, p, err := readPage(ctx, start+EventsHistoryPath+page.query("actor", actor, "type", typ), token, "events")
+			if err != nil {
+				return err
+			}
+			printPage(cmd, *out, raw, p, opened, print)
+			return nil
+		}
 		err = readEvents(ctx, start+EventsPath+"?replay="+strconv.Itoa(math.MaxInt32), token, follow, opened, print)
 		if ctx.Err() != nil {
 			return nil
@@ -549,7 +600,7 @@ func streamEvents(ctx context.Context, url, token string, follow bool, opened fu
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return refusedStream(resp)
+		return refusedStream(resp, "live events")
 	}
 	opened()
 	r := bufio.NewScanner(resp.Body)
@@ -584,8 +635,8 @@ func streamEvents(ctx context.Context, url, token string, follow bool, opened fu
 	}
 }
 
-// refusedStream is why the server gave no stream: the Problem its answer carries, kept whole so a program decides by its type and reason.
-func refusedStream(resp *http.Response) error {
+// refusedStream is why the server gave no stream or page of what: the Problem its answer carries, kept whole so a program decides by its type and reason.
+func refusedStream(resp *http.Response, what string) error {
 	var env Envelope
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	p := problem.Problem{Type: problem.TypeFailed, Detail: "the server answered " + resp.Status + " with no stream"}
@@ -600,7 +651,7 @@ func refusedStream(resp *http.Response) error {
 	}
 	// The stream is not there when the app sends no events, or the feature is switched off.
 	if resp.StatusCode == http.StatusNotFound {
-		p.Type, p.Detail = problem.TypeNotFound, "this server sends no live events: "+p.Detail
+		p.Type, p.Detail = problem.TypeNotFound, "this server sends no "+what+": "+p.Detail
 	}
 	return problem.Fail(p.Type, p.Reason, p.Detail)
 }
