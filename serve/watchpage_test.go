@@ -15,7 +15,7 @@ import (
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
-	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/internal/historypage"
 )
 
 // The page flags: server events and server logs with --before, --until or --limit print a page of what the server keeps.
@@ -80,7 +80,7 @@ func TestServerEventsPrintsAPageOfTheKeptEventsAndTheNextOlder(t *testing.T) {
 func TestServerEventsRefusesAPageItCannotRead(t *testing.T) {
 	dir := machine(t)
 	answeringAt(t, dir, withEvents(t))
-	for _, args := range [][]string{{"--follow", "--limit", "5"}, {"--limit", "0"}, {"--limit", strconv.Itoa(serve.MaxHistoryLimit + 1)}, {"--until", "tomorrow"}} {
+	for _, args := range [][]string{{"--follow", "--limit", "5"}, {"--limit", "0"}, {"--limit", strconv.Itoa(historypage.MaxLimit + 1)}, {"--until", "tomorrow"}} {
 		out, err := run(t, append([]string{"server", "events"}, args...)...)
 		if err == nil {
 			t.Fatalf("%v printed:\n%s", args, out)
@@ -181,5 +181,48 @@ func TestServerLogsSaysTheVariableThatClosedThePage(t *testing.T) {
 	out, err := run(t, "server", "logs", "--limit", "5")
 	if err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), features.StreamingLogs.ID) || !strings.Contains(err.Error(), name) || strings.Contains(out, "kept") {
 		t.Fatalf("got %v\n%s", err, out)
+	}
+}
+
+// Every filter the page takes has its flag, and the next page's command repeats the address, --limit and every filter given.
+func TestServerEventsTakesEveryFilterOfThePageAndRepeatsThem(t *testing.T) {
+	dir := machine(t)
+	addr := answeringAt(t, dir, withEvents(t))
+	for range 3 {
+		change(t, addr)
+	}
+	for _, args := range [][]string{{"--subject", "nothing"}, {"--source", "/nowhere"}, {"--text", "no such text"}, {"--since", "2999-01-01T00:00:00Z"}} {
+		if p := pageOf(t, "mankit/v5/event-history.schema.json", append([]string{"server", "events", "--limit", "5"}, args...)...); len(p.Items) != 0 {
+			t.Fatalf("%v kept %d events", args, len(p.Items))
+		}
+	}
+	if p := pageOf(t, "mankit/v5/event-history.schema.json", "server", "events", "--limit", "5", "--text", "GREETING", "--since", "1h"); len(p.Items) != 3 {
+		t.Fatalf("--text and --since kept %d events, want 3", len(p.Items))
+	}
+	out, err := run(t, "server", "events", "--limit", "2", "--text", "greeting", "--since", "1h")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	hint := out[strings.Index(out, "older: "):]
+	for _, want := range []string{" " + addr + " ", "--limit 2", "--text greeting", "--since 20", "--before "} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("the next page's command %q lacks %q", hint, want)
+		}
+	}
+}
+
+func TestServerLogsTakesTextAndRepeatsItForTheNextPage(t *testing.T) {
+	dir := machine(t)
+	now := time.Now()
+	loggingAt(t, dir, nil, logRecord(now.Add(-2*time.Second), "served one", "INFO", 9), logRecord(now.Add(-time.Second), "failed", "WARN", 13), logRecord(now, "served two", "INFO", 9))
+	if p := pageOf(t, "mankit/v5/log-history.schema.json", "server", "logs", "--limit", "5", "--text", "SERVED"); len(p.Items) != 2 {
+		t.Fatalf("--text kept %d records, want 2", len(p.Items))
+	}
+	out, err := run(t, "server", "logs", "--limit", "1", "--text", "served")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "served two") || strings.Contains(out, "failed") || !strings.Contains(out, "--limit 1 --before ") || !strings.Contains(out, "--text served") {
+		t.Fatalf("want the newest served record and the next page's command:\n%s", out)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/historypage"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -166,7 +167,7 @@ func TestTheLogHistoryFiltersOnTheServer(t *testing.T) {
 
 func TestTheLogHistoryRefusesAQueryItDoesNotTake(t *testing.T) {
 	addr, _ := logServer(t, consoleList(false), true, logRecord(time.Now(), "serving", "INFO", 9))
-	for _, query := range []string{"?limit=0", "?limit=" + strconv.Itoa(serve.MaxHistoryLimit+1), "?limit=some", "?before=nowhere", "?level=loud", "?since=yesterday", "?until=tomorrow"} {
+	for _, query := range []string{"?limit=0", "?limit=" + strconv.Itoa(historypage.MaxLimit+1), "?limit=some", "?before=nowhere", "?level=loud", "?since=yesterday", "?until=tomorrow"} {
 		status, body := logPage(t, addr, query, true)
 		var env serve.Envelope
 		if err := json.Unmarshal(body, &env); err != nil || status != http.StatusBadRequest || !strings.Contains(envJSON(env), serve.ReasonBadHistoryQuery) {
@@ -197,5 +198,92 @@ func TestTheLogHistoryIsGatedAsTheLogStream(t *testing.T) {
 	if err := json.Unmarshal(body, &env); err != nil || status != http.StatusNotFound || len(env.Errors) != 1 || env.Errors[0].Type != problem.TypeNotFound ||
 		env.Errors[0].Reason != features.ReasonEnvOff || !strings.Contains(env.Errors[0].Detail, name) {
 		t.Fatalf("switched off: status %d, %s", status, body)
+	}
+}
+
+// With ?since or ?until, a record whose time cannot be read is not on the page; without either it is.
+func TestTheLogHistoryLeavesOutAnUnreadableTimeWhenTimed(t *testing.T) {
+	addr, _ := logServer(t, consoleList(false), true, logRecord(time.Now(), "on time", "INFO", 9), `{"timestamp":"yesterday","severityText":"INFO","severityNumber":9,"body":"no time"}`)
+	bodies := func(query string) []string {
+		var out []string
+		for _, it := range readPage(t, addr, query).Items {
+			out = append(out, it["body"].(string))
+		}
+		return out
+	}
+	if got := bodies("?since=1h"); !slices.Equal(got, []string{"on time"}) {
+		t.Errorf("?since: %q", got)
+	}
+	if got := bodies("?until=" + url.QueryEscape(time.Now().Add(time.Hour).Format(time.RFC3339))); !slices.Equal(got, []string{"on time"}) {
+		t.Errorf("?until: %q", got)
+	}
+	// Untimed, the page is as before: the record is sent as the log has it.
+	if _, body := logPage(t, addr, "", true); !strings.Contains(string(body), `"no time"`) {
+		t.Errorf("untimed: %s", body)
+	}
+}
+
+// The file itself gone, as between a rotation's rename and the new file, is no error: the page holds the files rotated from it.
+func TestTheLogHistoryReadsOnWhenTheFileIsGone(t *testing.T) {
+	addr, path := logServer(t, consoleList(false), true, logRecord(time.Now(), "rotated away", "INFO", 9))
+	if err := os.WriteFile(path+".1", []byte(logRecord(time.Now().Add(-time.Minute), "rotated before", "INFO", 9)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if p := readPage(t, addr, ""); len(p.Items) != 1 || p.Items[0]["body"] != "rotated before" {
+		t.Fatalf("page %+v, want the rotated file's record", p)
+	}
+}
+
+// Pages read while the server writes each answer, and a walk back from the newest gives each record once, newest first.
+func TestTheLogHistoryPagesWhileRecordsAreWritten(t *testing.T) {
+	at := time.Now().Add(-time.Hour)
+	addr, path := logServer(t, consoleList(false), true, logRecord(at, "record 0", "INFO", 9))
+	wrote := make(chan error, 1)
+	go func() {
+		defer close(wrote)
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			wrote <- err
+			return
+		}
+		defer f.Close()
+		for i := 1; i <= 2000; i++ {
+			if _, err := f.WriteString(logRecord(at.Add(time.Duration(i)*time.Millisecond), "record "+strconv.Itoa(i), "INFO", 9) + "\n"); err != nil {
+				wrote <- err
+				return
+			}
+		}
+	}()
+	for walking := true; walking; {
+		select {
+		case err := <-wrote:
+			if err != nil {
+				t.Fatal(err)
+			}
+			walking = false
+		default:
+		}
+		seen := map[string]bool{}
+		query := "?limit=500"
+		for {
+			p := readPage(t, addr, query)
+			for _, it := range p.Items {
+				body := it["body"].(string)
+				if seen[body] {
+					t.Fatalf("%q twice in one walk", body)
+				}
+				seen[body] = true
+			}
+			if p.Next == "" {
+				break
+			}
+			query = "?limit=500&before=" + url.QueryEscape(p.Next)
+		}
+		if !seen["record 0"] {
+			t.Fatal("the walk did not reach the first record")
+		}
 	}
 }

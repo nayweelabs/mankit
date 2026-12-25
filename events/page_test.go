@@ -17,7 +17,9 @@ import (
 
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/historypage"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/retention"
 	"go.naywee.com/mankit/v5/serve"
 )
 
@@ -212,7 +214,7 @@ func TestWithoutARecordingTheHistoryIsWhatTheBrokerKeeps(t *testing.T) {
 // The shop answers envelope/v1, which carries the reason as its code, read as the type.
 func TestTheHistoryRefusesAQueryItDoesNotTake(t *testing.T) {
 	s := serving(t, true)
-	for _, query := range []string{"?limit=0", "?limit=" + strconv.Itoa(serve.MaxHistoryLimit+1), "?limit=some", "?before=nowhere", "?since=yesterday", "?until=tomorrow"} {
+	for _, query := range []string{"?limit=0", "?limit=" + strconv.Itoa(historypage.MaxLimit+1), "?limit=some", "?before=nowhere", "?since=yesterday", "?until=tomorrow"} {
 		resp, cancel := s.do(t, http.MethodGet, events.HistoryPath+query, map[string]string{"Authorization": "Bearer " + token})
 		refusal(t, resp, http.StatusBadRequest, serve.ReasonBadHistoryQuery, "")
 		resp.Body.Close()
@@ -263,4 +265,164 @@ func sampleKeys(t *testing.T, name string) []string {
 		t.Fatal(err)
 	}
 	return slices.Sorted(maps.Keys(doc))
+}
+
+// fetchPage asks for a page as history does, without a test to fail, so a goroutine may ask: its status and page.
+func (s *shop) fetchPage(query string) (int, eventPage, error) {
+	req, _ := http.NewRequest(http.MethodGet, s.url+events.HistoryPath+query, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, eventPage{}, err
+	}
+	defer resp.Body.Close()
+	var p eventPage
+	if resp.StatusCode == http.StatusOK {
+		err = json.NewDecoder(resp.Body).Decode(&p)
+	}
+	return resp.StatusCode, p, err
+}
+
+// A server started again on another address still pages the run before it, which the app still keeps, and oldestKeptAt is that run's first event.
+func TestTheHistoryPagesARunOnAnotherAddress(t *testing.T) {
+	t.Cleanup(events.Segments(2, 10*time.Millisecond))
+	dir := t.TempDir()
+	before := serving(t, true, withActor)
+	stop := before.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := before.open(t, "")
+	var sent []string
+	var first time.Time
+	for i := 1; i <= 3; i++ {
+		before.add(t, fmt.Sprintf("item-%d", i))
+		e, _ := live.next(t)
+		if i == 1 {
+			first = e.Time
+		}
+		sent = append(sent, e.ID)
+	}
+	stop()
+
+	after := serving(t, true, withActor)
+	after.record(t, dir, "127.0.0.1:7002", lots, nil)
+	live = after.open(t, "")
+	for i := 4; i <= 5; i++ {
+		after.add(t, fmt.Sprintf("item-%d", i))
+		sent = append(sent, live.ids(t, 1)...)
+	}
+	if got := after.pages(t, "", 2); !slices.Equal(got, newestFirst(sent)) {
+		t.Fatalf("pages gave %v, want both addresses' %v", got, newestFirst(sent))
+	}
+	p, _ := after.history(t, "?limit=1")
+	if at, err := time.Parse(time.RFC3339Nano, p.OldestKeptAt); err != nil || !at.Equal(first) {
+		t.Fatalf("oldestKeptAt %q, want the first run's first event %s", p.OldestKeptAt, first)
+	}
+}
+
+// Two servers of one app recording at once: each pages both servers' events, each once.
+func TestTheHistoryPagesTwoServersTogether(t *testing.T) {
+	t.Cleanup(events.Segments(2, 5*time.Millisecond))
+	dir := t.TempDir()
+	var shops []*shop
+	var lives []*stream
+	for _, server := range []string{"127.0.0.1:7001", "127.0.0.1:7002"} {
+		s := serving(t, true)
+		s.record(t, dir, server, lots, nil)
+		shops, lives = append(shops, s), append(lives, s.open(t, ""))
+	}
+	for n := range 5 {
+		for _, s := range shops {
+			s.add(t, fmt.Sprintf("item-%d", n))
+		}
+	}
+	var all []string
+	for _, live := range lives {
+		all = append(all, live.ids(t, 5)...)
+	}
+	eventually(t, "the events are not all written", func() bool { return len(recordedIDs(t, dir)) == len(all) })
+	for i, s := range shops {
+		got := s.pages(t, "", 3)
+		if len(got) != len(all) || !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(all))) {
+			t.Fatalf("server %d paged %v, want every server's %v once", i, got, all)
+		}
+	}
+}
+
+// Pages read while events are written each answer, and a walk through them gives each event once.
+func TestTheHistoryPagesWhileEventsAreWritten(t *testing.T) {
+	t.Cleanup(events.Segments(2, 5*time.Millisecond))
+	s := serving(t, true)
+	s.record(t, t.TempDir(), "127.0.0.1:7001", lots, nil)
+	done := make(chan struct{})
+	failed := make(chan string, 1)
+	go func() {
+		defer close(failed)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			seen := map[string]bool{}
+			before := ""
+			for {
+				status, p, err := s.fetchPage("?limit=3" + before)
+				if err != nil || status != http.StatusOK && status != http.StatusServiceUnavailable {
+					failed <- fmt.Sprintf("status %d: %v", status, err)
+					return
+				}
+				for _, e := range p.Items {
+					if seen[e.ID] {
+						failed <- e.ID + " twice in one walk"
+						return
+					}
+					seen[e.ID] = true
+				}
+				if p.Next == "" {
+					break
+				}
+				before = "&before=" + url.QueryEscape(p.Next)
+			}
+		}
+	}()
+	for i := range 30 {
+		s.add(t, fmt.Sprintf("item-%d", i))
+	}
+	close(done)
+	if why, ok := <-failed; ok {
+		t.Fatal(why)
+	}
+}
+
+// Pages read while the cleaner deletes old segments each answer: a segment gone since it was listed is passed over.
+func TestTheHistoryPagesWhileTheCleanerDeletes(t *testing.T) {
+	dir := t.TempDir()
+	var planted []string
+	for i := range 40 {
+		planted = append(planted, plant(t, dir, fmt.Sprintf("%016x", i+1), time.Now().Add(-72*time.Hour+time.Duration(i)*time.Second), 200))
+	}
+	s := serving(t, true)
+	done := make(chan struct{})
+	failed := make(chan string, 1)
+	go func() {
+		defer close(failed)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if status, _, err := s.fetchPage("?limit=1000"); err != nil || status != http.StatusOK && status != http.StatusServiceUnavailable {
+				failed <- fmt.Sprintf("status %d: %v", status, err)
+				return
+			}
+		}
+	}()
+	s.record(t, dir, "127.0.0.1:7001", retention.Limits{Age: 24 * time.Hour, Size: 1 << 30}, nil)
+	eventually(t, "the old segments are not cleaned", func() bool {
+		return !slices.ContainsFunc(segments(t, dir), func(name string) bool { return slices.Contains(planted, name) })
+	})
+	close(done)
+	if why, ok := <-failed; ok {
+		t.Fatal(why)
+	}
 }
