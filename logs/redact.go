@@ -34,9 +34,12 @@ func (h redacting) Handle(ctx context.Context, r slog.Record) error {
 	// group is the group the attributes are in, the parent of their keys.
 	group := ""
 	// Here, the outermost, so every handler gets it, the telemetry feature's too; first, so it stays at the top level under a group.
-	if tp := trace.Of(ctx); tp != "" {
+	tp := trace.Of(ctx)
+	if tp != "" {
 		next = next.WithAttrs([]slog.Attr{slog.String(TraceParentKey, tp)})
 	}
+	// reserved is a caller's own top-level traceparent on a traced record: dropped, so the key is there once and the context's value wins.
+	reserved := func(a slog.Attr) bool { return tp != "" && group == "" && a.Key == TraceParentKey }
 	for _, b := range h.bound {
 		if b.group != "" && redact.Key(group, b.group) {
 			// A group under a secret key (WithGroup("auth")) holds everything after it, the record's own attributes too, so it is written as Redacted whole.
@@ -46,10 +49,18 @@ func (h redacting) Handle(ctx context.Context, r slog.Record) error {
 			next, group = next.WithGroup(b.group), b.group
 			continue
 		}
-		next = next.WithAttrs(hiddenAll(group, b.attrs))
+		as := make([]slog.Attr, 0, len(b.attrs))
+		for _, a := range b.attrs {
+			if !reserved(a) {
+				as = append(as, a)
+			}
+		}
+		next = next.WithAttrs(hiddenAll(group, as))
 	}
 	r.Attrs(func(a slog.Attr) bool {
-		out.AddAttrs(hidden(group, a))
+		if !reserved(a) {
+			out.AddAttrs(hidden(group, a))
+		}
 		return true
 	})
 	return next.Handle(ctx, out)

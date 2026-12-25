@@ -57,6 +57,7 @@ const ActorKey = "actor"
 const ActorSourceKey = "actorsource"
 
 // TraceParentKey is the attribute of a record written under a traced context: the W3C traceparent its events carry too (ADR-E6), never made up.
+// The key is reserved: on a traced record a caller's own top-level traceparent is dropped, so the key is there once and the context's value wins.
 const TraceParentKey = "traceparent"
 
 // out is a writer shared by a handler and every one derived from it, written one record at a time.

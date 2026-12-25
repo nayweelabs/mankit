@@ -94,6 +94,20 @@ func TestARecordCarriesTheTraceOfItsContextAndNoneIsMadeUp(t *testing.T) {
 	}
 }
 
+// The traceparent key is reserved: on a traced record a caller's own top-level one is dropped, so every handler gets the key once, the context's.
+func TestACallersTraceparentGivesWayToTheContexts(t *testing.T) {
+	var b, sent bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0", slog.NewJSONHandler(&sent, nil))
+	tp := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	l.With(logs.TraceParentKey, "junk-1").InfoContext(trace.With(context.Background(), tp), "order placed", logs.TraceParentKey, "junk-2")
+	if got := records(t, &b)[0]["attributes"].(map[string]any)[logs.TraceParentKey]; got != tp {
+		t.Errorf("record: traceparent %v, want %q", got, tp)
+	}
+	if n := strings.Count(sent.String(), `"`+logs.TraceParentKey+`"`); n != 1 || !strings.Contains(sent.String(), tp) {
+		t.Errorf("other handler: %d traceparent keys, want 1 with %q: %s", n, tp, sent.String())
+	}
+}
+
 func TestEachLevelHasItsSeverityAndDebugIsLeftOut(t *testing.T) {
 	var b bytes.Buffer
 	l := logs.New(&b, "designer", "9.0.0")

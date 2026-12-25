@@ -17,6 +17,7 @@ func Valid(tp string) bool {
 type ctxKey struct{}
 
 // With is ctx carrying tp, so what is done and logged in it is part of that trace; a tp that is not Valid leaves ctx as it is.
+// Its traceparent is the one a log record written in it carries: logs reserves the key, so a caller's own top-level traceparent is dropped.
 func With(ctx context.Context, tp string) context.Context {
 	if !Valid(tp) {
 		return ctx

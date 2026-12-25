@@ -654,7 +654,9 @@ decides by its type and reason as a reader of an answer does.
   (`trace.With`), so a reader finds every line of a trace its
   events carry. A record logged without a context (`Info`) or under an
   untraced one carries none: none is made up. So a caller that has a context
-  logs with the `…Context` calls.
+  logs with the `…Context` calls. The key is reserved: on a traced record a
+  caller's own top-level `traceparent` is dropped, so the key is there once
+  and the context's value wins.
 - No record holds a secret (`redact`): every logger `logs.New` makes, the
   telemetry feature's handler too, writes an attribute named like a secret or a
   credential header as `[redacted]`, and takes out of the message and every
