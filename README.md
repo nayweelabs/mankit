@@ -984,9 +984,28 @@ for _, s := range steps {
 }
 ```
 
+Work with no request, such as a start that shows a waiting upgrade report,
+calls `events.TellContext(ctx, list, found)`, and never makes up a request to
+call Tell. Its trace is `serve.TraceOf(ctx)`'s, else one new trace for that
+call alone: work that sends several events gives `ctx` its trace first with
+`serve.WithTrace`, so they share it. Its actor is `Found.Actor`, else ctx's
+(`actor.Of`, who runs the server when ctx names nobody). Its source is
+`Found.Thing`'s, and an empty Thing is `Config.Thing`'s, as a Source's is:
+there is no request for ThingFor to read. Off, not attached and a bad thing
+answer as Tell does, and a nil `ctx` has a trace of its own. `events.Tell` is
+TellContext on `r`'s context with `r`'s trace, its Thing filled by ThingFor.
+
+```go
+ctx = serve.WithTrace(ctx, traceparent, tracestate)
+if err := events.TellContext(ctx, list, events.Found{Type: "designer.upgrade.waited", Thing: project, Subject: report.ID, Data: report}); err != nil {
+	return err
+}
+```
+
 Which to use: `Config.Causes` when each answered change is one event of one
 type about the thing its route changes; `events.Tell` when a handler sends
-several events, or of another thing, while it answers; `Config.Source` for a
+several events, or of another thing, while it answers; `events.TellContext`
+for such events from work with no request; `Config.Source` for a
 change no request made, such as a file another program wrote.
 
 `events.Feature` is `streaming-events`, free on every tier and on until
