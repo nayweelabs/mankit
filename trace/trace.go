@@ -1,9 +1,11 @@
-// Package trace is the W3C trace context a thing is done under (ADR-E6), the one home of a traceparent's check:
+// Package trace is the W3C trace context a thing is done under (ADR-E6), the one home of a traceparent's check and of a new one:
 // events checks a request's by it, and logs writes the one a context carries on every record written in it (With, Of).
 package trace
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"regexp"
 )
 
@@ -32,4 +34,15 @@ func Of(ctx context.Context) string {
 	}
 	tp, _ := ctx.Value(ctxKey{}).(string)
 	return tp
+}
+
+// New is a new Valid traceparent, not sampled, for a thing that starts a trace of its own, such as an event no request caused.
+func New() string {
+	for {
+		id := make([]byte, 24)
+		_, _ = rand.Read(id)
+		if tp := "00-" + hex.EncodeToString(id[:16]) + "-" + hex.EncodeToString(id[16:]) + "-00"; Valid(tp) {
+			return tp
+		}
+	}
 }

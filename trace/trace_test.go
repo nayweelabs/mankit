@@ -22,3 +22,10 @@ func TestAContextCarriesOnlyAValidTraceParent(t *testing.T) {
 		t.Errorf("untraced context: %q", got)
 	}
 }
+
+func TestANewTraceParentIsValidAndItsOwn(t *testing.T) {
+	a, b := trace.New(), trace.New()
+	if !trace.Valid(a) || !trace.Valid(b) || a == b {
+		t.Fatalf("%q and %q", a, b)
+	}
+}
