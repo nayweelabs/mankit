@@ -272,9 +272,9 @@ func Tell(list *features.List, r *http.Request, f Found) error {
 		return nil
 	}
 	// Before publish takes the lock, so a slow or failing ThingFor never runs under it.
-	source := b.sourceOf(r)
-	if f.Thing != "" {
-		source = "/" + b.cfg.Product + "/" + f.Thing
+	source := "/" + b.cfg.Product + "/" + f.Thing
+	if f.Thing == "" {
+		source = b.sourceOf(r)
 	}
 	who := f.Actor
 	if who.Name == "" {
