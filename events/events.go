@@ -65,6 +65,9 @@ const ReasonTooManyStreams = serve.ReasonTooManyStreams
 // ErrNotInCatalog is an event type the app did not declare; a program tells it by errors.Is, never by the message.
 var ErrNotInCatalog = errors.New("not in the app's event catalog")
 
+// ErrNotAttached is a feature list events was not attached to (Attach), so Tell has no broker to send through; a program tells it by errors.Is.
+var ErrNotAttached = errors.New("events is not attached to the feature list")
+
 // Config is what an app tells events about itself.
 type Config struct {
 	Product string // the product ID: the first part of every type and of the source
@@ -234,6 +237,52 @@ func (b *broker) Changed(a serve.Answered) {
 	if err := b.publish(a.Request, source, c.Type, a.Route.Changes.ID(a.Data), data, who); err != nil {
 		fmt.Fprintf(b.log, "events: %s from %s was not sent: %v\n", c.Type, a.Route.Pattern, err)
 	}
+}
+
+// Tell sends the catalog event f while answering r, for a handler whose change is more than one route's one event (Config.Causes), such as one event per step, of any type in the catalog.
+// It goes through the broker as a change's event does: numbered, kept, sent to every open stream, its data redacted, and a gapped event in its place when it cannot be built, which Tell answers as an error.
+// It is traced by r as a change's event is: r's traceparent and tracestate, or when r has none valid, the one new trace serve made for r on its first use (serve.Trace),
+// so every Tell in one request and the change's own event share one trace. The actor is r's (actor.Of) unless f.Actor names one; the source is f.Thing's, else ThingFor(r)'s, else Thing's.
+// It refuses a type not in the catalog (ErrNotInCatalog) and a thing events does not take, and a list events was not attached to (ErrNotAttached).
+// While the feature is off or broken it sends nothing and answers nil, as a change is Skipped: every stream that comes back gets the gapped event.
+func Tell(list *features.List, r *http.Request, f Found) error {
+	var b *broker
+	if list != nil {
+		for _, p := range list.Parts() {
+			if p.ID == Feature.ID {
+				b, _ = p.Part.(*broker)
+			}
+		}
+	}
+	if b == nil {
+		return ErrNotAttached
+	}
+	if !slices.Contains(b.cfg.Catalog, f.Type) {
+		return fmt.Errorf("events: %s: %w", f.Type, ErrNotInCatalog)
+	}
+	if f.Thing != "" && !validThing(f.Thing) {
+		return fmt.Errorf("events: %s is about a thing events does not take (at most 64 letters, digits, '.', '_' and '-', not only dots)", f.Type)
+	}
+	if !b.served() {
+		b.forget()
+		return nil
+	}
+	// Before publish takes the lock, so a slow or failing ThingFor never runs under it.
+	source := b.sourceOf(r)
+	if f.Thing != "" {
+		source = "/" + b.cfg.Product + "/" + f.Thing
+	}
+	who := f.Actor
+	if who.Name == "" {
+		who = b.actor
+		if r != nil {
+			who = actor.Of(r.Context())
+		}
+	}
+	if err := b.publish(r, source, f.Type, f.Subject, f.Data, who); err != nil {
+		return fmt.Errorf("events: %s was not sent: %w", f.Type, err)
+	}
+	return nil
 }
 
 // Skipped forgets everything: a change went by while the feature was off, so every stream that comes back gets the gapped event.
@@ -595,27 +644,11 @@ func (b *broker) forget() {
 	}
 }
 
-var traceParentPattern = regexp.MustCompile(`^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
-
-func validTraceParent(tp string) bool {
-	return traceParentPattern.MatchString(tp) && tp[:2] != "ff" && tp[3:35] != "00000000000000000000000000000000" && tp[36:52] != "0000000000000000"
-}
-
-// trace is the W3C trace context of the request, or a new one when it has none or it is not valid: every event carries traceparent (ADR-E6).
+// trace is the W3C trace context of the request, the one serve keeps for it (serve.Trace), or a new one when it has none valid: every event carries traceparent (ADR-E6).
 func trace(r *http.Request) (string, string) {
 	// An event a Source found has no request, so it starts a trace of its own.
 	if r == nil {
 		r = &http.Request{Header: http.Header{}}
 	}
-	if tp := r.Header.Get("traceparent"); validTraceParent(tp) {
-		return tp, r.Header.Get("tracestate")
-	}
-	for {
-		id := make([]byte, 24)
-		_, _ = rand.Read(id)
-		tp := "00-" + hex.EncodeToString(id[:16]) + "-" + hex.EncodeToString(id[16:]) + "-00"
-		if validTraceParent(tp) {
-			return tp, ""
-		}
-	}
+	return serve.Trace(r)
 }
