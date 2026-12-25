@@ -70,7 +70,8 @@ Flags:
   -t, --theme string   the colours
 
 Environment:
-  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login
+  General
+    NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login
 
 More: https://github.com/example/demo
 `
@@ -93,7 +94,8 @@ Flags:
   -t, --theme string   the colours
 
 Environment:
-  NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login
+  General
+    NW_ACTOR   who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login
 
 More: https://github.com/example/demo
 `
@@ -149,7 +151,7 @@ func TestLeavesOutWhatIsEmpty(t *testing.T) {
 	Apply(root, Info{})
 	out, _, _ := run(root, "help")
 	// Environment is never empty: NW_ACTOR is read by every app.
-	if want := "bare\n\nCommands:\n  go     Go\n  help   Help about any command\n\nEnvironment:\n  NW_ACTOR   " + actorHelp + "\n"; out != want {
+	if want := "bare\n\nCommands:\n  go     Go\n  help   Help about any command\n\nEnvironment:\n  General\n    NW_ACTOR   " + actorHelp + "\n"; out != want {
 		t.Errorf("got:\n%q\nwant:\n%q", out, want)
 	}
 }

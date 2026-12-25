@@ -41,19 +41,24 @@ func TestTheRootHelpListsTheEnvironment(t *testing.T) {
 	if !strings.Contains(env, "otherwise the git user, otherwise the system user") {
 		t.Errorf("NW_ACTOR is not said:\n%s", help)
 	}
-	for _, line := range []string{
-		"  NW_ACTOR                           who runs a command",
-		"  NW_SHOP_THEME                      the colours (--theme wins)",
-		"  NW_SHOP_BACKGROUND                 which variant of the theme",
-		"  NW_SHOP_LISTEN_ADDR                where the shop serves",
-		"  NW_SHOP_SYNC_TOKEN                 the sync token",
-		"  NW_SHOP_RETENTION_EVENTS_DAYS      how many days the event history is kept, 1 to 3650",
-		"  NW_SHOP_RETENTION_EVENTS_SIZE_MB   how many megabytes all the servers' event history may take together, 10 to 100000",
-		"  NW_SHOP_RETENTION_LOGS_DAYS        how many days the log files are kept, 1 to 3650",
-		"  NW_SHOP_RETENTION_LOGS_SIZE_MB     how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file",
+	// Each group of keys (settings.Group) under its heading line, General first with NW_ACTOR, every variable aligned across them.
+	for _, block := range []string{
+		"  General\n" +
+			"    NW_ACTOR                           who runs a command",
+		"    NW_SHOP_THEME                      the colours (--theme wins)\n" +
+			"    NW_SHOP_BACKGROUND                 which variant of the theme\n" +
+			"    NW_SHOP_SYNC_TOKEN                 the sync token\n" +
+			"  Listen\n" +
+			"    NW_SHOP_LISTEN_ADDR                where the shop serves\n" +
+			"  Retention › Events\n" +
+			"    NW_SHOP_RETENTION_EVENTS_DAYS      how many days the event history is kept, 1 to 3650\n" +
+			"    NW_SHOP_RETENTION_EVENTS_SIZE_MB   how many megabytes all the servers' event history may take together, 10 to 100000\n" +
+			"  Retention › Logs\n" +
+			"    NW_SHOP_RETENTION_LOGS_DAYS        how many days the log files are kept, 1 to 3650\n" +
+			"    NW_SHOP_RETENTION_LOGS_SIZE_MB     how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file\n",
 	} {
-		if !strings.Contains(env, line) {
-			t.Errorf("%q is not in the help:\n%s", line, env)
+		if !strings.Contains(env, block) {
+			t.Errorf("%q is not in the help:\n%s", block, env)
 		}
 	}
 	if strings.Contains(env, "NW_SHOP_COMMANDS") || strings.Contains(env, "NW_SHOP_SHELVES") || strings.Contains(help, invented) {

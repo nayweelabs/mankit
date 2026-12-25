@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,10 +53,15 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out, "\n")
-	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || !strings.Contains(lines[2], "nord") || !strings.Contains(lines[2], "file") || !strings.Contains(lines[3], "default") {
+	// A heading line over each group of keys (settings.Group), each key under it indented, and the columns aligned across the groups.
+	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || lines[2] != "General" || !strings.HasPrefix(lines[3], "  theme ") || !strings.Contains(lines[3], "nord") || !strings.Contains(lines[3], "file") || !strings.Contains(lines[4], "default") {
 		t.Fatalf("table:\n%s", out)
 	}
-	if strings.Index(lines[1], "VALUE") != strings.Index(lines[2], "nord") {
+	events := slices.Index(lines, "Retention › Events")
+	if events < 0 || !strings.HasPrefix(lines[events+1], "  retention.events.days ") || !strings.HasPrefix(lines[events+2], "  retention.events.size-mb ") || lines[events+3] != "Retention › Logs" {
+		t.Fatalf("retention keys not under their groups:\n%s", out)
+	}
+	if strings.Index(lines[1], "VALUE") != strings.Index(lines[3], "nord") || strings.Index(lines[1], "VALUE") != strings.Index(lines[events+1], "30") {
 		t.Fatalf("columns not aligned:\n%s", out)
 	}
 
@@ -166,7 +172,7 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out, "\n")
-	if !strings.Contains(lines[2], "gruvbox") || !strings.Contains(lines[2], "environment") || !strings.Contains(lines[3], "dark") || !strings.Contains(lines[3], "flag") || strings.Contains(out, namedLikeASecret) || strings.Contains(out, invented) {
+	if !strings.Contains(lines[3], "gruvbox") || !strings.Contains(lines[3], "environment") || !strings.Contains(lines[4], "dark") || !strings.Contains(lines[4], "flag") || strings.Contains(out, namedLikeASecret) || strings.Contains(out, invented) {
 		t.Fatalf("table:\n%s", out)
 	}
 

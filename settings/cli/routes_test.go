@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/cli"
@@ -44,7 +45,8 @@ type site struct {
 	path       string
 	door       settings.Door
 	remembered []ask.Type
-	between    func() // runs after serve asks the PUT's ActionFor and before its handler
+	between    func()           // runs after serve asks the PUT's ActionFor and before its handler
+	contracts  []serve.Contract // the app's contracts; nil is one on envelope/v2, before the mankit sets
 }
 
 func newSite(t *testing.T) *site {
@@ -64,6 +66,9 @@ func newSite(t *testing.T) *site {
 func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handler {
 	s.t.Helper()
 	app := serve.App{ID: "designer", Command: "nw-designer", Title: "Designer", Version: "10.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}}}
+	if s.contracts != nil {
+		app.Contracts = s.contracts
+	}
 	data := s.t.TempDir()
 	s.t.Setenv("XDG_DATA_HOME", data)
 	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
@@ -191,6 +196,106 @@ func refusal(t *testing.T, rec *httptest.ResponseRecorder, status int) problem.P
 		t.Fatalf("%v\n%s", err, rec.Body)
 	}
 	return e.Errors[0]
+}
+
+// GET /api/config/values answers what `config list -o json` answers on mankit/v5 (contracts mankit/v5 config-list): each key's value and where it came from, a secret's value left out;
+// without the token it is refused and shows no value.
+func TestGetValuesAnswersTheConfigListWithSecretsLeftOut(t *testing.T) {
+	const invented = "tok-invented-env-0002"
+	s := newSite(t)
+	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v5"}}
+	t.Setenv("NW_APP_BACKGROUND", "light")
+	t.Setenv("NW_APP_TOKEN", invented)
+	h := s.server(nil)
+
+	rec := call(t, h, http.MethodGet, cli.ValuesPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v5/config-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a mankit/v5 ConfigList: %v\n%s", err, rec.Body)
+	}
+	if body := rec.Body.String(); strings.Contains(body, invented) || strings.Contains(body, "abc") {
+		t.Fatalf("a secret's value shows:\n%s", body)
+	}
+	var e struct {
+		Kind string
+		Data struct {
+			File string
+			Rows []struct {
+				Key, Source, Default string
+				Value                *string
+				Redacted             bool
+			}
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Kind != cli.ListKind || e.Data.File != s.path {
+		t.Fatalf("not the ConfigList of %s: %v\n%s", s.path, err, rec.Body)
+	}
+	want := map[string][2]string{"theme": {"nord", "file"}, "background": {"light", "environment"}, "retention.events.days": {"30", "default"}}
+	seen := 0
+	for _, r := range e.Data.Rows {
+		switch w, ok := want[r.Key]; {
+		case r.Key == "token":
+			if !r.Redacted || r.Value != nil || r.Source != settings.SourceEnvironment {
+				t.Errorf("token = %+v, want its value left out", r)
+			}
+			seen++
+		case ok:
+			if r.Value == nil || *r.Value != w[0] || r.Source != w[1] {
+				t.Errorf("%s = %+v, want %v", r.Key, r, w)
+			}
+			seen++
+		}
+	}
+	if seen != len(want)+1 {
+		t.Fatalf("%d of the rows looked for answered:\n%s", seen, rec.Body)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.ValuesPath, nil)
+	unasked := httptest.NewRecorder()
+	h.ServeHTTP(unasked, req)
+	if unasked.Code != http.StatusUnauthorized || strings.Contains(unasked.Body.String(), "nord") {
+		t.Fatalf("without the token: status %d, want 401 and no value:\n%s", unasked.Code, unasked.Body)
+	}
+}
+
+// A key only named like a secret (redact.Name), not marked Secret, set through the environment, is answered with its value left out too.
+func TestGetValuesLeavesOutAKeyNamedLikeASecret(t *testing.T) {
+	const invented = "pw-invented-env-0003"
+	s := newSite(t)
+	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v5"}}
+	s.door.Keys = settings.Keys("app", settings.Key{Name: "sync.password"})
+	if !redact.Name("sync.password") {
+		t.Fatal("sync.password is not named like a secret")
+	}
+	t.Setenv(settings.Variable("app", "sync.password"), invented)
+
+	rec := call(t, s.server(nil), http.MethodGet, cli.ValuesPath, "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), invented) {
+		t.Fatalf("status %d, want 200 and the value left out:\n%s", rec.Code, rec.Body)
+	}
+	var e struct {
+		Data struct {
+			Rows []struct {
+				Key, Source string
+				Value       *string
+				Redacted    bool
+			}
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	for _, r := range e.Data.Rows {
+		if r.Key == "sync.password" {
+			if !r.Redacted || r.Value != nil || r.Source != settings.SourceEnvironment {
+				t.Fatalf("sync.password = %+v, want it from the environment, its value left out", r)
+			}
+			return
+		}
+	}
+	t.Fatalf("no sync.password row:\n%s", rec.Body)
 }
 
 // GET answers the file as a ConfigFile, the secret hidden, with the version of the bytes on disk.
