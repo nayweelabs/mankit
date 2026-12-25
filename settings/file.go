@@ -73,6 +73,16 @@ func (d Door) path() (string, error) {
 	return d.Path(), nil
 }
 
+// Values is the door's config.yaml and one row per key of it, as Load reads them: the variables of the app its folder names, then the file, then each default; a failure on a system without a config folder.
+func (d Door) Values() (string, []Row, error) {
+	path, err := d.path()
+	if err != nil {
+		return "", nil, err
+	}
+	rows, err := Load(path, d.Keys)
+	return path, rows, err
+}
+
 // Read is the config.yaml as the door shows it: its text with every secret value Hidden, and the version of that text; a missing file is empty text and version "".
 // A file the door cannot read as a config is a failure naming its line, and its text is never shown: config apply writes a good one.
 func (d Door) Read() (File, error) {

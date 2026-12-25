@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/cli"
@@ -257,6 +258,44 @@ func TestGetValuesAnswersTheConfigListWithSecretsLeftOut(t *testing.T) {
 	if unasked.Code != http.StatusUnauthorized || strings.Contains(unasked.Body.String(), "nord") {
 		t.Fatalf("without the token: status %d, want 401 and no value:\n%s", unasked.Code, unasked.Body)
 	}
+}
+
+// A key only named like a secret (redact.Name), not marked Secret, set through the environment, is answered with its value left out too.
+func TestGetValuesLeavesOutAKeyNamedLikeASecret(t *testing.T) {
+	const invented = "pw-invented-env-0003"
+	s := newSite(t)
+	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v5"}}
+	s.door.Keys = settings.Keys("app", settings.Key{Name: "sync.password"})
+	if !redact.Name("sync.password") {
+		t.Fatal("sync.password is not named like a secret")
+	}
+	t.Setenv(settings.Variable("app", "sync.password"), invented)
+
+	rec := call(t, s.server(nil), http.MethodGet, cli.ValuesPath, "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), invented) {
+		t.Fatalf("status %d, want 200 and the value left out:\n%s", rec.Code, rec.Body)
+	}
+	var e struct {
+		Data struct {
+			Rows []struct {
+				Key, Source string
+				Value       *string
+				Redacted    bool
+			}
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	for _, r := range e.Data.Rows {
+		if r.Key == "sync.password" {
+			if !r.Redacted || r.Value != nil || r.Source != settings.SourceEnvironment {
+				t.Fatalf("sync.password = %+v, want it from the environment, its value left out", r)
+			}
+			return
+		}
+	}
+	t.Fatalf("no sync.password row:\n%s", rec.Body)
 }
 
 // GET answers the file as a ConfigFile, the secret hidden, with the version of the bytes on disk.

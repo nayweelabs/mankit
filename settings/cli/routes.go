@@ -26,7 +26,7 @@ const ValuesPath = ConfigPath + "/values"
 // A PUT is checked before it is asked: one the door refuses (not a config it takes, the app's check, a Hidden with no value to keep) is answered 400 at its line, one sent on a file that changed since it was read 409 with reason changed, so a page offers to reload, and one that fails otherwise with its failure; none is asked, and nothing is written.
 // Every other PUT asks, as a change to the system itself: serve asks it whatever the user's styles say, even never, and never remembers the answer, because the config holds those styles itself. It is Gated, so an app whose Styles say Never still has it asked.
 // A request answered without a question writes nothing, refused with reason changed when it would now go through.
-// GET ValuesPath answers ListKind as `config list` does (contracts mankit/v5 config-list): each of the door's Keys with its value, its source and its default, a secret's value left out; the variables read are those of the app the config's folder names (settings.Load), and no flag shows, as the server's own flags are not the config's.
+// GET ValuesPath answers ListKind as `config list` does (contracts mankit/v5 config-list): each of the door's Keys with its value, its source and its default, a secret's value left out; the variables read are those of the app the config's folder names (settings.Door.Values), and no flag shows, as the server's own flags are not the config's.
 func Routes(d settings.Door) []serve.Route {
 	fallback := ask.Action{Type: ask.Settings, What: "replace this app's config.yaml with the text sent", Name: "config.yaml"}
 	return []serve.Route{
@@ -39,17 +39,9 @@ func Routes(d settings.Door) []serve.Route {
 			serve.Write(w, r, http.StatusOK, settings.FileKind, f)
 		}},
 		{Pattern: http.MethodGet + " " + ValuesPath, Handler: func(w http.ResponseWriter, r *http.Request) {
-			path := ""
-			if d.Path != nil {
-				path = d.Path()
-			}
-			if path == "" {
-				serve.WriteError(w, r, http.StatusInternalServerError, settings.ErrNoConfigDir)
-				return
-			}
-			rows, err := settings.Load(path, d.Keys)
+			path, rows, err := d.Values()
 			if err != nil {
-				serve.WriteError(w, r, serve.StatusOf(err), err)
+				serve.WriteError(w, r, status(err), err)
 				return
 			}
 			serve.Write(w, r, http.StatusOK, ListKind, List{File: path, Rows: rows})
