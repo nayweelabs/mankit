@@ -109,6 +109,12 @@ checks and writes the file; the app plugs in what only it knows:
 - `Apply(ctx, text, write)`: the app's `config apply`, which makes what the
   text lists and calls `write`, mankit's one writer, last. Nil writes the text.
 
+The same routes add `GET /api/config/values`, read only: the `config list`
+answer (contracts mankit/v5 config-list), each value with where it came from.
+`config list`, the page and the root help's Environment group keys by name
+(`settings.Group`): `retention.events.days` under Retention › Events, a key
+with no dot under General.
+
 `GET` answers a `ConfigFile` (contracts mankit/v3 config-file): the text with
 secrets hidden and its `version`, the sum of that shown text, so it gives no
 secret away. A config takes no key written twice in a section, and no anchor,
