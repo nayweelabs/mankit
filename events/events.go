@@ -1,6 +1,7 @@
 // Package events is an app's live events: CloudEvents 1.0 in structured JSON, checked against the app's catalog,
 // sent on GET /api/events as Server-Sent Events through serve. It is a feature of its own: attached to the app's feature list,
-// it hears of each change through serve, so no handler calls it and removing it touches only the list.
+// it hears of each change through serve (Config.Causes), so a handler calls it only to tell more than its change's one event (Tell),
+// and a Source finds changes no request made; removing it touches only the list and the handlers that Tell.
 package events
 
 import (

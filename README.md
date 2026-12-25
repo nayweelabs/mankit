@@ -895,8 +895,8 @@ An app never builds its own list, which would skip ADR-L5; only a test hands
 `events` tells the app's page, and any other reader, what changed as it
 happens. Every event is a CloudEvent 1.0 in structured JSON, in the shape of
 contracts `event/v1`. It is a feature of its own, reached only through the
-app's feature list: no handler sends an event, and the routes say nothing about
-events. A change route says the thing it changes (`serve.Change`); serve tells
+app's feature list: a handler sends an event only when it calls `events.Tell`,
+and the routes say nothing about events. A change route says the thing it changes (`serve.Change`); serve tells
 the module attached to the list of each change answered well with
 `serve.Write`, and events sends the event its config names for that route.
 
@@ -958,6 +958,32 @@ Source: func(ctx context.Context, send func(events.Found)) {
 },
 ```
 
+A handler whose change is more than its route's one event, such as one event
+per step of an upgrade, of more than one type, calls `events.Tell(list, r,
+found)` while it answers `r`, once per event. The broker sends it as a
+change's event: checked against the catalog (`events.ErrNotInCatalog`),
+numbered, kept, sent to every open stream, its data redacted, and a gapped
+event in its place when it cannot be built, which Tell answers as an error. It
+is not tied to a route's cause, so its thing need not be the route's. Its
+source is `Found.Thing`'s, else ThingFor's, else `Thing`'s, and a thing that
+would break the event names is refused; its actor is the request's, unless
+`Found.Actor` names one. While the feature is off it sends nothing and answers
+nil, and a stream that comes back gets the gapped event, as after a change
+skipped. A list events was not attached to answers `events.ErrNotAttached`.
+
+```go
+for _, s := range steps {
+	if err := events.Tell(list, r, events.Found{Type: "designer.upgrade.stepped", Thing: project, Subject: s.ID, Data: s}); err != nil {
+		return err
+	}
+}
+```
+
+Which to use: `Config.Causes` when each answered change is one event of one
+type about the thing its route changes; `events.Tell` when a handler sends
+several events, or of another thing, while it answers; `Config.Source` for a
+change no request made, such as a file another program wrote.
+
 `events.Feature` is `streaming-events`, free on every tier and on until
 switched off (ADR-E9): serve serves `GET /api/events` and tells the module of a
 change only while it is on, so off there is no stream and nothing is kept.
@@ -983,6 +1009,9 @@ call: the routes stay as they are, and `GET /api/events` answers 404.
   on `event/v2`. Its gapped event is then contracts `mankit/v5`'s.
 - Every event carries `traceparent`: the request's `traceparent` and
   `tracestate` headers, or a new trace when there is none or it is not valid.
+  serve makes that new trace once per request (`serve.Trace`), so every
+  `Tell` in one request and its change's own event share one trace; a
+  `Source`'s event has a trace of its own.
 - `GET /api/events` is `text/event-stream`: `id:` is the event's id and `data:`
   the event. An idle stream gets a `: heartbeat` comment. A stream that comes
   back with `Last-Event-ID` gets the events after that one, from the last
