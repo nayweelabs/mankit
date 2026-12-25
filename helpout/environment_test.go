@@ -42,13 +42,15 @@ func TestTheRootHelpListsTheEnvironment(t *testing.T) {
 		t.Errorf("NW_ACTOR is not said:\n%s", help)
 	}
 	for _, line := range []string{
-		"  NW_ACTOR                         who runs a command",
-		"  NW_SHOP_THEME                    the colours (--theme wins)",
-		"  NW_SHOP_BACKGROUND               which variant of the theme",
-		"  NW_SHOP_LISTEN_ADDR              where the shop serves",
-		"  NW_SHOP_SYNC_TOKEN               the sync token",
-		"  NW_SHOP_RETENTION_LOGS_DAYS      how many days the log files are kept, 1 to 3650",
-		"  NW_SHOP_RETENTION_LOGS_SIZE_MB   how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file",
+		"  NW_ACTOR                           who runs a command",
+		"  NW_SHOP_THEME                      the colours (--theme wins)",
+		"  NW_SHOP_BACKGROUND                 which variant of the theme",
+		"  NW_SHOP_LISTEN_ADDR                where the shop serves",
+		"  NW_SHOP_SYNC_TOKEN                 the sync token",
+		"  NW_SHOP_RETENTION_EVENTS_DAYS      how many days the event history is kept, 1 to 3650",
+		"  NW_SHOP_RETENTION_EVENTS_SIZE_MB   how many megabytes all the servers' event history may take together, 10 to 100000",
+		"  NW_SHOP_RETENTION_LOGS_DAYS        how many days the log files are kept, 1 to 3650",
+		"  NW_SHOP_RETENTION_LOGS_SIZE_MB     how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file",
 	} {
 		if !strings.Contains(env, line) {
 			t.Errorf("%q is not in the help:\n%s", line, env)

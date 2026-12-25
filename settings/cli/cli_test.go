@@ -191,6 +191,7 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"},
+		"retention.events.days": {"30", "default"}, "retention.events.size-mb": {"200", "default"},
 		"retention.logs.days": {"90", "default"}, "retention.logs.size-mb": {"500", "default"}}
 	for _, r := range answer.Data.Rows {
 		if r.Key == "sync-token" || r.Key == "api-key" {

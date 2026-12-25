@@ -81,9 +81,11 @@ hubman config set theme ""   # back to the default
 ```
 
 `settings.Keys` gives every app mankit's keys: `theme`, `background`,
-`commands`, the app's own, then `retention.logs.days` (whole days, 1 to 3650)
-and `retention.logs.size-mb` (whole megabytes, 10 to 100000), whose `Check`
-refuses any other value (contracts mankit/v5 app-config).
+`commands`, the app's own, then `retention.events.days` (whole days, 1 to
+3650, 30 by default), `retention.events.size-mb` (whole megabytes, 10 to
+100000, 200 by default), `retention.logs.days` (1 to 3650, 90) and
+`retention.logs.size-mb` (10 to 100000, 500), whose `Check` refuses any other
+value (contracts mankit/v5 app-config).
 
 `settings.Path(app, dir)` is `<dir>/<app>/config.yaml`, the app folder
 (`home.File(app, "config.yaml")`) when `dir` is empty; `theme.ResolveIn(path, flag, set)` reads the colours from
