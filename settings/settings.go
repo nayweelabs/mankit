@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -19,6 +20,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/themenames"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
 )
 
@@ -76,6 +78,28 @@ var (
 	Background = Key{Name: "background", Default: "auto", Values: []string{"auto", "dark", "light"}, Help: "which variant of the theme", Loaded: true}
 )
 
+// RetentionLogsDays and RetentionLogsSize are how long and how much an app keeps of its log files, all its servers' together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
+var (
+	RetentionLogsDays = Key{Name: "retention.logs.days", Default: "90", Help: "how many days the log files are kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650)}
+	RetentionLogsSize = Key{Name: "retention.logs.size-mb", Default: "500", Help: "how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file", Loaded: true, Check: wholeIn(10, 100000)}
+)
+
+// wholeIn is a Check that takes a whole number from lo to hi, written plain, such as 90; what it refuses is said with ADR-S21's reasons: empty, wrong_type for no whole number, out_of_range past the limits.
+func wholeIn(lo, hi int) func(Key, string) error {
+	return func(k Key, value string) error {
+		n, err := strconv.Atoi(value)
+		switch {
+		case value == "":
+			return problem.Fail(problem.TypeRefused, "empty", fmt.Sprintf("%s needs a whole number from %d to %d, such as %s", k.Name, lo, hi, k.Default))
+		case err != nil || strconv.Itoa(n) != value:
+			return problem.Fail(problem.TypeRefused, "wrong_type", fmt.Sprintf("%s is %q, which is no whole number; it takes one from %d to %d, such as %s", k.Name, value, lo, hi, k.Default))
+		case n < lo || n > hi:
+			return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("%s is %d; it takes a whole number from %d to %d, such as %s", k.Name, n, lo, hi, k.Default))
+		}
+		return nil
+	}
+}
+
 // Commands is the commands: block of the loaded file, shown as a count.
 func Commands(app string) Key {
 	return Key{Name: "commands", Help: "edit with `" + app + " command edit`", ReadOnly: true}
@@ -85,9 +109,9 @@ func Commands(app string) Key {
 // such as NW_DESIGNER_THEME; every reader of it and the help that lists it ask here, and envname makes it.
 func Variable(id, name string) string { return envname.Name(id, name) }
 
-// Keys is mankit's keys, then the app's own, each with its own copy of Values.
+// Keys is mankit's keys, then the app's own, then mankit's retention keys, each with its own copy of Values.
 func Keys(app string, own ...Key) []Key {
-	keys := append([]Key{Theme, Background, Commands(app)}, own...)
+	keys := append(append([]Key{Theme, Background, Commands(app)}, own...), RetentionLogsDays, RetentionLogsSize)
 	for i := range keys {
 		keys[i].Values = slices.Clone(keys[i].Values)
 	}
