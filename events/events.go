@@ -1,7 +1,8 @@
 // Package events is an app's live events: CloudEvents 1.0 in structured JSON, checked against the app's catalog,
 // sent on GET /api/events as Server-Sent Events through serve. It is a feature of its own: attached to the app's feature list,
 // it hears of each change through serve (Config.Causes), so a handler calls it only to tell more than its change's one event (Tell),
-// and a Source finds changes no request made; removing it touches only the list and the handlers that Tell.
+// and a Source finds changes no request made; a told event shares the trace of its request, or of the work its context carries (serve.TraceOf, serve.WithTrace).
+// Removing it touches only the list and the handlers that Tell.
 package events
 
 import (
@@ -249,6 +250,8 @@ func (b *broker) Changed(a serve.Answered) {
 // so every Tell in one request and the change's own event share one trace. The actor is r's (actor.Of) unless f.Actor names one; the source is f.Thing's, else ThingFor(r)'s, else Thing's.
 // It refuses a type not in the catalog (ErrNotInCatalog), a thing events does not take (ErrNotAThing), and a list events was not attached to (ErrNotAttached).
 // While the feature is off or broken it sends nothing and answers nil, as a change is Skipped: every stream that comes back gets the gapped event.
+// A told event is sent when Tell is called, whatever the handler answers after: a handler that then fails leaves its told events sent, and only its change's own event unsent.
+// A nil r is work without a request: its event has a trace of its own, Config.Actor's actor unless f.Actor names one, and f.Thing's source, else Thing's.
 func Tell(list *features.List, r *http.Request, f Found) error {
 	var b *broker
 	if list != nil {
