@@ -22,6 +22,7 @@ import (
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/historypage"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
@@ -29,7 +30,7 @@ import (
 
 // Feature is streaming events for the app's list: GET /api/events, the live stream of the server's own events, free on every tier (its Tier left zero, features.Free) and on until switched off (ADR-E9).
 // serve gates the stream and Changed by it like any part's: off, there is no stream and the broker is not fed; NW_<PRODUCT>_FEATURE_STREAMING_EVENTS_OFF=true closes it on a machine.
-var Feature = features.Feature{ID: "streaming-events", Title: "Streaming events", Covers: "GET /api/events, the live stream of the server's own events"}
+var Feature = features.Feature{ID: "streaming-events", Title: "Streaming events", Covers: "GET /api/events, the live stream of the server's own events, and GET /api/events/history, those it keeps"}
 
 // Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1),
 // and with Config.Actor, who caused it (contracts event/v2).
@@ -130,6 +131,8 @@ type broker struct {
 	sourceDone chan struct{}
 	// hist is the event history on disk while a server records it (Record); nil keeps events in memory only, as in a CLI process.
 	hist *history
+	// pages counts the history pages being read (historyPage).
+	pages historypage.Gate
 }
 
 // frame is one event as the stream sends it, and its seq in its run; holeBefore marks the first event the history keeps after a hole.
@@ -197,7 +200,7 @@ func newRun() string {
 	return hex.EncodeToString(run)
 }
 
-// Mount refuses a cause whose route is not a change of the thing its type names, and adds the stream.
+// Mount refuses a cause whose route is not a change of the thing its type names, and adds the stream and the history page.
 func (b *broker) Mount(routes []serve.Route) ([]serve.Route, error) {
 	for pattern, c := range b.cfg.Causes {
 		i := slices.IndexFunc(routes, func(rt serve.Route) bool { return rt.Pattern == pattern })
@@ -208,7 +211,7 @@ func (b *broker) Mount(routes []serve.Route) ([]serve.Route, error) {
 			return nil, fmt.Errorf("events: route %q causes %s, so it must say it changes %s", pattern, c.Type, thing)
 		}
 	}
-	return []serve.Route{b.route()}, nil
+	return []serve.Route{b.route(), b.historyRoute()}, nil
 }
 
 // Changed sends the event the change's route causes. One that cannot be built is said on stderr, without its data,

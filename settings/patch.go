@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -22,10 +23,10 @@ const errByHand = "change it in the file by hand"
 // bom is the UTF-8 byte order mark, kept but left out of the column math.
 var bom = []byte("\xef\xbb\xbf")
 
-// patch is b with key set to value ("" removes its line), among the keys of either form of the file (spec's in the Resource form); every other byte stays.
-func patch(b []byte, key, value string) ([]byte, error) {
+// patch is b with key set to value ("" removes its line), among the keys of either form of the file (spec's in the Resource form); every other byte stays. bare writes value as it is, a whole number such as 90 (Key.Number).
+func patch(b []byte, key, value string, bare bool) ([]byte, error) {
 	if bytes.HasPrefix(b, bom) {
-		out, err := patch(b[len(bom):], key, value)
+		out, err := patch(b[len(bom):], key, value, bare)
 		if err != nil {
 			return nil, err
 		}
@@ -40,7 +41,7 @@ func patch(b []byte, key, value string) ([]byte, error) {
 		if value == "" {
 			return b, nil
 		}
-		return fillSpec(b, top, key, value)
+		return fillSpec(b, top, key, valueText(value, 0, bare))
 	}
 	var k, v *yaml.Node
 	for i := 0; root != nil && i+1 < len(root.Content); i += 2 {
@@ -63,9 +64,9 @@ func patch(b []byte, key, value string) ([]byte, error) {
 			if last := top.Content[len(top.Content)-2]; last.Value != "spec" {
 				return nil, fmt.Errorf("spec is not the last part of the file, so %s cannot be added at its end; %s", key, errByHand)
 			}
-			return appendKey(b, strings.Repeat(" ", root.Content[0].Column-1)+key, value), nil
+			return appendKey(b, strings.Repeat(" ", root.Content[0].Column-1)+key, valueText(value, 0, bare)), nil
 		}
-		return appendKey(b, key, value), nil
+		return appendKey(b, key, valueText(value, 0, bare)), nil
 	}
 	switch {
 	case v.Kind == yaml.AliasNode || k.Anchor != "" || v.Anchor != "":
@@ -90,15 +91,15 @@ func patch(b []byte, key, value string) ([]byte, error) {
 	if flow && strings.ContainsAny(value, ",[]{}") {
 		style = yaml.SingleQuotedStyle // a bare comma or bracket would end the value
 	}
-	text := []byte(quote(value, style))
+	text := []byte(valueText(value, style, bare))
 	if from == to {
 		text = append([]byte(" "), text...) // after the colon of an empty value
 	}
 	return join(b[:start+from], text, b[start+to:]), nil
 }
 
-// fillSpec is b, a Resource whose spec is empty (spec: {} or spec:), with spec holding key: value alone, two spaces in.
-func fillSpec(b []byte, top *yaml.Node, key, value string) ([]byte, error) {
+// fillSpec is b, a Resource whose spec is empty (spec: {} or spec:), with spec holding key: text alone, two spaces in, text the value as written (valueText).
+func fillSpec(b []byte, top *yaml.Node, key, text string) ([]byte, error) {
 	var spec *yaml.Node
 	for i := 0; i+1 < len(top.Content); i += 2 {
 		if top.Content[i].Value == "spec" {
@@ -110,7 +111,7 @@ func fillSpec(b []byte, top *yaml.Node, key, value string) ([]byte, error) {
 	if end < len(b) && b[end] == '\r' {
 		nl = "\r\n"
 	}
-	return join(b[:start], []byte("spec:"+nl+"  "+key+": "+quote(value, 0)), b[end:]), nil
+	return join(b[:start], []byte("spec:"+nl+"  "+key+": "+text), b[end:]), nil
 }
 
 // othersOnLine reports whether a key or value other than k's pair starts on k's line.
@@ -145,9 +146,9 @@ func topMapping(b []byte) (*yaml.Node, error) {
 	return doc.Content[0], nil
 }
 
-// appendKey adds "key: value" as the last line in the file's line ending, keeping a missing final newline missing.
-func appendKey(b []byte, key, value string) []byte {
-	line, nl := key+": "+quote(value, 0), "\n"
+// appendKey adds "key: text" as the last line in the file's line ending, keeping a missing final newline missing.
+func appendKey(b []byte, key, text string) []byte {
+	line, nl := key+": "+text, "\n"
 	if i := bytes.IndexByte(b, '\n'); i > 0 && b[i-1] == '\r' {
 		nl = "\r\n"
 	}
@@ -259,6 +260,14 @@ func source(text []byte, style yaml.Style) string {
 	return s
 }
 
+// valueText is value as the file holds it: a whole number as it is when bare (Key.Number) and value is all digits, else as quote writes it in style.
+func valueText(value string, style yaml.Style, bare bool) string {
+	if bare && value != "" && strings.Trim(value, "0123456789") == "" {
+		return value
+	}
+	return quote(value, style)
+}
+
 // quote writes value in style when it can, else plain when that reads back as the same string, else single-quoted.
 func quote(value string, style yaml.Style) string {
 	switch {
@@ -302,6 +311,10 @@ func verify(old, out []byte, key, value string) error {
 		return fmt.Errorf("the change would break the colours (%v); %s", err, errByHand)
 	}
 	got, ok := m[key]
+	// A whole number reads back as one, which is the value written bare.
+	if n, whole := got.(int); whole {
+		got = strconv.Itoa(n)
+	}
 	if value == "" && ok || value != "" && got != value {
 		return fmt.Errorf("%s would not read back as %q; %s", key, value, errByHand)
 	}
