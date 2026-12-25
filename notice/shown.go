@@ -182,11 +182,17 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 	case (note.Meaning == Question) != (len(note.Question) > 0):
 		return events.Event{}, problem.Fail(problem.TypeRefused, "out_of_range", "a notice carries a question exactly when its meaning is question")
 	}
+	shown, fell := n.display(note)
+	return n.tell(ctx, sender, note.Text, note.Meaning, fell, ShownType, shown)
+}
+
+// tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after a line saying why when the fallback maps to no kind,
+// both under ctx's trace, or a new one: the one home of a message's event and log line, a notice's and a page question's alike.
+func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *fallen, typ string, data any) (events.Event, error) {
 	if trace.Of(ctx) == "" {
 		ctx = trace.With(ctx, trace.New())
 	}
-	shown, fell := n.display(note)
-	e, _, err := events.Tell(ctx, n.Events, n.Product+"."+ShownType, "notice", shown)
+	e, _, err := events.Tell(ctx, n.Events, n.Product+"."+typ, "notice", data)
 	if err != nil {
 		return events.Event{}, err
 	}
@@ -200,14 +206,14 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 		}
 		n.Log.Log(ctx, slog.LevelWarn, fmt.Sprintf("%s is '%s', %s; shown as %s", fell.key, fell.value, why, fell.meaning), slog.String(SenderKey, sender))
 	}
-	level, body, attrs := slog.LevelInfo, note.Text, []any{slog.String(SenderKey, sender), slog.Any(NoticeKey, e)}
+	level, body, attrs := slog.LevelInfo, text, []any{slog.String(SenderKey, sender), slog.Any(NoticeKey, e)}
 	switch {
 	case fell != nil:
-		level, body = slog.LevelWarn, fmt.Sprintf("no mapping for '%s' from %s, shown as %s", note.Meaning, sender, fell.meaning)
-		attrs = append(attrs, slog.String(TextKey, note.Text))
-	case note.Meaning == Warning:
+		level, body = slog.LevelWarn, fmt.Sprintf("no mapping for '%s' from %s, shown as %s", meaning, sender, fell.meaning)
+		attrs = append(attrs, slog.String(TextKey, text))
+	case meaning == Warning:
 		level = slog.LevelWarn
-	case note.Meaning == Error:
+	case meaning == Error:
 		level = slog.LevelError
 	}
 	n.Log.Log(ctx, level, body, attrs...)

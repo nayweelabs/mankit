@@ -26,6 +26,7 @@ var noticeAttr = []byte(`"` + NoticeKey + `":`)
 
 // History is every message the app's server showed, newest first, read back from the log at path and the files rotated from it (logs.Files):
 // each is the notice.shown event its log line keeps under NoticeKey, so the bell outlasts a restart and the log is the history's one home.
+// It holds shown messages only: a page question (notice.asked) is logged but answered on the page, and notice-list takes notice.shown alone.
 // A line that is no record, or no message of product, is skipped, one without "notice": before it is decoded; a log not written yet is no message at all.
 // The log is only a file a server logs to, a detached one's; a server in the foreground logs to its terminal, so it has no history after a restart.
 // A rotation while History reads can move a file between its list (logs.Files) and its opening: a message read twice is kept once, by its event id, and a file moved away is skipped, so a message can be missed then.

@@ -102,7 +102,7 @@ type Route struct {
 	// NoTool keeps the route's commands off MCP: no tool over /mcp nor `mcp` runs them, such as a change no command undoes; each is still a route, still in GET CommandsPath, and can still be made CLI only. It needs a Command or Commands.
 	// One command on two routes is one tool, so NoTool on either keeps it off.
 	NoTool bool
-	// Reads marks a POST that only reads, such as a check whose text is too long for an address: it never asks nor tells a module (G-STACK-13), and its tool changes nothing.
+	// Reads marks a POST that only reads, such as a check whose text is too long for an address: it never asks, and tells only the log and the notice event, and its tool changes nothing.
 	// It is for a POST alone, and takes no Action, ActionFor, Gated or Changes, so serve has one place saying a route changes nothing.
 	Reads bool
 }
@@ -286,7 +286,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, status int, err error) {
 	WriteErrorNamed(w, r, "", status, err)
 }
 
-// StatusOf is the HTTP status of err: not_found 404, refused 400, failed with reason feature_needs_values 503, anything else the server's own failure.
+// StatusOf is the HTTP status of err: not_found 404, refused 400, refused too_large 413, failed with reason feature_needs_values 503, anything else the server's own failure.
 func StatusOf(err error) int {
 	var p *problem.Problem
 	if errors.As(err, &p) {
@@ -294,6 +294,9 @@ func StatusOf(err error) int {
 		case problem.TypeNotFound:
 			return http.StatusNotFound
 		case problem.TypeRefused:
+			if p.Reason == ReasonTooLarge {
+				return http.StatusRequestEntityTooLarge
+			}
 			return http.StatusBadRequest
 		case problem.TypeFailed:
 			if p.Reason == features.ReasonNeedsValues {
@@ -642,7 +645,7 @@ func (a App) refusing(run string, refusal error) http.Handler {
 
 // commandOf is the command CommandFor names for r, read from a copy of the body as actionOf reads it, so the handler still gets it whole; a CommandFor that panics is said on log and names none.
 func (rt Route) commandOf(r *http.Request, log io.Writer) (command string, err error) {
-	body, err := readBody(r)
+	body, err := ReadBody(r)
 	if err != nil {
 		return "", err
 	}
@@ -831,8 +834,8 @@ func Unasked(what string, err error) error {
 	return problem.Fail(problem.TypeRefused, store.ReasonChanged, what+" changed after the request came: it was not asked then, so nothing is changed; send the request again to be asked")
 }
 
-// readBody is r's body, read once within serve's cap and handed on whole; one past the cap is too_large.
-func readBody(r *http.Request) ([]byte, error) {
+// ReadBody is r's body, read once within serve's cap and handed on whole; one past the cap is too_large, which StatusOf answers 413.
+func ReadBody(r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -845,18 +848,14 @@ func readBody(r *http.Request) ([]byte, error) {
 	return body, nil
 }
 
-// writeBodyError answers a body readBody could not take: 413 for one too large, 500 for one that could not be read.
+// writeBodyError answers a body ReadBody could not take: 413 for one too large, 500 for one that could not be read.
 func writeBodyError(w http.ResponseWriter, r *http.Request, err error) {
-	status := http.StatusInternalServerError
-	if p, ok := err.(*problem.Problem); ok && p.Reason == ReasonTooLarge {
-		status = http.StatusRequestEntityTooLarge
-	}
-	WriteError(w, r, status, err)
+	WriteError(w, r, StatusOf(err), err)
 }
 
 // requestOf is what a yes to r binds to: its method, path, query without the answer's own words, body and type.
 func requestOf(r *http.Request) (ask.Request, error) {
-	body, err := readBody(r)
+	body, err := ReadBody(r)
 	if err != nil {
 		return ask.Request{}, err
 	}
@@ -872,7 +871,7 @@ func (rt Route) actionOf(r *http.Request, log io.Writer) (a ask.Action, asks boo
 	if rt.ActionFor == nil {
 		return rt.Action, true, nil
 	}
-	body, err := readBody(r)
+	body, err := ReadBody(r)
 	if err != nil {
 		return ask.Action{}, false, err
 	}
