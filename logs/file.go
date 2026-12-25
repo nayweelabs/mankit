@@ -35,8 +35,8 @@ type File struct {
 	f    *os.File
 	size int64
 	std  *std // the process's stdout and stderr, written to the file without a secret; nil until TakeStd
-	// rotated, when set, is started in its own goroutine after each rotation, such as the cleaner of the logs folder (Clean); it may log, as the file is not held then.
-	rotated func()
+	// rotated, when set, is started in its own goroutine after each rotation, such as the cleaner of the logs folder (Clean); it may log, as the file is not held then. A pointer keeps File comparable, as it was before (no major).
+	rotated *func()
 }
 
 // Path is <logs folder of id>/<name>, such as the file a detached server of id logs to.
@@ -103,7 +103,11 @@ func (l *File) TakeStd() error {
 func (l *File) OnRotate(f func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.rotated = f
+	if f == nil {
+		l.rotated = nil
+		return
+	}
+	l.rotated = &f
 }
 
 // Name is the file's path.
@@ -122,7 +126,7 @@ func (l *File) Write(p []byte) (int, error) {
 			// Written all the same, to the file as it is, so a rotation that fails loses no record.
 			rotated = fmt.Errorf("the log %s cannot be rotated: %w", l.path, err)
 		} else if l.rotated != nil {
-			go l.rotated()
+			go (*l.rotated)()
 		}
 	}
 	// A file a rotation could not open again is opened now, so a write never goes to a closed file.
