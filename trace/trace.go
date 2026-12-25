@@ -27,7 +27,7 @@ func With(ctx context.Context, tp string) context.Context {
 	return context.WithValue(ctx, ctxKey{}, tp)
 }
 
-// Of is the traceparent ctx carries, empty when it carries none: none is ever made up here.
+// Of is the traceparent ctx carries, empty when it carries none: Of never makes one up; a caller that needs one takes New.
 func Of(ctx context.Context) string {
 	if ctx == nil {
 		return ""
