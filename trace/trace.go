@@ -1,5 +1,5 @@
 // Package trace is the W3C trace context a thing is done under (ADR-E6), the one home of a traceparent's check:
-// events checks a request's by it, and logs writes the one a context carries on every record written in it (WithTraceParent, TraceParentFrom).
+// events checks a request's by it, and logs writes the one a context carries on every record written in it (With, Of).
 package trace
 
 import (
@@ -16,16 +16,16 @@ func Valid(tp string) bool {
 
 type ctxKey struct{}
 
-// WithTraceParent is ctx carrying tp, so what is done and logged in it is part of that trace; a tp that is not Valid leaves ctx as it is.
-func WithTraceParent(ctx context.Context, tp string) context.Context {
+// With is ctx carrying tp, so what is done and logged in it is part of that trace; a tp that is not Valid leaves ctx as it is.
+func With(ctx context.Context, tp string) context.Context {
 	if !Valid(tp) {
 		return ctx
 	}
 	return context.WithValue(ctx, ctxKey{}, tp)
 }
 
-// TraceParentFrom is the traceparent ctx carries, empty when it carries none: none is ever made up here.
-func TraceParentFrom(ctx context.Context) string {
+// Of is the traceparent ctx carries, empty when it carries none: none is ever made up here.
+func Of(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
