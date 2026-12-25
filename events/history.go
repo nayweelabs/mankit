@@ -398,7 +398,8 @@ func (b *broker) segmentOf(h *history, run, prev string, batch []frame) (store.K
 			mark := make([]byte, 4)
 			_, _ = rand.Read(mark)
 			id := fmt.Sprintf("%s-%d-gap-%s", run, f.seq-1, hex.EncodeToString(mark))
-			if text, err := b.event(nil, b.source, id, b.cfg.Product+"."+Gapped, "stream", Gap{LastKnown: last}, b.actor); err == nil {
+			tp, ts := serve.Trace(nil)
+			if text, err := b.event(tp, ts, b.source, id, b.cfg.Product+"."+Gapped, "stream", Gap{LastKnown: last}, b.actor); err == nil {
 				body.Write(lineOf(text))
 				body.WriteByte('\n')
 			}
