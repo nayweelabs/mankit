@@ -252,3 +252,20 @@ func TestRetentionKeysAreWrittenAsWholeNumbers(t *testing.T) {
 		}
 	}
 }
+
+// A Number key writes a value bare only when it is all digits: one its Check let through that YAML reads as another type, such as 0x1F, is quoted and reads back as set.
+func TestANumberKeyWritesBareOnlyAllDigits(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	keys := []settings.Key{{Name: "count", Number: true}}
+	door := settings.Door{Path: func() string { return path }, Keys: keys}
+	if err := door.Set(keys, "count", "0x1F"); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, path); strings.Contains(got, "count: 0x1F\n") {
+		t.Fatalf("written bare:\n%s", got)
+	}
+}

@@ -260,9 +260,9 @@ func source(text []byte, style yaml.Style) string {
 	return s
 }
 
-// valueText is value as the file holds it: bare, a whole number as it is (Key.Number), else as quote writes it in style.
+// valueText is value as the file holds it: a whole number as it is when bare (Key.Number) and value is all digits, else as quote writes it in style.
 func valueText(value string, style yaml.Style, bare bool) string {
-	if bare {
+	if bare && value != "" && strings.Trim(value, "0123456789") == "" {
 		return value
 	}
 	return quote(value, style)
