@@ -52,6 +52,8 @@ func TestTheFormsAreTheContractsPatterns(t *testing.T) {
 		{durationForm.String(), pattern(t, "mankit/v1/queue-settings.schema.json", "$defs", "data", "properties", "wait", "properties", "value"), "queue-settings wait.value"},
 		{wordForm.String(), pattern(t, "mankit/v5/notice.schema.json", "properties", "meaning"), "notice meaning"},
 		{wordForm.String(), pattern(t, "mankit/v5/notice.shown.schema.json", "allOf", "1", "properties", "data", "properties", "place"), "notice.shown place"},
+		{wordForm.String(), pattern(t, "mankit/v5/app-config.schema.json", "$defs", "spec", "properties", "notify.as.fallback"), "app-config notify.as.fallback"},
+		{wordForm.String(), pattern(t, "mankit/v5/app-config.schema.json", "$defs", "placeWord"), "app-config place word"},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %s, the schema says %s", c.what, c.got, c.want)
