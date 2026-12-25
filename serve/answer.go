@@ -125,7 +125,7 @@ const (
 	// servers --check: no server is listed, or one listed does not answer.
 	ReasonNoneListed   = "none_listed"
 	ReasonNotAnswering = "not_answering"
-	// A detached server cannot delete the old log files its limits no longer keep (ADR-E10); it goes on, and the next clean tries again.
+	// A server cannot keep its history within its limits (ADR-E10): it cannot delete the old log files or event segments its limits no longer keep, or cannot open its data folder for its event history; it goes on, and the next clean tries again.
 	ReasonRetentionFailed = "retention_failed"
 )
 

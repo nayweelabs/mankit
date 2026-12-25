@@ -78,6 +78,12 @@ var (
 	Background = Key{Name: "background", Default: "auto", Values: []string{"auto", "dark", "light"}, Help: "which variant of the theme", Loaded: true}
 )
 
+// RetentionEventsDays and RetentionEventsSize are how long and how much an app keeps of its event history, all its servers' segments together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
+var (
+	RetentionEventsDays = Key{Name: "retention.events.days", Default: "30", Help: "how many days the event history is kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650)}
+	RetentionEventsSize = Key{Name: "retention.events.size-mb", Default: "200", Help: "how many megabytes all the servers' event history may take together, 10 to 100000", Loaded: true, Check: wholeIn(10, 100000)}
+)
+
 // RetentionLogsDays and RetentionLogsSize are how long and how much an app keeps of its log files, all its servers' together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
 var (
 	RetentionLogsDays = Key{Name: "retention.logs.days", Default: "90", Help: "how many days the log files are kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650)}
@@ -111,7 +117,7 @@ func Variable(id, name string) string { return envname.Name(id, name) }
 
 // Keys is mankit's keys, then the app's own, then mankit's retention keys, each with its own copy of Values.
 func Keys(app string, own ...Key) []Key {
-	keys := append(append([]Key{Theme, Background, Commands(app)}, own...), RetentionLogsDays, RetentionLogsSize)
+	keys := append(append([]Key{Theme, Background, Commands(app)}, own...), RetentionEventsDays, RetentionEventsSize, RetentionLogsDays, RetentionLogsSize)
 	for i := range keys {
 		keys[i].Values = slices.Clone(keys[i].Values)
 	}

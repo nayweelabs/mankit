@@ -237,6 +237,13 @@ command a tool runs, and no tool can change them.`,
 			ln.Close()
 			return err
 		}
+		// Only a server keeps an event history, never a CLI process (ADR-E10); stopped before the log closes, so what it says at the end is written.
+		unrecord, err := a.record(site, log, bound)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		defer unrecord()
 		if site.Started != nil {
 			site.Started(log)
 		}

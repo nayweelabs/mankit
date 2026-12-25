@@ -8,7 +8,7 @@ import (
 	"go.naywee.com/mankit/v5/settings"
 )
 
-// Every app has retention.logs.days and retention.logs.size-mb, read through Load, so their variables work and the help names them; each takes a whole number within its limits and refuses the rest with ADR-S21's reasons.
+// Every app has retention.events.days, retention.events.size-mb, retention.logs.days and retention.logs.size-mb, read through Load, so their variables work and the help names them; each takes a whole number within its limits and refuses the rest with ADR-S21's reasons.
 func TestTheRetentionKeysTakeWholeNumbersWithinTheirLimits(t *testing.T) {
 	keys := settings.Keys("app")
 	for _, tt := range []struct {
@@ -16,6 +16,8 @@ func TestTheRetentionKeysTakeWholeNumbersWithinTheirLimits(t *testing.T) {
 		def, lo, hi string
 		under, past string
 	}{
+		{settings.RetentionEventsDays, "30", "1", "3650", "0", "3651"},
+		{settings.RetentionEventsSize, "200", "10", "100000", "9", "100001"},
 		{settings.RetentionLogsDays, "90", "1", "3650", "0", "3651"},
 		{settings.RetentionLogsSize, "500", "10", "100000", "9", "100001"},
 	} {

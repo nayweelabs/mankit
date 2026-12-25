@@ -22,7 +22,17 @@ var cleanLogs = logs.Clean
 
 // logLimits are the app's retention.logs.days and retention.logs.size-mb as its environment and config.yaml say them (ADR-E10); a value a key's Check refuses is the app's config that cannot be read, so the server does not start on it.
 func (a App) logLimits() (retention.Limits, error) {
-	keys := []settings.Key{settings.RetentionLogsDays, settings.RetentionLogsSize}
+	return a.limits(settings.RetentionLogsDays, settings.RetentionLogsSize)
+}
+
+// eventLimits are the app's retention.events.days and retention.events.size-mb, read as logLimits reads the log ones.
+func (a App) eventLimits() (retention.Limits, error) {
+	return a.limits(settings.RetentionEventsDays, settings.RetentionEventsSize)
+}
+
+// limits are a stream's days and size-mb keys as the app's environment and config.yaml say them; a value a key's Check refuses is the app's config that cannot be read.
+func (a App) limits(days, size settings.Key) (retention.Limits, error) {
+	keys := []settings.Key{days, size}
 	rows, err := settings.LoadFor(a.ID, settings.Path(a.folder(), ""), keys)
 	if err != nil {
 		return retention.Limits{}, problem.Fail(problem.TypeFailed, ReasonConfigUnreadable, err.Error())
