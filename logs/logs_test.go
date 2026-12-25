@@ -15,6 +15,7 @@ import (
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/trace"
 )
 
 func records(t *testing.T, b *bytes.Buffer) []map[string]any {
@@ -58,6 +59,25 @@ func TestEveryRecordNamesTheActor(t *testing.T) {
 	attrs := records(t, &b)[0]["attributes"].(map[string]any)
 	if want := actor.Who().Name; want == "" || attrs[logs.ActorKey] != want {
 		t.Errorf("actor: %v, want %q", attrs[logs.ActorKey], want)
+	}
+}
+
+// A record written under a traced context carries its traceparent, so the Console finds it by the trace its events carry (ADR-E6).
+func TestARecordCarriesTheTraceOfItsContextAndNoneIsMadeUp(t *testing.T) {
+	var b bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0")
+	tp := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	l.InfoContext(trace.WithTraceParent(context.Background(), tp), "order placed")
+	l.InfoContext(context.Background(), "order shipped")
+	l.Info("order paid")
+	r := records(t, &b)
+	if got := r[0]["attributes"].(map[string]any)[logs.TraceParentKey]; got != tp {
+		t.Errorf("traced record: traceparent %v, want %q", got, tp)
+	}
+	for _, rec := range r[1:] {
+		if got, ok := rec["attributes"].(map[string]any)[logs.TraceParentKey]; ok {
+			t.Errorf("%v: traceparent %v made up", rec["body"], got)
+		}
 	}
 }
 
