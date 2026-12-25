@@ -57,7 +57,7 @@ func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 			return
 		}
 		q := r.URL.Query()
-		keep, err := logFilter(q.Get("since"), q.Get("level"), time.Now())
+		keep, err := logFilter(q.Get("since"), q.Get("level"), "", time.Now())
 		if err != nil {
 			WriteError(w, r, http.StatusBadRequest, problem.Fail(problem.TypeRefused, ReasonBadLogFilter, err.Error()))
 			return

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.naywee.com/mankit/v5/internal/historypage"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -35,11 +36,12 @@ func (f pageFilter) keeps(e Event, line []byte) bool {
 		(f.actor == "" || e.Actor == f.actor) &&
 		(f.source == "" || e.Source == f.source) &&
 		(len(f.text) == 0 || bytes.Contains(bytes.ToLower(line), f.text)) &&
-		serve.InHistoryTime(e.Time, f.since, f.until)
+		historypage.InTime(e.Time, f.since, f.until)
 }
 
-// historyPage sends the server's events older than ?before that the filters keep, newest first, at most ?limit (serve.HistoryQuery), as contracts mankit/v5 event-history:
-// from the history on disk while the server records it (Record), and what it holds and has not written yet; without a history, the events it keeps (Config.Keep).
+// historyPage sends the app's events older than ?before that the filters keep, newest first, at most ?limit (historypage.Query), as contracts mankit/v5 event-history:
+// while the server records (Record), every server's segments of the app on disk, those of an earlier run on another address too, and what this server holds and has not written yet;
+// without a history, the events it keeps (Config.Keep). At most historypage.Reads pages are read at once.
 // next is the id of the page's oldest event while older ones match; a ?before no longer kept gives an empty page. A gapped event the history wrote where events were missed is an event of the page;
 // a run's open and closed marks are not events, and are never sent.
 func (b *broker) historyPage(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +49,7 @@ func (b *broker) historyPage(w http.ResponseWriter, r *http.Request) {
 	refuse := func(detail string) {
 		serve.WriteError(w, r, http.StatusBadRequest, problem.Fail(problem.TypeRefused, serve.ReasonBadHistoryQuery, detail))
 	}
-	limit, since, until, err := serve.HistoryQuery(q, time.Now())
+	limit, since, until, err := historypage.Query(q, time.Now())
 	if err != nil {
 		refuse(err.Error())
 		return
@@ -58,15 +60,21 @@ func (b *broker) historyPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := pageFilter{typ: q.Get("type"), subject: q.Get("subject"), actor: q.Get("actor"), source: q.Get("source"), text: bytes.ToLower([]byte(q.Get("text"))), since: since, until: until}
+	if !b.pages.Enter() {
+		serve.WriteError(w, r, http.StatusServiceUnavailable, problem.Fail(problem.TypeRefused, serve.ReasonTooManyPages, fmt.Sprintf("%d pages of the events are being read, the most this server reads at once; try again later", historypage.Reads)))
+		return
+	}
+	defer b.pages.Leave()
 	items, next, oldest, err := b.page(r, before, limit, f)
 	if err != nil {
 		serve.WriteError(w, r, http.StatusInternalServerError, fmt.Errorf("the event history cannot be read: %w", err))
 		return
 	}
-	serve.WriteHistoryPage(w, items, next, oldest)
+	historypage.Write(w, items, next, oldest)
 }
 
-// page is the events of a history page, the next page's cursor, and the time of the oldest event the disk keeps.
+// page is the events of a history page, the next page's cursor, and the time of the oldest event the disk keeps, every server's segments of the app weighed together:
+// by the time in their header, then by key. A segment is read only when it can hold the page: those newer than the one ?before is in are skipped by their header, and the read stops at a segment written before ?since.
 func (b *broker) page(r *http.Request, before string, limit int, f pageFilter) ([][]byte, string, time.Time, error) {
 	// What the broker holds is taken first: an event written after it is on the disk listed after it, so none is missed.
 	b.mu.Lock()
@@ -86,19 +94,41 @@ func (b *broker) page(r *http.Request, before string, limit int, f pageFilter) (
 			return nil, "", time.Time{}, err
 		}
 		for _, s := range all {
-			if !s.broken && s.Mark == "" && s.Server == h.rec.Server {
+			if !s.broken && s.Mark == "" {
 				segs = append(segs, s)
 			}
 		}
 		slices.SortFunc(segs, func(a, b segment) int { return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.key, b.key)) })
 	}
-	// The newest seq of each run on disk: an event held after it is not written yet.
+	// The newest seq of each run on disk: an event held after it is not written yet. A run is one server's, so the held events are weighed against this server's segments only.
 	written := map[string]uint64{}
 	for _, s := range segs {
 		written[s.run] = max(written[s.run], s.last)
 	}
+	held = slices.DeleteFunc(held, func(fr frame) bool {
+		run, seq, ok := place(fr.id)
+		return ok && seq <= written[run]
+	})
 
 	found := before == ""
+	// from is the newest segment read: all of them, or, while ?before is not held, the one whose ids hold it; none holds it, and the page is empty.
+	from := len(segs) - 1
+	if !found && !slices.ContainsFunc(held, func(fr frame) bool { return fr.id == before }) {
+		run, seq, _ := place(before)
+		from = -1
+		for i := len(segs) - 1; i >= 0; i-- {
+			// A gapped event is <run>-<seq>-gap-<mark>, seq the one before the event it stands in front of, in the same segment.
+			if s := segs[i]; s.run == run && seq+1 >= s.first && seq <= s.last {
+				from = i
+				break
+			}
+		}
+		if from < 0 {
+			return nil, "", oldestOf(h, segs), nil
+		}
+		held = nil
+	}
+
 	var items [][]byte
 	next := ""
 	// take weighs the next older event, and says whether the page wants more.
@@ -122,15 +152,15 @@ func (b *broker) page(r *http.Request, before string, limit int, f pageFilter) (
 		return true
 	}
 	for i := len(held) - 1; i >= 0; i-- {
-		run, seq, ok := place(held[i].id)
-		if ok && seq <= written[run] {
-			continue
-		}
 		if !take(lineOf(held[i].text)) {
 			return items, next, oldestOf(h, segs), nil
 		}
 	}
-	for i := len(segs) - 1; i >= 0; i-- {
+	for i := from; i >= 0; i-- {
+		// A segment is written just after its newest event, and the older ones before it: none holds an event from ?since on.
+		if !f.since.IsZero() && segs[i].Time.Before(f.since) {
+			break
+		}
 		if err := r.Context().Err(); err != nil {
 			return nil, "", time.Time{}, err
 		}
@@ -139,6 +169,7 @@ func (b *broker) page(r *http.Request, before string, limit int, f pageFilter) (
 			return nil, "", time.Time{}, err
 		}
 		if !there {
+			// The cleaner deleted it since it was listed.
 			continue
 		}
 		lines := bytes.Split(bytes.TrimSuffix(item.Body, []byte("\n")), []byte("\n"))[1:]

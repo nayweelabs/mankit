@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/historypage"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
@@ -108,14 +109,18 @@ func (a App) logsCommand() *cobra.Command {
 		follow bool
 		since  string
 		level  string
+		text   string
 	)
 	c := &cobra.Command{
 		Use:   "logs [addr|name]",
 		Short: "Print a detached server's log",
 		Long: `Print the log of a detached server (serve --detach), read from its file in the
 app's logs folder, the files rotated from it first, oldest first. ` + "`server list`" + `
-shows where each server's log is. A server in the foreground logs to its own
-terminal and has no file.
+shows where each server's log is. Each address has its own log file and the files
+rotated from it: a server started again on another address writes a new log, and
+reads and pages only that one, while the events history holds every server's
+events of the app. A server in the foreground logs to its own terminal and has
+no file.
 
 Without addr, it reads the only server running; with several running, it names
 them and reads none.
@@ -124,19 +129,21 @@ them and reads none.
 rotations, until Ctrl+C, which stops only the reading: the server runs on.
 --since keeps the records from a time on: a duration back from now, such as 10m,
 or a time such as 2026-12-18T09:00:00Z. --level keeps the records of a level
-and above: debug, info, warn or error. A line that is no record, such as what a
-crash said, is always printed.
+and above: debug, info, warn or error. --text keeps the lines that hold a text,
+any case. A line that is no record, such as what a crash said, is printed
+whatever --since and --level say.
 
 -o json prints each record as the server wrote it, one JSON object a line.
 
 --before, --until or --limit print one page of the log the server keeps instead,
 asked of the running server (GET ` + LogsHistoryPath + `) with this machine's token,
 gated as its log stream is by the free feature streaming-logs: at most --limit
-records (200; at most 1000), of --level and above, from --since on, before
---until and before the place --before gives. Records are printed oldest first;
-while older ones are kept, the command that reads the next page is printed on
-stderr. -o json prints the page as the server sent it (contracts mankit/v5
-log-history), its next place included.`,
+records (200; at most 1000), of --level and above, holding --text, from --since
+on, before --until and before the place --before gives. A page holds records
+only: a line that is no record never appears in one. Records are printed oldest
+first; while older ones are kept, the command that reads the next page, with
+the same address and flags, is printed on stderr. -o json prints the page as
+the server sent it (contracts mankit/v5 log-history), its next place included.`,
 		Args: cobra.MaximumNArgs(1),
 	}
 	out := streamOutput(c, "each record as written, one a line; a page as sent")
@@ -144,11 +151,12 @@ log-history), its next place included.`,
 	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines until Ctrl+C")
 	c.Flags().StringVar(&since, "since", "", "only records from this time on: a duration such as 10m, or an RFC 3339 time")
 	c.Flags().StringVar(&level, "level", "", "only records of this level and above: debug, info, warn or error")
+	c.Flags().StringVar(&text, "text", "", "only lines that hold this text, any case")
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := checkStreamOutput(*out); err != nil {
 			return err
 		}
-		keep, err := logFilter(since, level, time.Now())
+		keep, err := logFilter(since, level, text, time.Now())
 		if err != nil {
 			return err
 		}
@@ -177,11 +185,11 @@ log-history), its next place included.`,
 			if err != nil {
 				return err
 			}
-			raw, p, err := readPage(ctx, start+LogsHistoryPath+page.query("since", since, "level", level), token, "log")
+			raw, p, err := readPage(ctx, start+LogsHistoryPath+page.query("since", since, "level", level, "text", text), token, "log")
 			if err != nil {
 				return err
 			}
-			printPage(cmd, *out, raw, p, func() {}, func(line []byte) {
+			printPage(cmd, rec.Metadata.Addr, *out, raw, p, func() {}, func(line []byte) {
 				if text, ok := keep(line, false); ok {
 					fmt.Fprintln(w, text)
 				}
@@ -203,8 +211,8 @@ log-history), its next place included.`,
 }
 
 // logFilter is what server logs keeps of a line, and how it shows it: a record from since on, of level and above, as written (raw) or as a line a person reads;
-// a line that is no record, such as what a crash said, always, scrubbed and made printable.
-func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) (string, bool), error) {
+// a line that is no record, such as what a crash said, whatever since and level say, scrubbed and made printable. With text, only a line that holds it, any case, as scrubbed.
+func logFilter(since, level, text string, now time.Time) (func(line []byte, raw bool) (string, bool), error) {
 	var from time.Time
 	if since != "" {
 		if d, err := time.ParseDuration(since); err == nil {
@@ -223,10 +231,15 @@ func logFilter(since, level string, now time.Time) (func(line []byte, raw bool) 
 		}
 		least = n
 	}
+	text = strings.ToLower(text)
 	return func(line []byte, raw bool) (string, bool) {
 		var r logs.Record
 		if json.Unmarshal(line, &r) != nil || r.Timestamp == "" {
-			return printable(redact.String(string(line))), true
+			scrubbed := redact.String(string(line))
+			return printable(scrubbed), text == "" || strings.Contains(strings.ToLower(scrubbed), text)
+		}
+		if text != "" && !strings.Contains(strings.ToLower(string(line)), text) {
+			return "", false
 		}
 		if at, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil && at.Before(from) {
 			return "", false
@@ -316,18 +329,41 @@ func (c *lineCounter) next(line []byte, ended bool) logPos {
 
 // readLog gives each line of the log at path to print, with where it ends: the files rotated from it, oldest first, then the file itself; following, each new line until ctx ends,
 // reading the rest of a file the server rotated away before taking up the new one, so no line is lost. caught, when given, is called once what the log held is read, before the first new line.
+// Not following, it stops once ctx ends, so a reader that has what it wants reads no further. A file gone since it was listed is skipped; when the file itself is gone, the server rotated it
+// after the list, so the files are listed once more and the one rotated from it read before the new file.
 func readLog(ctx context.Context, path string, follow bool, print func([]byte, logPos), caught func()) error {
-	files := logs.Files(path)
-	for _, p := range files {
-		if p == path {
-			break
+	read := map[string]bool{}
+	readRotated := func() error {
+		for _, p := range logs.Files(path) {
+			if p == path {
+				break
+			}
+			if read[p] {
+				continue
+			}
+			read[p] = true
+			if err := readWhole(ctx, p, print); err != nil {
+				return err
+			}
 		}
-		if err := readWhole(p, print); err != nil {
-			return err
-		}
+		return nil
+	}
+	if err := readRotated(); err != nil {
+		return err
 	}
 	t := &tail{print: print}
+	if !follow {
+		t.stop = ctx
+	}
 	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) && !follow {
+		if err := readRotated(); err != nil {
+			return err
+		}
+		if f, err = os.Open(path); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
 	if err != nil && !(follow && errors.Is(err, os.ErrNotExist)) {
 		return err
 	}
@@ -377,8 +413,8 @@ func readLog(ctx context.Context, path string, follow bool, print func([]byte, l
 	}
 }
 
-// readWhole gives each line of the file at path to print; a rotated file gone since it was listed is skipped.
-func readWhole(path string, print func([]byte, logPos)) error {
+// readWhole gives each line of the file at path to print until ctx ends; a rotated file gone since it was listed is skipped.
+func readWhole(ctx context.Context, path string, print func([]byte, logPos)) error {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -390,7 +426,7 @@ func readWhole(path string, print func([]byte, logPos)) error {
 	s := bufio.NewScanner(f)
 	s.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	var at lineCounter
-	for s.Scan() {
+	for ctx.Err() == nil && s.Scan() {
 		print(s.Bytes(), at.next(s.Bytes(), true))
 	}
 	return s.Err()
@@ -402,6 +438,7 @@ type tail struct {
 	at      lineCounter // where the file's lines end, read from its start
 	pending []byte
 	print   func([]byte, logPos)
+	stop    context.Context // when set, the read stops once it ends, and what is left is dropped
 }
 
 func (t *tail) read() error {
@@ -416,6 +453,10 @@ func (t *tail) read() error {
 			i := bytes.IndexByte(t.pending, '\n')
 			if i < 0 {
 				break
+			}
+			if t.stop != nil && t.stop.Err() != nil {
+				t.pending = nil
+				return nil
 			}
 			t.print(t.pending[:i], t.at.next(t.pending[:i], true))
 			t.pending = t.pending[i+1:]
@@ -450,13 +491,18 @@ type watchedEvent struct {
 	Type    string    `json:"type"`
 	Subject string    `json:"subject"`
 	Actor   string    `json:"actor"`
+	Source  string    `json:"source"`
 }
 
 func (a App) eventsCommand() *cobra.Command {
 	var (
-		follow bool
-		actor  string
-		typ    string
+		follow  bool
+		actor   string
+		typ     string
+		subject string
+		source  string
+		text    string
+		since   string
 	)
 	c := &cobra.Command{
 		Use:   "events [addr|name]",
@@ -475,17 +521,22 @@ the system's user), what happened (its type) and what it is about (its
 subject). An event is sent only for a change that was made, so each line is a
 change done; <product>.stream.gapped says events were missed.
 --actor keeps the events of one actor, --type those of one type, given whole
-(designer.board.changed) or without the product (board.changed).
+(designer.board.changed) or without the product (board.changed), --subject
+those about one subject, --source those of one source, --text those that hold a
+text in their JSON, any case, and --since those from a time on: a duration back
+from now, such as 10m, or a time such as 2026-12-18T09:00:00Z.
 
 -o json prints each event as the server sent it, a CloudEvent (contracts
 event/v2), one a line.
 
 --before, --until or --limit print one page of the events the server keeps
 instead, those it wrote to disk too (GET ` + EventsHistoryPath + `), gated as the
-stream is: at most --limit events (200; at most 1000) of --actor and --type,
-before --until and older than the event --before names (its id). Events are
-printed oldest first; while older ones are kept, the command that reads the next
-page is printed on stderr. -o json prints the page as the server sent it
+stream is. A page holds every server's events of the app, those of an earlier
+run on another address too. It holds at most --limit events (200; at most 1000)
+that --actor, --type, --subject, --source, --text and --since keep, before
+--until and older than the event --before names (its id). Events are printed
+oldest first; while older ones are kept, the command that reads the next page,
+with the same address and flags, is printed on stderr. -o json prints the page as the server sent it
 (contracts mankit/v5 event-history), its next id included.`,
 		Args: cobra.MaximumNArgs(1),
 	}
@@ -494,14 +545,23 @@ page is printed on stderr. -o json prints the page as the server sent it
 	c.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new events until Ctrl+C")
 	c.Flags().StringVar(&actor, "actor", "", "only the events of this actor")
 	c.Flags().StringVar(&typ, "type", "", "only the events of this type, such as board.changed")
+	c.Flags().StringVar(&subject, "subject", "", "only the events about this subject")
+	c.Flags().StringVar(&source, "source", "", "only the events of this source")
+	c.Flags().StringVar(&text, "text", "", "only the events that hold this text in their JSON, any case")
+	c.Flags().StringVar(&since, "since", "", "only events from this time on: a duration such as 10m, or an RFC 3339 time")
 	c.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := checkStreamOutput(*out); err != nil {
+			return err
+		}
+		from, err := historypage.Time("--since", since, time.Now())
+		if err != nil {
 			return err
 		}
 		paged, err := page.paged(cmd, follow)
 		if err != nil {
 			return err
 		}
+		lowText := []byte(strings.ToLower(text))
 		dir, err := a.serversDir()
 		if err != nil {
 			return err
@@ -534,7 +594,9 @@ page is printed on stderr. -o json prints the page as the server sent it
 			if json.Unmarshal(data, &e) != nil {
 				return
 			}
-			if actor != "" && e.Actor != actor || typ != "" && e.Type != typ && !strings.HasSuffix(e.Type, "."+typ) {
+			if actor != "" && e.Actor != actor || typ != "" && e.Type != typ && !strings.HasSuffix(e.Type, "."+typ) ||
+				subject != "" && e.Subject != subject || source != "" && e.Source != source ||
+				len(lowText) > 0 && !bytes.Contains(bytes.ToLower(data), lowText) || e.Time.Before(from) {
 				return
 			}
 			if *out == "json" {
@@ -548,11 +610,11 @@ page is printed on stderr. -o json prints the page as the server sent it
 			fmt.Fprintf(w, "%-19s  %-16s  %-28s  %s\n", e.Time.Local().Format("2006-01-02 15:04:05"), printable(who), printable(e.Type), printable(e.Subject))
 		}
 		if paged {
-			raw, p, err := readPage(ctx, start+EventsHistoryPath+page.query("actor", actor, "type", typ), token, "events")
+			raw, p, err := readPage(ctx, start+EventsHistoryPath+page.query("actor", actor, "type", typ, "subject", subject, "source", source, "text", text, "since", since), token, "events")
 			if err != nil {
 				return err
 			}
-			printPage(cmd, *out, raw, p, opened, print)
+			printPage(cmd, rec.Metadata.Addr, *out, raw, p, opened, print)
 			return nil
 		}
 		err = readEvents(ctx, start+EventsPath+"?replay="+strconv.Itoa(math.MaxInt32), token, follow, opened, print)

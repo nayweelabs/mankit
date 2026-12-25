@@ -22,6 +22,7 @@ import (
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/historypage"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
@@ -130,6 +131,8 @@ type broker struct {
 	sourceDone chan struct{}
 	// hist is the event history on disk while a server records it (Record); nil keeps events in memory only, as in a CLI process.
 	hist *history
+	// pages counts the history pages being read (historyPage).
+	pages historypage.Gate
 }
 
 // frame is one event as the stream sends it, and its seq in its run; holeBefore marks the first event the history keeps after a hole.
