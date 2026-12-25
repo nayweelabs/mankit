@@ -32,3 +32,11 @@ func TestGroupedKeepsTheOrderGeneralFirst(t *testing.T) {
 		t.Fatalf("Grouped with no General key = %q", groups)
 	}
 }
+
+// Groups that share a first part sit together: the top group where its first key is, then its subgroups, even when another group's key comes between them.
+func TestGroupedKeepsSubgroupsWithTheirTopGroup(t *testing.T) {
+	groups, members := settings.Grouped([]string{"retention.events.days", "queue.wait", "retention.mode", "retention.logs.days", "theme"})
+	if !slices.Equal(groups, []string{"General", "Retention", "Retention › Events", "Retention › Logs", "Queue"}) || !slices.EqualFunc(members, [][]int{{4}, {2}, {0}, {3}, {1}}, slices.Equal[[]int]) {
+		t.Fatalf("Grouped = %q %v", groups, members)
+	}
+}
