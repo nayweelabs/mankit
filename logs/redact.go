@@ -10,6 +10,7 @@ import (
 
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
+	"go.naywee.com/mankit/v5/trace"
 )
 
 // redacting hands every record to next without a secret: an attribute whose key is secret is written as redact.Redacted, and the message and every value as redact.String leaves them.
@@ -32,6 +33,10 @@ func (h redacting) Handle(ctx context.Context, r slog.Record) error {
 	out := slog.NewRecord(r.Time, r.Level, redact.String(r.Message), r.PC)
 	// group is the group the attributes are in, the parent of their keys.
 	group := ""
+	// Here, the outermost, so every handler gets it, the telemetry feature's too; first, so it stays at the top level under a group.
+	if tp := trace.Of(ctx); tp != "" {
+		next = next.WithAttrs([]slog.Attr{slog.String(TraceParentKey, tp)})
+	}
 	for _, b := range h.bound {
 		if b.group != "" && redact.Key(group, b.group) {
 			// A group under a secret key (WithGroup("auth")) holds everything after it, the record's own attributes too, so it is written as Redacted whole.

@@ -63,11 +63,24 @@ func TestEveryRecordNamesTheActor(t *testing.T) {
 }
 
 // A record written under a traced context carries its traceparent, so the Console finds it by the trace its events carry (ADR-E6).
+// Every handler gets it, the telemetry feature's too, and at the top level under a group.
 func TestARecordCarriesTheTraceOfItsContextAndNoneIsMadeUp(t *testing.T) {
-	var b bytes.Buffer
-	l := logs.New(&b, "shop", "1.0.0")
+	var b, sent bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0", slog.NewJSONHandler(&sent, nil))
 	tp := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
-	l.InfoContext(trace.WithTraceParent(context.Background(), tp), "order placed")
+	l.WithGroup("order").InfoContext(trace.With(context.Background(), tp), "order packed", "id", "o-1")
+	var other map[string]any
+	if err := json.Unmarshal(sent.Bytes(), &other); err != nil {
+		t.Fatal(err)
+	}
+	if other[logs.TraceParentKey] != tp {
+		t.Errorf("other handler: %v, want traceparent %q at the top level", other, tp)
+	}
+	if got := records(t, &b)[0]["attributes"].(map[string]any)[logs.TraceParentKey]; got != tp {
+		t.Errorf("grouped record: traceparent %v, want %q", got, tp)
+	}
+	b.Reset()
+	l.InfoContext(trace.With(context.Background(), tp), "order placed")
 	l.InfoContext(context.Background(), "order shipped")
 	l.Info("order paid")
 	r := records(t, &b)

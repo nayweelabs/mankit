@@ -1,7 +1,7 @@
 // Package logs is what every app logs (G-STACK-8, ADR-E5): records in OpenTelemetry's log shape, one JSON object a line, through log/slog.
 // A foreground server logs to stdout, every other command to stderr, and a detached server to its file in the app's logs folder, rotated; sending them over OTLP is the telemetry feature, off by default (ADR-E9).
 // A Problem in a record is an attribute in its own shape (contracts problem/v2), so a reader of the log decides by its type and reason as a reader of an answer does.
-// A record logged with a …Context call, such as InfoContext, carries the traceparent its context carries (trace.WithTraceParent); the calls without a context carry none.
+// A record logged with a …Context call, such as InfoContext, carries the traceparent its context carries (trace.With); the calls without a context carry none.
 package logs
 
 import (
@@ -20,7 +20,6 @@ import (
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
-	"go.naywee.com/mankit/v5/trace"
 )
 
 // Record is one log record in OpenTelemetry's log data model, the fields a local reader and an OTLP collector both know.
@@ -86,9 +85,6 @@ func (h *handler) Handle(ctx context.Context, r slog.Record) error {
 		put(attrs, h.group, a)
 		return true
 	})
-	if tp := trace.TraceParentFrom(ctx); tp != "" {
-		attrs[TraceParentKey] = tp
-	}
 	text, number := severity(r.Level)
 	at := r.Time
 	if at.IsZero() {
