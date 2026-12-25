@@ -133,3 +133,21 @@ func TestTellContextWithANilContextIsSent(t *testing.T) {
 		t.Fatalf("event %+v", e)
 	}
 }
+
+// A nil r's Tell and a nil ctx's TellContext take Config.Actor's actor, nobody without it, as a change with no request does.
+func TestTellWithNoRequestOrContextTakesConfigsActor(t *testing.T) {
+	s, _ := telling(t, tellAll())
+	live := s.open(t, "")
+	if err := events.Tell(s.list, nil, step("1")); err != nil {
+		t.Fatal(err)
+	}
+	//nolint:staticcheck // a nil ctx is what this test passes.
+	if err := events.TellContext(nil, s.list, step("2")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if e, _ := live.next(t); e.Actor != "" {
+			t.Fatalf("event %+v, want no actor without Config.Actor", e)
+		}
+	}
+}

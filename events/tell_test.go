@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -370,5 +371,43 @@ func TestATellWithoutARequestIsSent(t *testing.T) {
 	}
 	if e, _ := live.next(t); e.Subject != "step-1" || e.Source != "/shop/main" || !validTrace(e.TraceParent) {
 		t.Fatalf("event %+v", e)
+	}
+}
+
+// counting is a ThingFor that counts its calls.
+func counting(calls *atomic.Int32) func(*events.Config) {
+	return func(c *events.Config) {
+		c.ThingFor = func(*http.Request) string { calls.Add(1); return "p1" }
+	}
+}
+
+// ThingFor runs only for an event the checks let through: never while the feature is off, nor for a type outside the catalog.
+func TestTellRunsThingForOnlyForAnEventItSends(t *testing.T) {
+	var calls atomic.Int32
+	s, told := telling(t, tellAll(step("1")), counting(&calls))
+	if err := s.list.Set(events.Feature.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.read(t, told, nil); err != nil {
+		t.Fatalf("told %v while off, want nil", err)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("ThingFor ran %d times while off, want 0", n)
+	}
+	s, told = telling(t, tellAll(events.Found{Type: "shop.item.sold", Subject: "item-1"}), counting(&calls))
+	if err := s.read(t, told, nil); !errors.Is(err, events.ErrNotInCatalog) {
+		t.Fatalf("told %v, want ErrNotInCatalog", err)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("ThingFor ran %d times for a type outside the catalog, want 0", n)
+	}
+	s, told = telling(t, tellAll(step("2")), counting(&calls))
+	live := s.open(t, "") // a stream reads ThingFor too, for its gapped event
+	opened := calls.Load()
+	if err := s.read(t, told, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := live.next(t); e.Source != "/shop/p1" || calls.Load() != opened+1 {
+		t.Fatalf("event %+v after %d ThingFor calls, want /shop/p1 after 1", e, calls.Load()-opened)
 	}
 }

@@ -254,26 +254,27 @@ func (b *broker) Changed(a serve.Answered) {
 // While the feature is off or broken it sends nothing and answers nil, as a change is Skipped: every stream that comes back gets the gapped event.
 // A told event is sent when Tell is called, whatever the handler answers after: a handler that then fails leaves its told events sent, and only its change's own event unsent.
 // A nil r is work without a request: its event has a trace of its own, Config.Actor's actor unless f.Actor names one, and f.Thing's source, else Thing's.
-// Tell is TellContext on r's context with r's trace (serve.WithTrace), and f.Thing filled by ThingFor(r) when it is empty.
+// Tell is TellContext on r's context with r's trace (serve.WithTrace), and f.Thing filled by ThingFor(r) when it is empty; ThingFor runs only for an event the checks let through.
 func Tell(list *features.List, r *http.Request, f Found) error {
-	ctx := context.Background()
-	if r != nil {
-		ctx = r.Context()
+	b := brokerOf(list)
+	if r == nil {
+		return tell(nil, b, f, func() string { return "" })
 	}
 	tp, ts := serve.Trace(r)
-	ctx = serve.WithTrace(ctx, tp, ts)
-	if b := brokerOf(list); b != nil && f.Thing == "" {
-		f.Thing = b.thingOf(r)
-	}
-	return TellContext(ctx, list, f)
+	return tell(serve.WithTrace(r.Context(), tp, ts), b, f, func() string { return b.thingOf(r) })
 }
 
 // TellContext sends the catalog event f for work with no request, such as a start that shows a waiting upgrade report, as Tell does for a request: checked, numbered, kept, sent to every open stream and redacted, with the same errors.
 // It is traced by ctx: serve.TraceOf(ctx) when it answers one, else one new trace for this call alone. A caller that sends several events for one piece of work gives ctx a trace first with serve.WithTrace, so they share it.
 // The actor is f.Actor when it names one, else ctx's (actor.Of: who runs the server when ctx names nobody). The source is f.Thing's; an empty f.Thing is Config.Thing's, as a Source's is, since there is no request for ThingFor to read.
-// While the feature is off or broken it sends nothing and answers nil, as Tell; a nil ctx is work with no context, with a trace of its own and who runs the server, and never panics.
+// While the feature is off or broken it sends nothing and answers nil, as Tell; a nil ctx is work with no context, with a trace of its own and Config.Actor's actor, as a nil r's Tell, and never panics.
 func TellContext(ctx context.Context, list *features.List, f Found) error {
-	b := brokerOf(list)
+	return tell(ctx, brokerOf(list), f, func() string { return "" })
+}
+
+// tell is Tell and TellContext: it checks f, then sends it traced by ctx. thing names the source of an empty f.Thing, and runs only once the checks let f through.
+// The actor is one rule, a change's: f.Actor when it names one, else ctx's (actor.Of), else with no ctx at all Config.Actor's, the broker's actor.
+func tell(ctx context.Context, b *broker, f Found, thing func() string) error {
 	if b == nil {
 		return ErrNotAttached
 	}
@@ -287,13 +288,19 @@ func TellContext(ctx context.Context, list *features.List, f Found) error {
 		b.forget()
 		return nil
 	}
+	if f.Thing == "" {
+		f.Thing = thing()
+	}
 	source := b.source
 	if f.Thing != "" {
 		source = "/" + b.cfg.Product + "/" + f.Thing
 	}
 	who := f.Actor
 	if who.Name == "" {
-		who = actor.Of(ctx)
+		who = b.actor
+		if ctx != nil {
+			who = actor.Of(ctx)
+		}
 	}
 	tp, ts, ok := serve.TraceOf(ctx)
 	if !ok {
