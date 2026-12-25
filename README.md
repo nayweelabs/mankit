@@ -384,8 +384,8 @@ through the asker's `Door`, so a config its schema refuses is refused and
 nothing is written; give it to serve as `Site.Remember`. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data, its `events` history and its `logs`, then the
-app's `Extra` places; `events` and `logs` carry `usedBytes` and `capBytes`,
-their retention size-mb, in mankit/v5) and makes
+app's `Extra` places; in mankit/v5 `events` and `logs` carry sizes, which
+contracts mankit/v5 location-list describes) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
 back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
 `-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
