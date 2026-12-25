@@ -69,6 +69,9 @@ var ErrNotInCatalog = errors.New("not in the app's event catalog")
 // ErrNotAttached is a feature list events was not attached to (Attach), so Tell has no broker to send through; a program tells it by errors.Is.
 var ErrNotAttached = errors.New("events is not attached to the feature list")
 
+// ErrNotAThing is a thing events does not take, as Tell refuses it: more than 64 characters, only dots, or other than letters, digits, '.', '_' and '-'; a program tells it by errors.Is.
+var ErrNotAThing = errors.New("a thing events does not take (at most 64 letters, digits, '.', '_' and '-', not only dots)")
+
 // Config is what an app tells events about itself.
 type Config struct {
 	Product string // the product ID: the first part of every type and of the source
@@ -244,7 +247,7 @@ func (b *broker) Changed(a serve.Answered) {
 // It goes through the broker as a change's event does: numbered, kept, sent to every open stream, its data redacted, and a gapped event in its place when it cannot be built, which Tell answers as an error.
 // It is traced by r as a change's event is: r's traceparent and tracestate, or when r has none valid, the one new trace serve made for r on its first use (serve.Trace),
 // so every Tell in one request and the change's own event share one trace. The actor is r's (actor.Of) unless f.Actor names one; the source is f.Thing's, else ThingFor(r)'s, else Thing's.
-// It refuses a type not in the catalog (ErrNotInCatalog) and a thing events does not take, and a list events was not attached to (ErrNotAttached).
+// It refuses a type not in the catalog (ErrNotInCatalog), a thing events does not take (ErrNotAThing), and a list events was not attached to (ErrNotAttached).
 // While the feature is off or broken it sends nothing and answers nil, as a change is Skipped: every stream that comes back gets the gapped event.
 func Tell(list *features.List, r *http.Request, f Found) error {
 	var b *broker
@@ -262,7 +265,7 @@ func Tell(list *features.List, r *http.Request, f Found) error {
 		return fmt.Errorf("events: %s: %w", f.Type, ErrNotInCatalog)
 	}
 	if f.Thing != "" && !validThing(f.Thing) {
-		return fmt.Errorf("events: %s is about a thing events does not take (at most 64 letters, digits, '.', '_' and '-', not only dots)", f.Type)
+		return fmt.Errorf("events: %s is about %q: %w", f.Type, f.Thing, ErrNotAThing)
 	}
 	if !b.served() {
 		b.forget()
