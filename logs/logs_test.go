@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/logs"
@@ -105,9 +107,10 @@ func TestAWriterLogsEachLine(t *testing.T) {
 	}
 }
 
-// A log file is rotated by size and keeps its five newest before it (G-STACK-8), each this user's alone.
-func TestALogFileRotatesAndKeepsFive(t *testing.T) {
-	defer logs.Rotation(100, 5)()
+// A log file is rotated by size to a file named by the UTC time it was closed (G-STACK-8), a second later when that name is taken, and Files lists them oldest first, each this user's alone.
+func TestALogFileRotatesToFilesNamedByTime(t *testing.T) {
+	defer logs.Rotation(100)()
+	logs.Clock(t, func() time.Time { return time.Date(2026, 12, 30, 11, 15, 0, 0, time.FixedZone("CET", 3600)) })
 	path := filepath.Join(t.TempDir(), "logs", "127.0.0.1-7480.log")
 	f, err := logs.Open(path)
 	if err != nil {
@@ -119,23 +122,48 @@ func TestALogFileRotatesAndKeepsFive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := 1; i <= 5; i++ {
-		if _, err := os.Stat(fmt.Sprintf("%s.%d", path, i)); err != nil {
-			t.Errorf("no %s.%d: %v", path, i, err)
+	files := logs.Files(path)
+	if len(files) != 10 || files[0] != path+".20261230T101500Z" || files[1] != path+".20261230T101501Z" || files[9] != path {
+		t.Fatalf("files %v, want nine named by time from 20261230T101500Z, oldest first, then the log", files)
+	}
+	var all string
+	for _, p := range files {
+		b, _ := os.ReadFile(p)
+		all += string(b)
+		if info, _ := os.Stat(p); info.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode %v", p, info.Mode().Perm())
 		}
 	}
-	if _, err := os.Stat(path + ".6"); !os.IsNotExist(err) {
-		t.Errorf("a sixth old file is kept")
+	for i := 0; i < 20; i++ {
+		if !strings.Contains(all, fmt.Sprintf("%02d x", i)) {
+			t.Errorf("record %02d is lost", i)
+		}
 	}
-	now, _ := os.ReadFile(path)
-	if !strings.HasPrefix(string(now), "18 ") || len(now) > 100 {
-		t.Errorf("the file now holds %q", now)
-	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v", info.Mode().Perm())
+	if !strings.HasPrefix(all, "00 ") {
+		t.Errorf("the oldest file does not come first: %q", all[:10])
 	}
 	if info, _ := os.Stat(filepath.Dir(path)); info.Mode().Perm() != 0o700 {
 		t.Errorf("folder mode %v", info.Mode().Perm())
+	}
+}
+
+// The files rotated before mankit named them by time, <name>.1 (the newest) to <name>.<n>, are still listed, before the ones named by time; another log's files and other names are not.
+func TestFilesListsTheOldNumberedFilesFirst(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "127.0.0.1-7480.log")
+	for _, name := range []string{"127.0.0.1-7480.log.1", "127.0.0.1-7480.log.5", "127.0.0.1-7480.log.12", "127.0.0.1-7480.log.20261230T101500Z", "127.0.0.1-7480.log.20261229T090000Z",
+		"127.0.0.1-74801.log.1", "127.0.0.1-7480.log.0", "127.0.0.1-7480.log.01", "127.0.0.1-7480.log.tmp", "127.0.0.1-7480.log.20261299T000000Z"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := logs.Files(path)
+	var want []string
+	for _, s := range []string{".12", ".5", ".1", ".20261229T090000Z", ".20261230T101500Z", ""} {
+		want = append(want, path+s)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("files\n%v\nwant\n%v", got, want)
 	}
 }
 
@@ -154,11 +182,9 @@ func TestAtATerminalARecordIsOnePlainLine(t *testing.T) {
 
 // A rotation that cannot move the files opens the file again as it is, so the log goes on.
 func TestALogFileGoesOnWhenItCannotRotate(t *testing.T) {
-	defer logs.Rotation(50, 1)()
+	defer logs.Rotation(50)()
 	path := filepath.Join(t.TempDir(), "x.log")
-	if err := os.MkdirAll(filepath.Join(path+".1", "full"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	logs.FailRename(t, 1)
 	f, err := logs.Open(path)
 	if err != nil {
 		t.Fatal(err)
