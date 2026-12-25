@@ -1,6 +1,7 @@
-// Package notice is the status line's latest message, put first for a few
-// seconds: "copied 2 lines" shows even while a search, a running action or an
-// older error holds the line, and a repeat of the same text shows again.
+// Package notice is short messages for a person: the terminal line and the notices a page shows.
+// Notice is the status line's latest message, put first for a few seconds: "copied 2 lines" shows even while a search,
+// a running action or an older error holds the line, and a repeat of the same text shows again.
+// Notices shows a page the messages senders hand it, as the notify settings say (Show), and reads them back from the log (History).
 package notice
 
 import (
