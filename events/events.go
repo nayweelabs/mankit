@@ -176,7 +176,8 @@ func Attach(list *features.List, cfg Config) error {
 	if cfg.Streams <= 0 {
 		cfg.Streams = 64
 	}
-	b := &broker{cfg: cfg, list: list, source: "/" + cfg.Product + "/" + cfg.Thing, log: os.Stderr, run: newRun(), subs: map[chan []byte]struct{}{}}
+	b := newBroker(cfg)
+	b.list = list
 	if cfg.Actor {
 		b.actor = actor.Who()
 	}
@@ -184,6 +185,11 @@ func Attach(list *features.List, cfg Config) error {
 		return fmt.Errorf("events: %w", err)
 	}
 	return nil
+}
+
+// newBroker is the broker of cfg, whose Thing is set, on no list yet: the one place its source, /<product>/<thing>, is made.
+func newBroker(cfg Config) *broker {
+	return &broker{cfg: cfg, source: "/" + cfg.Product + "/" + cfg.Thing, log: os.Stderr, run: newRun(), subs: map[chan []byte]struct{}{}}
 }
 
 // Tell tells the live events of the app whose list it is of typ about subject with data, an event no change route causes, traced by the traceparent ctx carries (trace.With), else a new one,
@@ -205,7 +211,7 @@ func Tell(ctx context.Context, list *features.List, typ, subject string, data an
 			return Event{}, false, fmt.Errorf("events: type %q is not <product>.<thing>.<verb>", typ)
 		}
 		product, _, _ := strings.Cut(typ, ".")
-		b = &broker{cfg: Config{Product: product, Thing: product}, source: "/" + product + "/" + product, run: newRun()}
+		b = newBroker(Config{Product: product, Thing: product})
 	case !slices.Contains(b.cfg.Catalog, typ):
 		return Event{}, false, fmt.Errorf("events: %s: %w", typ, ErrNotInCatalog)
 	}
@@ -213,21 +219,23 @@ func Tell(ctx context.Context, list *features.List, typ, subject string, data an
 	if tp == "" {
 		tp = trace.New()
 	}
+	who := actor.Of(ctx)
+	// Whether it is served is asked under the lock, so a stream that opens after a switch-on is never forgotten by an event told while it was off.
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.list != nil && b.served() {
-		if e, err = b.publish(tp, "", b.source, typ, subject, data, actor.Of(ctx)); err != nil {
+		if e, err = b.publishLocked(tp, "", b.source, typ, subject, data, who); err != nil {
 			return Event{}, false, err
 		}
 		return e, true, nil
 	}
-	e, err = b.unsent(tp, typ, subject, data, actor.Of(ctx))
+	e, err = b.unsentLocked(tp, typ, subject, data, who)
 	return e, false, err
 }
 
-// unsent is the event typ would be while nobody can be told, numbered in a run of its own, as Skipped starts one, so a stream that comes back after it gets the gapped event.
-func (b *broker) unsent(tp, typ, subject string, data any, who actor.Actor) (Event, error) {
-	b.forget()
-	b.mu.Lock()
-	defer b.mu.Unlock()
+// unsentLocked is the event typ would be while nobody can be told, numbered in a run of its own, as Skipped starts one, so a stream that comes back after it gets the gapped event; the lock is held.
+func (b *broker) unsentLocked(tp, typ, subject string, data any, who actor.Actor) (Event, error) {
+	b.forgetLocked()
 	b.seq++
 	if subject == "" {
 		return Event{}, fmt.Errorf("events: %s: its subject is empty", typ)
@@ -573,6 +581,11 @@ func (b *broker) unsubscribe(ch chan []byte) {
 func (b *broker) forget() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.forgetLocked()
+}
+
+// forgetLocked is forget under the lock already held.
+func (b *broker) forgetLocked() {
 	for ch := range b.subs {
 		delete(b.subs, ch)
 		close(ch)
