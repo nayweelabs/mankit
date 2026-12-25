@@ -1,0 +1,266 @@
+package events_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"go.naywee.com/contracts/v2"
+
+	"go.naywee.com/mankit/v5/events"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
+)
+
+// The kept events a page at a time: GET /api/events/history (contracts mankit/v5 event-history), gated as the stream is.
+
+type eventPage struct {
+	Items        []events.Event `json:"items"`
+	Next         string         `json:"next"`
+	OldestKeptAt string         `json:"oldestKeptAt"`
+}
+
+// history asks for a page with query and the token, checks it is one by the contract, each gapped event mankit/v5's, and gives it with its top-level keys.
+func (s *shop) history(t *testing.T, query string) (eventPage, []string) {
+	t.Helper()
+	resp, cancel := s.do(t, http.MethodGet, events.HistoryPath+query, map[string]string{"Authorization": "Bearer " + token})
+	defer cancel()
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		t.Fatalf("%s: status %d, %s", query, resp.StatusCode, body)
+	}
+	if err := contracts.Validate("mankit/v5/event-history.schema.json", body); err != nil {
+		t.Fatalf("%s: not a contracts event history: %v\n%s", query, err, body)
+	}
+	var raw struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	_ = json.Unmarshal(body, &raw)
+	for _, it := range raw.Items {
+		if strings.Contains(string(it), "."+events.Gapped+`"`) {
+			if err := contracts.Validate("mankit/v5/stream.gapped.schema.json", it); err != nil {
+				t.Fatalf("%s: %v", it, err)
+			}
+		}
+	}
+	var p eventPage
+	keys := map[string]any{}
+	if err := json.Unmarshal(body, &p); err != nil || json.Unmarshal(body, &keys) != nil {
+		t.Fatal(err)
+	}
+	return p, slices.Sorted(maps.Keys(keys))
+}
+
+// pages reads every page of query, limit a page, and gives every id, newest first.
+func (s *shop) pages(t *testing.T, query string, limit int) []string {
+	t.Helper()
+	var ids []string
+	before := ""
+	for range 1000 {
+		p, _ := s.history(t, fmt.Sprintf("?limit=%d%s%s", limit, query, before))
+		for _, e := range p.Items {
+			ids = append(ids, e.ID)
+		}
+		if p.Next == "" {
+			return ids
+		}
+		if len(p.Items) != limit || p.Next != p.Items[len(p.Items)-1].ID {
+			t.Fatalf("next %q after %d items, want a full page and its oldest event's id", p.Next, len(p.Items))
+		}
+		before = "&before=" + url.QueryEscape(p.Next)
+	}
+	t.Fatal("the pages never end")
+	return nil
+}
+
+// newestFirst is ids the other way round.
+func newestFirst(ids []string) []string {
+	out := slices.Clone(ids)
+	slices.Reverse(out)
+	return out
+}
+
+func TestTheHistoryPagesBackThroughEveryRunKeptByTheContract(t *testing.T) {
+	t.Cleanup(events.Segments(2, 10*time.Millisecond))
+	dir := t.TempDir()
+	before := serving(t, true, keep(2), withActor)
+	stop := before.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := before.open(t, "")
+	var sent []string
+	var first time.Time
+	for i := 1; i <= 5; i++ {
+		before.add(t, fmt.Sprintf("item-%d", i))
+		e, _ := live.next(t)
+		if i == 1 {
+			first = e.Time
+		}
+		sent = append(sent, e.ID)
+	}
+	stop()
+
+	after := serving(t, true, keep(2), withActor)
+	after.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live = after.open(t, "")
+	for i := 6; i <= 8; i++ {
+		after.add(t, fmt.Sprintf("item-%d", i))
+		sent = append(sent, live.ids(t, 1)...)
+	}
+	// What is written and what is not yet, the ring holding fewer than either: each event once, newest first, across the restart.
+	if got := after.pages(t, "", 2); !slices.Equal(got, newestFirst(sent)) {
+		t.Fatalf("pages gave %v, want %v", got, newestFirst(sent))
+	}
+	eventually(t, "the events are not all written", func() bool { return len(recordedIDs(t, dir)) == len(sent) })
+	if got := after.pages(t, "", 3); !slices.Equal(got, newestFirst(sent)) {
+		t.Fatalf("once written, pages gave %v, want %v", got, newestFirst(sent))
+	}
+	p, keys := after.history(t, "?limit=1")
+	at, err := time.Parse(time.RFC3339Nano, p.OldestKeptAt)
+	if err != nil || !at.Equal(first) {
+		t.Fatalf("oldestKeptAt %q, want the first event's time %s", p.OldestKeptAt, first)
+	}
+	if want := sampleKeys(t, "event-history.json"); !slices.Equal(keys, want) {
+		t.Fatalf("keys %q, want the sample's %q", keys, want)
+	}
+	// A place no longer kept gives an empty page.
+	if p, _ := after.history(t, "?before=0123456789abcdef-1"); len(p.Items) != 0 || p.Next != "" {
+		t.Fatalf("a place not kept gave %+v", p)
+	}
+}
+
+// A gapped event the history wrote where events went by is an event of the page; a run's marks are none.
+func TestTheHistoryShowsWhereEventsWereMissedAndNoMarks(t *testing.T) {
+	dir := t.TempDir()
+	before := serving(t, true, withActor)
+	stop := before.record(t, dir, "127.0.0.1:7001", lots, nil)
+	before.add(t, "item-1")
+	if err := before.list.Set(events.Feature.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	before.add(t, "item-2")
+	if err := before.list.Set(events.Feature.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	before.add(t, "item-3")
+	stop()
+	recorded := recordedIDs(t, dir)
+	if !slices.ContainsFunc(recorded, func(id string) bool { return strings.Contains(id, "-gap-") }) {
+		t.Fatalf("history %v, want a gapped event", recorded)
+	}
+
+	after := serving(t, true, withActor)
+	after.record(t, dir, "127.0.0.1:7001", lots, nil)
+	if got := after.pages(t, "", 1); !slices.Equal(got, newestFirst(recorded)) {
+		t.Fatalf("pages gave %v, want the history %v newest first", got, newestFirst(recorded))
+	}
+}
+
+func TestTheHistoryFiltersOnTheServer(t *testing.T) {
+	s := serving(t, true, withActor)
+	s.record(t, t.TempDir(), "127.0.0.1:7001", lots, nil)
+	live := s.open(t, "")
+	for i := 1; i <= 3; i++ {
+		s.add(t, "item-"+strconv.Itoa(i))
+	}
+	s.change(t, http.MethodDelete, "/api/items/item-1", nil)
+	all := live.ids(t, 4)
+	e, _ := s.history(t, "?limit=1")
+	actor := e.Items[0].Actor
+	now := time.Now().UTC()
+	for query, want := range map[string][]string{
+		"&type=item.added":        newestFirst(all[:3]),
+		"&type=shop.item.removed": {all[3]},
+		"&subject=item-1":         {all[3], all[0]},
+		"&source=/shop/main":      newestFirst(all),
+		"&source=/shop/other":     nil,
+		"&actor=" + actor:         newestFirst(all),
+		"&actor=nobody":           nil,
+		"&text=ITEM-2":            {all[1]},
+		"&since=1h":               newestFirst(all),
+		"&since=" + url.QueryEscape(now.Add(time.Hour).Format(time.RFC3339)):  nil,
+		"&until=" + url.QueryEscape(now.Add(-time.Hour).Format(time.RFC3339)): nil,
+	} {
+		if got := s.pages(t, query, 2); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", query, got, want)
+		}
+	}
+}
+
+// Without a history on disk, the page holds what the broker keeps, and says nothing is kept.
+func TestWithoutARecordingTheHistoryIsWhatTheBrokerKeeps(t *testing.T) {
+	s := serving(t, true, keep(2))
+	live := s.open(t, "")
+	for i := 1; i <= 3; i++ {
+		s.add(t, "item-"+strconv.Itoa(i))
+	}
+	sent := live.ids(t, 3)
+	p, _ := s.history(t, "")
+	if got := []string{p.Items[0].ID, p.Items[1].ID}; len(p.Items) != 2 || !slices.Equal(got, newestFirst(sent[1:])) || p.Next != "" || p.OldestKeptAt != "" {
+		t.Fatalf("page %+v, want the 2 kept, newest first, and no next or oldestKeptAt", p)
+	}
+}
+
+// The shop answers envelope/v1, which carries the reason as its code, read as the type.
+func TestTheHistoryRefusesAQueryItDoesNotTake(t *testing.T) {
+	s := serving(t, true)
+	for _, query := range []string{"?limit=0", "?limit=" + strconv.Itoa(serve.MaxHistoryLimit+1), "?limit=some", "?before=nowhere", "?since=yesterday", "?until=tomorrow"} {
+		resp, cancel := s.do(t, http.MethodGet, events.HistoryPath+query, map[string]string{"Authorization": "Bearer " + token})
+		refusal(t, resp, http.StatusBadRequest, serve.ReasonBadHistoryQuery, "")
+		resp.Body.Close()
+		cancel()
+	}
+}
+
+// Like the stream: the token's, and closed with streaming-events, by the owner or on the machine.
+func TestTheHistoryIsGatedAsTheStream(t *testing.T) {
+	s := serving(t, true)
+	resp, cancel := s.do(t, http.MethodGet, events.HistoryPath, nil)
+	refusal(t, resp, http.StatusUnauthorized, problem.TypeRefused, serve.ReasonToken)
+	resp.Body.Close()
+	cancel()
+	if err := s.list.Set(events.Feature.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	resp, cancel = s.do(t, http.MethodGet, events.HistoryPath, map[string]string{"Authorization": "Bearer " + token})
+	refusal(t, resp, http.StatusNotFound, problem.TypeNotFound, "")
+	resp.Body.Close()
+	cancel()
+
+	name := app.FeatureOffVariable(events.Feature.ID)
+	t.Setenv(name, features.OffValue)
+	off := serving(t, true)
+	resp, cancel = off.do(t, http.MethodGet, events.HistoryPath, map[string]string{"Authorization": "Bearer " + token})
+	defer cancel()
+	defer resp.Body.Close()
+	var env serve.Envelope
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusNotFound || len(env.Errors) != 1 || !(env.Errors[0].Type == problem.TypeNotFound && env.Errors[0].Reason == features.ReasonEnvOff || env.Errors[0].Type == features.ReasonEnvOff) ||
+		!strings.Contains(env.Errors[0].Detail, name) {
+		t.Fatalf("the variable set: status %d, errors %+v", resp.StatusCode, env.Errors)
+	}
+}
+
+// sampleKeys is the top-level keys of a contracts sample.
+func sampleKeys(t *testing.T, name string) []string {
+	t.Helper()
+	raw, err := contracts.FS.ReadFile("mankit/v5/samples/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := map[string]any{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return slices.Sorted(maps.Keys(doc))
+}
