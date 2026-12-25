@@ -135,3 +135,29 @@ func TestConfigListNamesTheEnvironmentForAQueueVariable(t *testing.T) {
 		t.Fatalf("rows %v", got)
 	}
 }
+
+// Under NW_X_QUEUE_WAIT, `queue set` still writes the file, and its answer shows the variable's value, the one in use.
+func TestQueueSetUnderAVariableWritesTheFileAndShowsTheVariable(t *testing.T) {
+	path := appConfig(t, "")
+	t.Setenv("NW_X_QUEUE_WAIT", "50s")
+	out, err := configRun(t, path, "set", "wait", "45s", "--yes", "-o", "json")
+	if err != nil || !strings.Contains(out, `"value": "50s"`) {
+		t.Fatalf("%s, %v", out, err)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "queue.wait: 45s") {
+		t.Fatalf("the file was not written:\n%s", raw)
+	}
+}
+
+// Under NW_X_QUEUE_WAIT, `queue unset` still takes the row out of the file, and its answer shows the variable's value, the one in use.
+func TestQueueUnsetUnderAVariableWritesTheFileAndShowsTheVariable(t *testing.T) {
+	path := appConfig(t, "queue.wait: 20s\n")
+	t.Setenv("NW_X_QUEUE_WAIT", "50s")
+	out, err := configRun(t, path, "unset", "wait", "--yes", "-o", "json")
+	if err != nil || !strings.Contains(out, `"value": "50s"`) {
+		t.Fatalf("%s, %v", out, err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "queue.wait") {
+		t.Fatalf("the row is still in the file:\n%s", raw)
+	}
+}
