@@ -1008,10 +1008,16 @@ call: the routes stay as they are, and `GET /api/events` answers 404.
   is a `serve.Recorder`, which `serve` starts with the app's data folder through
   the store. Segments are `events/<UTC day>/<run>-<first seq>.jsonl`, written
   whole about once a second or every 256 events, each a store change of its
-  own: a header line (`first`, `last`, `count`, `time`, `server`), then one
-  CloudEvent a line. A `Last-Event-ID` older than what is kept in memory is
-  looked up there, through this server's runs since, a restart included, and
-  what was missed comes with no gap while it is kept. Where events were not
+  own: a header line (`first`, `last`, `count`, `time`, `server`, `prev`, the
+  run before on this server), then one CloudEvent a line. Each run also writes
+  an open mark, `<run>-0-open.jsonl`, as it starts, and a closed mark,
+  `<run>-<last seq>-closed.jsonl`, once everything is written as it stops, with
+  any hole still open. These writes are left out of the data folder's change
+  log (`store.App.Unlogged`). A `Last-Event-ID` older than what is kept in
+  memory is looked up there, through this server's runs since by `prev`, a
+  restart included, and what was missed comes with no gap while it is kept, up
+  to 2000 events. A run is crossed only through a closed mark that ends where
+  its disk ends, so after a crash the stream gets the gapped event. Where events were not
   made (a `Source` with nobody listening, the feature off, a change skipped) or
   a segment could not be written, the history holds a gapped event before the
   next one, and a resume across it gets the gapped event as today. A segment
@@ -1189,7 +1195,12 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   never taken for each other; bytes no kept change left, a writer outside
   the store's, name nobody, and the event names no actor. The file
   sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
-  a project git tracks.
+  a project git tracks. A scope opened with `App.Unlogged` writes no entry, so
+  a writer as frequent as a server's event history never pushes the folder's
+  other changes out of the file; `WhoLeft` names nobody for its writes.
+- `s.Head(key, n)` is a thing's first `n` bytes, its size and when it was last
+  written, so a reader weighs a big thing, such as an event history segment
+  whose header is its first line, without reading it whole.
 - Putting a change back removes the core's temporary files, named
   `.<file>.~disk-<random>`, beside each file it puts back and inside each
   folder it takes away.

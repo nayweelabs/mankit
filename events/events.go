@@ -22,6 +22,7 @@ import (
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -392,11 +393,15 @@ var errTooManyStreams = errors.New("too many streams")
 func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, chan []byte, error) {
 	source := b.sourceOf(r)
 	var older *recorded
-	if h, cur := b.historyFor(last); h != nil {
-		// Held until the stream is open, so no segment is written between the disk read and the events still held.
+	if h, cur, prev := b.historyFor(r, last); h != nil {
+		// Held until the stream is open, so no written event leaves pending between the disk read and the events still held.
 		h.mu.RLock()
 		defer h.mu.RUnlock()
-		older, _ = b.fromHistory(h, last, cur)
+		var err error
+		older, err = b.fromHistory(h, last, cur, prev)
+		if err != nil && !errors.Is(err, errNotKept) && h.readSaid.CompareAndSwap(false, true) {
+			h.rec.Log.Warn("the event history cannot be read; a resume from it gets the gapped event", "problem", problem.Fail(problem.TypeFailed, serve.ReasonRetentionFailed, err.Error()))
+		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -440,20 +445,35 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 	return replay, ch, nil
 }
 
-// historyFor is the history to look last up in, and the current run, when a server records and last is not in the ring; nil otherwise.
-func (b *broker) historyFor(last string) (*history, string) {
+// historyFor is the history to look last up in, the current run and the run before it on this server, when a server records and last is not in the ring; nil otherwise.
+// It waits until the history knows the run before, as it does once it has listed the disk.
+func (b *broker) historyFor(r *http.Request, last string) (*history, string, string) {
 	if last == "" {
-		return nil, ""
+		return nil, "", ""
+	}
+	b.mu.Lock()
+	h := b.hist
+	b.mu.Unlock()
+	if h == nil {
+		return nil, "", ""
+	}
+	select {
+	case <-h.ready:
+	case <-r.Context().Done():
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.hist == nil {
-		return nil, ""
+	if b.hist != h {
+		return nil, "", ""
 	}
 	if seq, ours := b.position(last); ours && seq+1 >= b.seq+1-uint64(len(b.kept)) && seq <= b.seq {
-		return nil, ""
+		return nil, "", ""
 	}
-	return b.hist, b.run
+	prev := b.hist.prev
+	if b.run != b.hist.run {
+		prev = b.hist.run
+	}
+	return b.hist, b.run, prev
 }
 
 // spliced puts the resume found on disk, ended with what the broker holds, in replay, and says whether nothing was missing; called under the lock.

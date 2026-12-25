@@ -3,6 +3,7 @@ package events_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,7 +46,7 @@ func (s *syncBuffer) String() string {
 // record starts the shop's event history in dir, as the server at server, and gives what stops it, which waits until it is written.
 func (s *shop) record(t *testing.T, dir, server string, lim retention.Limits, log io.Writer) (stop func()) {
 	t.Helper()
-	data, err := store.Served(store.App{ID: "shop", Version: "1.0.0", Log: io.Discard}, dir, func(store.Key) string { return dir })
+	data, err := store.Served(store.App{ID: "shop", Version: "1.0.0", Log: io.Discard, Unlogged: true}, dir, func(store.Key) string { return dir })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,21 +279,27 @@ func TestTwoServersWritingAndCleaningOneFolderLoseNothing(t *testing.T) {
 	dir := t.TempDir()
 	old := plant(t, dir, "0000000000000001", time.Now().Add(-48*time.Hour), 100)
 	lim := retention.Limits{Age: 24 * time.Hour, Size: 1 << 30}
-	var wg sync.WaitGroup
-	sent := make([][]string, 2)
-	for i, server := range []string{"127.0.0.1:7001", "127.0.0.1:7002"} {
+	// The two servers' writers and cleaners run at once while the changes come to both in turn.
+	var shops []*shop
+	var lives []*stream
+	var stops []func()
+	for _, server := range []string{"127.0.0.1:7001", "127.0.0.1:7002"} {
 		s := serving(t, true)
-		stop := s.record(t, dir, server, lim, nil)
-		live := s.open(t, "")
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for n := range 20 {
-				s.add(t, fmt.Sprintf("item-%d", n))
-			}
-			sent[i] = live.ids(t, 20)
-			stop()
-		}()
+		stops = append(stops, s.record(t, dir, server, lim, nil))
+		shops, lives = append(shops, s), append(lives, s.open(t, ""))
+	}
+	for n := range 20 {
+		for _, s := range shops {
+			s.add(t, fmt.Sprintf("item-%d", n))
+		}
+	}
+	sent := make([][]string, len(shops))
+	for i, live := range lives {
+		sent[i] = live.ids(t, 20)
+	}
+	var wg sync.WaitGroup
+	for _, stop := range stops {
+		wg.Go(stop)
 	}
 	wg.Wait()
 	got := recordedIDs(t, dir)
@@ -317,7 +324,10 @@ func TestTheHistoryIsCleanedByAgeThenSizeOldestFirst(t *testing.T) {
 	newest := plant(t, dir, "0000000000000004", now.Add(-time.Hour), 1000)
 	s := serving(t, true)
 	s.record(t, dir, "127.0.0.1:7001", retention.Limits{Age: 48 * time.Hour, Size: 2500}, nil)
-	eventually(t, "the history is not cleaned", func() bool { return len(segments(t, dir)) == 2 })
+	eventually(t, "the history is not cleaned", func() bool {
+		got := segments(t, dir)
+		return !slices.Contains(got, tooOld) && !slices.Contains(got, oldest)
+	})
 	if got := segments(t, dir); slices.Contains(got, tooOld) || slices.Contains(got, oldest) || !slices.Contains(got, middle) || !slices.Contains(got, newest) {
 		t.Fatalf("kept %v, want %s and %s", got, middle, newest)
 	}
@@ -351,10 +361,11 @@ func TestASegmentThatCannotBeWrittenIsSaidOnceAndTheStreamGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := s.open(t, "")
-	for i := 1; i <= 3; i++ {
-		s.add(t, fmt.Sprintf("item-%d", i))
-		time.Sleep(20 * time.Millisecond)
-	}
+	s.add(t, "item-1")
+	eventually(t, "a failed write is not said", func() bool { return strings.Contains(log.String(), "cannot be written to the event history") })
+	// Every later write fails as well, the last as the server stops.
+	s.add(t, "item-2")
+	s.add(t, "item-3")
 	if got := live.ids(t, 3); len(got) != 3 {
 		t.Fatalf("the stream got %v", got)
 	}
@@ -362,4 +373,236 @@ func TestASegmentThatCannotBeWrittenIsSaidOnceAndTheStreamGoesOn(t *testing.T) {
 	if n := strings.Count(log.String(), "cannot be written to the event history"); n != 1 {
 		t.Fatalf("said %d times, want once:\n%s", n, log)
 	}
+}
+
+// replayed are the ids a stream sends before its Replayed comment, gapped ones too, read as sent.
+func (st *stream) replayed(t *testing.T) []string {
+	t.Helper()
+	var ids []string
+	for {
+		line, err := st.r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("the stream ended: %v", err)
+		}
+		switch line = strings.TrimSuffix(line, "\n"); {
+		case line == ": "+events.Replayed:
+			return ids
+		case strings.HasPrefix(line, "id: "):
+			ids = append(ids, strings.TrimPrefix(line, "id: "))
+		}
+	}
+}
+
+// marks are the history's closed marks in dir.
+func marks(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	for _, name := range segments(t, dir) {
+		if strings.HasSuffix(name, "-closed.jsonl") {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func remove(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A run left with no closed mark, as after a crash, or whose last events were never written, is not crossed: the next server's stream gives the gapped event, though it has no Source.
+func TestACrashLostTailGetsAGap(t *testing.T) {
+	t.Cleanup(events.Segments(1, 5*time.Millisecond))
+	dir := t.TempDir()
+	before := serving(t, true)
+	stop := before.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := before.open(t, "")
+	for i := 1; i <= 3; i++ {
+		before.add(t, fmt.Sprintf("item-%d", i))
+	}
+	sent := live.ids(t, 3)
+	eventually(t, "the events are not all written", func() bool { return len(recordedIDs(t, dir)) == 3 })
+	stop()
+	// The crash: the closed mark was never written, and neither was the last segment.
+	last := slices.IndexFunc(segments(t, dir), func(name string) bool { return strings.HasSuffix(name, "/"+sent[2]+".jsonl") })
+	if len(marks(t, dir)) != 1 || last < 0 {
+		t.Fatalf("segments %v, want one closed mark and %s's", segments(t, dir), sent[2])
+	}
+	remove(t, dir, append(marks(t, dir), segments(t, dir)[last])...)
+
+	after := serving(t, true)
+	after.record(t, dir, "127.0.0.1:7001", lots, nil)
+	after.add(t, "item-4")
+	for _, from := range sent[1:] {
+		if got := after.open(t, from).replayed(t); len(got) == 0 || !strings.Contains(got[0], "-gap-") {
+			t.Fatalf("resuming from %s after the crash gave %v, want the gapped event first", from, got)
+		}
+	}
+}
+
+// A resume crosses every run of the server since its own, an empty one too, each closed where its disk ends.
+func TestAResumeCrossesThroughSeveralRunsWithNoGap(t *testing.T) {
+	dir := t.TempDir()
+	var sent []string
+	for _, n := range []int{2, 1, 0} {
+		s := serving(t, true)
+		stop := s.record(t, dir, "127.0.0.1:7001", lots, nil)
+		live := s.open(t, "")
+		for i := range n {
+			s.add(t, fmt.Sprintf("item-%d", i))
+		}
+		sent = append(sent, live.ids(t, n)...)
+		stop()
+	}
+	if got := len(marks(t, dir)); got != 3 {
+		t.Fatalf("%d closed marks, want 3: %v", got, segments(t, dir))
+	}
+	now := serving(t, true)
+	now.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := now.open(t, "")
+	now.add(t, "item-9")
+	newest := live.ids(t, 1)
+	got := now.open(t, sent[0]).replayed(t)
+	if want := append(slices.Clone(sent[1:]), newest...); !slices.Equal(got, want) {
+		t.Fatalf("resuming from %s through four runs gave %v, want %v with no gap", sent[0], got, want)
+	}
+}
+
+// A run that began and wrote nothing before a crash still stands between the runs around it.
+func TestARunThatCrashedEmptyStillBreaksTheCrossing(t *testing.T) {
+	dir := t.TempDir()
+	first := serving(t, true)
+	stop := first.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := first.open(t, "")
+	first.add(t, "item-1")
+	first.add(t, "item-2")
+	sent := live.ids(t, 2)
+	stop()
+	closed := marks(t, dir)
+	empty := serving(t, true)
+	empty.record(t, dir, "127.0.0.1:7001", lots, nil)()
+	// The crash: the empty run's closed mark was never written.
+	for _, m := range marks(t, dir) {
+		if !slices.Contains(closed, m) {
+			remove(t, dir, m)
+		}
+	}
+	after := serving(t, true)
+	after.record(t, dir, "127.0.0.1:7001", lots, nil)
+	after.add(t, "item-3")
+	if got := after.open(t, sent[0]).replayed(t); len(got) == 0 || !strings.Contains(got[0], "-gap-") {
+		t.Fatalf("resuming across the crashed run gave %v, want the gapped event first", got)
+	}
+}
+
+// A run that stopped with a hole still open, its Source never started so its changes went by unrecorded, closes with the hole, and a resume across it gets the gapped event.
+func TestAHoleLeftOpenAtStopGetsAGap(t *testing.T) {
+	dir := t.TempDir()
+	first := serving(t, true)
+	stop := first.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := first.open(t, "")
+	first.add(t, "item-1")
+	first.add(t, "item-2")
+	sent := live.ids(t, 2)
+	stop()
+	watching := serving(t, true, func(c *events.Config) {
+		c.Source = func(ctx context.Context, _ func(events.Found)) { <-ctx.Done() }
+	})
+	watching.record(t, dir, "127.0.0.1:7001", lots, nil)()
+	after := serving(t, true)
+	after.record(t, dir, "127.0.0.1:7001", lots, nil)
+	after.add(t, "item-3")
+	if got := after.open(t, sent[0]).replayed(t); len(got) == 0 || !strings.Contains(got[0], "-gap-") {
+		t.Fatalf("resuming across the run with a hole gave %v, want the gapped event first", got)
+	}
+}
+
+// A resume read while segments are written gets every event once, in order, whether it finds one on disk or still pending.
+func TestAResumeRacingAFlushLosesAndRepeatsNothing(t *testing.T) {
+	t.Cleanup(events.Segments(1, time.Millisecond))
+	dir := t.TempDir()
+	s := serving(t, true, keep(2))
+	s.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := s.open(t, "")
+	var sent []string
+	for i := 1; i <= 30; i++ {
+		s.add(t, fmt.Sprintf("item-%d", i))
+		sent = append(sent, live.ids(t, 1)...)
+		if i < 4 {
+			continue
+		}
+		st := s.open(t, sent[0])
+		if got := st.replayed(t); !slices.Equal(got, sent[1:]) {
+			t.Fatalf("resume %d gave %v, want %v", i, got, sent[1:])
+		}
+		st.stop()
+	}
+}
+
+// A resume reads at most 2000 events from disk, counted from the headers; one further back gets the gapped event, and the page reads back through the history.
+func TestAResumeFromDiskGivesAtMostTwoThousandEvents(t *testing.T) {
+	dir := t.TempDir()
+	const run, server, n = "00000000000000aa", "127.0.0.1:7001", 2001
+	at := time.Now().UTC()
+	day := filepath.Join(dir, "events", at.Format("2006-01-02"))
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var body strings.Builder
+	fmt.Fprintf(&body, `{"first":"%s-1","last":"%s-%d","count":%d,"time":%q,"server":%q}`+"\n", run, run, n, n, at.Format(time.RFC3339Nano), server)
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&body, `{"specversion":"1.0","id":"%s-%d"}`+"\n", run, i)
+	}
+	closed := fmt.Sprintf(`{"first":"%s-%d","last":"%s-%d","count":0,"time":%q,"server":%q,"mark":"closed"}`+"\n", run, n, run, n, at.Format(time.RFC3339Nano), server)
+	for name, text := range map[string]string{run + "-1.jsonl": body.String(), fmt.Sprintf("%s-%d-closed.jsonl", run, n): closed} {
+		if err := os.WriteFile(filepath.Join(day, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := serving(t, true)
+	s.record(t, dir, server, lots, nil)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	newest := live.ids(t, 1)
+	got := s.open(t, run+"-1").replayed(t)
+	if len(got) != n || got[0] != run+"-2" || got[n-2] != fmt.Sprintf("%s-%d", run, n) || got[n-1] != newest[0] {
+		t.Fatalf("resuming 2000 back gave %d events, %v...; want %s-2 to %s-%d, then %s", len(got), got[:min(3, len(got))], run, run, n, newest[0])
+	}
+	if got := s.open(t, run+"-0-gap-00000000").replayed(t); len(got) == 0 || !strings.Contains(got[0], "-gap-") || len(got) > 2 {
+		t.Fatalf("resuming 2001 back gave %d events %v, want the gapped event, then what is kept", len(got), got[:min(3, len(got))])
+	}
+}
+
+// A segment whose header cannot be read is weighed by when it was written, so it goes by age, not at once.
+func TestABrokenSegmentIsCleanedByWhenItWasWritten(t *testing.T) {
+	dir := t.TempDir()
+	day := filepath.Join(dir, "events", time.Now().UTC().Format("2006-01-02"))
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(day, "ffffffffffffffff-1.jsonl")
+	if err := os.WriteFile(name, []byte(`{"first":"ffffffffffffffff-1","newer":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lim := retention.Limits{Age: 24 * time.Hour, Size: 1 << 30}
+	s := serving(t, true)
+	stop := s.record(t, dir, "127.0.0.1:7001", lim, nil)
+	eventually(t, "the run's open mark is not written", func() bool { return len(segments(t, dir)) == 2 })
+	stop()
+	if _, err := os.Stat(name); err != nil {
+		t.Fatalf("a broken segment written just now was cleaned: %v", err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(name, old, old); err != nil {
+		t.Fatal(err)
+	}
+	serving(t, true).record(t, dir, "127.0.0.1:7001", lim, nil)
+	eventually(t, "a broken segment older than the limit is kept", func() bool {
+		_, err := os.Stat(name)
+		return os.IsNotExist(err)
+	})
 }

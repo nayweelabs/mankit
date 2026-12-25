@@ -44,7 +44,8 @@ func (a App) record(site Site, log *slog.Logger, bound string) (stop func(), err
 	if err != nil {
 		return stop, err
 	}
-	data, err := store.Data(store.App{ID: a.ID, Command: a.command(), Version: a.Version, Features: site.Features, Log: logs.Writer(log, slog.LevelWarn)})
+	// Unlogged, as the history writes about once a second and would push the app's other changes out of the folder's change log.
+	data, err := store.Data(store.App{ID: a.ID, Command: a.command(), Version: a.Version, Features: site.Features, Log: logs.Writer(log, slog.LevelWarn), Unlogged: true})
 	if err != nil {
 		log.Warn("the data folder cannot be opened, so no event history is kept", "problem", problem.Fail(problem.TypeFailed, ReasonRetentionFailed, err.Error()))
 		return stop, nil
