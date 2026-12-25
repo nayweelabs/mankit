@@ -36,7 +36,7 @@ const ReasonTooManyPages = "too_many_pages"
 
 // logHistory is GET LogsHistoryPath, served while the feature streaming-logs is on, as the log stream is: the kept log at path, every file rotated from it and the file itself, a page at a time, newest first (contracts mankit/v5 log-history).
 // It sends at most ?limit records before ?before, a place a page gave as next (logPos), of ?level and above, holding ?text in their JSON, any case, from ?since on and before ?until, each scrubbed of secrets as the stream sends it;
-// next is the place of the page's oldest record while older ones match, and a ?before no kept file holds gives an empty page. A line that is no record is never sent, nor, with ?since or ?until, a record whose time cannot be read.
+// next is the place of the page's oldest record while older ones match, and a ?before no kept file holds gives an empty page. A line that is no record is never sent, nor a record whose time cannot be read, which the contract refuses.
 // The log is read from its oldest file up to ?before and no further; a record is weighed by level and time before it is scrubbed, and only one ?text weighs is scrubbed before it is kept. At most historypage.Reads pages are read at once.
 func (a App) logHistory(path string) http.HandlerFunc {
 	var gate historypage.Gate
@@ -69,7 +69,6 @@ func (a App) logHistory(path string) http.HandlerFunc {
 			return
 		}
 		text := bytes.ToLower([]byte(q.Get("text")))
-		timed := !since.IsZero() || !until.IsZero()
 		if !gate.Enter() {
 			WriteError(w, r, http.StatusServiceUnavailable, problem.Fail(problem.TypeRefused, ReasonTooManyPages, fmt.Sprintf("%d pages of the log are being read, the most this server reads at once; try again later", historypage.Reads)))
 			return
@@ -102,7 +101,7 @@ func (a App) logHistory(path string) http.HandlerFunc {
 			if oldest.IsZero() && err == nil {
 				oldest = stamp
 			}
-			if rec.SeverityNumber < least || timed && (err != nil || !historypage.InTime(stamp, since, until)) {
+			if err != nil || rec.SeverityNumber < least || !historypage.InTime(stamp, since, until) {
 				return
 			}
 			k := kept{line: line, at: at.String()}

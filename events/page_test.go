@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -424,5 +426,27 @@ func TestTheHistoryPagesWhileTheCleanerDeletes(t *testing.T) {
 	close(done)
 	if why, ok := <-failed; ok {
 		t.Fatal(why)
+	}
+}
+
+// A gapped event is made just after its segment's header time: ?since between the two still finds it.
+func TestTheHistorySinceKeepsAnEventJustPastItsSegmentsHeader(t *testing.T) {
+	dir := t.TempDir()
+	since := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	run := "00000000000000aa"
+	name := filepath.Join(dir, "events", since.Format("2006-01-02"), run+"-1.jsonl")
+	head := fmt.Sprintf(`{"first":"%s-1","last":"%s-1","count":1,"time":%q,"server":"elsewhere:1"}`, run, run, since.Add(-500*time.Millisecond).Format(time.RFC3339Nano))
+	line := fmt.Sprintf(`{"specversion":"1.0","id":"%s-1","type":"shop.stream.gapped","source":"/shop/main","time":%q}`, run, since.Add(100*time.Millisecond).Format(time.RFC3339Nano))
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(head+"\n"+line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := serving(t, true)
+	s.record(t, dir, "127.0.0.1:7001", lots, nil)
+	status, p, err := s.fetchPage("?since=" + url.QueryEscape(since.Format(time.RFC3339)))
+	if err != nil || status != http.StatusOK || !slices.ContainsFunc(p.Items, func(e events.Event) bool { return e.ID == run+"-1" }) {
+		t.Fatalf("status %d, %v: page %+v, want %s-1", status, err, p, run)
 	}
 }

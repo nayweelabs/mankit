@@ -201,25 +201,17 @@ func TestTheLogHistoryIsGatedAsTheLogStream(t *testing.T) {
 	}
 }
 
-// With ?since or ?until, a record whose time cannot be read is not on the page; without either it is.
-func TestTheLogHistoryLeavesOutAnUnreadableTimeWhenTimed(t *testing.T) {
+// A record whose time cannot be read is never on a page, timed or not, as the contract refuses it.
+func TestTheLogHistoryLeavesOutAnUnreadableTime(t *testing.T) {
 	addr, _ := logServer(t, consoleList(false), true, logRecord(time.Now(), "on time", "INFO", 9), `{"timestamp":"yesterday","severityText":"INFO","severityNumber":9,"body":"no time"}`)
-	bodies := func(query string) []string {
-		var out []string
+	for _, query := range []string{"", "?since=1h", "?until=" + url.QueryEscape(time.Now().Add(time.Hour).Format(time.RFC3339))} {
+		var got []string
 		for _, it := range readPage(t, addr, query).Items {
-			out = append(out, it["body"].(string))
+			got = append(got, it["body"].(string))
 		}
-		return out
-	}
-	if got := bodies("?since=1h"); !slices.Equal(got, []string{"on time"}) {
-		t.Errorf("?since: %q", got)
-	}
-	if got := bodies("?until=" + url.QueryEscape(time.Now().Add(time.Hour).Format(time.RFC3339))); !slices.Equal(got, []string{"on time"}) {
-		t.Errorf("?until: %q", got)
-	}
-	// Untimed, the page is as before: the record is sent as the log has it.
-	if _, body := logPage(t, addr, "", true); !strings.Contains(string(body), `"no time"`) {
-		t.Errorf("untimed: %s", body)
+		if !slices.Equal(got, []string{"on time"}) {
+			t.Errorf("%q: %q", query, got)
+		}
 	}
 }
 

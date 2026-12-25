@@ -158,7 +158,8 @@ func (b *broker) page(r *http.Request, before string, limit int, f pageFilter) (
 	}
 	for i := from; i >= 0; i-- {
 		// A segment is written just after its newest event, and the older ones before it: none holds an event from ?since on.
-		if !f.since.IsZero() && segs[i].Time.Before(f.since) {
+		// A gapped event is made just after the header's time, so the cut leaves sinceSkew.
+		if !f.since.IsZero() && segs[i].Time.Before(f.since.Add(-sinceSkew)) {
 			break
 		}
 		if err := r.Context().Err(); err != nil {
@@ -181,6 +182,9 @@ func (b *broker) page(r *http.Request, before string, limit int, f pageFilter) (
 	}
 	return items, "", oldestOf(h, segs), nil
 }
+
+// sinceSkew is how much later than its segment's header time an event of it may be: a gapped event is made just after the header.
+const sinceSkew = time.Second
 
 // idOf is the id of an event's JSON.
 func idOf(line []byte) string {
