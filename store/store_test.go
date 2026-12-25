@@ -978,3 +978,24 @@ func TestAChangeWithNoJournalHereSaysNothingOfWhatItWasDoing(t *testing.T) {
 		t.Fatalf("Doing = %v, %v; want nothing and no error", doing, err)
 	}
 }
+
+// Head reads only the start of a thing, with its whole size and when it was written, so a big thing is weighed without being read whole.
+func TestHeadReadsOnlyTheStartOfAThing(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	body := "first line\n" + strings.Repeat("x", 10000)
+	if err := s.Change(ctx, "shop", "write", func(tx store.Tx) error { return tx.Put("shop/big.jsonl", []byte(body), store.Absent()) }); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "served", "shop", "big.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, there, err := s.Head("shop/big.jsonl", 16)
+	if err != nil || !there || string(h.Body) != body[:16] || h.Size != int64(len(body)) || !h.Written.Equal(info.ModTime()) {
+		t.Fatalf("head %q size %d written %v, %v %v; want %q, %d, %v", h.Body, h.Size, h.Written, there, err, body[:16], len(body), info.ModTime())
+	}
+	if _, there, err := s.Head("shop/none.jsonl", 16); err != nil || there {
+		t.Fatalf("a thing not there: %v %v", there, err)
+	}
+}

@@ -73,7 +73,7 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 	}
 	answer.Data = cli.List{}
 	out, _ = run(t, app(path), "config", "list", "-o", "yaml")
-	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != 3 || rows()[1].Key != "background" || rows()[1].Set {
+	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != len(settings.Keys("app")) || rows()[1].Key != "background" || rows()[1].Set {
 		t.Fatalf("yaml: %q %v", out, err)
 	}
 	if _, err := run(t, app(path), "config", "list", "-o", "xml"); err == nil {
@@ -190,7 +190,9 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &answer); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"}}
+	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"},
+		"retention.events.days": {"30", "default"}, "retention.events.size-mb": {"200", "default"},
+		"retention.logs.days": {"90", "default"}, "retention.logs.size-mb": {"500", "default"}}
 	for _, r := range answer.Data.Rows {
 		if r.Key == "sync-token" || r.Key == "api-key" {
 			if !r.Redacted || r.Value != nil || r.Source != map[string]string{"sync-token": "environment", "api-key": "file"}[r.Key] {

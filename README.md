@@ -35,6 +35,7 @@ three, instead of being made three times.
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: a name holding a secret word marks its value secret (`redact.Name`; `redact.Rule` says the words, and the report's left-out line is built from it), in a `name=value` pair in a text too; credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
+| `retention` | Which whole files of a stream go, by age and then by size, oldest first, never the open one (ADR-E10): `retention.Doomed` and `retention.Clean`; each stream lists its files and deletes them its own way |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
@@ -78,6 +79,13 @@ hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml: Confi
 hubman config set theme nord
 hubman config set theme ""   # back to the default
 ```
+
+`settings.Keys` gives every app mankit's keys: `theme`, `background`,
+`commands`, the app's own, then `retention.events.days` (whole days, 1 to
+3650, 30 by default), `retention.events.size-mb` (whole megabytes, 10 to
+100000, 200 by default), `retention.logs.days` (1 to 3650, 90) and
+`retention.logs.size-mb` (10 to 100000, 500), whose `Check` refuses any other
+value (contracts mankit/v5 app-config).
 
 `settings.Path(app, dir)` is `<dir>/<app>/config.yaml`, the app folder
 (`home.File(app, "config.yaml")`) when `dir` is empty; `theme.ResolveIn(path, flag, set)` reads the colours from
@@ -641,9 +649,20 @@ decides by its type and reason as a reader of an answer does.
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
   Problem's detail after it; JSON lines go to anything else: a pipe, a file,
   a container's log.
-- `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB with
-  the five before it kept as `<name>.1` (the newest) to `<name>.5` (G-STACK-8).
-  Logs are the one thing an app writes outside the store (ADR-S22).
+- `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB to a
+  file named by the UTC time it closed, `<name>.<YYYYMMDDTHHMMSSZ>` such as
+  `127.0.0.1-5174.log.20261230T101500Z`, so a rotation is one rename
+  (G-STACK-8). `logs.Files(path)` lists them oldest first, the files named
+  `<name>.1`..`<name>.<n>` before that first. Logs are the one thing an app
+  writes outside the store (ADR-S22).
+- A detached server keeps its logs folder within `retention.logs.days` (90)
+  and `retention.logs.size-mb` (500), all its servers' files together
+  (ADR-E10): at its start, after each rotation and once an hour, `logs.Clean`
+  deletes whole files, oldest first by modification time, first those past
+  the age, then until under the size, never a `<name>.log` a live server's
+  record names; one left by a server gone goes like the rest. A size under
+  20 MB keeps no rotated file. A value the key refuses stops the server from
+  starting. Only a detached server keeps logs on disk and cleans them.
 - Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
   process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
   no record waits for git.
@@ -985,6 +1004,27 @@ call: the routes stay as they are, and `GET /api/events` answers 404.
   the gap's id is no gap. An event that cannot be built after a change is said
   on stderr (its type and route, never its data) and the gapped event takes
   its place. Each app lists `<product>.stream.gapped` in its AsyncAPI file.
+- A server keeps its events on disk too (ADR-E10), never a CLI process: events
+  is a `serve.Recorder`, which `serve` starts with the app's data folder through
+  the store. Segments are `events/<UTC day>/<run>-<first seq>.jsonl`, written
+  whole about once a second or every 256 events, each a store change of its
+  own: a header line (`first`, `last`, `count`, `time`, `server`, `prev`, the
+  run before on this server), then one CloudEvent a line. Each run also writes
+  an open mark, `<run>-0-open.jsonl`, as it starts, and a closed mark,
+  `<run>-<last seq>-closed.jsonl`, once everything is written as it stops, with
+  any hole still open. These writes are left out of the data folder's change
+  log (`store.App.Unlogged`). A `Last-Event-ID` older than what is kept in
+  memory is looked up there, through this server's runs since by `prev`, a
+  restart included, and what was missed comes with no gap while it is kept, up
+  to 2000 events. A run is crossed only through a closed mark that ends where
+  its disk ends, so after a crash the stream gets the gapped event. Where events were not
+  made (a `Source` with nobody listening, the feature off, a change skipped) or
+  a segment could not be written, the history holds a gapped event before the
+  next one, and a resume across it gets the gapped event as today. A segment
+  that cannot be written is said once; the streams go on. Segments are cleaned
+  as logs are (`retention`), by `retention.events.days` then
+  `retention.events.size-mb`, all the app's servers together, never the one
+  written last, at the start, after each segment and hourly.
 - serve's guard stands in front of the stream: no stream without the token.
   The browser's `EventSource` sends the page's cookie.
 - The feature off, by the owner or a license, neither ends a stream nor stops
@@ -1155,7 +1195,12 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   never taken for each other; bytes no kept change left, a writer outside
   the store's, name nobody, and the event names no actor. The file
   sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
-  a project git tracks.
+  a project git tracks. A scope opened with `App.Unlogged` writes no entry, so
+  a writer as frequent as a server's event history never pushes the folder's
+  other changes out of the file; `WhoLeft` names nobody for its writes.
+- `s.Head(key, n)` is a thing's first `n` bytes, its size and when it was last
+  written, so a reader weighs a big thing, such as an event history segment
+  whose header is its first line, without reading it whole.
 - Putting a change back removes the core's temporary files, named
   `.<file>.~disk-<random>`, beside each file it puts back and inside each
   folder it takes away.

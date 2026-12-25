@@ -29,6 +29,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/retention"
 )
 
 // The kinds of the answers the commands print with -o json or yaml.
@@ -211,7 +212,7 @@ command a tool runs, and no tool can change them.`,
 				logPath = named
 			}
 		}
-		log, closeLog, err := a.logger(cmd, site, child, logPath)
+		log, closeLog, err := a.logger(cmd, site, child, logPath, dir)
 		if err != nil {
 			ln.Close()
 			return err
@@ -236,6 +237,13 @@ command a tool runs, and no tool can change them.`,
 			ln.Close()
 			return err
 		}
+		// Only a server keeps an event history, never a CLI process (ADR-E10); stopped before the log closes, so what it says at the end is written.
+		unrecord, err := a.record(site, log, bound)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		defer unrecord()
 		if site.Started != nil {
 			site.Started(log)
 		}
@@ -293,10 +301,15 @@ func (a App) logBroken(log *slog.Logger, list *features.List) error {
 }
 
 // logger is where a server logs (G-STACK-8): its file in the logs folder when detached, else stdout; with the Site's Telemetry, every record is also sent there (ADR-E5). close flushes and closes both.
-func (a App) logger(cmd *cobra.Command, site Site, child bool, logPath string) (*slog.Logger, func(), error) {
+func (a App) logger(cmd *cobra.Command, site Site, child bool, logPath, servers string) (*slog.Logger, func(), error) {
 	var w io.Writer = cmd.OutOrStdout()
 	var file *logs.File
+	var lim retention.Limits
 	if child && logPath != "" {
+		var err error
+		if lim, err = a.logLimits(); err != nil {
+			return nil, nil, err
+		}
 		f, err := logs.Open(logPath)
 		if err != nil {
 			return nil, nil, fmt.Errorf("cannot open the log %s: %w", logPath, err)
@@ -324,7 +337,14 @@ func (a App) logger(cmd *cobra.Command, site Site, child bool, logPath string) (
 	if exp != nil {
 		more = append(more, exp)
 	}
-	return logs.New(w, a.ID, a.Version, more...), func() {
+	log := logs.New(w, a.ID, a.Version, more...)
+	// Only a server that writes a log file keeps the logs folder within its limits (ADR-E10).
+	unkeep := func() {}
+	if file != nil {
+		unkeep = keepLogs(log, file, lim, servers)
+	}
+	return log, func() {
+		unkeep()
 		_ = stop(ctx)
 		if file != nil {
 			file.Close()

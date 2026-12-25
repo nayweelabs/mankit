@@ -380,3 +380,38 @@ func TestAPanicInsideACommitLeavesNoWriterInTheLog(t *testing.T) {
 		}
 	}
 }
+
+// A scope opened Unlogged, as a server's event history, writes through the store but leaves the change log to the folder's other changes.
+func TestAnUnloggedScopesChangesLeaveTheChangeLogAlone(t *testing.T) {
+	dir := fresh(t)
+	s := served(t, dir)
+	putAs(t, s, carol, "shop/order-1.yml", "total: 3\n")
+	before, err := os.ReadFile(changesFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := app
+	quiet.Unlogged = true
+	root := filepath.Join(dir, "served")
+	u, err := store.Served(quiet, root, lines(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { u.Close() })
+	for i := range 40 {
+		putAs(t, u, dave, store.Key(fmt.Sprintf("shop/event-%d.jsonl", i)), "{}\n")
+	}
+	if item, there, err := u.Get("shop/event-39.jsonl"); err != nil || !there || string(item.Body) != "{}\n" {
+		t.Fatalf("the unlogged write is not there: %q %v %v", item.Body, there, err)
+	}
+	after, err := os.ReadFile(changesFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("the change log moved:\n%s\nwant\n%s", after, before)
+	}
+	if who, ok, err := s.WhoLeft("shop", "shop/order-1.yml", store.SumOf([]byte("total: 3\n"))); err != nil || !ok || who != carol {
+		t.Fatalf("the logged change is gone: %+v, %v, %v", who, ok, err)
+	}
+}
