@@ -1004,6 +1004,21 @@ call: the routes stay as they are, and `GET /api/events` answers 404.
   the gap's id is no gap. An event that cannot be built after a change is said
   on stderr (its type and route, never its data) and the gapped event takes
   its place. Each app lists `<product>.stream.gapped` in its AsyncAPI file.
+- A server keeps its events on disk too (ADR-E10), never a CLI process: events
+  is a `serve.Recorder`, which `serve` starts with the app's data folder through
+  the store. Segments are `events/<UTC day>/<run>-<first seq>.jsonl`, written
+  whole about once a second or every 256 events, each a store change of its
+  own: a header line (`first`, `last`, `count`, `time`, `server`), then one
+  CloudEvent a line. A `Last-Event-ID` older than what is kept in memory is
+  looked up there, through this server's runs since, a restart included, and
+  what was missed comes with no gap while it is kept. Where events were not
+  made (a `Source` with nobody listening, the feature off, a change skipped) or
+  a segment could not be written, the history holds a gapped event before the
+  next one, and a resume across it gets the gapped event as today. A segment
+  that cannot be written is said once; the streams go on. Segments are cleaned
+  as logs are (`retention`), by `retention.events.days` then
+  `retention.events.size-mb`, all the app's servers together, never the one
+  written last, at the start, after each segment and hourly.
 - serve's guard stands in front of the stream: no stream without the token.
   The browser's `EventSource` sends the page's cookie.
 - The feature off, by the owner or a license, neither ends a stream nor stops
