@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -321,5 +323,170 @@ func TestNoLogYetIsAnEmptyHistory(t *testing.T) {
 	list, err := notice.History(filepath.Join(t.TempDir(), "shop.log"), "shop")
 	if err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("history %v (%v), want empty", list, err)
+	}
+}
+
+func TestAFallbackANewWordMapsIsTakenAndABadOneIsSaid(t *testing.T) {
+	k, _ := settings.Find(notice.Keys, notice.FallbackKey)
+	if k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
+		t.Fatal("the fallback takes a lowercase word, and only one")
+	}
+	n, out := shop(map[string]string{notice.FallbackKey: "harvest", notice.ShowKey("harvest"): notice.KindToast})
+	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindToast {
+		t.Fatalf("shown as %+v, want harvest's toast", s)
+	}
+	r := lines(t, out)[0]
+	if r.Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as harvest" || r.Attributes[notice.TextKey] != "Card 12 is blocked" {
+		t.Fatalf("line %q %v, want the note's text in %s", r.Body, r.Attributes, notice.TextKey)
+	}
+	// A fallback no notify.as.<word>.show maps is said on a line of its own, and warning's display is taken.
+	n, out = shop(map[string]string{notice.FallbackKey: "harvest"})
+	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindStandard {
+		t.Fatalf("shown as %+v, want warning's standard", s)
+	}
+	recs := lines(t, out)
+	if len(recs) != 2 || recs[0].SeverityText != "WARN" || recs[0].Body != "notify.as.fallback is 'harvest', which no notify.as.<word>.show maps; shown as warning" ||
+		recs[1].Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as warning" {
+		t.Fatalf("lines %+v", recs)
+	}
+}
+
+func TestTheUndoAfterArrangeTakesItsKindsPlaceAndTheToastTime(t *testing.T) {
+	for _, name := range []string{notice.UndoKindKey, notice.UndoPlaceKey, notice.UndoTimeKey} {
+		if _, ok := settings.Find(notice.Keys, name); !ok {
+			t.Fatalf("no key %s", name)
+		}
+	}
+	for _, c := range []struct {
+		set               map[string]string
+		kind, place, time string
+	}{
+		{nil, notice.KindToast, "bottom-right", "10s"},
+		{map[string]string{notice.PlaceKey(notice.KindToast): "top-right", notice.TimeKey: "5s"}, notice.KindToast, "top-right", "5s"},
+		{map[string]string{notice.UndoPlaceKey: "top-center", notice.UndoTimeKey: "15s"}, notice.KindToast, "top-center", "15s"},
+		{map[string]string{notice.UndoKindKey: notice.KindStandard}, notice.KindStandard, "bottom-right", ""},
+		{map[string]string{notice.UndoKindKey: notice.KindQuestion, notice.UndoTimeKey: "15s"}, notice.KindQuestion, "center", ""},
+		{map[string]string{notice.UndoPlaceKey: "nowhere", notice.UndoTimeKey: "500ms"}, notice.KindToast, "bottom-right", "10s"},
+	} {
+		n, _ := shop(c.set)
+		if kind, place, time := n.Undo(); kind != c.kind || place != c.place || time != c.time {
+			t.Errorf("%v: %s %s %s, want %s %s %s", c.set, kind, place, time, c.kind, c.place, c.time)
+		}
+	}
+}
+
+// eventShape is an event without what differs from one message to the next, its id and time.
+func eventShape(e events.Event) events.Event {
+	e.ID, e.Time = "", time.Time{}
+	return e
+}
+
+// With live events off, or no feature list, a message's event is built as the live one is, so the history keeps one shape.
+func TestAMessageWithLiveEventsOffIsTheEventALiveOneIs(t *testing.T) {
+	n, _, _ := serving(t)
+	ctx := trace.With(context.Background(), tp)
+	note := notice.Note{Text: "Card 12 moved", Meaning: notice.Success}
+	live, err := n.Show(ctx, sender, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Events.Set(events.Feature.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	off, err := n.Show(ctx, sender, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shownOf(t, off)
+	if !reflect.DeepEqual(eventShape(off), eventShape(live)) || off.ID == live.ID {
+		t.Fatalf("off %+v\nlive %+v", off, live)
+	}
+	n.Events = nil
+	none, err := n.Show(ctx, sender, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shownOf(t, none)
+	want := eventShape(live)
+	want.Source = "/shop/shop"
+	if !reflect.DeepEqual(eventShape(none), want) {
+		t.Fatalf("no list %+v\nlive %+v", none, live)
+	}
+}
+
+// writeLog is a logger of the shop writing to the file at path.
+func writeLog(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// The history reads the files rotated from the log, oldest first, and keeps a message read twice once, as a rotation while it reads can give.
+func TestTheHistoryReadsTheRotatedFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop.log")
+	n := notice.Notices{Product: "shop"}
+	var shown []events.Event
+	for i, p := range []string{path + ".2", path + ".1", path} {
+		f := writeLog(t, p)
+		n.Log = logs.New(f, "shop", "1.0.0")
+		e, err := n.Show(context.Background(), sender, notice.Note{Text: fmt.Sprintf("Card %d moved", i), Meaning: notice.Info})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown = append(shown, e)
+	}
+	// The newest file holds the message of .1 again, as a rename between listing and reading gives.
+	again, err := os.ReadFile(path + ".1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(again); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	list, err := notice.History(path, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 || list[0].ID != shown[2].ID || list[1].ID != shown[1].ID || list[2].ID != shown[0].ID {
+		t.Fatalf("history %+v, want the three messages newest first, once each", list)
+	}
+}
+
+// A message whose text quotes a secret is kept without it, and History still reads it back as the event answered.
+func TestTheHistoryReadsAMessageAfterRedaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop.log")
+	n := notice.Notices{Product: "shop", Log: logs.New(writeLog(t, path), "shop", "1.0.0")}
+	e, err := n.Show(context.Background(), sender, notice.Note{Text: "Card 12 failed: Authorization: Bearer tok-invented-notice-0070", Meaning: notice.Error,
+		Details: &notice.Details{Detail: "https://ann:pw-invented-0071@shop.example/cards/12"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"tok-invented-notice-0070", "pw-invented-0071"} {
+		if bytes.Contains(b, []byte(secret)) || bytes.Contains(e.Data, []byte(secret)) {
+			t.Fatalf("%s kept: %s", secret, b)
+		}
+	}
+	list, err := notice.History(path, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != e.ID || string(list[0].Data) != string(e.Data) {
+		t.Fatalf("history %+v, want %+v", list, e)
+	}
+	if s := shownOf(t, list[0]); s.Details == nil || s.Details.Detail != "https://shop.example/cards/12" {
+		t.Fatalf("read back as %+v", s)
 	}
 }
