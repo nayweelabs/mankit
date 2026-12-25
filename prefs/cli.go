@@ -41,16 +41,24 @@ func AddTo(root *cobra.Command, o Options) error {
 	return nil
 }
 
-// locations is the `location list` answer.
-func (o Options) locations() ([]Location, error) {
+// locations is the `location list` answer: the app's config and data, then its kept streams, then its Extra places.
+func (o Options) locations() (locationList, error) {
 	if o.Config() == "" {
 		return nil, settings.ErrNoConfigDir
 	}
-	var extra []Location
-	if o.Extra != nil {
-		extra = o.Extra()
+	out, err := Locations(o.App.ID, o.Config())
+	if err != nil {
+		return nil, err
 	}
-	return Locations(o.App.ID, o.Config(), extra...)
+	kept, err := streams(o.App, out[1].Path) // out[1] is the data folder
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, kept...)
+	if o.Extra != nil {
+		out = append(out, o.Extra()...)
+	}
+	return out, nil
 }
 
 // confirmList is the `confirm list` answer.
@@ -66,7 +74,7 @@ func (o Options) confirmList() (Confirm, error) {
 func locationsCmd(o Options) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "list",
-		Short: "Show where " + o.App.Name() + " keeps things: its config and its data",
+		Short: "Show where " + o.App.Name() + " keeps things: its config, its data, its events history and its logs",
 		Args:  cobra.NoArgs,
 	}
 	out := o.App.Printer(c)

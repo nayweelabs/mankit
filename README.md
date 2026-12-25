@@ -383,11 +383,14 @@ keeps it at the same moment). `asker.Remember(type)` is that save on its own,
 through the asker's `Door`, so a config its schema refuses is refused and
 nothing is written; give it to serve as `Site.Remember`. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
-(the app's config, its data and the app's `Extra` places) and makes
+(the app's config, its data, its `events` history and its `logs`, then the
+app's `Extra` places; `events` and `logs` carry `usedBytes` and `capBytes`,
+their retention size-mb, in mankit/v5) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
 back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
 `-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
-mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
+mankit/v3 confirm-list and mankit/v5 location-list (mankit/v3's before it);
+`config set` answers `ConfigList`.
 
 `prefs.Routes(o)` is the same over HTTP (its doc comment).
 
