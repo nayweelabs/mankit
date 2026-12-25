@@ -50,6 +50,9 @@ var (
 // a resume past it gets the gapped event, as past a hole, and the page reads further back through the history.
 const historyReplay = 2000
 
+// historyPending is the most events pending while a write waits its turn; past it the oldest are dropped and a hole opens before the next, so a resume across them gets the gapped event. A var only so a test can shorten it.
+var historyPending = 4096
+
 // headMax is the most of a segment read to find its header, its first line.
 const headMax = 4096
 
@@ -102,6 +105,10 @@ type history struct {
 	failed bool
 	ctx    context.Context
 
+	// Only Record, then the writer's goroutine: whether the run's open mark is on disk, and the run and the run before it the mark names; one not written as Record began is tried again before each flush.
+	opened            bool
+	openRun, openPrev string
+
 	// The run and its last seq as stop detached the history, set before done is closed.
 	end    string
 	endSeq uint64
@@ -145,6 +152,9 @@ func (b *broker) Record(rec serve.Recording) (stop func()) {
 	h.run = b.run
 	b.hist = h
 	b.mu.Unlock()
+	// The open mark is written before the server serves, and waits its whole turn, so a run that serves stands on disk between the runs around it.
+	h.ctx = context.Background()
+	b.begin(h)
 	go b.keepHistory(h)
 	var once sync.Once
 	return func() {
@@ -160,7 +170,7 @@ func (b *broker) Record(rec serve.Recording) (stop func()) {
 	}
 }
 
-// keepHistory writes the run's open mark, then the pending events, and cleans the history, one at a time, until done, when it writes what is still pending and the run's closed mark.
+// keepHistory writes the pending events, the run's open mark first if Record could not, and cleans the history, one at a time, until done, when it writes what is still pending and the run's closed mark.
 func (b *broker) keepHistory(h *history) {
 	defer close(h.gone)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -176,7 +186,6 @@ func (b *broker) keepHistory(h *history) {
 		case <-h.gone:
 		}
 	}()
-	b.begin(h)
 	h.clean()
 	every := time.NewTicker(h.every)
 	defer every.Stop()
@@ -208,6 +217,10 @@ func (h *history) pend(f frame) {
 		f.holeBefore, h.holed = true, false
 	}
 	h.pending = append(h.pending, f)
+	if len(h.pending) > historyPending {
+		h.pending = h.pending[1:]
+		h.pending[0].holeBefore = true
+	}
 	if len(h.pending) >= h.events {
 		select {
 		case h.wake <- struct{}{}:
@@ -232,7 +245,17 @@ func (b *broker) begin(h *history) {
 	h.prev = prev
 	b.mu.Unlock()
 	close(h.ready)
-	h.mark(h.run, 0, markOpen, prev, false)
+	h.openRun, h.openPrev = h.run, prev
+	// Until it is written, a run after this one may not know this one came between, so it is said loudly.
+	if !h.open() {
+		h.rec.Log.Warn("the run's open mark could not be written; it is tried again before each write, and until it is on disk a resume from an earlier run may miss this run's events", "run", h.openRun)
+	}
+}
+
+// open writes the run's open mark and says whether it is on disk.
+func (h *history) open() bool {
+	h.opened = h.mark(h.openRun, 0, markOpen, h.openPrev, false)
+	return h.opened
 }
 
 // before is the run that came before run on this server: the one its segments already name, as when a stopped broker records again, else the one run of this server's that no other names as before it;
@@ -273,11 +296,11 @@ func (b *broker) close(h *history) {
 }
 
 // mark writes run's mark of kind at seq.
-func (h *history) mark(run string, seq uint64, kind, prev string, hole bool) {
+func (h *history) mark(run string, seq uint64, kind, prev string, hole bool) bool {
 	now := time.Now().UTC()
 	id := run + "-" + strconv.FormatUint(seq, 10)
 	line, _ := json.Marshal(header{First: id, Last: id, Time: now, Server: h.rec.Server, Prev: prev, Mark: kind, Hole: hole})
-	h.put(dayKey(now, id+"-"+kind), append(line, '\n'))
+	return h.put(dayKey(now, id+"-"+kind), append(line, '\n'))
 }
 
 // put writes a segment whole, once, and says whether it was written; one that cannot be written is said once in the log, and once when they are written again.
@@ -304,14 +327,20 @@ func (h *history) put(key store.Key, body []byte) bool {
 // flush writes the events pending as it begins, a segment per run and at most segmentEvents a segment, and says whether one was written.
 // No lock is held while a segment is written; its events leave pending only once it is, so a resume finds each on disk or pending. A segment that cannot be written leaves its events in the ring for the streams, and the next segment starts after a hole.
 func (b *broker) flush(h *history) bool {
+	if !h.opened {
+		h.open()
+	}
 	wrote := false
 	b.mu.Lock()
 	left := len(h.pending)
 	b.mu.Unlock()
 	for left > 0 {
-		// Only flush takes from pending, so what it took is still at its start.
 		b.mu.Lock()
 		batch := h.pending
+		if len(batch) == 0 {
+			b.mu.Unlock()
+			break
+		}
 		run := runOf(batch[0].id)
 		n := min(len(batch), h.events, left)
 		if i := slices.IndexFunc(batch[:n], func(f frame) bool { return runOf(f.id) != run }); i > 0 {
@@ -330,7 +359,12 @@ func (b *broker) flush(h *history) bool {
 
 		h.mu.Lock()
 		b.mu.Lock()
-		h.pending = h.pending[n:]
+		// Only flush and pend take from pending, both from its start: pend may have dropped some of the batch, never what came after it.
+		if len(h.pending) > 0 {
+			if i := slices.IndexFunc(batch, func(f frame) bool { return f.id == h.pending[0].id }); i >= 0 {
+				h.pending = h.pending[n-i:]
+			}
+		}
 		if !ok && len(h.pending) > 0 {
 			h.pending[0].holeBefore = true
 		} else if !ok {

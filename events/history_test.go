@@ -356,10 +356,8 @@ func TestASegmentThatCannotBeWrittenIsSaidOnceAndTheStreamGoesOn(t *testing.T) {
 	log := &syncBuffer{}
 	s := serving(t, true)
 	stop := s.record(t, dir, "127.0.0.1:7001", lots, log)
-	// A file where the day folders go: no segment can be written, as on a full disk.
-	if err := os.WriteFile(filepath.Join(dir, "events"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// The history's folders take no new file: no segment can be written, as on a full disk.
+	writable(t, dir, false)
 	live := s.open(t, "")
 	s.add(t, "item-1")
 	eventually(t, "a failed write is not said", func() bool { return strings.Contains(log.String(), "cannot be written to the event history") })
@@ -605,4 +603,124 @@ func TestABrokenSegmentIsCleanedByWhenItWasWritten(t *testing.T) {
 		_, err := os.Stat(name)
 		return os.IsNotExist(err)
 	})
+}
+
+// writable makes the history's folders in dir refuse new files, or take them again.
+func writable(t *testing.T, dir string, ok bool) {
+	t.Helper()
+	mode := os.FileMode(0o500)
+	if ok {
+		mode = 0o700
+	}
+	err := filepath.WalkDir(filepath.Join(dir, "events"), func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		return os.Chmod(path, mode)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Cleanup(func() { writable(t, dir, true) })
+	}
+}
+
+// A run whose open mark cannot be written as it begins says so before the server serves, tries it again, and a later resume does not cross past it silently.
+func TestARunWhoseOpenMarkCannotBeWrittenIsSaidAndNotCrossedSilently(t *testing.T) {
+	dir := t.TempDir()
+	first := serving(t, true)
+	stop := first.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live := first.open(t, "")
+	first.add(t, "item-1")
+	first.add(t, "item-2")
+	sent := live.ids(t, 2)
+	stop()
+
+	writable(t, dir, false)
+	log := &syncBuffer{}
+	unopened := serving(t, true)
+	stop = unopened.record(t, dir, "127.0.0.1:7001", lots, log)
+	if !strings.Contains(log.String(), "open mark could not be written") {
+		t.Fatalf("Record returned before the failed open mark was said:\n%s", log)
+	}
+	writable(t, dir, true)
+	live = unopened.open(t, "")
+	unopened.add(t, "item-3")
+	missed := live.ids(t, 1)
+	stop()
+	opens := 0
+	for _, name := range segments(t, dir) {
+		if strings.HasSuffix(name, "-0-open.jsonl") {
+			opens++
+		}
+	}
+	if opens != 2 {
+		t.Fatalf("%d open marks, want 2, the second tried again: %v", opens, segments(t, dir))
+	}
+
+	after := serving(t, true)
+	after.record(t, dir, "127.0.0.1:7001", lots, nil)
+	live = after.open(t, "")
+	after.add(t, "item-4")
+	newest := live.ids(t, 1)
+	got := after.open(t, sent[1]).replayed(t)
+	if want := append(missed, newest...); !slices.Equal(got, want) {
+		t.Fatalf("resuming from %s past the run whose open mark failed gave %v, want %v", sent[1], got, want)
+	}
+}
+
+// Events pending while a write waits its turn are capped: past the cap the oldest are dropped, a hole opens, and a resume across them gets the gapped event.
+func TestPendingPastTheCapDropsTheOldestAndOpensAHole(t *testing.T) {
+	t.Cleanup(events.Segments(1, 5*time.Millisecond))
+	t.Cleanup(events.Pending(3))
+	dir := t.TempDir()
+	s := serving(t, true, keep(2))
+	stop := s.record(t, dir, "127.0.0.1:7001", lots, nil)
+	// Another holder takes the data folder's turn, so the history's next write waits.
+	other, err := store.Served(store.App{ID: "shop", Version: "1.0.0", Log: io.Discard, Unlogged: true}, dir, func(store.Key) string { return dir })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	held, release := make(chan struct{}), make(chan struct{})
+	holding := make(chan error, 1)
+	go func() {
+		holding <- other.Change(context.Background(), "hold", "hold the turn", func(store.Tx) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	live := s.open(t, "")
+	for i := 1; i <= 8; i++ {
+		s.add(t, fmt.Sprintf("item-%d", i))
+	}
+	sent := live.ids(t, 8)
+	close(release)
+	if err := <-holding; err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	ids := recordedIDs(t, dir)
+	kept := 0
+	for _, id := range ids {
+		if !strings.Contains(id, "-gap-") {
+			kept++
+		}
+	}
+	if kept > 4 || !slices.ContainsFunc(ids, func(id string) bool { return strings.Contains(id, "-gap-") }) {
+		t.Fatalf("recorded %v, want at most the one write under way and 3 pending, after a hole", ids)
+	}
+	if !slices.Equal(ids[len(ids)-3:], sent[5:]) {
+		t.Fatalf("recorded %v, want it to end with the newest %v", ids, sent[5:])
+	}
+
+	after := serving(t, true)
+	after.record(t, dir, "127.0.0.1:7001", lots, nil)
+	after.add(t, "item-9")
+	if got := after.open(t, sent[0]).replayed(t); len(got) == 0 || !strings.Contains(got[0], "-gap-") {
+		t.Fatalf("resuming across the dropped events gave %v, want the gapped event first", got)
+	}
 }
