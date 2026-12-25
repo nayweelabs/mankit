@@ -1136,8 +1136,9 @@ user sets `queue.wait` (30s) and `queue.limit` (2m) the same way in each.
 seconds, naming the row; `queue.Duration` is that one rule, the one contracts
 mankit/v1 queue-settings states, and `d.String()` (`45s`, `2m0s`) is the form
 written and shown. Each bounds only this process's own waiting and holding, so apps
-sharing a queue may set them apart. `queue.Waits(path)` reads the two rows from
-the app's config.yaml for `queue.Settings`.
+sharing a queue may set them apart. `queue.Waits(path)` reads the two rows for
+`queue.Settings`: the variable `NW_<APP>_QUEUE_WAIT` or `NW_<APP>_QUEUE_LIMIT`
+first, then the app's config.yaml, then the default (G-STACK-19).
 
 `queue.Command(app, path, confirm)` is the thing `<app> queue`, which each app
 mounts at its root: `queue show` shows both rows with the value in effect, the
@@ -1146,8 +1147,10 @@ default and whether the config sets it (`-o json` answers contracts mankit/v1
 the app's confirm asks, written as `d.String()` gives it, and `queue unset wait`
 puts the default back. An argument the queue would refuse is refused with
 ADR-S21's reasons (`refused` with `wrong_type`, `out_of_range`, `empty` or
-`unknown_key`), and a value edited by hand into the file is reported as
-`config_unreadable`. An app with a queue of its own adds its verbs, such as
+`unknown_key`). A value edited by hand into the file, or a variable the queue
+would refuse, is reported as `config_unreadable`, naming the key. Under a
+variable, set and unset still write the file and show the variable's value, the
+one in use. An app with a queue of its own adds its verbs, such as
 `list`, to the thing. It prints through
 `serve.App.Printer`, which another package's command uses to answer as serve's
 own commands do.
