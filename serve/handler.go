@@ -102,7 +102,7 @@ type Route struct {
 	// NoTool keeps the route's commands off MCP: no tool over /mcp nor `mcp` runs them, such as a change no command undoes; each is still a route, still in GET CommandsPath, and can still be made CLI only. It needs a Command or Commands.
 	// One command on two routes is one tool, so NoTool on either keeps it off.
 	NoTool bool
-	// Reads marks a POST that only reads, such as a check whose text is too long for an address: it never asks nor tells a module (G-STACK-13), and its tool changes nothing.
+	// Reads marks a POST that only reads, such as a check whose text is too long for an address: it never asks, and tells only the log and the notice event, and its tool changes nothing.
 	// It is for a POST alone, and takes no Action, ActionFor, Gated or Changes, so serve has one place saying a route changes nothing.
 	Reads bool
 }
