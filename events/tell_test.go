@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,12 @@ import (
 // telling is the shop with two more routes whose handler runs tell, then answers: POST /api/steps, a change that causes shop.item.added itself,
 // and GET /api/steps, no change, so only tell sends. What tell answers comes back on the channel.
 func telling(t *testing.T, tell func(list *features.List, r *http.Request) error, tweak ...func(*events.Config)) (*shop, <-chan error) {
+	t.Helper()
+	return tellingVia(t, nil, tell, tweak...)
+}
+
+// tellingVia is telling with its server's handler wrapped by wrap, when not nil.
+func tellingVia(t *testing.T, wrap func(http.Handler) http.Handler, tell func(list *features.List, r *http.Request) error, tweak ...func(*events.Config)) (*shop, <-chan error) {
 	t.Helper()
 	sw := &switches{}
 	all := []features.Feature{events.Feature}
@@ -49,6 +56,9 @@ func telling(t *testing.T, tell func(list *features.List, r *http.Request) error
 	h, err := serveHandler(t, app, serve.Site{Routes: rs, Features: list}, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if wrap != nil {
+		h = wrap(h)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -153,8 +163,8 @@ func TestTellRefusesATypeNotInTheCatalog(t *testing.T) {
 func TestTellRefusesAThingEventsDoesNotTake(t *testing.T) {
 	s, told := telling(t, tellAll(events.Found{Type: "shop.item.added", Thing: "../etc", Subject: "item-1"}))
 	live := s.open(t, "")
-	if err := s.read(t, told, nil); err == nil || errors.Is(err, events.ErrNotInCatalog) {
-		t.Fatalf("told %v, want the thing refused", err)
+	if err := s.read(t, told, nil); !errors.Is(err, events.ErrNotAThing) {
+		t.Fatalf("told %v, want ErrNotAThing", err)
 	}
 	s.add(t, "item-2")
 	if e, _ := live.next(t); e.Subject != "item-2" {
@@ -235,5 +245,100 @@ func TestTellWithoutEventsAttachedIsErrNotAttached(t *testing.T) {
 		if err := events.Tell(l, r, step("1")); !errors.Is(err, events.ErrNotAttached) {
 			t.Fatalf("told %v, want ErrNotAttached", err)
 		}
+	}
+}
+
+// A Tell while the feature is broken, not switched off, forgets on its own: a stream that comes back gets the gapped event.
+func TestTellWhileTheFeatureIsBrokenForgetsOnItsOwn(t *testing.T) {
+	s, told := telling(t, tellAll(step("1")))
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	first := live.ids(t, 1)[0]
+	live.stop()
+	s.sw.failing(errors.New("config.yaml: cannot read"))
+	if err := s.read(t, told, nil); err != nil {
+		t.Fatalf("told %v while broken, want nil", err)
+	}
+	s.sw.failing(nil)
+	s.add(t, "item-3")
+	st := s.open(t, first)
+	if gap, _ := st.next(t); gap.Type != "shop."+events.Gapped {
+		t.Fatalf("event %+v, want the gap: the Tell while broken forgot nothing", gap)
+	}
+}
+
+// An event Tell cannot build is a gapped event in its place, and Tell answers it as an error.
+func TestATellThatCannotBeBuiltIsAGap(t *testing.T) {
+	s, told := telling(t, tellAll(events.Found{Type: "shop.item.added", Subject: "item-1", Data: make(chan int)}))
+	live := s.open(t, "")
+	if err := s.read(t, told, nil); err == nil || !strings.Contains(err.Error(), events.Gapped) {
+		t.Fatalf("told %v, want the gap answered", err)
+	}
+	if e, _ := live.next(t); e.Type != "shop."+events.Gapped {
+		t.Fatalf("event %+v, want the gap", e)
+	}
+}
+
+// Tells from many goroutines of one request without a trace are all sent, each its own id, under the one trace made for the request.
+func TestConcurrentTellsInOneRequestShareOneTrace(t *testing.T) {
+	const n = 8
+	s, told := telling(t, func(list *features.List, r *http.Request) error {
+		errs := make(chan error, n)
+		for i := range n {
+			go func() { errs <- events.Tell(list, r, step(strconv.Itoa(i))) }()
+		}
+		for range n {
+			if err := <-errs; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	live := s.open(t, "")
+	if err := s.read(t, told, nil); err != nil {
+		t.Fatal(err)
+	}
+	ids, subjects, traces := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for range n {
+		e, _ := live.next(t)
+		ids[e.ID], subjects[e.Subject], traces[e.TraceParent] = true, true, true
+	}
+	if len(ids) != n || len(subjects) != n || len(traces) != 1 {
+		t.Fatalf("%d ids, %d subjects, traces %v; want %d, %d and one", len(ids), len(subjects), traces, n, n)
+	}
+}
+
+// A request whose context carries serve.WithTrace's trace sends its told events and its change's own under it.
+func TestTellsAndTheChangeShareWithTracesTrace(t *testing.T) {
+	tp := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	wrap := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r.WithContext(serve.WithTrace(r.Context(), tp, "cli=1")))
+		})
+	}
+	s, told := tellingVia(t, wrap, tellAll(step("1"), step("2")))
+	live := s.open(t, "")
+	if status := s.change(t, http.MethodPost, "/api/steps", nil); status != http.StatusOK {
+		t.Fatalf("status %d", status)
+	}
+	if err := <-told; err != nil {
+		t.Fatal(err)
+	}
+	for range 3 { // two steps, then the change's own event
+		if e, _ := live.next(t); e.TraceParent != tp || e.TraceState != "cli=1" {
+			t.Fatalf("event %+v, want WithTrace's %s", e, tp)
+		}
+	}
+}
+
+// A Tell without a request is sent with a trace of its own and Thing's source.
+func TestATellWithoutARequestIsSent(t *testing.T) {
+	s, _ := telling(t, tellAll())
+	live := s.open(t, "")
+	if err := events.Tell(s.list, nil, step("1")); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := live.next(t); e.Subject != "step-1" || e.Source != "/shop/main" || !validTrace(e.TraceParent) {
+		t.Fatalf("event %+v", e)
 	}
 }
