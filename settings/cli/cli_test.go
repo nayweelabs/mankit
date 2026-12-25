@@ -73,7 +73,7 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 	}
 	answer.Data = cli.List{}
 	out, _ = run(t, app(path), "config", "list", "-o", "yaml")
-	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != 3 || rows()[1].Key != "background" || rows()[1].Set {
+	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != len(settings.Keys("app")) || rows()[1].Key != "background" || rows()[1].Set {
 		t.Fatalf("yaml: %q %v", out, err)
 	}
 	if _, err := run(t, app(path), "config", "list", "-o", "xml"); err == nil {
