@@ -111,7 +111,7 @@ checks and writes the file; the app plugs in what only it knows:
 
 The same routes add `GET /api/config/values`, read only: the `config list`
 answer (contracts mankit/v5 config-list), each value with where it came from.
-`config list`, the page and the root help's Environment group keys by name
+`config list` and the root help's Environment group keys by name
 (`settings.Group`): `retention.events.days` under Retention › Events, a key
 with no dot under General.
 
