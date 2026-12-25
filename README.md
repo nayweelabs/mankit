@@ -11,7 +11,7 @@ three, instead of being made three times.
 | `textinput` | bubbles' text input, with paste through `desktop` |
 | `selection` | Drag with the mouse to select text on the screen and copy it |
 | `light` | The header's traffic light: 🟢 focused, 🟡 refreshing in the background, 🔴 not updating, and 🔵 busy while work runs: a spinner and a clue (`fetching`, `pushing +1`). `Busy(label)` marks a job and returns its `Job` and the spinner's first tick, `Idle(job)` ends it on success or error; hand messages to `Update` and return `Next()`. Busy wins over green and yellow, red wins over everything; with `NO_MOTION` set the spinner stands still and the clue stays |
-| `notice` | Short messages for a person: the terminal line and the notices a page shows. `Notice` is the status line's latest message, put first for a few seconds so "copied 2 lines" shows even over a search or a running action. `Notices.Show(ctx, sender, note)` shows a page a sender's message as the `notify.*` settings say (`notice.Keys`, their one home of defaults; a meaning they do not map, or map to no kind, takes `notify.as.fallback`'s display), sends `<product>.notice.shown` and writes it as one log line under the context's trace; `notice.History` and `Notices.Route` (`GET /api/notices`, `NoticeList`) read the bell's history back from the log, which only a server logging to a file, a detached one, has: a foreground server has no history; `settings.Duration` and `settings.Word` are the contracts' duration and word forms |
+| `notice` | Short messages for a person: the terminal line and the notices a page shows. `Notice` is the status line's latest message, put first for a few seconds so "copied 2 lines" shows even over a search or a running action. `Notices.Show(ctx, sender, note)` shows a page a sender's message as the `notify.*` settings say (`notice.Keys`, their one home of defaults; a meaning they do not map, or map to no kind, takes `notify.as.fallback`'s display; `notice.Check`, in the app's config door check, refuses a fallback that is not one of the five meanings and that no `notify.as.<word>.show` maps), sends `<product>.notice.shown` and writes it as one log line under the context's trace; `notice.History` and `Notices.Route` (`GET /api/notices`, `NoticeList`) read the bell's history back from the log, which only a server logging to a file, a detached one, has: a foreground server has no history; `settings.Duration` and `settings.Word` are the contracts' duration and word forms |
 | `search` | Search the pane: every hit marked, `n`/`N` between them, the status line |
 | `theme` | The shared colours: five palettes (`default`, `nord`, `gruvbox`, `solarized`, `high-contrast`), each with a dark- and a light-terminal variant, plus `mono`. `theme.Resolve(app, flag, set)` picks one from `--theme`, then `NO_COLOR`, then `theme:` and `background:` (auto, dark, light) in `<app folder>/config.yaml` (see [Where the files are](#where-the-files-are)). An app's theme embeds `theme.Base` and builds its own colours from the chosen `Colors` |
 | `header` | Pieces of the top line: `Location` shortens a path from the left |
@@ -1034,9 +1034,10 @@ s, err := store.Served(store.App{ID: "designer", Version: version, Wait: wait, L
 Every app adds `queue.WaitKey` and `queue.LimitKey` to its settings keys, so a
 user sets `queue.wait` (30s) and `queue.limit` (2m) the same way in each.
 `queue.Settings` refuses a value that is not a duration of at least a second in whole
-seconds, naming the row; `queue.Duration` is that one rule, the one contracts
-mankit/v1 queue-settings states, and `d.String()` (`45s`, `2m0s`) is the form
-written and shown. Each bounds only this process's own waiting and holding, so apps
+seconds, naming the row; `queue.Duration` takes any Go duration of at least 1 s in
+whole seconds and writes `d.String()` (`45s`, `2m0s`), the contracts' form
+(`settings.Duration`'s), which is also the form shown. So `queue.wait` takes `1000ms`,
+which `notify.toast.time`, checked by `settings.Duration` alone, refuses. Each bounds only this process's own waiting and holding, so apps
 sharing a queue may set them apart. `queue.Waits(path)` reads the two rows from
 the app's config.yaml for `queue.Settings`.
 

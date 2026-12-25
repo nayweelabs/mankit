@@ -236,3 +236,15 @@ func TestQueueSetOverADoorIsCheckedByItsSchema(t *testing.T) {
 		t.Fatalf("file:\n%s", b)
 	}
 }
+
+func TestEveryValueTheQueueWritesIsInTheContractsForm(t *testing.T) {
+	for _, in := range []string{"1s", "45s", "1000ms", "90s", "2m", "1.5m", "1h30m", "3600s", queue.DefaultWait.String(), queue.DefaultLimit.String()} {
+		d, err := queue.Duration(queue.WaitKey, in)
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if _, err := settings.Duration(queue.WaitKey, d.String()); err != nil {
+			t.Errorf("%s is written as %s, which settings.Duration refuses: %v", in, d, err)
+		}
+	}
+}
