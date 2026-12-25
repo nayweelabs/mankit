@@ -19,6 +19,7 @@ import (
 	"go.naywee.com/mankit/v5/notice"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/trace"
 )
 
 // answer is POST Path's answer, as the page reads it.
@@ -73,10 +74,18 @@ func sending(t *testing.T, config string) (string, *bytes.Buffer) {
 // post sends body as the page does, under the trace tp, and answers the status and the answer.
 func post(t *testing.T, url, body string) (int, answer) {
 	t.Helper()
+	return postUnder(t, url, body, tp)
+}
+
+// postUnder is post with the traceparent header traceparent, none when it is empty.
+func postUnder(t *testing.T, url, body, traceparent string) (int, answer) {
+	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("traceparent", tp)
+	if traceparent != "" {
+		req.Header.Set("traceparent", traceparent)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +171,41 @@ func TestABadBodyIsRefusedWithItsCode(t *testing.T) {
 		if status != http.StatusBadRequest || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != reason {
 			t.Errorf("%s: %d %+v, want refused %s", body, status, a, reason)
 		}
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused body was logged: %s", out)
+	}
+}
+
+func TestAMessageWithoutAGoodTraceparentStartsATraceOfItsOwn(t *testing.T) {
+	for _, header := range []string{"", "not-a-traceparent"} {
+		url, out := sending(t, "")
+		status, a := postUnder(t, url, `{"text": "Card 12 moved", "meaning": "info"}`, header)
+		if status != http.StatusOK {
+			t.Fatalf("%q: %d %+v", header, status, a)
+		}
+		e, _ := told[notice.Shown](t, a, "mankit/v5/notice.shown.schema.json")
+		recs := lines(t, out)
+		if !trace.Valid(e.TraceParent) || e.TraceParent == tp || len(recs) != 1 || recs[0].Attributes[logs.TraceParentKey] != e.TraceParent {
+			t.Fatalf("%q: event under %q, lines %+v, want one new trace in both", header, e.TraceParent, recs)
+		}
+	}
+}
+
+func TestAPageQuestionWithNoPlaceSetTakesTheModulesDefault(t *testing.T) {
+	url, _ := sending(t, "")
+	_, a := post(t, url, `{"text": "Leave with unsaved changes?", "meaning": "question", "choices": [{"value": "stay", "label": "Stay"}]}`)
+	k, _ := settings.Find(notice.Keys, notice.PlaceKey(notice.KindQuestion))
+	if _, q := told[notice.Asked](t, a, "mankit/v5/notice.asked.schema.json"); q.Place != k.Default {
+		t.Fatalf("asked at %q, want the default %q", q.Place, k.Default)
+	}
+}
+
+func TestABodyOverServesCapIsRefusedTooLarge(t *testing.T) {
+	url, out := sending(t, "")
+	status, a := post(t, url, `{"text": "`+strings.Repeat("a", 1<<20)+`", "meaning": "info"}`)
+	if status != http.StatusRequestEntityTooLarge || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != serve.ReasonTooLarge {
+		t.Fatalf("%d %+v, want 413 refused too_large", status, a)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("a refused body was logged: %s", out)

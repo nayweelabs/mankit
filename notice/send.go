@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"go.naywee.com/contracts/v2"
@@ -54,8 +53,12 @@ type Asked struct {
 // It asks nothing (Reads): a message changes nothing a person would be asked about.
 func (n Notices) Send() serve.Route {
 	return serve.Route{Pattern: http.MethodPost + " " + Path, Reads: true, Handler: func(w http.ResponseWriter, r *http.Request) {
-		ctx := trace.With(r.Context(), r.Header.Get("traceparent"))
-		kind, e, err := n.send(ctx, r.Body)
+		raw, err := serve.ReadBody(r)
+		if err != nil {
+			serve.WriteError(w, r, serve.StatusOf(err), err)
+			return
+		}
+		kind, e, err := n.send(trace.With(r.Context(), r.Header.Get("traceparent")), raw)
 		if err != nil {
 			serve.WriteError(w, r, serve.StatusOf(err), err)
 			return
@@ -64,12 +67,8 @@ func (n Notices) Send() serve.Route {
 	}}
 }
 
-// send tells the message body holds, checked against SendSchema, and answers the kind of the answer and the event.
-func (n Notices) send(ctx context.Context, body io.Reader) (string, events.Event, error) {
-	raw, err := io.ReadAll(body)
-	if err != nil {
-		return "", events.Event{}, problem.Fail(problem.TypeFailed, "", "the request body could not be read: "+err.Error())
-	}
+// send tells the message raw holds, checked against SendSchema, and answers the kind of the answer and the event.
+func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, error) {
 	if !json.Valid(raw) {
 		return "", events.Event{}, problem.Fail(problem.TypeRefused, serve.ReasonNotJSON, "the body is not JSON")
 	}
