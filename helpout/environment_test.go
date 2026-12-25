@@ -48,7 +48,7 @@ func TestTheRootHelpListsTheEnvironment(t *testing.T) {
 		"  NW_SHOP_LISTEN_ADDR              where the shop serves",
 		"  NW_SHOP_SYNC_TOKEN               the sync token",
 		"  NW_SHOP_RETENTION_LOGS_DAYS      how many days the log files are kept, 1 to 3650",
-		"  NW_SHOP_RETENTION_LOGS_SIZE_MB   how many megabytes all the servers' log files may take together, 10 to 100000",
+		"  NW_SHOP_RETENTION_LOGS_SIZE_MB   how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file",
 	} {
 		if !strings.Contains(env, line) {
 			t.Errorf("%q is not in the help:\n%s", line, env)

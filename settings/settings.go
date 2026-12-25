@@ -81,7 +81,7 @@ var (
 // RetentionLogsDays and RetentionLogsSize are how long and how much an app keeps of its log files, all its servers' together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
 var (
 	RetentionLogsDays = Key{Name: "retention.logs.days", Default: "90", Help: "how many days the log files are kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650)}
-	RetentionLogsSize = Key{Name: "retention.logs.size-mb", Default: "500", Help: "how many megabytes all the servers' log files may take together, 10 to 100000", Loaded: true, Check: wholeIn(10, 100000)}
+	RetentionLogsSize = Key{Name: "retention.logs.size-mb", Default: "500", Help: "how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file", Loaded: true, Check: wholeIn(10, 100000)}
 )
 
 // wholeIn is a Check that takes a whole number from lo to hi, written plain, such as 90; what it refuses is said with ADR-S21's reasons: empty, wrong_type for no whole number, out_of_range past the limits.

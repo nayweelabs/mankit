@@ -657,8 +657,10 @@ decides by its type and reason as a reader of an answer does.
   and `retention.logs.size-mb` (500), all its servers' files together
   (ADR-E10): at its start, after each rotation and once an hour, `logs.Clean`
   deletes whole files, oldest first by modification time, first those past
-  the age, then until under the size, never a `<name>.log` being written. A
-  value the key refuses stops the server from starting.
+  the age, then until under the size, never a `<name>.log` a live server's
+  record names; one left by a server gone goes like the rest. A size under
+  20 MB keeps no rotated file. A value the key refuses stops the server from
+  starting. Only a detached server keeps logs on disk and cleans them.
 - Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
   process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
   no record waits for git.
