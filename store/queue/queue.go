@@ -76,7 +76,7 @@ func checkDuration(k settings.Key, value string) error {
 	return err
 }
 
-// Duration is a value of queue.wait or queue.limit as the queue takes it: a duration of at least a second in whole seconds, the one rule contracts mankit/v1 queue-settings states; its d.String() (45s, 2m0s) is the form written and shown.
+// Duration is a value of queue.wait or queue.limit as the queue takes it: any Go duration of at least 1 s in whole seconds, such as 1000ms, written and shown as d.String() (45s, 2m0s), the contracts' form, settings.Duration's.
 // What it refuses is said with ADR-S21's reasons: wrong_type for no duration, out_of_range for one under a second or not in whole seconds, empty for nothing.
 func Duration(key settings.Key, value string) (time.Duration, error) {
 	if value == "" {

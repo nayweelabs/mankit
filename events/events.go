@@ -176,7 +176,8 @@ func Attach(list *features.List, cfg Config) error {
 	if cfg.Streams <= 0 {
 		cfg.Streams = 64
 	}
-	b := &broker{cfg: cfg, list: list, source: "/" + cfg.Product + "/" + cfg.Thing, log: os.Stderr, run: newRun(), subs: map[chan []byte]struct{}{}}
+	b := newBroker(cfg)
+	b.list = list
 	if cfg.Actor {
 		b.actor = actor.Who()
 	}
@@ -184,6 +185,66 @@ func Attach(list *features.List, cfg Config) error {
 		return fmt.Errorf("events: %w", err)
 	}
 	return nil
+}
+
+// newBroker is the broker of cfg, whose Thing is set, on no list yet: the one place its source, /<product>/<thing>, is made.
+func newBroker(cfg Config) *broker {
+	return &broker{cfg: cfg, source: "/" + cfg.Product + "/" + cfg.Thing, log: os.Stderr, run: newRun(), subs: map[chan []byte]struct{}{}}
+}
+
+// Tell tells the live events of the app whose list it is of typ about subject with data, an event no change route causes, traced by the traceparent ctx carries (trace.With), else a new one,
+// and naming actor.Of(ctx) with Config.Actor. It answers the event built as a sent one is, and whether it was sent: while live events are off, or list has none, nobody is told,
+// yet the event is answered all the same, with no error, so a caller that keeps it, such as notice's log, keeps one shape. A type not in the catalog is ErrNotInCatalog, checked first, so a wiring error shows while streaming is off too.
+// With no live events on list there is no Config: typ needs only the event names' form, the source is /<product>/<product>, and the event names no actor, as a zero Config says.
+func Tell(ctx context.Context, list *features.List, typ, subject string, data any) (e Event, sent bool, err error) {
+	var b *broker
+	if list != nil {
+		for _, p := range list.Parts() {
+			if p.ID == Feature.ID {
+				b, _ = p.Part.(*broker)
+			}
+		}
+	}
+	switch {
+	case b == nil:
+		if !typePattern.MatchString(typ) {
+			return Event{}, false, fmt.Errorf("events: type %q is not <product>.<thing>.<verb>", typ)
+		}
+		product, _, _ := strings.Cut(typ, ".")
+		b = newBroker(Config{Product: product, Thing: product})
+	case !slices.Contains(b.cfg.Catalog, typ):
+		return Event{}, false, fmt.Errorf("events: %s: %w", typ, ErrNotInCatalog)
+	}
+	tp := trace.Of(ctx)
+	if tp == "" {
+		tp = trace.New()
+	}
+	who := actor.Of(ctx)
+	// Whether it is served is asked under the lock, so a stream that opens after a switch-on is never forgotten by an event told while it was off.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.list != nil && b.served() {
+		if e, err = b.publishLocked(tp, "", b.source, typ, subject, data, who); err != nil {
+			return Event{}, false, err
+		}
+		return e, true, nil
+	}
+	e, err = b.unsentLocked(tp, typ, subject, data, who)
+	return e, false, err
+}
+
+// unsentLocked is the event typ would be while nobody can be told, numbered in a run of its own, as Skipped starts one, so a stream that comes back after it gets the gapped event; the lock is held.
+func (b *broker) unsentLocked(tp, typ, subject string, data any, who actor.Actor) (Event, error) {
+	b.forgetLocked()
+	b.seq++
+	if subject == "" {
+		return Event{}, fmt.Errorf("events: %s: its subject is empty", typ)
+	}
+	e, _, err := b.event(tp, "", b.source, b.run+"-"+strconv.FormatUint(b.seq, 10), typ, subject, data, who)
+	if err != nil {
+		return Event{}, fmt.Errorf("events: %s: its data is not JSON: %w", typ, err)
+	}
+	return e, nil
 }
 
 // newRun names a run of events: a stream that comes back with an id of another run missed events, and gets the gapped event.
@@ -224,7 +285,8 @@ func (b *broker) Changed(a serve.Answered) {
 	if a.Request != nil {
 		who = actor.Of(a.Request.Context())
 	}
-	if err := b.publish(a.Request, source, c.Type, a.Route.Changes.ID(a.Data), data, who); err != nil {
+	tp, ts := traceOf(a.Request)
+	if _, err := b.publish(tp, ts, source, c.Type, a.Route.Changes.ID(a.Data), data, who); err != nil {
 		fmt.Fprintf(b.log, "events: %s from %s was not sent: %v\n", c.Type, a.Route.Pattern, err)
 	}
 }
@@ -241,24 +303,24 @@ func (b *broker) served() bool {
 	return err == nil && on
 }
 
-// publish builds the event typ about subject with data, traced by the request that caused it, and sends it to every open stream.
+// publish builds the event typ about subject with data, traced by tp and ts, the trace context of what caused it, sends it to every open stream and answers it.
 // An event that cannot be built takes its place as a gapped event.
-func (b *broker) publish(r *http.Request, source, typ, subject string, data any, who actor.Actor) error {
+func (b *broker) publish(tp, ts, source, typ, subject string, data any, who actor.Actor) (Event, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.publishLocked(r, source, typ, subject, data, who)
+	return b.publishLocked(tp, ts, source, typ, subject, data, who)
 }
 
 // publishLocked is publish under the lock already held.
-func (b *broker) publishLocked(r *http.Request, source, typ, subject string, data any, who actor.Actor) error {
+func (b *broker) publishLocked(tp, ts, source, typ, subject string, data any, who actor.Actor) (Event, error) {
 	b.seq++
 	id := b.run + "-" + strconv.FormatUint(b.seq, 10)
 	why := "its subject is empty"
 	if subject != "" {
-		text, err := b.event(r, source, id, typ, subject, data, who)
+		e, text, err := b.event(tp, ts, source, id, typ, subject, data, who)
 		if err == nil {
 			b.keep(frame{id: id, text: text})
-			return nil
+			return e, nil
 		}
 		why = "its data is not JSON"
 	}
@@ -266,12 +328,12 @@ func (b *broker) publishLocked(r *http.Request, source, typ, subject string, dat
 	if len(b.kept) > 0 {
 		gap.LastKnown = b.kept[len(b.kept)-1].id
 	}
-	text, err := b.event(r, source, id, b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
+	_, text, err := b.event(tp, ts, source, id, b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
 	if err != nil {
-		return err
+		return Event{}, err
 	}
 	b.keep(frame{id: id, text: text})
-	return fmt.Errorf("%s; streams got %s", why, Gapped)
+	return Event{}, fmt.Errorf("%s; streams got %s", why, Gapped)
 }
 
 // keep adds f to the kept events and sends it to every open stream.
@@ -291,27 +353,27 @@ func (b *broker) keep(f frame) {
 	}
 }
 
-// event is one event from source as a stream frame, its data without a secret (redact.JSON), a secret key's value hidden whole, naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
-func (b *broker) event(r *http.Request, source, id, typ, subject string, data any, who actor.Actor) ([]byte, error) {
+// event is one event from source as a stream frame, traced by tp and ts, its data without a secret (redact.JSON), a secret key's value hidden whole, naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
+func (b *broker) event(tp, ts, source, id, typ, subject string, data any, who actor.Actor) (Event, []byte, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
-		return nil, err
+		return Event{}, nil, err
 	}
 	// Scrubbed before it is kept, so neither a stream nor a replay ever sends a secret the data quotes.
 	raw = redact.JSON(raw, true)
-	tp, ts := traceOf(r)
 	if !b.cfg.Actor {
 		who = actor.Actor{}
 	}
-	text, err := json.Marshal(Event{
+	e := Event{
 		SpecVersion: "1.0", ID: id, Source: source, Type: typ, Subject: subject,
 		Time: time.Now().UTC(), DataContentType: "application/json", Data: raw, TraceParent: tp, TraceState: ts,
 		Actor: who.Name, ActorSource: who.Source,
-	})
-	if err != nil {
-		return nil, err
 	}
-	return []byte("id: " + id + "\ndata: " + string(text) + "\n\n"), nil
+	text, err := json.Marshal(e)
+	if err != nil {
+		return Event{}, nil, err
+	}
+	return e, []byte("id: " + id + "\ndata: " + string(text) + "\n\n"), nil
 }
 
 // sourceOf is the event's source: /<product>/<thing>, the thing the change is about when ThingFor names one that keeps the event names whole, else Thing.
@@ -410,7 +472,8 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 		}
 		mark := make([]byte, 4)
 		_, _ = rand.Read(mark)
-		text, err := b.event(r, source, fmt.Sprintf("%s-%d-gap-%s", b.run, oldest-1, hex.EncodeToString(mark)), b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
+		tp, ts := traceOf(r)
+		_, text, err := b.event(tp, ts, source, fmt.Sprintf("%s-%d-gap-%s", b.run, oldest-1, hex.EncodeToString(mark)), b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -487,7 +550,8 @@ func (b *broker) found(run uint64, f Found) {
 	if run != b.sourceRun || b.stopSource == nil {
 		return
 	}
-	if err := b.publishLocked(nil, source, f.Type, f.Subject, f.Data, f.Actor); err != nil {
+	tp, ts := traceOf(nil)
+	if _, err := b.publishLocked(tp, ts, source, f.Type, f.Subject, f.Data, f.Actor); err != nil {
 		fmt.Fprintf(b.log, "events: %s from the source was not sent: %v\n", f.Type, err)
 	}
 }
@@ -517,6 +581,11 @@ func (b *broker) unsubscribe(ch chan []byte) {
 func (b *broker) forget() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.forgetLocked()
+}
+
+// forgetLocked is forget under the lock already held.
+func (b *broker) forgetLocked() {
 	for ch := range b.subs {
 		delete(b.subs, ch)
 		close(ch)
@@ -535,12 +604,5 @@ func traceOf(r *http.Request) (string, string) {
 	if tp := r.Header.Get("traceparent"); trace.Valid(tp) {
 		return tp, r.Header.Get("tracestate")
 	}
-	for {
-		id := make([]byte, 24)
-		_, _ = rand.Read(id)
-		tp := "00-" + hex.EncodeToString(id[:16]) + "-" + hex.EncodeToString(id[16:]) + "-00"
-		if trace.Valid(tp) {
-			return tp, ""
-		}
-	}
+	return trace.New(), ""
 }

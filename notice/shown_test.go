@@ -1,0 +1,528 @@
+package notice_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"go.naywee.com/contracts/v2"
+
+	"go.naywee.com/mankit/v5/events"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/logs"
+	"go.naywee.com/mankit/v5/notice"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/trace"
+)
+
+const (
+	sender = "rule tell-when-blocked"
+	tp     = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	token  = "s3cret"
+)
+
+var app = serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v2", Org: "naywee", Envelope: "v3"}}}
+
+// record is one line of the log, as logs writes it.
+type record struct {
+	SeverityText string         `json:"severityText"`
+	Body         string         `json:"body"`
+	Attributes   map[string]any `json:"attributes"`
+}
+
+// shop is the module of a shop whose settings are set, logging to the buffer it answers.
+func shop(set map[string]string) (notice.Notices, *bytes.Buffer) {
+	var out bytes.Buffer
+	return notice.Notices{Product: "shop", Settings: func(key string) string { return set[key] }, Log: logs.New(&out, "shop", "1.0.0")}, &out
+}
+
+// show shows note under the trace tp and answers the event's data, checked against the contract.
+func show(t *testing.T, n notice.Notices, note notice.Note) notice.Shown {
+	t.Helper()
+	e, err := n.Show(trace.With(context.Background(), tp), sender, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shownOf(t, e)
+}
+
+func shownOf(t *testing.T, e events.Event) notice.Shown {
+	t.Helper()
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate("mankit/v5/notice.shown.schema.json", b); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	var s notice.Shown
+	if err := json.Unmarshal(e.Data, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func lines(t *testing.T, out *bytes.Buffer) []record {
+	t.Helper()
+	var recs []record
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var r record
+		if err := json.Unmarshal([]byte(l), &r); err != nil {
+			t.Fatalf("%v: %s", err, l)
+		}
+		recs = append(recs, r)
+	}
+	return recs
+}
+
+func TestAnUnknownMeaningFallsBackToWarning(t *testing.T) {
+	n, out := shop(nil)
+	s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
+	if s.Meaning != "blabla" || s.Kind != notice.KindStandard || s.Place != "bottom-right" || s.Time != "" {
+		t.Fatalf("shown as %+v, want the sender's meaning with warning's display", s)
+	}
+	r := lines(t, out)[0]
+	if r.SeverityText != "WARN" || r.Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as warning" {
+		t.Fatalf("log line %s %q", r.SeverityText, r.Body)
+	}
+}
+
+func TestAMeaningMappedToNoKindFallsBackAsAnUnknownOne(t *testing.T) {
+	n, out := shop(map[string]string{notice.ShowKey(notice.Success): "popup", notice.FallbackKey: notice.Info})
+	s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success})
+	if s.Kind != notice.KindToast || s.Time != "10s" {
+		t.Fatalf("shown as %+v, want info's display, the fallback's", s)
+	}
+	if r := lines(t, out)[0]; r.Body != "no mapping for 'success' from rule tell-when-blocked, shown as info" {
+		t.Fatalf("log line %q", r.Body)
+	}
+}
+
+func TestAToastLeavesAfterItsTime(t *testing.T) {
+	n, _ := shop(nil)
+	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success}); s.Kind != notice.KindToast || s.Time != "10s" {
+		t.Fatalf("shown as %+v, want a toast of 10s", s)
+	}
+	n, _ = shop(map[string]string{notice.TimeKey: "1.5s"})
+	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Info}); s.Time != "1.5s" {
+		t.Fatalf("time %q, want notify.toast.time's 1.5s", s.Time)
+	}
+	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: notice.Warning}); s.Time != "" {
+		t.Fatalf("a standard has time %q, want none", s.Time)
+	}
+}
+
+func TestTheToastTimeTakesAQueueWaitDuration(t *testing.T) {
+	k, ok := settings.Find(notice.Keys, notice.TimeKey)
+	if !ok || k.Default != "10s" {
+		t.Fatalf("key %+v", k)
+	}
+	for _, v := range []string{"10s", "1.5s", "2m", "1h30m"} {
+		if err := k.Check(k, v); err != nil {
+			t.Errorf("%s refused: %v", v, err)
+		}
+	}
+	for _, v := range []string{"0s", "0.0m", "500ms", "ten", "10", "-1s"} {
+		if err := k.Check(k, v); err == nil {
+			t.Errorf("%s taken", v)
+		}
+	}
+}
+
+func TestEachKindShowsAtItsPlace(t *testing.T) {
+	n, _ := shop(nil)
+	q := show(t, n, notice.Note{Text: "Remove card 12?", Meaning: notice.Question, Question: json.RawMessage(`{"id":"q1a2b3c4d5e6f7g8h9","action":"delete","system":false,"style":"yes_no","detail":"Card 12 is removed."}`)})
+	if q.Kind != notice.KindQuestion || q.Place != "center" {
+		t.Fatalf("question shown as %+v, want at the centre", q)
+	}
+	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success}); s.Place != "bottom-right" {
+		t.Fatalf("toast at %q, want bottom right", s.Place)
+	}
+	n, _ = shop(map[string]string{notice.PlaceKey(notice.KindToast): "top-right"})
+	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success}); s.Place != "top-right" {
+		t.Fatalf("toast at %q, want notify.toast.place's top-right", s.Place)
+	}
+}
+
+func TestEachMessageIsOneLogLineWithItsTrace(t *testing.T) {
+	n, out := shop(nil)
+	e, err := n.Show(trace.With(context.Background(), tp), sender, notice.Note{Text: "Card 12 is blocked", Meaning: notice.Error, Details: &notice.Details{Reason: "blocked"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs := lines(t, out)
+	if len(recs) != 1 {
+		t.Fatalf("%d lines, want one", len(recs))
+	}
+	r := recs[0]
+	if r.SeverityText != "ERROR" || r.Body != "Card 12 is blocked" || r.Attributes[logs.TraceParentKey] != tp || r.Attributes[notice.SenderKey] != sender || e.TraceParent != tp {
+		t.Fatalf("line %+v, event trace %q", r, e.TraceParent)
+	}
+	// With no trace in the context the message starts one, the same in its event and its line.
+	n, out = shop(nil)
+	e, err = n.Show(context.Background(), sender, notice.Note{Text: "Card 12 moved", Meaning: notice.Info})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !trace.Valid(e.TraceParent) || lines(t, out)[0].Attributes[logs.TraceParentKey] != e.TraceParent {
+		t.Fatalf("event trace %q, line %s", e.TraceParent, out)
+	}
+}
+
+func TestANoteTheContractRefusesIsShownNowhere(t *testing.T) {
+	n, out := shop(nil)
+	for _, note := range []notice.Note{
+		{Meaning: notice.Info},
+		{Text: "Card 12", Meaning: "Not A Word"},
+		{Text: "Remove card 12?", Meaning: notice.Question},
+		{Text: "Card 12", Meaning: notice.Info, Question: json.RawMessage(`{}`)},
+	} {
+		if _, err := n.Show(context.Background(), sender, note); err == nil {
+			t.Errorf("%+v taken", note)
+		}
+	}
+	if out.Len() != 0 {
+		t.Fatalf("logged %s", out)
+	}
+}
+
+// serving is a shop with live events on and its history route, behind serve's guard, logging to the file it answers.
+func serving(t *testing.T) (notice.Notices, string, string) {
+	t.Helper()
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	servers := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
+	if err := os.MkdirAll(servers, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(servers, "token"), []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := features.New([]features.Feature{events.Feature}, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return nil, nil }})
+	if err := events.Attach(list, events.Config{Product: "shop", Thing: "main", Catalog: []string{"shop." + notice.ShownType}, Heartbeat: 20 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	if err := list.Set(events.Feature.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "shop.log")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	n := notice.Notices{Product: "shop", Log: logs.New(f, "shop", "1.0.0"), Events: list}
+	h, err := app.Handler(serve.Site{Routes: []serve.Route{n.Route(path)}, Features: list}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return n, srv.URL, path
+}
+
+func get(t *testing.T, ctx context.Context, url string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: %d", url, resp.StatusCode)
+	}
+	return resp
+}
+
+func TestEachMessageIsSentAsNoticeShown(t *testing.T) {
+	n, url, _ := serving(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	resp := get(t, ctx, url+events.Path)
+	defer resp.Body.Close()
+	sent, err := n.Show(trace.With(ctx, tp), sender, notice.Note{Text: "Card 12 moved", Meaning: notice.Success})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(resp.Body)
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("the stream ended: %v", err)
+		}
+		if data, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "data: "); ok {
+			var e events.Event
+			if err := json.Unmarshal([]byte(data), &e); err != nil {
+				t.Fatal(err)
+			}
+			if e.Type != "shop.notice.shown" || e.ID != sent.ID || e.TraceParent != tp || e.Source != "/shop/main" {
+				t.Fatalf("event %s, want the one sent, %s", data, sent.ID)
+			}
+			if err := contracts.Validate("mankit/v5/notice.shown.schema.json", []byte(data)); err != nil {
+				t.Fatalf("%v\n%s", err, data)
+			}
+			return
+		}
+	}
+}
+
+func TestTheHistoryIsReadFromTheLog(t *testing.T) {
+	n, url, path := serving(t)
+	ctx := trace.With(context.Background(), tp)
+	first, err := n.Show(ctx, sender, notice.Note{Text: "Card 12 moved", Meaning: notice.Success})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Log.Info("an app's own line, no message")
+	second, err := n.Show(ctx, sender, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := notice.History(path, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].ID != second.ID || list[1].ID != first.ID {
+		t.Fatalf("history %+v, want the two messages newest first", list)
+	}
+	if s := shownOf(t, list[0]); s.Meaning != "blabla" || s.Kind != notice.KindStandard || list[0].TraceParent != tp {
+		t.Fatalf("read back as %+v", s)
+	}
+	resp := get(t, context.Background(), url+notice.Path)
+	defer resp.Body.Close()
+	var body bytes.Buffer
+	if _, err := body.ReadFrom(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.Validate("mankit/v5/notice-list.schema.json", body.Bytes()); err != nil {
+		t.Fatalf("%v\n%s", err, body.Bytes())
+	}
+	var answer struct {
+		Kind string
+		Data []events.Event
+	}
+	if err := json.Unmarshal(body.Bytes(), &answer); err != nil || answer.Kind != notice.Kind || len(answer.Data) != 2 || answer.Data[0].ID != second.ID {
+		t.Fatalf("answer %s (%v)", body.Bytes(), err)
+	}
+}
+
+func TestNoLogYetIsAnEmptyHistory(t *testing.T) {
+	list, err := notice.History(filepath.Join(t.TempDir(), "shop.log"), "shop")
+	if err != nil || list == nil || len(list) != 0 {
+		t.Fatalf("history %v (%v), want empty", list, err)
+	}
+}
+
+func TestAFallbackANewWordMapsIsTakenAndABadOneIsSaid(t *testing.T) {
+	k, _ := settings.Find(notice.Keys, notice.FallbackKey)
+	if k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
+		t.Fatal("the fallback takes a lowercase word, and only one")
+	}
+	n, out := shop(map[string]string{notice.FallbackKey: "harvest", notice.ShowKey("harvest"): notice.KindToast})
+	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindToast {
+		t.Fatalf("shown as %+v, want harvest's toast", s)
+	}
+	r := lines(t, out)[0]
+	if r.Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as harvest" || r.Attributes[notice.TextKey] != "Card 12 is blocked" {
+		t.Fatalf("line %q %v, want the note's text in %s", r.Body, r.Attributes, notice.TextKey)
+	}
+	// A fallback no notify.as.<word>.show maps is said on a line of its own, and warning's display is taken.
+	n, out = shop(map[string]string{notice.FallbackKey: "harvest"})
+	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindStandard {
+		t.Fatalf("shown as %+v, want warning's standard", s)
+	}
+	recs := lines(t, out)
+	if len(recs) != 2 || recs[0].SeverityText != "WARN" || recs[0].Body != "notify.as.fallback is 'harvest', which no notify.as.<word>.show maps; shown as warning" ||
+		recs[1].Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as warning" {
+		t.Fatalf("lines %+v", recs)
+	}
+	// With the fallback unset and warning's own mapping to no kind, the line names notify.as.warning.show and says standard, what it is shown as.
+	n, out = shop(map[string]string{notice.ShowKey(notice.Warning): "popup"})
+	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindStandard {
+		t.Fatalf("shown as %+v, want standard", s)
+	}
+	recs = lines(t, out)
+	if len(recs) != 2 || recs[0].Body != "notify.as.warning.show is 'popup', which is no display kind; shown as standard" ||
+		recs[1].Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as standard" {
+		t.Fatalf("lines %+v", recs)
+	}
+}
+
+func TestAFallbackNoShowKeyMapsIsRefusedAndTheLastGoodKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop", "config.yaml")
+	for text, want := range map[string]string{
+		"notify.as.fallback: info\n":                                   "",
+		"notify.as.fallback: harvest\nnotify.as.harvest.show: toast\n": "",
+		"notify.as.fallback: harvest\n":                                "line 1: notify.as.fallback is \"harvest\", which is not one of question, success, info, warning, error",
+		"notify.as.fallback: harvest\nnotify.as.harvest.show: popup\n": "line 1: notify.as.fallback",
+		"notify.as.info.show: popup\n":                                 "line 1: notify.as.info.show: \"popup\" is not one of",
+	} {
+		err := notice.Check(path, []byte(text))
+		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
+		}
+	}
+	door := settings.Door{Path: func() string { return path }, Check: notice.Check}
+	if err := door.Set(notice.Keys, notice.FallbackKey, notice.Info); err != nil {
+		t.Fatal(err)
+	}
+	if err := door.Set(notice.Keys, notice.FallbackKey, "harvest"); err == nil {
+		t.Fatal("a fallback no notify.as.<word>.show maps was taken")
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "notify.as.fallback: info") {
+		t.Fatalf("config %q (%v), want the last good fallback, info", b, err)
+	}
+}
+
+func TestTheUndoAfterArrangeTakesItsKindsPlaceAndTheToastTime(t *testing.T) {
+	for _, name := range []string{notice.UndoKindKey, notice.UndoPlaceKey, notice.UndoTimeKey} {
+		if _, ok := settings.Find(notice.Keys, name); !ok {
+			t.Fatalf("no key %s", name)
+		}
+	}
+	for _, c := range []struct {
+		set               map[string]string
+		kind, place, time string
+	}{
+		{nil, notice.KindToast, "bottom-right", "10s"},
+		{map[string]string{notice.PlaceKey(notice.KindToast): "top-right", notice.TimeKey: "5s"}, notice.KindToast, "top-right", "5s"},
+		{map[string]string{notice.UndoPlaceKey: "top-center", notice.UndoTimeKey: "15s"}, notice.KindToast, "top-center", "15s"},
+		{map[string]string{notice.UndoKindKey: notice.KindStandard}, notice.KindStandard, "bottom-right", ""},
+		{map[string]string{notice.UndoKindKey: notice.KindQuestion, notice.UndoTimeKey: "15s"}, notice.KindQuestion, "center", ""},
+		{map[string]string{notice.UndoPlaceKey: "nowhere", notice.UndoTimeKey: "500ms"}, notice.KindToast, "bottom-right", "10s"},
+	} {
+		n, _ := shop(c.set)
+		if kind, place, time := n.Undo(); kind != c.kind || place != c.place || time != c.time {
+			t.Errorf("%v: %s %s %s, want %s %s %s", c.set, kind, place, time, c.kind, c.place, c.time)
+		}
+	}
+}
+
+// eventShape is an event without what differs from one message to the next, its id and time.
+func eventShape(e events.Event) events.Event {
+	e.ID, e.Time = "", time.Time{}
+	return e
+}
+
+// With live events off, or no feature list, a message's event is built as the live one is, so the history keeps one shape.
+func TestAMessageWithLiveEventsOffIsTheEventALiveOneIs(t *testing.T) {
+	n, _, _ := serving(t)
+	ctx := trace.With(context.Background(), tp)
+	note := notice.Note{Text: "Card 12 moved", Meaning: notice.Success}
+	live, err := n.Show(ctx, sender, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Events.Set(events.Feature.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	off, err := n.Show(ctx, sender, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shownOf(t, off)
+	if !reflect.DeepEqual(eventShape(off), eventShape(live)) || off.ID == live.ID {
+		t.Fatalf("off %+v\nlive %+v", off, live)
+	}
+	n.Events = nil
+	none, err := n.Show(ctx, sender, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shownOf(t, none)
+	want := eventShape(live)
+	want.Source = "/shop/shop"
+	if !reflect.DeepEqual(eventShape(none), want) {
+		t.Fatalf("no list %+v\nlive %+v", none, live)
+	}
+}
+
+// writeLog is a logger of the shop writing to the file at path.
+func writeLog(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// The history reads the files rotated from the log, oldest first, and keeps a message read twice once, as a rotation while it reads can give.
+func TestTheHistoryReadsTheRotatedFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop.log")
+	n := notice.Notices{Product: "shop"}
+	var shown []events.Event
+	for i, p := range []string{path + ".2", path + ".1", path} {
+		f := writeLog(t, p)
+		n.Log = logs.New(f, "shop", "1.0.0")
+		e, err := n.Show(context.Background(), sender, notice.Note{Text: fmt.Sprintf("Card %d moved", i), Meaning: notice.Info})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown = append(shown, e)
+	}
+	// The newest file holds the message of .1 again, as a rename between listing and reading gives.
+	again, err := os.ReadFile(path + ".1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(again); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	list, err := notice.History(path, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 || list[0].ID != shown[2].ID || list[1].ID != shown[1].ID || list[2].ID != shown[0].ID {
+		t.Fatalf("history %+v, want the three messages newest first, once each", list)
+	}
+}
+
+// A message whose text quotes a secret is kept without it, and History still reads it back as the event answered.
+func TestTheHistoryReadsAMessageAfterRedaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop.log")
+	n := notice.Notices{Product: "shop", Log: logs.New(writeLog(t, path), "shop", "1.0.0")}
+	e, err := n.Show(context.Background(), sender, notice.Note{Text: "Card 12 failed: Authorization: Bearer tok-invented-notice-0070", Meaning: notice.Error,
+		Details: &notice.Details{Detail: "https://ann:pw-invented-0071@shop.example/cards/12"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"tok-invented-notice-0070", "pw-invented-0071"} {
+		if bytes.Contains(b, []byte(secret)) || bytes.Contains(e.Data, []byte(secret)) {
+			t.Fatalf("%s kept: %s", secret, b)
+		}
+	}
+	list, err := notice.History(path, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != e.ID || string(list[0].Data) != string(e.Data) {
+		t.Fatalf("history %+v, want %+v", list, e)
+	}
+	if s := shownOf(t, list[0]); s.Details == nil || s.Details.Detail != "https://shop.example/cards/12" {
+		t.Fatalf("read back as %+v", s)
+	}
+}

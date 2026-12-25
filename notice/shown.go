@@ -1,0 +1,302 @@
+package notice
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"go.naywee.com/mankit/v5/events"
+	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/trace"
+)
+
+// The meanings a sender gives a message (contracts mankit/v5 notice); a word beyond them is still shown, as the fallback meaning.
+const (
+	Question = "question"
+	Success  = "success"
+	Info     = "info"
+	Warning  = "warning"
+	Error    = "error"
+)
+
+// The display kinds, the module's own words that no sender names: a question waits for its answer, a toast leaves after its time, a standard stays until closed.
+const (
+	KindQuestion = "question"
+	KindToast    = "toast"
+	KindStandard = "standard"
+)
+
+var (
+	meanings = []string{Question, Success, Info, Warning, Error}
+	kinds    = []string{KindQuestion, KindToast, KindStandard}
+	places   = []string{"center", "top-center", "top-right", "bottom-right", "bottom-left"}
+)
+
+// Keys are the notify settings every app adds to its own, the one home of their defaults (contracts mankit/v5 app-config); notify.as.<word>.show for a new word is read by its name alone, as no list can hold every word.
+// The Undo after Arrange's place and time default to its kind's place and to notify.toast.time, which Undo resolves.
+var Keys = []settings.Key{
+	showKey(Question, KindQuestion),
+	showKey(Success, KindToast),
+	showKey(Info, KindToast),
+	showKey(Warning, KindStandard),
+	showKey(Error, KindStandard),
+	{Name: FallbackKey, Default: Warning, Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
+	placeKey(KindQuestion, "center"),
+	placeKey(KindToast, "bottom-right"),
+	{Name: TimeKey, Default: "10s", Help: "how long a toast stays before it leaves", Loaded: true, Check: checkTime},
+	placeKey(KindStandard, "bottom-right"),
+	{Name: UndoKindKey, Default: KindToast, Values: kinds, Help: "how the Undo after Arrange is shown", Loaded: true},
+	{Name: UndoPlaceKey, Values: places, Help: "where the Undo after Arrange is shown; empty is the place of its kind, notify.<kind>.place", Loaded: true},
+	{Name: UndoTimeKey, Help: "how long the Undo after Arrange stays when it is a toast; empty is notify.toast.time", Loaded: true, Check: checkTime},
+}
+
+// FallbackKey and TimeKey are the keys of the fallback meaning and of a toast's time.
+const (
+	FallbackKey = "notify.as.fallback"
+	TimeKey     = "notify.toast.time"
+)
+
+// UndoKindKey, UndoPlaceKey and UndoTimeKey are the keys of how, where and how long the Undo after Arrange shows.
+const (
+	UndoKindKey  = "notify.arrange.undo.kind"
+	UndoPlaceKey = "notify.arrange.undo.place"
+	UndoTimeKey  = "notify.arrange.undo.time"
+)
+
+// ShowKey is the key that maps meaning to a display kind, notify.as.<meaning>.show.
+func ShowKey(meaning string) string { return "notify.as." + meaning + ".show" }
+
+// PlaceKey is the key of where a kind shows, notify.<kind>.place.
+func PlaceKey(kind string) string { return "notify." + kind + ".place" }
+
+func showKey(meaning, kind string) settings.Key {
+	return settings.Key{Name: ShowKey(meaning), Default: kind, Values: kinds, Help: "how a message meant as " + meaning + " is shown", Loaded: true}
+}
+
+func placeKey(kind, place string) settings.Key {
+	return settings.Key{Name: PlaceKey(kind), Default: place, Values: places, Help: "where a " + kind + " is shown on the page", Loaded: true}
+}
+
+// checkTime is a duration key's Check: settings.Duration, the contracts' form above zero, refused with ADR-S21's reasons as the queue's keys are.
+func checkTime(k settings.Key, value string) error {
+	_, err := settings.Duration(k, value)
+	return err
+}
+
+// checkWord is FallbackKey's Check: a word of the meanings' form; whether a notify.as.<word>.show maps it is Check's, which sees the whole file, as a key's Check sees no other key.
+func checkWord(k settings.Key, value string) error {
+	if !settings.Word(value) {
+		return problem.Fail(problem.TypeRefused, "wrong_type", fmt.Sprintf("%s is %q, not a lowercase word such as %s", k.Name, value, k.Default))
+	}
+	return nil
+}
+
+// Check refuses text, a whole config.yaml about to be written at path, in either form, where a notify key holds a value Set would refuse (settings.CheckText),
+// or notify.as.fallback is a meaning the app cannot show: not one of the five meanings, and no notify.as.<word>.show in text maps it to a display kind (contracts mankit/v5 app-config), naming the line.
+// An app's config door check (settings.Door.Check) calls it, as it does settings.CheckText, so a write it refuses writes nothing and the last good value stays in effect.
+func Check(path string, text []byte) error {
+	if err := settings.CheckText(path, text, Keys); err != nil {
+		return err
+	}
+	doc, err := configdoc.Parse(path, text)
+	if err != nil {
+		return err
+	}
+	m := configdoc.Keys(doc.Content[0])
+	if m == nil {
+		return nil
+	}
+	v := configdoc.Lookup(m, FallbackKey)
+	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || slices.Contains(meanings, v.Value) {
+		return nil
+	}
+	if show := configdoc.Lookup(m, ShowKey(v.Value)); show != nil && show.Kind == yaml.ScalarNode && slices.Contains(kinds, show.Value) {
+		return nil
+	}
+	return fmt.Errorf("%s: line %d: %s is %q, which is not one of %s and which no %s maps to one of %s",
+		path, v.Line, FallbackKey, v.Value, strings.Join(meanings, ", "), ShowKey(v.Value), strings.Join(kinds, ", "))
+}
+
+// Note is what a sender hands the module (contracts mankit/v5 notice): plain text, a meaning and, when it has any, technical details; its trace comes with the sender's context.
+type Note struct {
+	Text    string   `json:"text"`
+	Meaning string   `json:"meaning"`
+	Details *Details `json:"details,omitempty"`
+	// Question is the change waiting for the person's yes, as question/v2's data; given exactly when Meaning is Question.
+	Question json.RawMessage `json:"question,omitempty"`
+}
+
+// Details are a message's technical details, four of problem/v2's fields, shown only in its closed Technical details part.
+type Details struct {
+	Type   string          `json:"type,omitempty"`
+	Reason string          `json:"reason,omitempty"`
+	Detail string          `json:"detail,omitempty"`
+	At     []problem.Place `json:"at,omitempty"`
+}
+
+// Shown is a message as the page shows it, the data of <product>.notice.shown (contracts mankit/v5 notice.shown): the note and the display the settings gave it.
+type Shown struct {
+	Note
+	Kind  string `json:"kind"`
+	Place string `json:"place"`
+	Time  string `json:"time,omitempty"` // a toast's alone
+}
+
+// ShownType ends the type of the event each message shown sends, <product>.notice.shown.
+const ShownType = "notice.shown"
+
+// SenderKey, NoticeKey and TextKey are the attributes of a message's log line: who sent it, the notice.shown event that History reads back, and, on a line about a fallback, the note's text.
+const (
+	SenderKey = "sender"
+	NoticeKey = "notice"
+	TextKey   = "text"
+)
+
+// Notices is the notification module of an app's server: it decides how a sender's message shows, tells the page, and writes it to the log, where the bell's history is read.
+type Notices struct {
+	Product string // the product ID, the first part of the event's type
+	// Settings is the value in effect of a notify key (Keys, or notify.as.<word>.show), as the app reads them in G-STACK-19's order; "" or nil takes the default.
+	Settings func(key string) string
+	Log      *slog.Logger   // the app's logger (logs.New): every message shown is one line in it
+	Events   *features.List // the app's feature list, whose live events tell the page (events.Tell); nil tells none, and the event is built as events builds it all the same
+}
+
+// Show shows the person note from sender, such as a rule's name: the settings map its meaning to a display kind, and a meaning they do not map,
+// or map to no kind the module has, takes the fallback meaning's display and is logged as such. The message goes to the page as <product>.notice.shown
+// and to the log as one line, both under ctx's trace, or a new one when ctx carries none, so its Technical details, event and log line share one id.
+// It answers the event; a note the contract refuses (empty text, a meaning not of its form, a question given or missing against its meaning) is refused and shown nowhere.
+func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Event, error) {
+	switch {
+	case note.Text == "":
+		return events.Event{}, problem.Fail(problem.TypeRefused, "empty", "a notice needs a text")
+	case !settings.Word(note.Meaning):
+		return events.Event{}, problem.Fail(problem.TypeRefused, "wrong_type", fmt.Sprintf("a notice's meaning is %q, not a lowercase word", note.Meaning))
+	case (note.Meaning == Question) != (len(note.Question) > 0):
+		return events.Event{}, problem.Fail(problem.TypeRefused, "out_of_range", "a notice carries a question exactly when its meaning is question")
+	}
+	if trace.Of(ctx) == "" {
+		ctx = trace.With(ctx, trace.New())
+	}
+	shown, fell := n.display(note)
+	e, _, err := events.Tell(ctx, n.Events, n.Product+"."+ShownType, "notice", shown)
+	if err != nil {
+		return events.Event{}, err
+	}
+	if n.Log == nil {
+		return e, nil
+	}
+	if fell != nil && fell.key != "" {
+		why := "which no notify.as.<word>.show maps"
+		if fell.key != FallbackKey {
+			why = "which is no display kind"
+		}
+		n.Log.Log(ctx, slog.LevelWarn, fmt.Sprintf("%s is '%s', %s; shown as %s", fell.key, fell.value, why, fell.meaning), slog.String(SenderKey, sender))
+	}
+	level, body, attrs := slog.LevelInfo, note.Text, []any{slog.String(SenderKey, sender), slog.Any(NoticeKey, e)}
+	switch {
+	case fell != nil:
+		level, body = slog.LevelWarn, fmt.Sprintf("no mapping for '%s' from %s, shown as %s", note.Meaning, sender, fell.meaning)
+		attrs = append(attrs, slog.String(TextKey, note.Text))
+	case note.Meaning == Warning:
+		level = slog.LevelWarn
+	case note.Meaning == Error:
+		level = slog.LevelError
+	}
+	n.Log.Log(ctx, level, body, attrs...)
+	return e, nil
+}
+
+// fallen is how a message the settings do not map fell back: the meaning whose display it took, or standard when none maps, and, when the fallback maps to no kind,
+// the key that failed and its value: notify.as.fallback, a word no notify.as.<word>.show maps, or that word's notify.as.<word>.show, set to no kind.
+type fallen struct {
+	meaning string
+	key     string
+	value   string
+}
+
+// display is note shown as the settings say, and, when they do not map its meaning, how it fell back: to the fallback meaning's kind,
+// else, when the fallback maps to no kind, to its default's, else standard.
+func (n Notices) display(note Note) (Shown, *fallen) {
+	kind, mapped := n.kind(note.Meaning)
+	var fell *fallen
+	if !mapped {
+		fell = &fallen{meaning: n.setting(FallbackKey)}
+		if kind, mapped = n.kind(fell.meaning); !mapped {
+			fell.key, fell.value = FallbackKey, fell.meaning
+			if v := n.setting(ShowKey(fell.meaning)); v != "" {
+				fell.key, fell.value = ShowKey(fell.meaning), v
+			}
+			k, _ := settings.Find(Keys, FallbackKey)
+			fell.meaning = k.Default
+			if kind, mapped = n.kind(k.Default); !mapped {
+				kind, fell.meaning = KindStandard, KindStandard
+			}
+		}
+	}
+	shown := Shown{Note: note, Kind: kind}
+	shown.Place, shown.Time = n.look(kind, PlaceKey(kind), TimeKey)
+	return shown, fell
+}
+
+// Undo is how the Undo after Arrange shows as the settings say, the one home of its derived defaults: its kind (notify.arrange.undo.kind), its place, the kind's place when
+// notify.arrange.undo.place is unset, and, a toast's alone, its time, notify.toast.time when notify.arrange.undo.time is unset.
+func (n Notices) Undo() (kind, place, time string) {
+	kind = n.value(UndoKindKey, kinds)
+	place, time = n.look(kind, UndoPlaceKey, UndoTimeKey)
+	return kind, place, time
+}
+
+// look is where kind shows and, a toast's alone, how long: placeKey's and timeKey's settings when they are good, else the kind's place and notify.toast.time; a value the app should have refused never reaches the page.
+func (n Notices) look(kind, placeKey, timeKey string) (place, time string) {
+	place = n.value(PlaceKey(kind), places)
+	if v := n.setting(placeKey); slices.Contains(places, v) {
+		place = v
+	}
+	if kind != KindToast {
+		return place, ""
+	}
+	for _, key := range []string{timeKey, TimeKey} {
+		k, _ := settings.Find(Keys, key)
+		if v := n.setting(key); v != "" {
+			if _, err := settings.Duration(k, v); err == nil {
+				return place, v
+			}
+		}
+	}
+	k, _ := settings.Find(Keys, TimeKey)
+	return place, k.Default
+}
+
+// kind is the display kind meaning is mapped to, and whether it is one the module has.
+func (n Notices) kind(meaning string) (string, bool) {
+	kind := n.setting(ShowKey(meaning))
+	return kind, slices.Contains(kinds, kind)
+}
+
+// value is key's setting when it is one of allowed, else its default: a value the app should have refused never reaches the page.
+func (n Notices) value(key string, allowed []string) string {
+	if v := n.setting(key); slices.Contains(allowed, v) {
+		return v
+	}
+	k, _ := settings.Find(Keys, key)
+	return k.Default
+}
+
+// setting is key's value in effect, its default when unset.
+func (n Notices) setting(key string) string {
+	if n.Settings != nil {
+		if v := n.Settings(key); v != "" {
+			return v
+		}
+	}
+	k, _ := settings.Find(Keys, key)
+	return k.Default
+}
