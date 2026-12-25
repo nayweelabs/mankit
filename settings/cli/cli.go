@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
+	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/serve"
@@ -188,17 +190,40 @@ func setConfig(a serve.App, keys []settings.Key, d settings.Door, short string) 
 	return c
 }
 
-// printList prints rows as ListKind, or as an aligned table under the file's path.
+// printList prints rows as ListKind, or as an aligned table under the file's path, a heading line over each group of keys (settings.Group).
 func printList(w io.Writer, out serve.Printer, path string, rows []settings.Row) error {
 	return out.Print(w, "", ListKind, List{File: path, Rows: rows}, func(tw io.Writer) {
 		fmt.Fprintf(w, "file: %s\n", path)
-		fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tHELP")
-		for _, r := range rows {
+		cells := [][4]string{{"KEY", "VALUE", "SOURCE", "HELP"}}
+		names := make([]string, len(rows))
+		for i, r := range rows {
 			value := r.Value
 			if r.Redacted && value != "" {
 				value = settings.Hidden // a key named like a secret, as the v5 answer and the diagnostics report leave it out
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, value, r.Source, r.Help)
+			cells = append(cells, [4]string{"  " + r.Key, value, r.Source, r.Help})
+			names[i] = r.Key
+		}
+		var width [3]int
+		for _, c := range cells {
+			for i := range width {
+				width[i] = max(width[i], runewidth.StringWidth(c[i]))
+			}
+		}
+		line := func(c [4]string) {
+			s := ""
+			for i := range width {
+				s += runewidth.FillRight(c[i], width[i]) + "  "
+			}
+			fmt.Fprintln(tw, strings.TrimRight(s+c[3], " "))
+		}
+		line(cells[0])
+		groups, members := settings.Grouped(names)
+		for g, name := range groups {
+			fmt.Fprintln(tw, name)
+			for _, i := range members[g] {
+				line(cells[i+1])
+			}
 		}
 	})
 }
