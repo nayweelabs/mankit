@@ -380,7 +380,7 @@ func (a App) choose(name string, next http.Handler) http.Handler {
 			a.writeRefusal(w, r, http.StatusNotAcceptable, name, fallback, err)
 			return
 		}
-		// Each request gets its own trace here, so a handler's events and its change's share one (Trace).
+		// Each request gets its trace here, its headers' or its context's, so a handler's events and its change's share one (Trace, TraceOf).
 		next.ServeHTTP(w, withTrace(r.WithContext(context.WithValue(r.Context(), stateKey{}, state{app: a, name: name, contract: contract}))))
 	})
 }
