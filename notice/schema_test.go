@@ -99,19 +99,83 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 			t.Errorf("ShowKey(%q) is %q, which the schema's %s does not take", m, notice.ShowKey(m), keyForm)
 		}
 	}
-	if form.MatchString(notice.FallbackKey) || form.MatchString(notice.ShowKey("Not A Word")) {
+	if form.MatchString(notice.ShowKey("Not A Word")) {
 		t.Errorf("the schema's %s takes a key that is no notify.as.<word>.show", keyForm)
 	}
+	// notify.as.fallback.show has the pattern's form; the schema refuses it by its propertyNames not const alone.
+	if err := validateSpec(map[string]any{notice.ShowKey("fallback"): notice.KindToast}); err == nil {
+		t.Errorf("the schema takes %s, but fallback is no meaning word", notice.ShowKey("fallback"))
+	}
 
+	// Each notify key's form in the schema is the one Keys gives it: a display kind its Values, a place word Values of that word's form, a duration or the fallback word a Check.
 	kind, _ := defs["displayKind"].(map[string]any)
 	kinds := sortedStrings(t, kind["enum"], "$defs.displayKind enum")
-	for _, name := range []string{notice.ShowKey(notice.Question), notice.UndoKindKey} {
-		k, _ := settings.Find(notice.Keys, name)
-		values := slices.Sorted(slices.Values(k.Values))
-		if !slices.Equal(values, kinds) {
-			t.Errorf("%s takes %v, the schema's display kinds are %v", name, values, kinds)
+	place, _ := defs["placeWord"].(map[string]any)
+	placeForm := regexp.MustCompile(place["pattern"].(string))
+	var placeWords []string
+	for name, p := range props {
+		if !strings.HasPrefix(name, "notify.") {
+			continue
+		}
+		k, ok := settings.Find(notice.Keys, name)
+		if !ok {
+			continue
+		}
+		m, _ := p.(map[string]any)
+		ref, _ := m["$ref"].(string)
+		switch {
+		case ref == "#/$defs/displayKind":
+			if values := slices.Sorted(slices.Values(k.Values)); !slices.Equal(values, kinds) || k.Check != nil {
+				t.Errorf("%s takes %v and a check %v; the schema gives it the display kinds %v alone", name, values, k.Check != nil, kinds)
+			}
+		case ref == "#/$defs/placeWord":
+			if len(k.Values) == 0 || k.Check != nil {
+				t.Errorf("%s has no known place words, or a check; the schema gives it a place word", name)
+			}
+			if placeWords == nil {
+				placeWords = k.Values
+			}
+			if !slices.Equal(k.Values, placeWords) {
+				t.Errorf("%s takes %v, another place key %v; every place word key takes the same places", name, k.Values, placeWords)
+			}
+			for _, v := range k.Values {
+				if !placeForm.MatchString(v) || slices.Contains(kinds, v) {
+					t.Errorf("%s takes %q, which is no place word of the schema's %s, or is a display kind", name, v, placeForm)
+				}
+			}
+		case isDuration(m):
+			if len(k.Values) != 0 || k.Check == nil || k.Check(k, "1.5s") != nil || k.Check(k, "500ms") == nil {
+				t.Errorf("%s is no duration check; the schema gives it a duration", name)
+			}
+		case name == notice.FallbackKey && ref == "" && m["pattern"] != nil:
+			if len(k.Values) != 0 || k.Check == nil || k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
+				t.Errorf("%s is no word check; the schema gives it the meaning word", name)
+			}
+		default:
+			t.Errorf("%s has a form in the schema this test does not know: %v", name, m)
 		}
 	}
+}
+
+// isDuration is a property that is null or mankit/v1 queue-settings' wait.value, the contracts' duration.
+func isDuration(p map[string]any) bool {
+	anyOf, _ := p["anyOf"].([]any)
+	for _, branch := range anyOf {
+		m, _ := branch.(map[string]any)
+		if ref, _ := m["$ref"].(string); strings.HasSuffix(ref, "mankit/v1/queue-settings.schema.json#/$defs/data/properties/wait/properties/value") {
+			return true
+		}
+	}
+	return false
+}
+
+// validateSpec is contracts.Validate of an app's config whose spec is spec, against mankit/v5 app-config.
+func validateSpec(spec map[string]any) error {
+	doc, err := json.Marshal(map[string]any{"apiVersion": "naywee/shop/config/v1", "kind": "Config", "metadata": map[string]any{"id": "shop"}, "spec": spec})
+	if err != nil {
+		return err
+	}
+	return contracts.Validate(appConfig, doc)
 }
 
 // Every default of Keys is a value the schema takes.
@@ -122,11 +186,7 @@ func TestKeysDefaultsMeetTheAppConfig(t *testing.T) {
 			spec[k.Name] = k.Default
 		}
 	}
-	doc, err := json.Marshal(map[string]any{"apiVersion": "naywee/shop/config/v1", "kind": "Config", "metadata": map[string]any{"id": "shop"}, "spec": spec})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := contracts.Validate(appConfig, doc); err != nil {
+	if err := validateSpec(spec); err != nil {
 		t.Fatalf("the defaults %v: %v", spec, err)
 	}
 }
