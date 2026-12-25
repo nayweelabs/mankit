@@ -1,6 +1,9 @@
 // Package events is an app's live events: CloudEvents 1.0 in structured JSON, checked against the app's catalog,
 // sent on GET /api/events as Server-Sent Events through serve. It is a feature of its own: attached to the app's feature list,
-// it hears of each change through serve, so no handler calls it and removing it touches only the list.
+// it hears of each change through serve (Config.Causes), so a handler calls it only to tell more than its change's one event (Tell),
+// work with no request tells its events by its context (TellContext), and a Source finds changes no request made;
+// a told event shares the trace of its request, or of the work its context carries (serve.TraceOf, serve.WithTrace).
+// Removing it touches only the list and the code that tells.
 package events
 
 import (
@@ -64,6 +67,12 @@ const ReasonTooManyStreams = serve.ReasonTooManyStreams
 
 // ErrNotInCatalog is an event type the app did not declare; a program tells it by errors.Is, never by the message.
 var ErrNotInCatalog = errors.New("not in the app's event catalog")
+
+// ErrNotAttached is a feature list events was not attached to (Attach), so Tell has no broker to send through; a program tells it by errors.Is.
+var ErrNotAttached = errors.New("events is not attached to the feature list")
+
+// ErrNotAThing is a thing events does not take, as Tell refuses it: more than 64 characters, only dots, or other than letters, digits, '.', '_' and '-'; a program tells it by errors.Is.
+var ErrNotAThing = errors.New("a thing events does not take (at most 64 letters, digits, '.', '_' and '-', not only dots)")
 
 // Config is what an app tells events about itself.
 type Config struct {
@@ -231,9 +240,90 @@ func (b *broker) Changed(a serve.Answered) {
 	if a.Request != nil {
 		who = actor.Of(a.Request.Context())
 	}
-	if err := b.publish(a.Request, source, c.Type, a.Route.Changes.ID(a.Data), data, who); err != nil {
+	tp, ts := serve.Trace(a.Request)
+	if err := b.publish(tp, ts, source, c.Type, a.Route.Changes.ID(a.Data), data, who); err != nil {
 		fmt.Fprintf(b.log, "events: %s from %s was not sent: %v\n", c.Type, a.Route.Pattern, err)
 	}
+}
+
+// Tell sends the catalog event f while answering r, for a handler whose change is more than one route's one event (Config.Causes), such as one event per step, of any type in the catalog.
+// It goes through the broker as a change's event does: numbered, kept, sent to every open stream, its data redacted, and a gapped event in its place when it cannot be built, which Tell answers as an error.
+// It is traced by r as a change's event is: r's traceparent and tracestate, or when r has none valid, the one new trace serve made for r on its first use (serve.Trace),
+// so every Tell in one request and the change's own event share one trace. The actor is r's (actor.Of) unless f.Actor names one; the source is f.Thing's, else ThingFor(r)'s, else Thing's.
+// It refuses a type not in the catalog (ErrNotInCatalog), a thing events does not take (ErrNotAThing), and a list events was not attached to (ErrNotAttached).
+// While the feature is off or broken it sends nothing and answers nil, as a change is Skipped: every stream that comes back gets the gapped event.
+// A told event is sent when Tell is called, whatever the handler answers after: a handler that then fails leaves its told events sent, and only its change's own event unsent.
+// A nil r is work without a request: its event has a trace of its own, Config.Actor's actor unless f.Actor names one, and f.Thing's source, else Thing's.
+// Tell is TellContext on r's context with r's trace (serve.WithTrace), and f.Thing filled by ThingFor(r) when it is empty; ThingFor runs only for an event the checks let through.
+func Tell(list *features.List, r *http.Request, f Found) error {
+	b := brokerOf(list)
+	if r == nil {
+		return tell(nil, b, f, func() string { return "" })
+	}
+	tp, ts := serve.Trace(r)
+	return tell(serve.WithTrace(r.Context(), tp, ts), b, f, func() string { return b.thingOf(r) })
+}
+
+// TellContext sends the catalog event f for work with no request, such as a start that shows a waiting upgrade report, as Tell does for a request: checked, numbered, kept, sent to every open stream and redacted, with the same errors.
+// It is traced by ctx: serve.TraceOf(ctx) when it answers one, else one new trace for this call alone. A caller that sends several events for one piece of work gives ctx a trace first with serve.WithTrace, so they share it.
+// The actor is f.Actor when it names one, else ctx's (actor.Of: who runs the server when ctx names nobody). The source is f.Thing's; an empty f.Thing is Config.Thing's, as a Source's is, since there is no request for ThingFor to read.
+// While the feature is off or broken it sends nothing and answers nil, as Tell; a nil ctx is work with no context, with a trace of its own and Config.Actor's actor, as a nil r's Tell, and never panics.
+func TellContext(ctx context.Context, list *features.List, f Found) error {
+	return tell(ctx, brokerOf(list), f, func() string { return "" })
+}
+
+// tell is Tell and TellContext: it checks f, then sends it traced by ctx. thing names the source of an empty f.Thing, and runs only once the checks let f through.
+// The actor is one rule, a change's: f.Actor when it names one, else ctx's (actor.Of), else with no ctx at all Config.Actor's, the broker's actor.
+func tell(ctx context.Context, b *broker, f Found, thing func() string) error {
+	if b == nil {
+		return ErrNotAttached
+	}
+	if !slices.Contains(b.cfg.Catalog, f.Type) {
+		return fmt.Errorf("events: %s: %w", f.Type, ErrNotInCatalog)
+	}
+	if f.Thing != "" && !validThing(f.Thing) {
+		return fmt.Errorf("events: %s is about %q: %w", f.Type, f.Thing, ErrNotAThing)
+	}
+	if !b.served() {
+		b.forget()
+		return nil
+	}
+	if f.Thing == "" {
+		f.Thing = thing()
+	}
+	source := b.source
+	if f.Thing != "" {
+		source = "/" + b.cfg.Product + "/" + f.Thing
+	}
+	who := f.Actor
+	if who.Name == "" {
+		who = b.actor
+		if ctx != nil {
+			who = actor.Of(ctx)
+		}
+	}
+	tp, ts, ok := serve.TraceOf(ctx)
+	if !ok {
+		tp, ts = serve.Trace(nil)
+	}
+	if err := b.publish(tp, ts, source, f.Type, f.Subject, f.Data, who); err != nil {
+		return fmt.Errorf("events: %s was not sent: %w", f.Type, err)
+	}
+	return nil
+}
+
+// brokerOf is the broker attached to list, nil when events is not.
+func brokerOf(list *features.List) *broker {
+	if list == nil {
+		return nil
+	}
+	for _, p := range list.Parts() {
+		if p.ID == Feature.ID {
+			b, _ := p.Part.(*broker)
+			return b
+		}
+	}
+	return nil
 }
 
 // Skipped forgets everything: a change went by while the feature was off, so every stream that comes back gets the gapped event.
@@ -248,21 +338,21 @@ func (b *broker) served() bool {
 	return err == nil && on
 }
 
-// publish builds the event typ about subject with data, traced by the request that caused it, and sends it to every open stream.
+// publish builds the event typ about subject with data, traced by tp and ts, the trace of the work that caused it, and sends it to every open stream.
 // An event that cannot be built takes its place as a gapped event.
-func (b *broker) publish(r *http.Request, source, typ, subject string, data any, who actor.Actor) error {
+func (b *broker) publish(tp, ts, source, typ, subject string, data any, who actor.Actor) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.publishLocked(r, source, typ, subject, data, who)
+	return b.publishLocked(tp, ts, source, typ, subject, data, who)
 }
 
 // publishLocked is publish under the lock already held.
-func (b *broker) publishLocked(r *http.Request, source, typ, subject string, data any, who actor.Actor) error {
+func (b *broker) publishLocked(tp, ts, source, typ, subject string, data any, who actor.Actor) error {
 	b.seq++
 	id := b.run + "-" + strconv.FormatUint(b.seq, 10)
 	why := "its subject is empty"
 	if subject != "" {
-		text, err := b.event(r, source, id, typ, subject, data, who)
+		text, err := b.event(tp, ts, source, id, typ, subject, data, who)
 		if err == nil {
 			b.keep(frame{id: id, text: text, seq: b.seq})
 			return nil
@@ -273,7 +363,7 @@ func (b *broker) publishLocked(r *http.Request, source, typ, subject string, dat
 	if len(b.kept) > 0 {
 		gap.LastKnown = b.kept[len(b.kept)-1].id
 	}
-	text, err := b.event(r, source, id, b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
+	text, err := b.event(tp, ts, source, id, b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
 	if err != nil {
 		return err
 	}
@@ -301,15 +391,14 @@ func (b *broker) keep(f frame) {
 	}
 }
 
-// event is one event from source as a stream frame, its data without a secret (redact.JSON), a secret key's value hidden whole, naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
-func (b *broker) event(r *http.Request, source, id, typ, subject string, data any, who actor.Actor) ([]byte, error) {
+// event is one event from source as a stream frame, traced by tp and ts (every event carries traceparent, ADR-E6), its data without a secret (redact.JSON), a secret key's value hidden whole, naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
+func (b *broker) event(tp, ts, source, id, typ, subject string, data any, who actor.Actor) ([]byte, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
 	}
 	// Scrubbed before it is kept, so neither a stream nor a replay ever sends a secret the data quotes.
 	raw = redact.JSON(raw, true)
-	tp, ts := trace(r)
 	if !b.cfg.Actor {
 		who = actor.Actor{}
 	}
@@ -326,25 +415,30 @@ func (b *broker) event(r *http.Request, source, id, typ, subject string, data an
 
 // sourceOf is the event's source: /<product>/<thing>, the thing the change is about when ThingFor names one that keeps the event names whole, else Thing.
 // A ThingFor that panics or answers a name events does not take keeps Thing, and is said once per answer.
-func (b *broker) sourceOf(r *http.Request) (source string) {
+func (b *broker) sourceOf(r *http.Request) string {
+	if thing := b.thingOf(r); thing != "" {
+		return "/" + b.cfg.Product + "/" + thing
+	}
+	return b.source
+}
+
+// thingOf is the thing ThingFor names for r when it keeps the event names whole, else empty, which is Thing.
+func (b *broker) thingOf(r *http.Request) (thing string) {
 	if b.cfg.ThingFor == nil || r == nil {
-		return b.source
+		return ""
 	}
 	defer func() {
 		if p := recover(); p != nil {
 			b.say(fmt.Sprint(p), "panicked with")
-			source = b.source
+			thing = ""
 		}
 	}()
-	thing := b.cfg.ThingFor(r)
-	if thing == "" {
-		return b.source
-	}
-	if !validThing(thing) {
+	thing = b.cfg.ThingFor(r)
+	if thing != "" && !validThing(thing) {
 		b.say(thing, "answered a thing events does not take (at most 64 letters, digits, '.', '_' and '-', not only dots):")
-		return b.source
+		return ""
 	}
-	return "/" + b.cfg.Product + "/" + thing
+	return thing
 }
 
 // maxThing is the longest thing ThingFor or a Source may name, so a source stays a short path segment.
@@ -433,7 +527,8 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 		}
 		mark := make([]byte, 4)
 		_, _ = rand.Read(mark)
-		text, err := b.event(r, source, fmt.Sprintf("%s-%d-gap-%s", b.run, oldest-1, hex.EncodeToString(mark)), b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
+		tp, ts := serve.Trace(r)
+		text, err := b.event(tp, ts, source, fmt.Sprintf("%s-%d-gap-%s", b.run, oldest-1, hex.EncodeToString(mark)), b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -553,7 +648,9 @@ func (b *broker) found(run uint64, f Found) {
 	if run != b.sourceRun || b.stopSource == nil {
 		return
 	}
-	if err := b.publishLocked(nil, source, f.Type, f.Subject, f.Data, f.Actor); err != nil {
+	// An event a Source found has no request, so it starts a trace of its own.
+	tp, ts := serve.Trace(nil)
+	if err := b.publishLocked(tp, ts, source, f.Type, f.Subject, f.Data, f.Actor); err != nil {
 		fmt.Fprintf(b.log, "events: %s from the source was not sent: %v\n", f.Type, err)
 	}
 }
@@ -592,30 +689,5 @@ func (b *broker) forget() {
 	b.run, b.seq = newRun(), 0
 	if b.hist != nil {
 		b.hist.hole(b.run)
-	}
-}
-
-var traceParentPattern = regexp.MustCompile(`^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
-
-func validTraceParent(tp string) bool {
-	return traceParentPattern.MatchString(tp) && tp[:2] != "ff" && tp[3:35] != "00000000000000000000000000000000" && tp[36:52] != "0000000000000000"
-}
-
-// trace is the W3C trace context of the request, or a new one when it has none or it is not valid: every event carries traceparent (ADR-E6).
-func trace(r *http.Request) (string, string) {
-	// An event a Source found has no request, so it starts a trace of its own.
-	if r == nil {
-		r = &http.Request{Header: http.Header{}}
-	}
-	if tp := r.Header.Get("traceparent"); validTraceParent(tp) {
-		return tp, r.Header.Get("tracestate")
-	}
-	for {
-		id := make([]byte, 24)
-		_, _ = rand.Read(id)
-		tp := "00-" + hex.EncodeToString(id[:16]) + "-" + hex.EncodeToString(id[16:]) + "-00"
-		if validTraceParent(tp) {
-			return tp, ""
-		}
 	}
 }

@@ -1,4 +1,4 @@
-// Package serve is the server every app shares: the guard, the contract, the answers, asking before a change, and serve --detach with server list, server stop and server link.
+// Package serve is the server every app shares: the guard, the contract, the answers, one trace per piece of work (Trace, TraceOf, WithTrace), asking before a change, and serve --detach with server list, server stop and server link.
 package serve
 
 import (
