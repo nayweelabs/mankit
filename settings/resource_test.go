@@ -214,3 +214,41 @@ func TestTheWriteChecksTheSecretsItPutsBack(t *testing.T) {
 		t.Fatalf("file:\n%s", got)
 	}
 }
+
+// config set of a retention key writes a whole number bare, so the file meets contracts mankit/v5 app-config, which types the keys as integers, and still meets mankit/v4's; it reads back as set.
+func TestRetentionKeysAreWrittenAsWholeNumbers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "example")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	keys := settings.Keys("example")
+	door := settings.Door{Path: func() string { return path }, Keys: keys, Schema: "mankit/v5/app-config.schema.json"}
+	for _, set := range [][2]string{{"retention.logs.days", "60"}, {"retention.events.size-mb", "300"}, {"retention.logs.days", "61"}} {
+		if err := door.Set(keys, set[0], set[1]); err != nil {
+			t.Fatalf("%s %s: %v", set[0], set[1], err)
+		}
+	}
+	if got := text(t, path); !strings.Contains(got, "retention.logs.days: 61\n") || !strings.Contains(got, "retention.events.size-mb: 300\n") {
+		t.Fatalf("not bare:\n%s", got)
+	}
+	doc := map[string]any{}
+	if err := yaml.Unmarshal([]byte(text(t, path)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(doc)
+	for _, schema := range []string{"mankit/v5/app-config.schema.json", "mankit/v4/app-config.schema.json"} {
+		if err := contracts.Validate(schema, raw); err != nil {
+			t.Errorf("%s: %v\n%s", schema, err, raw)
+		}
+	}
+	rows, err := settings.Load(path, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Key == "retention.logs.days" && (r.Value != "61" || r.Source != settings.SourceFile) {
+			t.Errorf("read back %+v", r)
+		}
+	}
+}

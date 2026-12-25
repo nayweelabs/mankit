@@ -36,6 +36,8 @@ type Key struct {
 	Loaded bool
 	// Check, when set, refuses a value beyond Values, such as the queue's durations; Set, CheckText and every other writer of the key ask it.
 	Check func(k Key, value string) error
+	// Number says the value is a whole number, which Set writes bare, such as 90, as contracts mankit/v5 app-config types it; Check still says which numbers it takes.
+	Number bool
 }
 
 // Row is a key as config.yaml and its variable have it now; contracts mankit/v3 config-list describes each field an answer carries, and mankit/v5 config-list Source and Redacted, as the v5 answer writes them.
@@ -80,14 +82,14 @@ var (
 
 // RetentionEventsDays and RetentionEventsSize are how long and how much an app keeps of its event history, all its servers' segments together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
 var (
-	RetentionEventsDays = Key{Name: "retention.events.days", Default: "30", Help: "how many days the event history is kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650)}
-	RetentionEventsSize = Key{Name: "retention.events.size-mb", Default: "200", Help: "how many megabytes all the servers' event history may take together, 10 to 100000", Loaded: true, Check: wholeIn(10, 100000)}
+	RetentionEventsDays = Key{Name: "retention.events.days", Default: "30", Help: "how many days the event history is kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650), Number: true}
+	RetentionEventsSize = Key{Name: "retention.events.size-mb", Default: "200", Help: "how many megabytes all the servers' event history may take together, 10 to 100000", Loaded: true, Check: wholeIn(10, 100000), Number: true}
 )
 
 // RetentionLogsDays and RetentionLogsSize are how long and how much an app keeps of its log files, all its servers' together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
 var (
-	RetentionLogsDays = Key{Name: "retention.logs.days", Default: "90", Help: "how many days the log files are kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650)}
-	RetentionLogsSize = Key{Name: "retention.logs.size-mb", Default: "500", Help: "how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file", Loaded: true, Check: wholeIn(10, 100000)}
+	RetentionLogsDays = Key{Name: "retention.logs.days", Default: "90", Help: "how many days the log files are kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650), Number: true}
+	RetentionLogsSize = Key{Name: "retention.logs.size-mb", Default: "500", Help: "how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file", Loaded: true, Check: wholeIn(10, 100000), Number: true}
 )
 
 // wholeIn is a Check that takes a whole number from lo to hi, written plain, such as 90; what it refuses is said with ADR-S21's reasons: empty, wrong_type for no whole number, out_of_range past the limits.
@@ -254,7 +256,7 @@ func (d Door) Set(keys []Key, key, value string) error {
 				return nil, err
 			}
 		}
-		out, err := patch(b, key, value)
+		out, err := patch(b, key, value, k.Number)
 		if err == nil {
 			err = verify(b, out, key, value)
 		}
