@@ -24,6 +24,7 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/trace"
 )
 
 // Feature is streaming events for the app's list: GET /api/events, the live stream of the server's own events, free on every tier (its Tier left zero, features.Free) and on until switched off (ADR-E9).
@@ -298,7 +299,7 @@ func (b *broker) event(r *http.Request, source, id, typ, subject string, data an
 	}
 	// Scrubbed before it is kept, so neither a stream nor a replay ever sends a secret the data quotes.
 	raw = redact.JSON(raw, true)
-	tp, ts := trace(r)
+	tp, ts := traceOf(r)
 	if !b.cfg.Actor {
 		who = actor.Actor{}
 	}
@@ -525,26 +526,20 @@ func (b *broker) forget() {
 	b.run, b.seq = newRun(), 0
 }
 
-var traceParentPattern = regexp.MustCompile(`^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
-
-func validTraceParent(tp string) bool {
-	return traceParentPattern.MatchString(tp) && tp[:2] != "ff" && tp[3:35] != "00000000000000000000000000000000" && tp[36:52] != "0000000000000000"
-}
-
-// trace is the W3C trace context of the request, or a new one when it has none or it is not valid: every event carries traceparent (ADR-E6).
-func trace(r *http.Request) (string, string) {
+// traceOf is the W3C trace context of the request, or a new one when it has none or it is not valid: every event carries traceparent (ADR-E6).
+func traceOf(r *http.Request) (string, string) {
 	// An event a Source found has no request, so it starts a trace of its own.
 	if r == nil {
 		r = &http.Request{Header: http.Header{}}
 	}
-	if tp := r.Header.Get("traceparent"); validTraceParent(tp) {
+	if tp := r.Header.Get("traceparent"); trace.Valid(tp) {
 		return tp, r.Header.Get("tracestate")
 	}
 	for {
 		id := make([]byte, 24)
 		_, _ = rand.Read(id)
 		tp := "00-" + hex.EncodeToString(id[:16]) + "-" + hex.EncodeToString(id[16:]) + "-00"
-		if validTraceParent(tp) {
+		if trace.Valid(tp) {
 			return tp, ""
 		}
 	}

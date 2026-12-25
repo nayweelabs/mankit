@@ -15,6 +15,7 @@ import (
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/trace"
 )
 
 func records(t *testing.T, b *bytes.Buffer) []map[string]any {
@@ -58,6 +59,52 @@ func TestEveryRecordNamesTheActor(t *testing.T) {
 	attrs := records(t, &b)[0]["attributes"].(map[string]any)
 	if want := actor.Who().Name; want == "" || attrs[logs.ActorKey] != want {
 		t.Errorf("actor: %v, want %q", attrs[logs.ActorKey], want)
+	}
+}
+
+// A record written under a traced context carries its traceparent, so the Console finds it by the trace its events carry (ADR-E6).
+// Every handler gets it, the telemetry feature's too, and at the top level under a group.
+func TestARecordCarriesTheTraceOfItsContextAndNoneIsMadeUp(t *testing.T) {
+	var b, sent bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0", slog.NewJSONHandler(&sent, nil))
+	tp := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	l.WithGroup("order").InfoContext(trace.With(context.Background(), tp), "order packed", "id", "o-1")
+	var other map[string]any
+	if err := json.Unmarshal(sent.Bytes(), &other); err != nil {
+		t.Fatal(err)
+	}
+	if other[logs.TraceParentKey] != tp {
+		t.Errorf("other handler: %v, want traceparent %q at the top level", other, tp)
+	}
+	if got := records(t, &b)[0]["attributes"].(map[string]any)[logs.TraceParentKey]; got != tp {
+		t.Errorf("grouped record: traceparent %v, want %q", got, tp)
+	}
+	b.Reset()
+	l.InfoContext(trace.With(context.Background(), tp), "order placed")
+	l.InfoContext(context.Background(), "order shipped")
+	l.Info("order paid")
+	r := records(t, &b)
+	if got := r[0]["attributes"].(map[string]any)[logs.TraceParentKey]; got != tp {
+		t.Errorf("traced record: traceparent %v, want %q", got, tp)
+	}
+	for _, rec := range r[1:] {
+		if got, ok := rec["attributes"].(map[string]any)[logs.TraceParentKey]; ok {
+			t.Errorf("%v: traceparent %v made up", rec["body"], got)
+		}
+	}
+}
+
+// The traceparent key is reserved: on a traced record a caller's own top-level one is dropped, so every handler gets the key once, the context's.
+func TestACallersTraceparentGivesWayToTheContexts(t *testing.T) {
+	var b, sent bytes.Buffer
+	l := logs.New(&b, "shop", "1.0.0", slog.NewJSONHandler(&sent, nil))
+	tp := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	l.With(logs.TraceParentKey, "junk-1").InfoContext(trace.With(context.Background(), tp), "order placed", logs.TraceParentKey, "junk-2")
+	if got := records(t, &b)[0]["attributes"].(map[string]any)[logs.TraceParentKey]; got != tp {
+		t.Errorf("record: traceparent %v, want %q", got, tp)
+	}
+	if n := strings.Count(sent.String(), `"`+logs.TraceParentKey+`"`); n != 1 || !strings.Contains(sent.String(), tp) {
+		t.Errorf("other handler: %d traceparent keys, want 1 with %q: %s", n, tp, sent.String())
 	}
 }
 

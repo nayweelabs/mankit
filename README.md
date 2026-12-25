@@ -35,6 +35,7 @@ three, instead of being made three times.
 | `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)) |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: a name holding a secret word marks its value secret (`redact.Name`; `redact.Rule` says the words, and the report's left-out line is built from it), in a `name=value` pair in a text too; credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
+| `trace` | The W3C trace context a thing is done under (ADR-E6), the one home of a traceparent's check (`trace.Valid`): `trace.With`/`Of`, the traceparent a context carries, which every log record written in it carries; an event takes its own from its request |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
@@ -647,6 +648,15 @@ decides by its type and reason as a reader of an answer does.
 - Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
   process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
   no record waits for git.
+- A record logged with a `…Context` call (`InfoContext`, `WarnContext`,
+  `ErrorContext`, `Log`) carries the attribute `traceparent`
+  (`logs.TraceParentKey`) when its context carries one
+  (`trace.With`), so a reader finds every line of a trace its
+  events carry. A record logged without a context (`Info`) or under an
+  untraced one carries none: none is made up. So a caller that has a context
+  logs with the `…Context` calls. The key is reserved: on a traced record a
+  caller's own top-level `traceparent` is dropped, so the key is there once
+  and the context's value wins.
 - No record holds a secret (`redact`): every logger `logs.New` makes, the
   telemetry feature's handler too, writes an attribute named like a secret or a
   credential header as `[redacted]`, and takes out of the message and every
