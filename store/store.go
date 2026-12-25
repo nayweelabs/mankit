@@ -139,6 +139,13 @@ type Item struct {
 	Sum  string
 }
 
+// Head is the start of a thing as read without reading it whole: at most the bytes asked for, its whole size, and when it was last written.
+type Head struct {
+	Body    []byte
+	Size    int64
+	Written time.Time
+}
+
 // SumOf is a body's sum as the store names it: sha256: and its hex.
 func SumOf(body []byte) string {
 	s := sha256.Sum256(body)
@@ -201,6 +208,8 @@ type App struct {
 	Wait     time.Duration  // how long a change waits for its turn; zero is queue.DefaultWait
 	Limit    time.Duration  // how long a change may hold its turn; zero is queue.DefaultLimit
 	Log      io.Writer      // where the store and its queue say what they did, such as a ticket set aside; nil is stderr, as log records (G-STACK-8)
+	// Unlogged keeps the scope's changes out of the change log (.changes.json), so WhoLeft never names their writer: for a writer as frequent as a server's event history, whose changes would push the folder's other changes out of the log.
+	Unlogged bool
 }
 
 // Scope is one folder an app keeps things in, opened once: the folder it serves, or its own config or data folder (G-STACK-8).
@@ -279,6 +288,14 @@ func (s *Scope) Get(key Key) (Item, bool, error) {
 	return s.a.get(key)
 }
 
+// Head is the first n bytes of the thing at key, its size and when it was last written, and whether one is there; reading never takes a turn.
+func (s *Scope) Head(key Key, n int) (Head, bool, error) {
+	if err := key.check(); err != nil {
+		return Head{}, false, err
+	}
+	return s.a.head(key, n)
+}
+
 // List is every thing at or inside prefix, in order; an empty prefix lists the whole scope.
 func (s *Scope) List(prefix Key) ([]Key, error) {
 	if prefix != "" {
@@ -355,11 +372,15 @@ func (s *Scope) Change(ctx context.Context, thing Key, what string, fn func(Tx) 
 				return nil
 			}
 			// Written before the change, in its turns, so a reader that sees the change finds who made it; taken out again when the change is not made.
-			entry := s.entryFor(t, tx.ops)
-			s.addChange(t, entry)
-			logged = entry.ID
+			if !s.app.Unlogged {
+				entry := s.entryFor(t, tx.ops)
+				s.addChange(t, entry)
+				logged = entry.ID
+			}
 			if err := s.a.commit(t, lastWrites(tx.ops, s.private)); err != nil {
-				s.dropChange(t, entry.ID)
+				if logged != "" {
+					s.dropChange(t, logged)
+				}
 				return err
 			}
 			logged = ""
