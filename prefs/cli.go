@@ -50,7 +50,13 @@ func (o Options) locations() (locationList, error) {
 	if err != nil {
 		return nil, err
 	}
-	kept, err := streams(o.App, out[1].Path) // out[1] is the data folder
+	var data string
+	for _, l := range out {
+		if l.Key == "data" {
+			data = l.Path
+		}
+	}
+	kept, err := streams(o.App, data)
 	if err != nil {
 		return nil, err
 	}

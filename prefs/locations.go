@@ -1,12 +1,11 @@
 package prefs
 
 import (
-	"errors"
-	"io/fs"
 	"path/filepath"
 
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/retention"
 	"go.naywee.com/mankit/v5/serve"
 )
@@ -38,20 +37,21 @@ func Locations(folder, config string, extra ...Location) ([]Location, error) {
 	return append(out, extra...), nil
 }
 
-// streams are the rows of the streams app keeps on disk, its events history in its data folder data and its log, each with the bytes it uses and its cap as serve reads it;
+// streams are the rows of the streams app keeps on disk, its events history in its data folder data and its log, each with the bytes the files its clean governs use (events.HistoryUsed, logs.Used) and its cap as serve reads it;
 // a cap the app's config cannot give, as a value its key refuses, is left out, as a size whose folder cannot be read is, so the list is still answered.
 func streams(app serve.App, data string) ([]Location, error) {
-	logs, err := app.LogsFolder()
+	logDir, err := app.LogsFolder()
 	if err != nil {
 		return nil, err
 	}
 	rows := []Location{
 		{Key: "events", Label: "This app's events history", Path: filepath.Join(data, filepath.FromSlash(string(events.HistoryFolder)))},
-		{Key: "logs", Label: "This app's logs", Path: logs},
+		{Key: "logs", Label: "This app's logs", Path: logDir},
 	}
 	limits := []func() (retention.Limits, error){app.EventLimits, app.LogLimits}
+	used := []func() (int64, bool){func() (int64, bool) { return events.HistoryUsed(data) }, func() (int64, bool) { return logs.Used(logDir) }}
 	for i := range rows {
-		if n, ok := used(rows[i].Path); ok {
+		if n, ok := used[i](); ok {
 			rows[i].UsedBytes = &n
 		}
 		if lim, err := limits[i](); err == nil {
@@ -59,26 +59,6 @@ func streams(app serve.App, data string) ([]Location, error) {
 		}
 	}
 	return rows, nil
-}
-
-// used is how many bytes the files under dir use, false when dir cannot be read whole, as a folder not made yet; a file removed while it is counted, as a clean removes one, counts nothing.
-func used(dir string) (int64, bool) {
-	var n int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return err
-		}
-		info, err := d.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		n += info.Size()
-		return nil
-	})
-	return n, err == nil
 }
 
 // locationList is the `location list` answer, its sizes only in mankit/v5, the first set with them (contracts mankit/v5 location-list); the sets before it answer each row without them (serve's inMankit).

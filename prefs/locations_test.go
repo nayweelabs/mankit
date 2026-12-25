@@ -71,7 +71,7 @@ func writeBytes(t *testing.T, path string, n int) {
 	}
 }
 
-// The events and logs rows count every file in their folder, nested ones too, and cap at the stream's retention size-mb << 20, as the environment sets it.
+// The events and logs rows count the files their clean governs, an events segment of a day folder and a log file, not another file beside them, and cap at the stream's retention size-mb << 20, as the environment sets it.
 func TestLocationListCountsTheStreamsSpace(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
@@ -84,7 +84,9 @@ func TestLocationListCountsTheStreamsSpace(t *testing.T) {
 	}
 	writeBytes(t, filepath.Join(locs["events"].Path, "2026-12-26", "a-1.jsonl"), 100)
 	writeBytes(t, filepath.Join(locs["events"].Path, "2026-12-25", "a-0-open.jsonl"), 23)
+	writeBytes(t, filepath.Join(locs["events"].Path, "2026-12-26", "notes.txt"), 500)
 	writeBytes(t, filepath.Join(locs["logs"].Path, "127.0.0.1_7480.log"), 2048)
+	writeBytes(t, filepath.Join(locs["logs"].Path, "notes.txt"), 500)
 	locs = listLocations(t)
 	for key, want := range map[string]struct{ used, cap int64 }{"events": {123, 30 << 20}, "logs": {2048, 40 << 20}} {
 		l := locs[key]
@@ -108,5 +110,22 @@ func TestLocationListWithNoFolderHasNoUsedBytes(t *testing.T) {
 		if l.UsedBytes != nil || l.CapBytes == nil || *l.CapBytes != cap {
 			t.Errorf("%s = %+v, want no usedBytes and cap %d", key, l, cap)
 		}
+	}
+}
+
+// A cap the app's config refuses, a size-mb under 10, leaves that row without capBytes, still with its usedBytes, and the list is still answered.
+func TestLocationListWithARefusedCapHasNoCapBytes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("NW_ACME_RETENTION_EVENTS_SIZE_MB", "5")
+	locs := listLocations(t)
+	writeBytes(t, filepath.Join(locs["events"].Path, "2026-12-26", "a-1.jsonl"), 100)
+	locs = listLocations(t)
+	if l := locs["events"]; l.CapBytes != nil || l.UsedBytes == nil || *l.UsedBytes != 100 {
+		t.Errorf("events = %+v, want used 100 and no capBytes", l)
+	}
+	if l := locs["logs"]; l.CapBytes == nil || *l.CapBytes != 500<<20 {
+		t.Errorf("logs = %+v, want cap %d", l, 500<<20)
 	}
 }

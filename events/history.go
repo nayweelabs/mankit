@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -491,7 +492,7 @@ func (h *history) segments() ([]segment, error) {
 	listed := map[store.Key]bool{}
 	var out []segment
 	for _, k := range keys {
-		if steps := strings.Split(string(k), "/"); len(steps) != 3 || !strings.HasSuffix(steps[2], ".jsonl") {
+		if !segmentKey(k) {
 			continue
 		}
 		listed[k] = true
@@ -512,6 +513,42 @@ func (h *history) segments() ([]segment, error) {
 		}
 	}
 	return out, nil
+}
+
+// segmentKey says whether k, a key of the data folder, is a segment of the history, events/<day>/<name>.jsonl, never a hidden name such as a temporary file the store writes beside one: the files clean governs and HistoryUsed counts.
+func segmentKey(k store.Key) bool {
+	steps := strings.Split(string(k), "/")
+	return len(steps) == 3 && steps[0] == string(HistoryFolder) && strings.HasSuffix(steps[2], ".jsonl") && !strings.HasPrefix(steps[2], ".")
+}
+
+// HistoryUsed is how many bytes the segments of the history in the data folder data use, the files clean governs (segmentKey); false when the history folder cannot be read whole, as one not made yet.
+func HistoryUsed(data string) (int64, bool) { return historyUsed(os.DirFS(data)) }
+
+// historyUsed is HistoryUsed of the data folder data; a segment or a day folder removed while it is counted, as a clean removes one, counts nothing.
+func historyUsed(data fs.FS) (int64, bool) {
+	var n int64
+	root := string(HistoryFolder)
+	err := fs.WalkDir(data, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !d.Type().IsRegular() || !segmentKey(store.Key(p)) {
+			return nil
+		}
+		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		n += info.Size()
+		return nil
+	})
+	return n, err == nil
 }
 
 // clean deletes the segments the limits no longer keep (retention.Clean): by age, by the time in its header, then by size, all the app's servers' together, oldest first, never the newest this server wrote.
