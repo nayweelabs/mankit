@@ -25,7 +25,7 @@ func put(t *testing.T, dir, name string, size int, modTime time.Time) string {
 }
 
 // Clean weighs the files of every server in the logs folder together, old numbered ones too, by their modification time:
-// first those past the age, then the oldest until under the size, never a server's own <name>.log and never a file of another kind.
+// first those past the age, then the oldest until under the size, never the <name>.log a live server writes and never a file of another kind; a <name>.log no server writes goes like the rest.
 func TestCleanDeletesOldLogFilesByAgeThenSizeOldestFirst(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
@@ -40,16 +40,18 @@ func TestCleanDeletesOldLogFilesByAgeThenSizeOldestFirst(t *testing.T) {
 	newB := put(t, dir, b+".20261229T000000Z", 30, ago(day))
 	openA := put(t, dir, a, 50, ago(400*day)) // a server that has not written for long still writes this one
 	openB := put(t, dir, b, 10, now)
+	dead := put(t, dir, "127.0.0.1-50123.log", 10, ago(200*day)) // left by a server gone, as port 0 leaves one each start
+	writing := func(p string) bool { return p == openA || p == openB }
 	other := put(t, dir, "notes.txt", 10, ago(400*day))
 	if err := os.Mkdir(filepath.Join(dir, a+".20200101T000000Z"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	deleted, err := logs.Clean(dir, retention.Limits{Age: 90 * day, Size: 100}, now)
+	deleted, err := logs.Clean(dir, retention.Limits{Age: 90 * day, Size: 100}, now, writing)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{ancientNumbered, oldNumbered, oldB, midA}; !slices.Equal(deleted, want) {
+	if want := []string{dead, ancientNumbered, oldNumbered, oldB, midA}; !slices.Equal(deleted, want) {
 		t.Errorf("deleted\n%v\nwant\n%v", deleted, want)
 	}
 	for _, p := range []string{newB, openA, openB, other} {
@@ -58,10 +60,10 @@ func TestCleanDeletesOldLogFilesByAgeThenSizeOldestFirst(t *testing.T) {
 		}
 	}
 	// Under both limits now: a second run, as after a crash, deletes nothing more.
-	if again, err := logs.Clean(dir, retention.Limits{Age: 90 * day, Size: 100}, now); err != nil || len(again) != 0 {
+	if again, err := logs.Clean(dir, retention.Limits{Age: 90 * day, Size: 100}, now, writing); err != nil || len(again) != 0 {
 		t.Errorf("a second clean deleted %v, %v", again, err)
 	}
-	if got, err := logs.Clean(filepath.Join(dir, "missing"), retention.Limits{}, now); err != nil || got != nil {
+	if got, err := logs.Clean(filepath.Join(dir, "missing"), retention.Limits{}, now, writing); err != nil || got != nil {
 		t.Errorf("a missing folder: %v, %v", got, err)
 	}
 }

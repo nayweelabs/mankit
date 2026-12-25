@@ -125,6 +125,8 @@ const (
 	// servers --check: no server is listed, or one listed does not answer.
 	ReasonNoneListed   = "none_listed"
 	ReasonNotAnswering = "not_answering"
+	// A detached server cannot delete the old log files its limits no longer keep (ADR-E10); it goes on, and the next clean tries again.
+	ReasonRetentionFailed = "retention_failed"
 )
 
 // Source says where an answer comes from; contracts envelope/v3 describes each field and why it exists, and envelope/v1 names it ran.

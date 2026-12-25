@@ -17,6 +17,9 @@ import (
 // cleanEvery is how often a detached server cleans its logs folder besides at its start and after each rotation; a var only so a test can shorten it.
 var cleanEvery = time.Hour
 
+// cleanLogs is how a server cleans its logs folder; a var only so a test can hold a clean under way.
+var cleanLogs = logs.Clean
+
 // logLimits are the app's retention.logs.days and retention.logs.size-mb as its environment and config.yaml say them (ADR-E10); a value a key's Check refuses is the app's config that cannot be read, so the server does not start on it.
 func (a App) logLimits() (retention.Limits, error) {
 	keys := []settings.Key{settings.RetentionLogsDays, settings.RetentionLogsSize}
@@ -40,8 +43,9 @@ func (a App) logLimits() (retention.Limits, error) {
 }
 
 // keepLogs cleans the logs folder of file by lim (logs.Clean): now, after each rotation and every cleanEvery, one clean at a time, until stop, which waits for a clean under way.
+// A <name>.log is being written while a live server owns it: file itself, and the log of each record in servers, the folder of server records (rec.Spec.Log). A record is there while its server serves and goes as it stops; one a crash left keeps its log until `server list` or `server stop` removes it. Records that cannot be read keep every <name>.log, and that is logged.
 // What it cannot delete is logged, and the server goes on; the next clean tries again.
-func keepLogs(log *slog.Logger, file *logs.File, lim retention.Limits) (stop func()) {
+func keepLogs(log *slog.Logger, file *logs.File, lim retention.Limits, servers string) (stop func()) {
 	dir := filepath.Dir(file.Name())
 	var (
 		mu      sync.Mutex
@@ -53,19 +57,31 @@ func keepLogs(log *slog.Logger, file *logs.File, lim retention.Limits) (stop fun
 		if stopped {
 			return
 		}
-		deleted, err := logs.Clean(dir, lim, time.Now())
+		owned := map[string]bool{filepath.Clean(file.Name()): true}
+		recs, err := readRecords(servers)
+		for _, r := range recs {
+			if r.Spec.Log != "" {
+				owned[filepath.Clean(r.Spec.Log)] = true
+			}
+		}
+		writing := func(path string) bool { return owned[path] }
+		if err != nil {
+			log.Warn("the server records cannot be read, so no log a server writes is deleted", "problem", problem.Fail(problem.TypeFailed, ReasonRetentionFailed, err.Error()))
+			writing = func(string) bool { return true }
+		}
+		deleted, err := cleanLogs(dir, lim, time.Now(), writing)
 		if len(deleted) > 0 {
 			log.Info("old log files deleted", "count", len(deleted), "folder", dir)
 		}
 		if err != nil {
-			log.Warn("old log files cannot all be deleted; the next clean tries again", "problem", problem.Fail(problem.TypeFailed, "retention_failed", err.Error()))
+			log.Warn("old log files cannot all be deleted; the next clean tries again", "problem", problem.Fail(problem.TypeFailed, ReasonRetentionFailed, err.Error()))
 		}
 	}
 	clean()
 	file.OnRotate(clean)
 	done := make(chan struct{})
+	tick := time.NewTicker(cleanEvery)
 	go func() {
-		tick := time.NewTicker(cleanEvery)
 		defer tick.Stop()
 		for {
 			select {
