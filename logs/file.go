@@ -142,21 +142,39 @@ func (l *File) rotate() error {
 	l.f = nil
 	var moved error
 	if closed == nil {
-		moved = renameFile(l.path, l.stamped())
+		var to string
+		if to, moved = l.stamped(); moved == nil {
+			moved = renameFile(l.path, to)
+		}
 	}
 	return errors.Join(closed, moved, l.open())
 }
 
-// stamped is the name the file is rotated to: <name>.<the UTC time now>, a second later while that name is taken, so a rotation never overwrites one and names keep the order the files were closed in.
-func (l *File) stamped() string {
+// stamped is the name the file is rotated to: <name>.<the UTC time now>, or a second after the newest name already there when that is later, so a rotation never overwrites one and name order stays the order the files were closed in, a clock set back too.
+// A name that cannot be checked, or one taken since the folder was read, is an error: the rotation fails, and the file goes on as it is.
+func (l *File) stamped() (string, error) {
 	at := now().UTC().Truncate(time.Second)
-	for {
-		p := l.path + "." + at.Format(stampForm)
-		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
-			return p
-		}
-		at = at.Add(time.Second)
+	base := filepath.Base(l.path)
+	entries, err := os.ReadDir(filepath.Dir(l.path))
+	if err != nil {
+		return "", err
 	}
+	for _, e := range entries {
+		if rotatedForm(base, e.Name()) != formStamped {
+			continue
+		}
+		if t, _ := time.Parse(stampForm, e.Name()[len(base)+1:]); !t.Before(at) {
+			at = t.Add(time.Second)
+		}
+	}
+	p := l.path + "." + at.Format(stampForm)
+	if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+		if err == nil {
+			err = fmt.Errorf("%s is there already", p)
+		}
+		return "", err
+	}
+	return p, nil
 }
 
 // Files is the log at path and the files rotated from it that are there, oldest first and path last, for a reader of the whole log.

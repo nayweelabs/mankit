@@ -201,3 +201,58 @@ func TestALogFileGoesOnWhenItCannotRotate(t *testing.T) {
 		t.Fatalf("the file holds %q, want both records: none is lost", b)
 	}
 }
+
+// A clock set back does not name a later file before an earlier one: a new name is a second after the newest there, so name order stays the order the files were closed in.
+func TestARotationAfterTheClockWentBackSortsLast(t *testing.T) {
+	defer logs.Rotation(50)()
+	at := time.Date(2026, 12, 30, 10, 15, 0, 0, time.UTC)
+	logs.Clock(t, func() time.Time { return at })
+	path := filepath.Join(t.TempDir(), "x.log")
+	f, err := logs.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	line := strings.Repeat("x", 40) + "\n"
+	for i := 0; i < 3; i++ {
+		if i == 2 {
+			at = at.Add(-time.Hour)
+		}
+		fmt.Fprintf(f, "%d%s", i, line[1:])
+	}
+	want := []string{path + ".20261230T101500Z", path + ".20261230T101501Z", path}
+	if got := logs.Files(path); !slices.Equal(got, want) {
+		t.Fatalf("files\n%v\nwant\n%v", got, want)
+	}
+	if b, _ := os.ReadFile(want[1]); !strings.HasPrefix(string(b), "1") {
+		t.Errorf("%s holds %q, want the file closed after the clock went back", want[1], b)
+	}
+}
+
+// A rotated name that cannot be checked, here one too long for the file system, fails the rotation at once, and the log goes on as it is.
+func TestARotationFailsWhenItsNameCannotBeChecked(t *testing.T) {
+	defer logs.Rotation(50)()
+	path := filepath.Join(t.TempDir(), strings.Repeat("a", 240)+".log")
+	f, err := logs.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	line := strings.Repeat("x", 40) + "\n"
+	if _, err := f.Write([]byte(line)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := f.Write([]byte(line)); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "cannot be rotated") {
+			t.Fatalf("a rotation whose name is too long: %v, want it to fail", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rotation hangs on a name it cannot check")
+	}
+	if b, _ := os.ReadFile(path); string(b) != line+line {
+		t.Errorf("the file holds %q, want both records", b)
+	}
+}
