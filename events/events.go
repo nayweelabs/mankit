@@ -127,12 +127,16 @@ type broker struct {
 	sourceRun uint64
 	// sourceDone is closed when the latest run has returned, so the next waits for it.
 	sourceDone chan struct{}
+	// hist is the event history on disk while a server records it (Record); nil keeps events in memory only, as in a CLI process.
+	hist *history
 }
 
-// frame is one event as the stream sends it.
+// frame is one event as the stream sends it, and its seq in its run; holeBefore marks the first event the history keeps after a hole.
 type frame struct {
-	id   string
-	text []byte
+	id         string
+	text       []byte
+	seq        uint64
+	holeBefore bool
 }
 
 var (
@@ -256,7 +260,7 @@ func (b *broker) publishLocked(r *http.Request, source, typ, subject string, dat
 	if subject != "" {
 		text, err := b.event(r, source, id, typ, subject, data, who)
 		if err == nil {
-			b.keep(frame{id: id, text: text})
+			b.keep(frame{id: id, text: text, seq: b.seq})
 			return nil
 		}
 		why = "its data is not JSON"
@@ -269,12 +273,15 @@ func (b *broker) publishLocked(r *http.Request, source, typ, subject string, dat
 	if err != nil {
 		return err
 	}
-	b.keep(frame{id: id, text: text})
+	b.keep(frame{id: id, text: text, seq: b.seq})
 	return fmt.Errorf("%s; streams got %s", why, Gapped)
 }
 
-// keep adds f to the kept events and sends it to every open stream.
+// keep adds f to the kept events, and to the history while a server records it, and sends it to every open stream.
 func (b *broker) keep(f frame) {
+	if b.hist != nil {
+		b.hist.pend(f)
+	}
 	b.kept = append(b.kept, f)
 	if len(b.kept) > b.cfg.Keep {
 		b.kept = slices.Delete(b.kept, 0, len(b.kept)-b.cfg.Keep)
@@ -378,11 +385,19 @@ func (b *broker) sayOnce(what string) {
 
 var errTooManyStreams = errors.New("too many streams")
 
-// subscribe opens a stream: the kept events after last, then every new one. When last is not followed by what is kept,
-// the stream gets the gapped event first, then every kept event; its id stands just before the oldest kept, so coming back with it is no gap.
+// subscribe opens a stream: the kept events after last, then every new one. A last older than the ring is looked up in the history while a server records it,
+// through this server's runs since last's, so a stream that comes back after a restart or a drop gets what it missed with no gap, as long as it is still kept and no hole lies between.
+// When last is not followed by what is kept, the stream gets the gapped event first, then every kept event; its id stands just before the oldest kept, so coming back with it is no gap.
 // Without last, it gets the newest recent kept events first, so a page or a watcher that opens late sees what just happened.
 func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, chan []byte, error) {
 	source := b.sourceOf(r)
+	var older *recorded
+	if h, cur := b.historyFor(last); h != nil {
+		// Held until the stream is open, so no segment is written between the disk read and the events still held.
+		h.mu.RLock()
+		defer h.mu.RUnlock()
+		older, _ = b.fromHistory(h, last, cur)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.subs) >= b.cfg.Streams {
@@ -399,6 +414,7 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 		for _, f := range b.kept[seq+1-oldest:] {
 			replay = append(replay, f.text)
 		}
+	case older != nil && b.spliced(older, &replay):
 	default:
 		gap := Gap{}
 		if ours && len(last) <= 128 {
@@ -422,6 +438,31 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 	b.subs[ch] = struct{}{}
 	b.startSource()
 	return replay, ch, nil
+}
+
+// historyFor is the history to look last up in, and the current run, when a server records and last is not in the ring; nil otherwise.
+func (b *broker) historyFor(last string) (*history, string) {
+	if last == "" {
+		return nil, ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hist == nil {
+		return nil, ""
+	}
+	if seq, ours := b.position(last); ours && seq+1 >= b.seq+1-uint64(len(b.kept)) && seq <= b.seq {
+		return nil, ""
+	}
+	return b.hist, b.run
+}
+
+// spliced puts the resume found on disk, ended with what the broker holds, in replay, and says whether nothing was missing; called under the lock.
+func (b *broker) spliced(o *recorded, replay *[][]byte) bool {
+	texts, ok := b.splice(o)
+	if ok {
+		*replay = texts
+	}
+	return ok
 }
 
 // startSource runs the Source once the first stream opens, after the run before it has returned; called under the lock.
@@ -464,6 +505,9 @@ func (b *broker) endSource() {
 		b.stopSource = nil
 		b.kept = nil
 		b.run, b.seq = newRun(), 0
+		if b.hist != nil {
+			b.hist.hole(b.run)
+		}
 	}
 }
 
@@ -523,6 +567,9 @@ func (b *broker) forget() {
 	b.endSource()
 	b.kept = nil
 	b.run, b.seq = newRun(), 0
+	if b.hist != nil {
+		b.hist.hole(b.run)
+	}
 }
 
 var traceParentPattern = regexp.MustCompile(`^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
