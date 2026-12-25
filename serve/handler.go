@@ -248,6 +248,15 @@ func (a App) handler(site Site, hosts []string, mcpDoor func(all []mounted) http
 	if err := add(logRoute, h); err != nil {
 		return nil, err
 	}
+	// Its history is gated by the same feature.
+	historyRoute := Route{Pattern: http.MethodGet + " " + LogsHistoryPath, Handler: a.logHistory(logPath)}
+	h = http.Handler(historyRoute.Handler)
+	if site.Features != nil {
+		h = a.feature(site.Features, features.StreamingLogs.ID, h)
+	}
+	if err := add(historyRoute, h); err != nil {
+		return nil, err
+	}
 	listed := CommandsData{Command: a.command(), Commands: []CommandData{}}
 	for _, c := range a.served(all) {
 		listed.Commands = append(listed.Commands, CommandData{Name: c.name, CLIOnly: c.cliOnly, Variable: a.CLIOnlyVariable(c.name)})
