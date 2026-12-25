@@ -17,13 +17,15 @@ type traced struct {
 	parent, state string
 }
 
-// withTrace gives a request serve serves the trace of its headers, made on first use when they name none valid.
-// A context that already carries a trace (WithTrace, such as a wrapper's) keeps it, so all the request causes shares that one.
+// withTrace gives a request serve serves one trace, header first: its own valid traceparent and tracestate, even over a trace its context
+// already carries (WithTrace, such as a wrapper's); else that context's trace; else one made on first use. So Trace(r) and TraceOf(r.Context())
+// always agree, and all the request causes shares that one trace.
 func withTrace(r *http.Request) *http.Request {
-	if _, ok := r.Context().Value(traceKey{}).(*traced); ok {
+	tp := r.Header.Get("traceparent")
+	if _, ok := r.Context().Value(traceKey{}).(*traced); ok && !validTraceParent(tp) {
 		return r
 	}
-	return r.WithContext(WithTrace(r.Context(), r.Header.Get("traceparent"), r.Header.Get("tracestate")))
+	return r.WithContext(WithTrace(r.Context(), tp, r.Header.Get("tracestate")))
 }
 
 // WithTrace is ctx carrying the W3C trace traceparent and tracestate, for work that has no request of its own, such as a start that carries a CLI run's trace.
@@ -56,8 +58,8 @@ func TraceOf(ctx context.Context) (traceparent, tracestate string, ok bool) {
 	return t.parent, t.state, true
 }
 
-// Trace is the W3C trace context of r: its own traceparent and tracestate headers when the traceparent is valid, else the trace of r's context (TraceOf),
-// else a new trace with no tracestate. serve gives each request it serves one trace, made once and answered on every call, so all a request causes,
+// Trace is the W3C trace context of r, header first: its own traceparent and tracestate headers when the traceparent is valid, else the trace of
+// r's context (TraceOf), else a new trace with no tracestate. For a request serve serves it is always TraceOf(r.Context()). serve gives each request it serves one trace, made once and answered on every call, so all a request causes,
 // every event a handler tells and its change's own, shares one trace, a new one too when the request names none. For a request serve does not serve
 // and whose context has no WithTrace, each call without a valid traceparent makes a new one, and so does a nil r.
 func Trace(r *http.Request) (traceparent, tracestate string) {

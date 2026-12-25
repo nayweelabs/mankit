@@ -161,3 +161,29 @@ func TestAServedRequestKeepsItsContextsTrace(t *testing.T) {
 		t.Fatalf("trace %q, want the context's %s", tp, validTP)
 	}
 }
+
+// Header first: a served request's own valid traceparent comes before its context's WithTrace, for Trace and TraceOf alike;
+// an invalid one leaves the context's trace.
+func TestAServedRequestsValidHeaderComesBeforeItsContextsTrace(t *testing.T) {
+	const ctxTP = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	for _, c := range []struct{ header, wantTP, wantTS string }{
+		{validTP, validTP, "shop=1"},
+		{"00-" + strings.Repeat("0", 32) + "-00f067aa0ba902b7-01", ctxTP, "cli=1"},
+	} {
+		var tp, ts, of, ofState string
+		var ok bool
+		h := traceSite(t, func(r *http.Request) {
+			tp, ts = serve.Trace(r)
+			of, ofState, ok = serve.TraceOf(r.Context())
+		})
+		wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r.WithContext(serve.WithTrace(r.Context(), ctxTP, "cli=1")))
+		})
+		if w := call(t, wrapped, http.MethodGet, "/api/trace", "", map[string]string{"traceparent": c.header, "tracestate": "shop=1"}); w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		if !ok || tp != c.wantTP || ts != c.wantTS || of != tp || ofState != ts {
+			t.Fatalf("header %q: Trace %q %q, TraceOf %q %q %v; want %q %q for both", c.header, tp, ts, of, ofState, ok, c.wantTP, c.wantTS)
+		}
+	}
+}

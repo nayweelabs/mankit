@@ -1024,8 +1024,9 @@ call: the routes stay as they are, and `GET /api/events` answers 404.
   with `serve.WithTrace(ctx, traceparent, tracestate)`; every `Tell` on a
   request with that context, and its change's own event, then share it. An
   invalid traceparent is ignored with its tracestate, and a new trace is made
-  once on first use instead. A request's own valid `traceparent` header comes
-  before its context's trace.
+  once on first use instead. Header first: a request's own valid `traceparent`
+  header comes before its context's trace, for `serve.Trace` and, on a served
+  request, for `serve.TraceOf` and every event too.
 - `GET /api/events` is `text/event-stream`: `id:` is the event's id and `data:`
   the event. An idle stream gets a `: heartbeat` comment. A stream that comes
   back with `Last-Event-ID` gets the events after that one, from the last

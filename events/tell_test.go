@@ -331,6 +331,36 @@ func TestTellsAndTheChangeShareWithTracesTrace(t *testing.T) {
 	}
 }
 
+// Header first: a request whose own traceparent is valid sends its told events and its change's own under that header, not its context's WithTrace;
+// an invalid header leaves WithTrace's trace.
+func TestTellsAndTheChangeTakeAValidHeaderOverWithTrace(t *testing.T) {
+	ctxTP := "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	headerTP := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	for _, c := range []struct{ header, wantTP, wantTS string }{
+		{headerTP, headerTP, "shop=1"},
+		{"00-" + strings.Repeat("0", 32) + "-00f067aa0ba902b7-01", ctxTP, "cli=1"},
+	} {
+		wrap := func(h http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h.ServeHTTP(w, r.WithContext(serve.WithTrace(r.Context(), ctxTP, "cli=1")))
+			})
+		}
+		s, told := tellingVia(t, wrap, tellAll(step("1"), step("2")))
+		live := s.open(t, "")
+		if status := s.change(t, http.MethodPost, "/api/steps", map[string]string{"traceparent": c.header, "tracestate": "shop=1"}); status != http.StatusOK {
+			t.Fatalf("status %d", status)
+		}
+		if err := <-told; err != nil {
+			t.Fatal(err)
+		}
+		for range 3 { // two steps, then the change's own event
+			if e, _ := live.next(t); e.TraceParent != c.wantTP || e.TraceState != c.wantTS {
+				t.Fatalf("header %q: event %+v, want %s %s", c.header, e, c.wantTP, c.wantTS)
+			}
+		}
+	}
+}
+
 // A Tell without a request is sent with a trace of its own and Thing's source.
 func TestATellWithoutARequestIsSent(t *testing.T) {
 	s, _ := telling(t, tellAll())
