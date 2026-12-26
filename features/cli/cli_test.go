@@ -572,10 +572,10 @@ func TestAProFeatureNeedsAContractOnMankitV5(t *testing.T) {
 }
 
 // An app answering mankit/v4, mankit/v5 and mankit/v6 lists a pro feature: a reader of the v4 contract gets the list without it, meeting mankit/v4 feature-list, and one of the v5 contract gets it,
-// as does one of the v6 contract, whose FeatureList is mankit/v5's (mankit/v6 holds only ConfigList); the license gates it either way.
+// as does one of the v6 contract, whose FeatureList is mankit/v5's (mankit/v6 holds only ConfigList), and one of a contract on envelope/v4, where mankit's answers stay mankit/v5's on envelope/v3; the license gates it either way.
 func TestAnOlderContractListsNoProFeature(t *testing.T) {
 	w := newWorld(t)
-	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v6"}}}
+	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v6"}, {Version: "v4", Org: "naywee", Envelope: "v4"}}}
 	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
 	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"export"}, nil }}
 	list := features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, license)
@@ -583,7 +583,7 @@ func TestAnOlderContractListsNoProFeature(t *testing.T) {
 	for _, c := range []struct {
 		contract, schema string
 		pro              bool
-	}{{"v1", "mankit/v4/feature-list.schema.json", false}, {"v2", "mankit/v5/feature-list.schema.json", true}, {"v3", "mankit/v5/feature-list.schema.json", true}} {
+	}{{"v1", "mankit/v4/feature-list.schema.json", false}, {"v2", "mankit/v5/feature-list.schema.json", true}, {"v3", "mankit/v5/feature-list.schema.json", true}, {"v4", "mankit/v5/feature-list.schema.json", true}} {
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(serve.ContractHeader, c.contract)

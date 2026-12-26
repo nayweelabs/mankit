@@ -520,6 +520,16 @@ func TestWithActorEveryEventNamesWhoRunsTheServer(t *testing.T) {
 	}
 }
 
+// An event an app declares on event/v3, as designer/app/v8 does, is the event Attach writes with its actor: event/v3 is event/v2 with markers, the same on the wire (contracts UpgradeEventV3).
+func TestAnAppsEventMeetsEventV3(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	s.add(t, "item-1")
+	if _, data := live.next(t); contracts.Validate("event/v3/event.schema.json", data) != nil {
+		t.Fatalf("the app's event is not event/v3:\n%s", data)
+	}
+}
+
 // A change a signed-in request names an actor for is that actor's, with source header.
 func TestARequestsNWActorHeaderNamesTheEventsActor(t *testing.T) {
 	s := serving(t, true, withActor)
