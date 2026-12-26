@@ -386,8 +386,8 @@ through the asker's `Door`, so a config its schema refuses is refused and
 nothing is written; give it to serve as `Site.Remember`. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data, its `events` history and its `logs`, then the
-app's `Extra` places; in mankit/v5 `events` and `logs` carry sizes, which
-contracts mankit/v5 location-list describes) and makes
+app's `Extra` places; in mankit v5 or v6 `events` and `logs` carry sizes,
+which contracts mankit/v5 location-list describes) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
 back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
 `-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
@@ -744,8 +744,8 @@ it. `Feature.TierOrFree()` names an empty tier free, so no app restates it.
 Only a lockable feature can be locked (ADR-L2, L9): a closer
 `By: features.License` never closes a free one. A tier the list does not know
 is a wrong wiring too, and so is a pro feature while no contract of the app
-answers mankit v5 or v6 (`mankitset.HasV5`, `serve.App.CheckFeatures`, `Contract.Mankit`). A contract on
-a set before v5 answers `feature list` and `license show` without the pro
+answers mankit v5 or v6 (`mankitset.HasV5`, `serve.App.CheckFeatures`,
+`Contract.Mankit`). A contract on a set before v5 answers `feature list` and `license show` without the pro
 features, their counts too, as those sets have no pro tier; the license gates
 the feature whatever contract a reader asks for.
 `events.Feature` (`streaming-events`) and mankit's own `features.StreamingLogs`
