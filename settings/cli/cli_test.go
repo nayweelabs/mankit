@@ -228,6 +228,57 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	}
 }
 
+// On a contract on mankit/v6 config list -o json gives each row the group it sits under, as the table heads it (settings.Group), in the grouped order (settings.Grouped):
+// a General key listed after a grouped one comes up with General, and the answer meets contracts mankit/v6 config-list; the same app on mankit/v5 answers as before, with no group.
+func TestConfigListOnMankitV6NamesEachRowsGroup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme-app", "config.yaml")
+	keys := settings.Keys("acme-app", settings.Key{Name: "queue.wait", Help: "how long a change waits"}, settings.Key{Name: "sync-token", Secret: true, Help: "the sync token"})
+	list := func(mankit string) string {
+		t.Helper()
+		acme := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: mankit}}}
+		root := &cobra.Command{Use: "nw-acme-app"}
+		cli.AddTo(root, acme, keys, func() string { return path })
+		out, err := run(t, root, "config", "list", "-o", "json")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return out
+	}
+
+	out := list("v6")
+	if err := contracts.Validate("mankit/v6/config-list.schema.json", []byte(out)); err != nil {
+		t.Fatalf("not a mankit/v6 ConfigList: %v\n%s", err, out)
+	}
+	var answer struct {
+		APIVersion string
+		Source     struct{ Contract string }
+		Data       struct {
+			Rows []struct{ Key, Group string }
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.APIVersion != "naywee/acme-app/app/v4" || answer.Source.Contract != "v4" {
+		t.Errorf("apiVersion %s, contract %s, want the app's own", answer.APIVersion, answer.Source.Contract)
+	}
+	want := [][2]string{{"theme", "General"}, {"background", "General"}, {"commands", "General"}, {"sync-token", "General"}, {"queue.wait", "Queue"},
+		{"retention.events.days", "Retention › Events"}, {"retention.events.size-mb", "Retention › Events"},
+		{"retention.logs.days", "Retention › Logs"}, {"retention.logs.size-mb", "Retention › Logs"}}
+	got := make([][2]string, len(answer.Data.Rows))
+	for i, r := range answer.Data.Rows {
+		got[i] = [2]string{r.Key, r.Group}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rows %v, want %v", got, want)
+	}
+
+	out = list("v5")
+	if err := contracts.Validate("mankit/v5/config-list.schema.json", []byte(out)); err != nil || strings.Contains(out, `"group"`) {
+		t.Fatalf("not the mankit/v5 ConfigList, with no group: %v\n%s", err, out)
+	}
+}
+
 // config set over the app's door is refused, type refused, where the door's check refuses the file it would write, and writes nothing.
 func TestSetConfigOverADoorIsCheckedByIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")

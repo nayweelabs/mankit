@@ -260,6 +260,32 @@ func TestGetValuesAnswersTheConfigListWithSecretsLeftOut(t *testing.T) {
 	}
 }
 
+// GET /api/config/values on a contract on mankit/v6 answers as config list does there: each row with its group (settings.Group), meeting contracts mankit/v6 config-list.
+func TestGetValuesOnMankitV6NamesEachRowsGroup(t *testing.T) {
+	s := newSite(t)
+	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v6"}}
+	rec := call(t, s.server(nil), http.MethodGet, cli.ValuesPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v6/config-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a mankit/v6 ConfigList: %v\n%s", err, rec.Body)
+	}
+	var e struct {
+		Data struct {
+			Rows []struct{ Key, Group string }
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Data.Rows) == 0 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	for _, r := range e.Data.Rows {
+		if r.Group != settings.Group(r.Key) {
+			t.Errorf("%s sits under %q, want %q", r.Key, r.Group, settings.Group(r.Key))
+		}
+	}
+}
+
 // A key only named like a secret (redact.Name), not marked Secret, set through the environment, is answered with its value left out too.
 func TestGetValuesLeavesOutAKeyNamedLikeASecret(t *testing.T) {
 	const invented = "pw-invented-env-0003"

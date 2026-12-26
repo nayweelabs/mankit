@@ -119,7 +119,7 @@ func TestAppContractsAreChecked(t *testing.T) {
 		"no org word":                        {[]serve.Contract{{Version: "v1"}}, `names the org word ""`},
 		"a form contracts does not list":     {[]serve.Contract{{Version: "v1", Org: "naywee"}}, "contracts apiversion/v2 does not list"},
 		"an org word in capitals":            {[]serve.Contract{{Version: "v1", Org: "Naywee"}}, `names the org word "Naywee"`},
-		"a mankit set serve does not answer": {[]serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3", Mankit: "v6"}}, `names the mankit set "v6"`},
+		"a mankit set serve does not answer": {[]serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3", Mankit: "v7"}}, `names the mankit set "v7"`},
 		"a mankit set its envelope has not":  {[]serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v2", Mankit: "v5"}}, `names the mankit set "v5"`},
 		// A reader moving to a newer contract never meets an older envelope.
 		"an envelope going back": {[]serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}}, "goes back"},
@@ -136,10 +136,10 @@ func TestAppContractsAreChecked(t *testing.T) {
 			}
 		})
 	}
-	// An empty envelope is v1, staying on one envelope is no step back, and envelope/v3 answers mankit/v4 or v5.
+	// An empty envelope is v1, staying on one envelope is no step back, and envelope/v3 answers mankit/v4, v5 or v6.
 	fine := moved
 	fine.ID = "shop"
-	fine.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}, {Version: "v3", Org: "elderlygate", Envelope: "v2"}, {Version: "v4", Org: "elderlygate", Envelope: "v2"}, {Version: "v5", Org: "naywee", Envelope: "v3", Mankit: "v4"}, {Version: "v6", Org: "naywee", Envelope: "v3", Mankit: "v5"}}
+	fine.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}, {Version: "v3", Org: "elderlygate", Envelope: "v2"}, {Version: "v4", Org: "elderlygate", Envelope: "v2"}, {Version: "v5", Org: "naywee", Envelope: "v3", Mankit: "v4"}, {Version: "v6", Org: "naywee", Envelope: "v3", Mankit: "v5"}, {Version: "v7", Org: "naywee", Envelope: "v3", Mankit: "v6"}}
 	if _, err := serveHandler(t, fine, site(nil), nil); err != nil {
 		t.Fatal(err)
 	}
