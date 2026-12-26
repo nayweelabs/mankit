@@ -1,0 +1,19 @@
+{
+  "apiVersion": "naywee/designer/app/v7",
+  "kind": "Error",
+  "source": {
+    "name": "shop",
+    "app": "designer",
+    "version": "12.0.0",
+    "contract": "v7"
+  },
+  "data": null,
+  "errors": [
+    {
+      "apiVersion": "naywee/contracts/problem/v2",
+      "kind": "Problem",
+      "type": "not_found",
+      "detail": "designer has no GET /api/nothing"
+    }
+  ]
+}
