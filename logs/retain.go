@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,14 +21,34 @@ func Clean(dir string, lim retention.Limits, at time.Time, writing func(path str
 		}
 		return nil, err
 	}
+	files := kept(dir, entries)
+	for i, f := range files {
+		files[i].Open = strings.HasSuffix(f.Path, ".log") && writing(f.Path)
+	}
+	return retention.Clean(files, lim, at, os.Remove)
+}
+
+// Used is how many bytes the log files of the logs folder dir use, the files Clean governs; false when dir cannot be read, as one not made yet. A file removed while it is counted, as a Clean removes one, counts nothing.
+func Used(dir string) (int64, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, false
+	}
+	var n int64
+	for _, f := range kept(dir, entries) {
+		n += f.Size
+	}
+	return n, true
+}
+
+// kept are the log files among entries, the logs folder dir read, that Clean governs: each <name>.log and its rotated files, with its size and modification time; one gone since the folder was read is left out.
+func kept(dir string, entries []fs.DirEntry) []retention.File {
 	var files []retention.File
 	for _, e := range entries {
 		if !e.Type().IsRegular() {
 			continue
 		}
 		name := e.Name()
-		path := filepath.Join(dir, name)
-		open := strings.HasSuffix(name, ".log") && writing(path)
 		if !strings.HasSuffix(name, ".log") {
 			i := strings.LastIndex(name, ".log.")
 			if i < 0 || rotatedForm(name[:i+len(".log")], name) == formNone {
@@ -38,7 +59,7 @@ func Clean(dir string, lim retention.Limits, at time.Time, writing func(path str
 		if err != nil {
 			continue // gone since the folder was read
 		}
-		files = append(files, retention.File{Path: path, Size: info.Size(), Newest: info.ModTime(), Open: open})
+		files = append(files, retention.File{Path: filepath.Join(dir, name), Size: info.Size(), Newest: info.ModTime()})
 	}
-	return retention.Clean(files, lim, at, os.Remove)
+	return files
 }

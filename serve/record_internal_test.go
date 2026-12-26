@@ -17,15 +17,15 @@ func TestEventLimitsComeFromTheEnvironment(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a := App{ID: "acme"}
-	if lim, err := a.eventLimits(); err != nil || lim != (retention.Limits{Age: 30 * 24 * time.Hour, Size: 200 << 20}) {
+	if lim, err := a.EventLimits(); err != nil || lim != (retention.Limits{Age: 30 * 24 * time.Hour, Size: 200 << 20}) {
 		t.Fatalf("defaults %+v, %v; want 30 days and 200 MB", lim, err)
 	}
 	t.Setenv("NW_ACME_RETENTION_EVENTS_DAYS", "3")
-	if lim, err := a.eventLimits(); err != nil || lim.Age != 3*24*time.Hour {
+	if lim, err := a.EventLimits(); err != nil || lim.Age != 3*24*time.Hour {
 		t.Fatalf("set %+v, %v; want 3 days from the environment", lim, err)
 	}
 	t.Setenv("NW_ACME_RETENTION_EVENTS_SIZE_MB", "9")
-	if _, err := a.eventLimits(); !problem.Is(err, problem.TypeFailed) {
+	if _, err := a.EventLimits(); !problem.Is(err, problem.TypeFailed) {
 		t.Fatalf("a size the key refuses: %v, want the config that cannot be read", err)
 	}
 }

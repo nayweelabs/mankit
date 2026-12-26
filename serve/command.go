@@ -26,7 +26,6 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/helpout"
-	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/retention"
@@ -307,7 +306,7 @@ func (a App) logger(cmd *cobra.Command, site Site, child bool, logPath, servers 
 	var lim retention.Limits
 	if child && logPath != "" {
 		var err error
-		if lim, err = a.logLimits(); err != nil {
+		if lim, err = a.LogLimits(); err != nil {
 			return nil, nil, err
 		}
 		f, err := logs.Open(logPath)
@@ -394,10 +393,11 @@ func (a App) detach(cmd *cobra.Command, out *printing, dir, addr string) error {
 	if err != nil {
 		return err
 	}
-	logPath, err := logs.Path(home.Folder(a.folder()), logName(addr))
+	logDir, err := a.LogsFolder()
 	if err != nil {
 		return err
 	}
+	logPath := filepath.Join(logDir, logName(addr))
 	rec, err := spawn(exe, childArgs(cmd), wd, dir, logPath)
 	if err != nil {
 		return err
