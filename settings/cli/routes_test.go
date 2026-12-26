@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -257,6 +258,43 @@ func TestGetValuesAnswersTheConfigListWithSecretsLeftOut(t *testing.T) {
 	h.ServeHTTP(unasked, req)
 	if unasked.Code != http.StatusUnauthorized || strings.Contains(unasked.Body.String(), "nord") {
 		t.Fatalf("without the token: status %d, want 401 and no value:\n%s", unasked.Code, unasked.Body)
+	}
+}
+
+// GET /api/config/values on a contract on mankit/v6 answers as config list does there: each row with its group (settings.Group), meeting contracts mankit/v6 config-list.
+func TestGetValuesOnMankitV6NamesEachRowsGroup(t *testing.T) {
+	s := newSite(t)
+	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v6"}}
+	// queue.wait before zoom, a General key: the grouped order moves zoom up.
+	s.door.Keys = settings.Keys("app", settings.Key{Name: "token", Secret: true}, settings.Key{Name: "queue.wait"}, settings.Key{Name: "zoom"})
+	rec := call(t, s.server(nil), http.MethodGet, cli.ValuesPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v6/config-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a mankit/v6 ConfigList: %v\n%s", err, rec.Body)
+	}
+	var e struct {
+		Data struct {
+			Rows []struct{ Key, Group string }
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Data.Rows) == 0 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	keys := make([]string, len(e.Data.Rows))
+	for i, r := range e.Data.Rows {
+		keys[i] = r.Key
+		if r.Group != settings.Group(r.Key) {
+			t.Errorf("%s sits under %q, want %q", r.Key, r.Group, settings.Group(r.Key))
+		}
+	}
+	// In the grouped order, settings.Grouped keeps the rows where they are.
+	_, members := settings.Grouped(keys)
+	for i, at := range slices.Concat(members...) {
+		if at != i {
+			t.Fatalf("rows %v not in the grouped order %v", keys, slices.Concat(members...))
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/internal/mankitset"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -99,9 +100,10 @@ type List struct {
 }
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list),
-// the sets before it as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
+// in mankit/v6 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list),
+// the sets before v5 as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
 func (l List) ForMankit(set string) any {
-	if set != "v5" {
+	if !mankitset.HasV5(set) {
 		out := List{File: l.File, Rows: slices.Clone(l.Rows)}
 		for i, r := range out.Rows {
 			if r.Redacted && r.Value != "" {
@@ -117,6 +119,23 @@ func (l List) ForMankit(set string) any {
 			out.Rows[i].Value = &l.Rows[i].Value
 		}
 	}
+	if set != "v6" {
+		return out
+	}
+	names := make([]string, len(l.Rows))
+	for i, r := range l.Rows {
+		names[i] = r.Key
+	}
+	groups, members := settings.Grouped(names)
+	grouped := make([]rowV5, 0, len(out.Rows))
+	for g, group := range groups {
+		for _, i := range members[g] {
+			r := out.Rows[i]
+			r.Group = group
+			grouped = append(grouped, r)
+		}
+	}
+	out.Rows = grouped
 	return out
 }
 
@@ -126,9 +145,10 @@ type listV5 struct {
 	Rows []rowV5 `json:"rows" yaml:"rows"`
 }
 
-// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it.
+// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it; mankit/v6 adds its Group.
 type rowV5 struct {
 	Key      string   `json:"key" yaml:"key"`
+	Group    string   `json:"group,omitempty" yaml:"group,omitempty"`
 	Value    *string  `json:"value,omitempty" yaml:"value,omitempty"`
 	Redacted bool     `json:"redacted" yaml:"redacted"`
 	Set      bool     `json:"set" yaml:"set"`

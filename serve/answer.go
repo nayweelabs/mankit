@@ -40,7 +40,7 @@ type Contract struct {
 	Version  string
 	Org      string
 	Envelope string
-	// Mankit is the mankit set the contract's mankit answers (FeatureList, LicenseShow) meet, "v4" or "v5" on envelope/v3, the contract's to say as a released one keeps its shape (CT-RULE-1); empty is its envelope's released set (mankitSets).
+	// Mankit is the mankit set the contract's mankit answers (FeatureList, LicenseShow) meet, "v4", "v5" or "v6" on envelope/v3, the contract's to say as a released one keeps its shape (CT-RULE-1); empty is its envelope's released set (mankitSets).
 	Mankit string
 }
 
@@ -80,8 +80,8 @@ var appForms = sync.OnceValues(func() (map[string][]string, error) {
 var envelopes = []string{"v1", "v2", "v3"}
 
 // mankitSets are the mankit sets serve answers in on each envelope, the released set first, which an empty Contract.Mankit answers:
-// mankit/v1 on envelope/v1, mankit/v3 (or mankit/v2 where v3 has none) on envelope/v2, mankit/v4 or mankit/v5 (or mankit/v4 where v5 has none) on envelope/v3.
-var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v5"}}
+// mankit/v1 on envelope/v1, mankit/v3 (or mankit/v2 where v3 has none) on envelope/v2, mankit/v4, mankit/v5 (or mankit/v4 where v5 has none) or mankit/v6 (its ConfigList, mankit/v5's other answers: mankitset.HasV5) on envelope/v3.
+var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v5", "v6"}}
 
 // mankit is c's mankit set, its envelope's released one when it names none.
 func (c Contract) mankit() string {

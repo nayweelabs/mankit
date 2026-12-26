@@ -5,6 +5,7 @@ import (
 
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/mankitset"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/retention"
 	"go.naywee.com/mankit/v5/serve"
@@ -66,7 +67,7 @@ type locationList []Location
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it.
 func (l locationList) ForMankit(set string) any {
-	if set == "v5" {
+	if mankitset.HasV5(set) {
 		return l
 	}
 	out := make(locationList, len(l))

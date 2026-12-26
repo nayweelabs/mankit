@@ -564,12 +564,18 @@ func TestAProFeatureNeedsAContractOnMankitV5(t *testing.T) {
 	if err := app.CheckFeatures(list); err != nil {
 		t.Fatal(err)
 	}
+	// A contract on mankit/v6 answers mankit/v5's FeatureList, pro tier and all.
+	app.Contracts = []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v6"}}
+	if err := app.CheckFeatures(list); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// An app answering mankit/v4 and mankit/v5 lists a pro feature: a reader of the v4 contract gets the list without it, meeting mankit/v4 feature-list, and one of the v5 contract gets it, the license gating it either way.
+// An app answering mankit/v4, mankit/v5 and mankit/v6 lists a pro feature: a reader of the v4 contract gets the list without it, meeting mankit/v4 feature-list, and one of the v5 contract gets it,
+// as does one of the v6 contract, whose FeatureList is mankit/v5's (mankit/v6 holds only ConfigList); the license gates it either way.
 func TestAnOlderContractListsNoProFeature(t *testing.T) {
 	w := newWorld(t)
-	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"}}}
+	w.app = serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3"}, {Version: "v2", Org: "naywee", Envelope: "v3", Mankit: "v5"}, {Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v6"}}}
 	tiered := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
 	license := features.Closer{By: features.License, Closed: func() ([]string, error) { return []string{"export"}, nil }}
 	list := features.New(tiered, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, license)
@@ -577,7 +583,7 @@ func TestAnOlderContractListsNoProFeature(t *testing.T) {
 	for _, c := range []struct {
 		contract, schema string
 		pro              bool
-	}{{"v1", "mankit/v4/feature-list.schema.json", false}, {"v2", "mankit/v5/feature-list.schema.json", true}} {
+	}{{"v1", "mankit/v4/feature-list.schema.json", false}, {"v2", "mankit/v5/feature-list.schema.json", true}, {"v3", "mankit/v5/feature-list.schema.json", true}} {
 		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7480"+cli.Path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(serve.ContractHeader, c.contract)

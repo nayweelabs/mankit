@@ -22,10 +22,16 @@ var acme = serve.App{ID: "acme", Version: "1.0.0", Contracts: []serve.Contract{{
 // listLocations is `acme location list -o json` in a home of the test's own, checked against contracts mankit/v5 location-list, by key.
 func listLocations(t *testing.T) map[string]prefs.Location {
 	t.Helper()
+	return listLocationsOf(t, acme)
+}
+
+// listLocationsOf is listLocations as app answers it.
+func listLocationsOf(t *testing.T, app serve.App) map[string]prefs.Location {
+	t.Helper()
 	config := filepath.Join(t.TempDir(), "config.yaml")
 	root := &cobra.Command{Use: "acme"}
-	settingscli.AddTo(root, acme, nil, func() string { return config })
-	o := prefs.Options{App: acme, Config: func() string { return config }, Types: []ask.Type{ask.Delete}, Asker: prefs.Asker{Config: func() string { return config }}}
+	settingscli.AddTo(root, app, nil, func() string { return config })
+	o := prefs.Options{App: app, Config: func() string { return config }, Types: []ask.Type{ask.Delete}, Asker: prefs.Asker{Config: func() string { return config }}}
 	if err := prefs.AddTo(root, o); err != nil {
 		t.Fatal(err)
 	}
@@ -127,5 +133,19 @@ func TestLocationListWithARefusedCapHasNoCapBytes(t *testing.T) {
 	}
 	if l := locs["logs"]; l.CapBytes == nil || *l.CapBytes != 500<<20 {
 		t.Errorf("logs = %+v, want cap %d", l, 500<<20)
+	}
+}
+
+// A contract on mankit/v6 answers mankit/v5's LocationList, sizes and all, as mankit/v6 holds only ConfigList.
+func TestLocationListOnMankitV6IsV5s(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	v6 := serve.App{ID: "acme", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v6"}}}
+	locs := listLocationsOf(t, v6)
+	for _, key := range []string{"events", "logs"} {
+		if l := locs[key]; l.CapBytes == nil {
+			t.Errorf("%s = %+v, want its cap, as mankit/v5 answers it", key, l)
+		}
 	}
 }

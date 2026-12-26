@@ -110,7 +110,9 @@ checks and writes the file; the app plugs in what only it knows:
   text lists and calls `write`, mankit's one writer, last. Nil writes the text.
 
 The same routes add `GET /api/config/values`, read only: the `config list`
-answer (contracts mankit/v5 config-list), each value with where it came from.
+answer (contracts mankit/v5 config-list), each value with where it came from;
+on a mankit v6 contract each row names its group, in the grouped order
+(contracts mankit/v6 config-list).
 `config list` and the root help's Environment group keys by name
 (`settings.Group`): `retention.events.days` under Retention › Events, a key
 with no dot under General.
@@ -384,8 +386,8 @@ through the asker's `Door`, so a config its schema refuses is refused and
 nothing is written; give it to serve as `Site.Remember`. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
 (the app's config, its data, its `events` history and its `logs`, then the
-app's `Extra` places; in mankit/v5 `events` and `logs` carry sizes, which
-contracts mankit/v5 location-list describes) and makes
+app's `Extra` places; in mankit v5 or v6 `events` and `logs` carry sizes,
+which contracts mankit/v5 location-list describes) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
 back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
 `-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
@@ -475,7 +477,8 @@ referrer. `serve.WriteError` gives it too.
 Each of `App.Contracts` is a `serve.Contract`, oldest first, the last the
 default; its doc comment says how its Org names its answers, which
 envelope it is answered in and which mankit set its mankit answers meet
-(`Mankit`). A
+(`Mankit`). v6 is allowed: mankit/v6 holds only ConfigList, and the other
+answers are v5's. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader
@@ -594,7 +597,7 @@ the variable, and `server events` prints that one line. `server logs` reads the
 log file, not the stream. The feature `serve.Console`, pro (a pro or
 enterprise license, or the trial, opens it), gates only the page's console,
 which reads it from the feature list; an app adds it once its contract answers
-mankit/v5.
+mankit v5 or v6 (`mankitset.HasV5`).
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
@@ -741,8 +744,8 @@ it. `Feature.TierOrFree()` names an empty tier free, so no app restates it.
 Only a lockable feature can be locked (ADR-L2, L9): a closer
 `By: features.License` never closes a free one. A tier the list does not know
 is a wrong wiring too, and so is a pro feature while no contract of the app
-answers mankit/v5 (`serve.App.CheckFeatures`, `Contract.Mankit`). A contract on
-a set before v5 answers `feature list` and `license show` without the pro
+answers mankit v5 or v6 (`mankitset.HasV5`, `serve.App.CheckFeatures`,
+`Contract.Mankit`). A contract on a set before v5 answers `feature list` and `license show` without the pro
 features, their counts too, as those sets have no pro tier; the license gates
 the feature whatever contract a reader asks for.
 `events.Feature` (`streaming-events`) and mankit's own `features.StreamingLogs`
@@ -872,7 +875,7 @@ saying to ask for a new license file.
   (`LicenseList`): every license and every refused file. `Checker.License(id)`
   is `license show <id>` (`License`), not_found for an id with no license. All
   three take a license's row from one place; it names the license's products
-  only on a contract on mankit/v5 (`serve.Contract.Mankit`).
+  only on a contract on mankit v5 or v6 (`mankitset.HasV5`).
 - `Checker.Add`, `Checker.Use` and `Checker.Removing`/`Remove` are `license
   add <file> [--org]`, `license use <id>` and `license remove <id>`.
 - `cli.Routes(c, list)` is the thing over HTTP: GET `cli.Path` is `license
