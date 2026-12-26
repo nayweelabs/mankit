@@ -89,6 +89,9 @@ var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v
 // ownSchemaForms are the forms of the answers every app gives in contracts' own words, by kind: their schema names the envelope they come in (ownEnvelope).
 var ownSchemaForms = map[string]string{VersionKind: VersionAPIVersion, QuestionKind: QuestionAPIVersion}
 
+// mankitFiles are mankit's answers whose contracts file their kind does not name, by kind: contracts names CommandList's file "commands", not command-list, and has it in mankit/v4 only, on envelope/v3.
+var mankitFiles = map[string]string{CommandsKind: "mankit/v4/commands.schema.json"}
+
 // envelopeRef is the envelope an answer's schema builds on, its first allOf.
 var envelopeRef = regexp.MustCompile(`(?:^|/)envelope/(v[0-9]+)/envelope\.schema\.json$`)
 
@@ -108,6 +111,9 @@ func ownEnvelope(set, kind string) string {
 	if form, ok := ownSchemaForms[kind]; ok {
 		parts := strings.Split(form, "/")
 		schemas = []string{parts[2] + "/" + parts[3] + "/" + parts[2] + ".schema.json"}
+	}
+	if file, ok := mankitFiles[kind]; ok {
+		schemas = append(schemas, file)
 	}
 	n, _ := strconv.Atoi(strings.TrimPrefix(set, "v"))
 	for ; n >= 4; n-- {
