@@ -40,7 +40,7 @@ func (a App) record(site Site, log *slog.Logger, bound string) (stop func(), err
 	if len(recs) == 0 {
 		return stop, nil
 	}
-	lim, err := a.eventLimits()
+	lim, err := a.EventLimits()
 	if err != nil {
 		return stop, err
 	}

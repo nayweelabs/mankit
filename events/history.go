@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,8 +34,8 @@ import (
 // once it stopped with everything before it written, with any hole still open. Every header names the run before it on this server (prev), and a resume crosses from one run into the next only through a closed mark
 // that ends where the disk ends, so a crash or a lost tail gets the gapped event, never a silent gap.
 
-// historyFolder is the thing, the first key step, every segment is kept under in the data folder; each write and delete takes its turn in the change queue (ADR-S14).
-const historyFolder store.Key = "events"
+// HistoryFolder is the thing, the first key step, every segment is kept under in the data folder, so the history is the folder <data folder>/events that `location list` names; each write and delete takes its turn in the change queue (ADR-S14).
+const HistoryFolder store.Key = "events"
 
 // segmentEvents is how many events wait before a segment is written at once; segmentEvery how long at most. Vars only so a test can shorten them.
 var (
@@ -305,7 +306,7 @@ func (h *history) mark(run string, seq uint64, kind, prev string, hole bool) boo
 
 // put writes a segment whole, once, and says whether it was written; one that cannot be written is said once in the log, and once when they are written again.
 func (h *history) put(key store.Key, body []byte) bool {
-	err := h.rec.Data.Change(h.ctx, historyFolder, "keep events", func(tx store.Tx) error {
+	err := h.rec.Data.Change(h.ctx, HistoryFolder, "keep events", func(tx store.Tx) error {
 		return tx.Put(key, body, store.Absent())
 	})
 	if err != nil {
@@ -381,7 +382,7 @@ func (b *broker) flush(h *history) bool {
 
 // dayKey is the key of the segment name, without .jsonl, in the day folder of at.
 func dayKey(at time.Time, name string) store.Key {
-	return historyFolder + store.Key("/"+at.Format("2006-01-02")+"/"+name+".jsonl")
+	return HistoryFolder + store.Key("/"+at.Format("2006-01-02")+"/"+name+".jsonl")
 }
 
 // segmentOf is the key and body of the segment that holds batch, all of run, prev the run before it: the header, then each event, with a gapped event line before one that comes after a hole.
@@ -482,7 +483,7 @@ func (h *history) remember(s segment) {
 
 // segments is every segment of the app's history, every server's: its name events/<day>/<name>.jsonl, each read once; one gone since it was listed is left out.
 func (h *history) segments() ([]segment, error) {
-	keys, err := h.rec.Data.List(historyFolder)
+	keys, err := h.rec.Data.List(HistoryFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +492,7 @@ func (h *history) segments() ([]segment, error) {
 	listed := map[store.Key]bool{}
 	var out []segment
 	for _, k := range keys {
-		if steps := strings.Split(string(k), "/"); len(steps) != 3 || !strings.HasSuffix(steps[2], ".jsonl") {
+		if !segmentKey(k) {
 			continue
 		}
 		listed[k] = true
@@ -514,6 +515,42 @@ func (h *history) segments() ([]segment, error) {
 	return out, nil
 }
 
+// segmentKey says whether k, a key of the data folder, is a segment of the history, events/<day>/<name>.jsonl, never a hidden name such as a temporary file the store writes beside one: the files clean governs and HistoryUsed counts.
+func segmentKey(k store.Key) bool {
+	steps := strings.Split(string(k), "/")
+	return len(steps) == 3 && steps[0] == string(HistoryFolder) && strings.HasSuffix(steps[2], ".jsonl") && !strings.HasPrefix(steps[2], ".")
+}
+
+// HistoryUsed is how many bytes the segments of the history in the data folder data use, the files clean governs (segmentKey); false when the history folder cannot be read whole, as one not made yet.
+func HistoryUsed(data string) (int64, bool) { return historyUsed(os.DirFS(data)) }
+
+// historyUsed is HistoryUsed of the data folder data; a segment or a day folder removed while it is counted, as a clean removes one, counts nothing.
+func historyUsed(data fs.FS) (int64, bool) {
+	var n int64
+	root := string(HistoryFolder)
+	err := fs.WalkDir(data, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !d.Type().IsRegular() || !segmentKey(store.Key(p)) {
+			return nil
+		}
+		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		n += info.Size()
+		return nil
+	})
+	return n, err == nil
+}
+
 // clean deletes the segments the limits no longer keep (retention.Clean): by age, by the time in its header, then by size, all the app's servers' together, oldest first, never the newest this server wrote.
 // Each delete is a store change of its own; one already gone counts as deleted, so two servers cleaning at once do no harm. What cannot be deleted is said, and the next clean tries again.
 func (h *history) clean() {
@@ -527,7 +564,7 @@ func (h *history) clean() {
 		files = append(files, retention.File{Path: string(s.key), Size: s.size, Newest: s.Time, Open: s.key == h.newest})
 	}
 	deleted, err := retention.Clean(files, h.rec.Limits, time.Now(), func(p string) error {
-		err := h.rec.Data.Change(h.ctx, historyFolder, "clean the event history", func(tx store.Tx) error {
+		err := h.rec.Data.Change(h.ctx, HistoryFolder, "clean the event history", func(tx store.Tx) error {
 			return tx.Remove(store.Key(p), store.Anything())
 		})
 		if err != nil {

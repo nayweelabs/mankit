@@ -21,7 +21,7 @@ func TestLogLimitsComeFromTheConfigAndTheEnvironment(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a := App{ID: "acme"}
-	lim, err := a.logLimits()
+	lim, err := a.LogLimits()
 	if err != nil || lim != (retention.Limits{Age: 90 * 24 * time.Hour, Size: 500 << 20}) {
 		t.Fatalf("defaults %+v, %v; want 90 days and 500 MB", lim, err)
 	}
@@ -33,11 +33,11 @@ func TestLogLimitsComeFromTheConfigAndTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("NW_ACME_RETENTION_LOGS_SIZE_MB", "40")
-	if lim, err := a.logLimits(); err != nil || lim != (retention.Limits{Age: 7 * 24 * time.Hour, Size: 40 << 20}) {
+	if lim, err := a.LogLimits(); err != nil || lim != (retention.Limits{Age: 7 * 24 * time.Hour, Size: 40 << 20}) {
 		t.Fatalf("set %+v, %v; want 7 days from the file and 40 MB from the environment", lim, err)
 	}
 	t.Setenv("NW_ACME_RETENTION_LOGS_DAYS", "0")
-	if _, err := a.logLimits(); !problem.Is(err, problem.TypeFailed) {
+	if _, err := a.LogLimits(); !problem.Is(err, problem.TypeFailed) {
 		t.Fatalf("a day count the key refuses: %v, want the config that cannot be read", err)
 	}
 }
