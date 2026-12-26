@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -264,6 +265,8 @@ func TestGetValuesAnswersTheConfigListWithSecretsLeftOut(t *testing.T) {
 func TestGetValuesOnMankitV6NamesEachRowsGroup(t *testing.T) {
 	s := newSite(t)
 	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v6"}}
+	// queue.wait before zoom, a General key: the grouped order moves zoom up.
+	s.door.Keys = settings.Keys("app", settings.Key{Name: "token", Secret: true}, settings.Key{Name: "queue.wait"}, settings.Key{Name: "zoom"})
 	rec := call(t, s.server(nil), http.MethodGet, cli.ValuesPath, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
@@ -279,9 +282,18 @@ func TestGetValuesOnMankitV6NamesEachRowsGroup(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || len(e.Data.Rows) == 0 {
 		t.Fatalf("%v\n%s", err, rec.Body)
 	}
-	for _, r := range e.Data.Rows {
+	keys := make([]string, len(e.Data.Rows))
+	for i, r := range e.Data.Rows {
+		keys[i] = r.Key
 		if r.Group != settings.Group(r.Key) {
 			t.Errorf("%s sits under %q, want %q", r.Key, r.Group, settings.Group(r.Key))
+		}
+	}
+	// In the grouped order, settings.Grouped keeps the rows where they are.
+	_, members := settings.Grouped(keys)
+	for i, at := range slices.Concat(members...) {
+		if at != i {
+			t.Fatalf("rows %v not in the grouped order %v", keys, slices.Concat(members...))
 		}
 	}
 }
