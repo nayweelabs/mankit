@@ -121,8 +121,10 @@ func TestAppContractsAreChecked(t *testing.T) {
 		"an org word in capitals":            {[]serve.Contract{{Version: "v1", Org: "Naywee"}}, `names the org word "Naywee"`},
 		"a mankit set serve does not answer": {[]serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v3", Mankit: "v7"}}, `names the mankit set "v7"`},
 		"a mankit set its envelope has not":  {[]serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v2", Mankit: "v5"}}, `names the mankit set "v5"`},
+		"a mankit set envelope/v4 has not":   {[]serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v4", Mankit: "v5"}}, `names the mankit set "v5"`},
 		// A reader moving to a newer contract never meets an older envelope.
-		"an envelope going back": {[]serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}}, "goes back"},
+		"an envelope going back":         {[]serve.Contract{{Version: "v1", Org: "elderlygate", Envelope: "v2"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}}, "goes back"},
+		"an envelope going back from v4": {[]serve.Contract{{Version: "v1", Org: "naywee", Envelope: "v4"}, {Version: "v2", Org: "naywee", Envelope: "v3"}}, "goes back"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wrong := moved
@@ -136,10 +138,10 @@ func TestAppContractsAreChecked(t *testing.T) {
 			}
 		})
 	}
-	// An empty envelope is v1, staying on one envelope is no step back, and envelope/v3 answers mankit/v4, v5 or v6.
+	// An empty envelope is v1, staying on one envelope is no step back, envelope/v3 answers mankit/v4, v5 or v6, and envelope/v4 mankit/v6.
 	fine := moved
 	fine.ID = "shop"
-	fine.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}, {Version: "v3", Org: "elderlygate", Envelope: "v2"}, {Version: "v4", Org: "elderlygate", Envelope: "v2"}, {Version: "v5", Org: "naywee", Envelope: "v3", Mankit: "v4"}, {Version: "v6", Org: "naywee", Envelope: "v3", Mankit: "v5"}, {Version: "v7", Org: "naywee", Envelope: "v3", Mankit: "v6"}}
+	fine.Contracts = []serve.Contract{{Version: "v1", Org: "elderlygate"}, {Version: "v2", Org: "elderlygate", Envelope: "v1"}, {Version: "v3", Org: "elderlygate", Envelope: "v2"}, {Version: "v4", Org: "elderlygate", Envelope: "v2"}, {Version: "v5", Org: "naywee", Envelope: "v3", Mankit: "v4"}, {Version: "v6", Org: "naywee", Envelope: "v3", Mankit: "v5"}, {Version: "v7", Org: "naywee", Envelope: "v3", Mankit: "v6"}, {Version: "v8", Org: "naywee", Envelope: "v4"}, {Version: "v9", Org: "naywee", Envelope: "v4", Mankit: "v6"}}
 	if _, err := serveHandler(t, fine, site(nil), nil); err != nil {
 		t.Fatal(err)
 	}

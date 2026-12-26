@@ -1,0 +1,21 @@
+{
+  "apiVersion": "naywee/designer/app/v7",
+  "kind": "Greeting",
+  "source": {
+    "name": "shop",
+    "app": "designer",
+    "version": "12.0.0",
+    "contract": "v7"
+  },
+  "data": {
+    "text": "hello \u003cyou\u003e \u0026 me"
+  },
+  "errors": [
+    {
+      "apiVersion": "naywee/contracts/problem/v2",
+      "kind": "",
+      "type": "failed",
+      "detail": "one row could not be read"
+    }
+  ]
+}

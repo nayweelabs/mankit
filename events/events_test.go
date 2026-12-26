@@ -520,6 +520,37 @@ func TestWithActorEveryEventNamesWhoRunsTheServer(t *testing.T) {
 	}
 }
 
+// An event an app declares on event/v3, as designer/app/v8 does, is the event Attach writes with Actor on: event/v3 is event/v2 with markers, the same on the wire (contracts UpgradeEventV3),
+// so a real frame meets both, naming its actor and actorsource, with a tracestate, and naming none.
+func TestAnAppsEventMeetsEventV3(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	s.change(t, http.MethodPost, "/api/items/item-1", map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "tracestate": "shop=1"})
+	named, data := live.next(t)
+	if named.Actor == "" || named.ActorSource == "" || named.TraceState == "" {
+		t.Fatalf("the event names no actor or tracestate: %s", data)
+	}
+	frames := map[string][]byte{"named": data}
+	dir, watched := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	watched.next(t)
+	if err := os.WriteFile(filepath.Join(dir, "order-1.yml"), []byte("edited by hand\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	none, data := watched.next(t)
+	if none.Actor != "" || none.ActorSource != "" {
+		t.Fatalf("the outside edit names an actor: %s", data)
+	}
+	frames["none"] = data
+	for name, frame := range frames {
+		for _, schema := range []string{"event/v2/event.schema.json", "event/v3/event.schema.json"} {
+			if err := contracts.Validate(schema, frame); err != nil {
+				t.Errorf("the event naming %s is not %s: %v\n%s", name, schema, err, frame)
+			}
+		}
+	}
+}
+
 // A change a signed-in request names an actor for is that actor's, with source header.
 func TestARequestsNWActorHeaderNamesTheEventsActor(t *testing.T) {
 	s := serving(t, true, withActor)
