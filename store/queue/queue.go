@@ -64,10 +64,10 @@ func List(ctx context.Context, folder, app, version string) (Listing, error) {
 // minSetting is the least a user may set queue.wait or queue.limit to, so a typo such as 1ms does not fail every change.
 const minSetting = time.Second
 
-// WaitKey and LimitKey are the rows every app adds to its settings, so users set the queue's waits the same way in each.
+// WaitKey and LimitKey are the rows every app adds to its settings, so users set the queue's waits the same way in each; they are Loaded: Waits reads them through settings.Load, so NW_<APP>_QUEUE_WAIT and NW_<APP>_QUEUE_LIMIT beat config.yaml.
 var (
-	WaitKey  = settings.Key{Name: "queue.wait", Default: DefaultWait.String(), Help: "how long a change waits for its turn before it gives up", Check: checkDuration}
-	LimitKey = settings.Key{Name: "queue.limit", Default: DefaultLimit.String(), Help: "how long a change may hold its turn before it is stopped", Check: checkDuration}
+	WaitKey  = settings.Key{Name: "queue.wait", Default: DefaultWait.String(), Help: "how long a change waits for its turn before it gives up", Loaded: true, Check: checkDuration}
+	LimitKey = settings.Key{Name: "queue.limit", Default: DefaultLimit.String(), Help: "how long a change may hold its turn before it is stopped", Loaded: true, Check: checkDuration}
 )
 
 // checkDuration is the keys' Check: Duration's refusal of value.
