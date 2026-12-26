@@ -97,6 +97,8 @@ var ownEnvelopes sync.Map
 
 // ownEnvelope is the envelope contracts gives an answer of kind in mankit set set, as its schema names it: the version answer's and the question's own (ownSchemaForms),
 // else mankit's answer in set, or in the set before it where set has none, down to mankit/v4, as contracts DesignerSchema finds it; empty for an answer that is not mankit's, such as the app's own or an Error.
+// The floor at mankit/v4 and the mankit-first order copy contracts' mankitOf and DesignerSchema, which are not exported: if contracts moves either, this must move with it.
+// The risk: an app's own kind named like a mankit answer, as mankit/v4 has one of that name, is taken for mankit's and answered on envelope/v3.
 func ownEnvelope(set, kind string) string {
 	key := set + " " + kind
 	if e, ok := ownEnvelopes.Load(key); ok {
@@ -195,7 +197,7 @@ type Envelope struct {
 	Data       any               `json:"data"`
 	Errors     []problem.Problem `json:"errors"`
 
-	form      string   // the envelope it is written in, one of envelopes; empty is the newest
+	form      string   // the envelope it is written in, one of envelopes; empty is v3
 	supported []string // the contracts an error/v1 unsupported_contract lists
 }
 
@@ -254,6 +256,11 @@ func (a App) mankit(contract string) string {
 	return a.Contracts[i].mankit()
 }
 
+// nayweeForms is whether an answer in envelope form takes the naywee forms: envelope/v3 and every envelope after it do.
+func nayweeForms(form string) bool {
+	return slices.Index(envelopes, form) >= slices.Index(envelopes, "v3")
+}
+
 // Answer is a good answer of kind about the thing name (empty is the app's ID), in contract: in its envelope, or the older one contracts gives the answer in (ownEnvelope).
 func (a App) Answer(name, contract, kind string, data any) Envelope {
 	if name == "" {
@@ -263,8 +270,7 @@ func (a App) Answer(name, contract, kind string, data any) Envelope {
 	if own := ownEnvelope(a.mankit(contract), kind); own != "" && slices.Index(envelopes, own) < slices.Index(envelopes, form) {
 		form = own
 	}
-	// envelope/v3 and every envelope after it take the naywee forms.
-	naywee := slices.Index(envelopes, form) >= slices.Index(envelopes, "v3")
+	naywee := nayweeForms(form)
 	if d, ok := data.(inReleased); ok && !naywee {
 		data = d.Released()
 	}
@@ -364,7 +370,7 @@ func (e Envelope) MarshalJSON() ([]byte, error) {
 	type plain Envelope
 	switch e.form {
 	case "v4":
-		return json.Marshal(plain(e.problemsIn(problem.NextAPIVersion)))
+		return json.Marshal(plain(e.problemsIn(problem.V3APIVersion)))
 	case "", "v3":
 		return json.Marshal(plain(e.problemsIn(problem.APIVersion)))
 	case "v2":
