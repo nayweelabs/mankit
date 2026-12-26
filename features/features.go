@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"go.naywee.com/mankit/v5/internal/mankitset"
 )
 
 // Feature is one part of an app that can be switched off, what it covers, the values it needs, whether it starts off and its tier.
@@ -98,7 +100,7 @@ type StateList []State
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: without the pro features in a set before v5, whose feature list has no pro tier (serve's inMankit).
 func (l StateList) ForMankit(set string) any {
-	if set == "v5" {
+	if mankitset.HasV5(set) {
 		return l
 	}
 	return slices.DeleteFunc(slices.Clone(l), func(s State) bool { return s.Tier == Pro })

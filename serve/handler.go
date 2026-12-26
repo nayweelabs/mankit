@@ -17,6 +17,7 @@ import (
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/mankitset"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
@@ -535,7 +536,7 @@ func (a App) CheckFeatures(list *features.List) error {
 	if list == nil {
 		return nil
 	}
-	if slices.ContainsFunc(a.Contracts, func(c Contract) bool { return c.mankit() == "v5" }) {
+	if slices.ContainsFunc(a.Contracts, func(c Contract) bool { return mankitset.HasV5(c.mankit()) }) {
 		return nil
 	}
 	for _, f := range list.Features() {
