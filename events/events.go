@@ -37,6 +37,7 @@ var Feature = features.Feature{ID: "streaming-events", Title: "Streaming events"
 
 // Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1),
 // and with Config.Actor, who caused it (contracts event/v2).
+// It is also the event/v3 event, event/v2 with markers: the wire carries no event version, so an app declaring its events on event/v3 gets the same event.
 type Event struct {
 	SpecVersion     string          `json:"specversion"`
 	ID              string          `json:"id"`
