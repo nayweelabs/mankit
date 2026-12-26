@@ -158,7 +158,7 @@ type VersionData struct {
 	SupportedContracts []string `json:"supportedContracts"`
 }
 
-// VersionAPIVersion is the form of the version answer to a reader that asks for a contract on envelope/v3, the same for every app (contracts version/v2); a contract on envelope/v1 or v2, and a request that names no contract, get ReleasedVersionAPIVersion (version/v1), on envelope/v1 for good.
+// VersionAPIVersion is the form of the version answer to a reader that asks for a contract on envelope/v3 or after (on envelope/v3 still), the same for every app (contracts version/v2); a contract on envelope/v1 or v2, and a request that names no contract, get ReleasedVersionAPIVersion (version/v1), on envelope/v1 for good.
 const (
 	VersionAPIVersion         = "naywee/contracts/version/v2"
 	ReleasedVersionAPIVersion = "elderlygate/contracts/version/v1"
