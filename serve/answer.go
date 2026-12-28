@@ -8,6 +8,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -32,7 +33,8 @@ type App struct {
 
 // Contract is one contract version an app answers, the org word its answers' apiVersion starts with, and the envelope they come in.
 // Org is the word contracts names this version with, the one home of its name: naywee for every new contract version; a released one keeps its word, such as elderlygate, until its next version (CT-RULE-1).
-// Envelope is "v1" (ran, error/v1 items), "v2" (source, problem/v1) or "v3" (source, problem/v2, with version/v2 and question/v2); empty is "v1", so a plain {Version: "v1", Org: "elderlygate"} stays on today's envelope.
+// Envelope is "v1" (ran, error/v1 items), "v2" (source, problem/v1), "v3" (source, problem/v2, with version/v2 and question/v2) or "v4" (v3's shape, problem/v3); empty is "v1", so a plain {Version: "v1", Org: "elderlygate"} stays on today's envelope.
+// An answer contracts gives on an older envelope than its contract's stays on it (ownEnvelope): on envelope/v4, mankit's own answers, the version and the question stay on envelope/v3.
 // A contract an app has released keeps its shape (CT-RULE-1), so an app moves to a newer envelope with its next contract version.
 // A new envelope is a new Envelope value, never a new field.
 // Handler, Commands and a Printer refuse an App whose contracts break this: an envelope serve does not write, a mankit set its envelope has not, a version given twice, no Org, an envelope going back, or, for an app contracts knows, an answer form contracts apiversion/v2 does not list; Encode refuses an answer whose apiVersion is not <org>/<app>/<family>/v<n>.
@@ -40,7 +42,7 @@ type Contract struct {
 	Version  string
 	Org      string
 	Envelope string
-	// Mankit is the mankit set the contract's mankit answers (FeatureList, LicenseShow) meet, "v4", "v5" or "v6" on envelope/v3, the contract's to say as a released one keeps its shape (CT-RULE-1); empty is its envelope's released set (mankitSets).
+	// Mankit is the mankit set the contract's mankit answers (FeatureList, LicenseShow) meet, "v4", "v5" or "v6" on envelope/v3 and "v6" on envelope/v4, the contract's to say as a released one keeps its shape (CT-RULE-1); empty is its envelope's released set (mankitSets).
 	Mankit string
 }
 
@@ -77,11 +79,67 @@ var appForms = sync.OnceValues(func() (map[string][]string, error) {
 })
 
 // envelopes are the envelopes serve writes, oldest first; each has its branch in Envelope.MarshalJSON, and a test fails when one has none.
-var envelopes = []string{"v1", "v2", "v3"}
+var envelopes = []string{"v1", "v2", "v3", "v4"}
 
 // mankitSets are the mankit sets serve answers in on each envelope, the released set first, which an empty Contract.Mankit answers:
-// mankit/v1 on envelope/v1, mankit/v3 (or mankit/v2 where v3 has none) on envelope/v2, mankit/v4, mankit/v5 (or mankit/v4 where v5 has none) or mankit/v6 (its ConfigList, mankit/v5's other answers: mankitset.HasV5) on envelope/v3.
-var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v5", "v6"}}
+// mankit/v1 on envelope/v1, mankit/v3 (or mankit/v2 where v3 has none) on envelope/v2, mankit/v4, mankit/v5 (or mankit/v4 where v5 has none) or mankit/v6 (its ConfigList, mankit/v5's other answers: mankitset.HasV5) on envelope/v3,
+// and mankit/v6 on envelope/v4, its answers still on envelope/v3 (ownEnvelope).
+var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v5", "v6"}, "v4": {"v6"}}
+
+// ownSchemaForms are the forms of the answers every app gives in contracts' own words, by kind: their schema names the envelope they come in (ownEnvelope).
+var ownSchemaForms = map[string]string{VersionKind: VersionAPIVersion, QuestionKind: QuestionAPIVersion}
+
+// mankitFiles are mankit's answers whose contracts file their kind does not name, by kind: contracts names CommandList's file "commands", not command-list, and has it in mankit/v4 only, on envelope/v3.
+var mankitFiles = map[string]string{CommandsKind: "mankit/v4/commands.schema.json"}
+
+// envelopeRef is the envelope an answer's schema builds on, its first allOf.
+var envelopeRef = regexp.MustCompile(`(?:^|/)envelope/(v[0-9]+)/envelope\.schema\.json$`)
+
+// ownEnvelopes keeps ownEnvelope's answer for each mankit set and kind, as contracts never changes while the app runs.
+var ownEnvelopes sync.Map
+
+// ownEnvelope is the envelope contracts gives an answer of kind in mankit set set, as its schema names it: the version answer's and the question's own (ownSchemaForms),
+// else mankit's answer in set, or in the set before it where set has none, down to mankit/v4, as contracts DesignerSchema finds it; empty for an answer that is not mankit's, such as the app's own or an Error.
+// The floor at mankit/v4 and the mankit-first order copy contracts' mankitOf and DesignerSchema, which are not exported: if contracts moves either, this must move with it.
+// The risk: an app's own kind named like a mankit answer, as mankit/v4 has one of that name, is taken for mankit's and answered on envelope/v3.
+func ownEnvelope(set, kind string) string {
+	key := set + " " + kind
+	if e, ok := ownEnvelopes.Load(key); ok {
+		return e.(string)
+	}
+	var schemas []string
+	if form, ok := ownSchemaForms[kind]; ok {
+		parts := strings.Split(form, "/")
+		schemas = []string{parts[2] + "/" + parts[3] + "/" + parts[2] + ".schema.json"}
+	}
+	if file, ok := mankitFiles[kind]; ok {
+		schemas = append(schemas, file)
+	}
+	n, _ := strconv.Atoi(strings.TrimPrefix(set, "v"))
+	for ; n >= 4; n-- {
+		schemas = append(schemas, contracts.MankitSchema("v"+strconv.Itoa(n), kind))
+	}
+	e := ""
+	for _, schema := range schemas {
+		raw, err := contracts.FS.ReadFile(schema)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			AllOf []struct {
+				Ref string `json:"$ref"`
+			} `json:"allOf"`
+		}
+		if json.Unmarshal(raw, &doc) == nil && len(doc.AllOf) > 0 {
+			if m := envelopeRef.FindStringSubmatch(doc.AllOf[0].Ref); m != nil {
+				e = m[1]
+				break
+			}
+		}
+	}
+	ownEnvelopes.Store(key, e)
+	return e
+}
 
 // mankit is c's mankit set, its envelope's released one when it names none.
 func (c Contract) mankit() string {
@@ -137,7 +195,7 @@ type Source struct {
 	Contract string `json:"contract"`
 }
 
-// Envelope is every answer, from the CLI and from HTTP alike, in the envelope its contract names: envelope/v3, v2 or v1.
+// Envelope is every answer, from the CLI and from HTTP alike, in the envelope its contract names: envelope/v4, v3, v2 or v1.
 type Envelope struct {
 	APIVersion string            `json:"apiVersion"`
 	Kind       string            `json:"kind"`
@@ -145,7 +203,7 @@ type Envelope struct {
 	Data       any               `json:"data"`
 	Errors     []problem.Problem `json:"errors"`
 
-	form      string   // the envelope it is written in, one of envelopes; empty is the newest
+	form      string   // the envelope it is written in, one of envelopes; empty is v3
 	supported []string // the contracts an error/v1 unsupported_contract lists
 }
 
@@ -180,12 +238,12 @@ func (a App) form(contract string) string {
 	return a.Contracts[i].envelope()
 }
 
-// inForms is data holding mankit's own files, such as a server list's records, that gives a copy with each file's apiVersion mapped by f; an answer shows them in the naywee forms on envelope/v3, the released ones before it (every mankit set of an envelope names the same forms: Contract.Mankit).
+// inForms is data holding mankit's own files, such as a server list's records, that gives a copy with each file's apiVersion mapped by f; an answer shows them in the naywee forms on envelope/v3 and after, the released ones before it (every mankit set of an envelope names the same forms: Contract.Mankit).
 type inForms interface {
 	WithForms(f func(apiVersion string) string) any
 }
 
-// inReleased is data with a field only its envelope/v3 form has, such as a CLI-only command's variable, that gives its copy without it for the released forms before it.
+// inReleased is data with a field only its form on envelope/v3 and after has, such as a CLI-only command's variable, that gives its copy without it for the released forms before it.
 type inReleased interface {
 	Released() any
 }
@@ -204,12 +262,22 @@ func (a App) mankit(contract string) string {
 	return a.Contracts[i].mankit()
 }
 
-// Answer is a good answer of kind about the thing name (empty is the app's ID), in contract.
+// nayweeForms is whether an answer in envelope form takes the naywee forms: envelope/v3 and every envelope after it do.
+func nayweeForms(form string) bool {
+	return slices.Index(envelopes, form) >= slices.Index(envelopes, "v3")
+}
+
+// Answer is a good answer of kind about the thing name (empty is the app's ID), in contract: in its envelope, or the older one contracts gives the answer in (ownEnvelope).
 func (a App) Answer(name, contract, kind string, data any) Envelope {
 	if name == "" {
 		name = a.ID
 	}
-	if d, ok := data.(inReleased); ok && a.form(contract) != "v3" {
+	form := a.form(contract)
+	if own := ownEnvelope(a.mankit(contract), kind); own != "" && slices.Index(envelopes, own) < slices.Index(envelopes, form) {
+		form = own
+	}
+	naywee := nayweeForms(form)
+	if d, ok := data.(inReleased); ok && !naywee {
 		data = d.Released()
 	}
 	if d, ok := data.(inMankit); ok {
@@ -217,7 +285,7 @@ func (a App) Answer(name, contract, kind string, data any) Envelope {
 	}
 	if files, ok := data.(inForms); ok {
 		mapped := forms.Released
-		if a.form(contract) == "v3" {
+		if naywee {
 			mapped = forms.Next
 		}
 		data = files.WithForms(mapped)
@@ -232,7 +300,7 @@ func (a App) Answer(name, contract, kind string, data any) Envelope {
 		Source:     Source{Name: name, App: app, Version: a.Version, Contract: contract},
 		Data:       data,
 		Errors:     []problem.Problem{},
-		form:       a.form(contract),
+		form:       form,
 		supported:  a.versions(),
 	}
 }
@@ -303,10 +371,12 @@ type atV1 struct {
 }
 
 // MarshalJSON writes the envelope its contract names, so an app's released contract keeps its bytes; one branch for each of envelopes.
-// envelope/v2 and v3 are one shape, each Problem in the form its envelope names.
+// envelope/v2, v3 and v4 are one shape, each Problem in the form its envelope names.
 func (e Envelope) MarshalJSON() ([]byte, error) {
 	type plain Envelope
 	switch e.form {
+	case "v4":
+		return json.Marshal(plain(e.problemsIn(problem.V3APIVersion)))
 	case "", "v3":
 		return json.Marshal(plain(e.problemsIn(problem.APIVersion)))
 	case "v2":
@@ -348,7 +418,7 @@ func (e Envelope) v1JSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// UnmarshalJSON reads envelope/v3 and v2, and envelope/v1 through contracts' upgrade step, so a reader such as servers reads an app that has not moved yet.
+// UnmarshalJSON reads envelope/v4, v3 and v2, and envelope/v1 through contracts' upgrade step, so a reader such as servers reads an app that has not moved yet.
 // What it reads is one value either way: encoded again, a decoded answer comes out as envelope/v3.
 func (e *Envelope) UnmarshalJSON(b []byte) error {
 	var probe struct {

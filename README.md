@@ -478,7 +478,9 @@ Each of `App.Contracts` is a `serve.Contract`, oldest first, the last the
 default; its doc comment says how its Org names its answers, which
 envelope it is answered in and which mankit set its mankit answers meet
 (`Mankit`). v6 is allowed: mankit/v6 holds only ConfigList, and the other
-answers are v5's. A
+answers are v5's. A contract on envelope/v4 answers with each Problem as
+problem/v3; mankit's own answers (set v6), the version and the question stay
+on envelope/v3. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader

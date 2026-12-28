@@ -27,3 +27,17 @@ func TestEveryEnvelopeHasItsWriter(t *testing.T) {
 		t.Fatal("an envelope with no writer was written")
 	}
 }
+
+// On a contract on envelope/v4, each of mankit's own answers is written on envelope/v3, CommandList too, and the app's own answer on envelope/v4:
+// the chosen envelope is checked, as an answer with no Problem has the same bytes on both.
+func TestEnvelopeV4ChoosesEnvelopeV3ForMankitsOwnAnswers(t *testing.T) {
+	a := App{ID: "designer", Version: "12.0.0", Contracts: []Contract{{Version: "v8", Org: "naywee", Envelope: "v4"}}}
+	for kind, want := range map[string]string{
+		"ConfigList": "v3", "FeatureList": "v3", "LicenseShow": "v3", "LocationList": "v3", "Help": "v3", ServerListKind: "v3", CommandsKind: "v3",
+		VersionKind: "v3", QuestionKind: "v3", "Greeting": "v4",
+	} {
+		if got := a.Answer("shop", "v8", kind, map[string]string{}).form; got != want {
+			t.Errorf("%s on contract v8: written on envelope/%s, want envelope/%s", kind, got, want)
+		}
+	}
+}
