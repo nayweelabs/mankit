@@ -156,10 +156,10 @@ type Site struct {
 	Started func(*slog.Logger)
 	// Logged, when set, is called once as serve starts, just before Started, with the same logger and the path of the log file it writes, as the server's record names it: a detached server's file, named for the address it bound;
 	// "" when it logs to stdout, in the foreground, so there is no file and nothing to read back. serve waits for it, so it must return quickly; nil changes nothing.
-	// The logger and the path are known only after the routes are built, so a route reads them on each request, as notices.Send and notices.Route do:
+	// The logger and the path are known only after the routes are built, so a route reads them on each request, as noticehub.Send and noticehub.Route do:
 	// `var log *slog.Logger; var logPath string; site.Logged = func(l *slog.Logger, p string) { log, logPath = l, p }`, then
 	// `site.Routes = append(site.Routes, n.Send(func() *slog.Logger { return log }), n.Route(func() string { return logPath }))`; Logged runs before serve serves, so a plain variable is safe for the routes,
-	// but a value that goroutines started before Logged also read needs an atomic, such as an atomic.Pointer[slog.Logger], whose Load fits notices.Send.
+	// but a value that goroutines started before Logged also read needs an atomic, such as an atomic.Pointer[slog.Logger], whose Load fits noticehub.Send.
 	Logged func(log *slog.Logger, path string)
 	// UserStyles is the user's real asking style per type, read on every Gated change; nil is every default, so a Gated change asks until the app hands the user's styles here.
 	// Styles is never read for a Gated change: an app whose own routes ask themselves may set Styles Never for those, and mankit's own routes still ask.

@@ -1,4 +1,4 @@
-package notices_test
+package noticehub_test
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
-	"go.naywee.com/mankit/v5/notices"
+	"go.naywee.com/mankit/v5/noticehub"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -55,7 +55,7 @@ func sortedStrings(t *testing.T, v any, what string) []string {
 func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 	spec, defs := appConfigSpec(t)
 	var keys []string
-	for _, k := range notices.Keys {
+	for _, k := range noticehub.Keys {
 		keys = append(keys, k.Name)
 	}
 	slices.Sort(keys)
@@ -69,7 +69,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 	}
 	slices.Sort(named)
 	if !slices.Equal(keys, named) {
-		t.Errorf("notices.Keys %v, the schema's properties %v", keys, named)
+		t.Errorf("noticehub.Keys %v, the schema's properties %v", keys, named)
 	}
 
 	names, _ := spec["propertyNames"].(map[string]any)
@@ -86,7 +86,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 		}
 	}
 	if !slices.Equal(keys, enum) {
-		t.Errorf("notices.Keys %v, the schema's propertyNames enum %v", keys, enum)
+		t.Errorf("noticehub.Keys %v, the schema's propertyNames enum %v", keys, enum)
 	}
 
 	patterns, _ := spec["patternProperties"].(map[string]any)
@@ -94,17 +94,17 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 		t.Fatalf("the schema's patternProperties %v, want only its propertyNames pattern %q", patterns, keyForm)
 	}
 	form := regexp.MustCompile(keyForm)
-	for _, m := range []string{notices.Question, notices.Success, notices.Info, notices.Warning, notices.Error, "harvest"} {
-		if !form.MatchString(notices.ShowKey(m)) {
-			t.Errorf("ShowKey(%q) is %q, which the schema's %s does not take", m, notices.ShowKey(m), keyForm)
+	for _, m := range []string{noticehub.Question, noticehub.Success, noticehub.Info, noticehub.Warning, noticehub.Error, "harvest"} {
+		if !form.MatchString(noticehub.ShowKey(m)) {
+			t.Errorf("ShowKey(%q) is %q, which the schema's %s does not take", m, noticehub.ShowKey(m), keyForm)
 		}
 	}
-	if form.MatchString(notices.ShowKey("Not A Word")) {
+	if form.MatchString(noticehub.ShowKey("Not A Word")) {
 		t.Errorf("the schema's %s takes a key that is no notify.as.<word>.show", keyForm)
 	}
 	// notify.as.fallback.show has the pattern's form; the schema refuses it by its propertyNames not const alone.
-	if err := validateSpec(map[string]any{notices.ShowKey("fallback"): notices.KindToast}); err == nil {
-		t.Errorf("the schema takes %s, but fallback is no meaning word", notices.ShowKey("fallback"))
+	if err := validateSpec(map[string]any{noticehub.ShowKey("fallback"): noticehub.KindToast}); err == nil {
+		t.Errorf("the schema takes %s, but fallback is no meaning word", noticehub.ShowKey("fallback"))
 	}
 
 	// Each notify key's form in the schema is the one Keys gives it: a display kind its Values, a place word Values of that word's form, a duration or the fallback word a Check.
@@ -117,7 +117,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 		if !strings.HasPrefix(name, "notify.") {
 			continue
 		}
-		k, ok := settings.Find(notices.Keys, name)
+		k, ok := settings.Find(noticehub.Keys, name)
 		if !ok {
 			continue
 		}
@@ -147,7 +147,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 			if len(k.Values) != 0 || k.Check == nil || k.Check(k, "1.5s") != nil || k.Check(k, "500ms") == nil {
 				t.Errorf("%s is no duration check; the schema gives it a duration", name)
 			}
-		case name == notices.FallbackKey && ref == "" && m["pattern"] != nil:
+		case name == noticehub.FallbackKey && ref == "" && m["pattern"] != nil:
 			if len(k.Values) != 0 || k.Check == nil || k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
 				t.Errorf("%s is no word check; the schema gives it the meaning word", name)
 			}
@@ -181,7 +181,7 @@ func validateSpec(spec map[string]any) error {
 // Every default of Keys is a value the schema takes.
 func TestKeysDefaultsMeetTheAppConfig(t *testing.T) {
 	spec := map[string]any{}
-	for _, k := range notices.Keys {
+	for _, k := range noticehub.Keys {
 		if k.Default != "" {
 			spec[k.Name] = k.Default
 		}
