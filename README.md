@@ -49,7 +49,7 @@ mankit/v3 app-config; a bare one is moved into `spec` once (`configdoc.Wrap`).
 `settings` lists its keys, with the value in the file or the default, and
 changes one key at a time: a value the key does not allow is refused, naming the
 allowed ones, and an empty value puts the key back to its default. The file is
-read through contracts' shared reader (`reader`, contracts v2.44.0), so a key it
+read through contracts' shared reader (`reader`, contracts v2.45.0), so a key it
 does not set reads as contracts mankit/config/v1's default, the one home of
 mankit's defaults (`internal/configdoc`). An app names its `<app>/config/vN`
 schema in its door's `Schema`, and mankit's shared keys come from
@@ -98,7 +98,7 @@ cli.AddTo(root, app, keys, func() string { return settings.Path("hubman", "") })
 hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml: ConfigList (contracts mankit/v3 config-list)
 hubman config set theme nord
 hubman config set theme ""   # back to the default
-hubman config check           # "settings up to date", or each changed default, moved and dropped key; -o json: ConfigCheck; writes nothing
+hubman config check           # "settings up to date", or each changed default, moved and dropped key; -o json: ConfigCheck (contracts mankit/v5 config-check, mankit/v7 on envelope/v4); writes nothing
 hubman config migrate         # moves config.yaml to this release: per changed default, keep old, take new, keep old for all or take new for all
 ```
 
