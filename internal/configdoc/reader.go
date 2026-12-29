@@ -20,8 +20,6 @@ const MankitSchema = "mankit/v7/app-config.schema.json"
 type schema struct {
 	mu sync.Mutex
 	r  *reader.Schema
-	// none is set when Full of {} gives nothing, a schema with no default to fill: Fill gives data as it is, without the reader.
-	none bool
 }
 
 // schemas is each schema the reader has read, by its contracts path; loading keeps their loads one at a time.
@@ -30,7 +28,7 @@ var (
 	schemas = map[string]*schema{}
 )
 
-// schemaOf is the reader of the schema at root, a contracts path; "" is MankitSchema. Its Full of {} is asked once, as it is loaded.
+// schemaOf is the reader of the schema at root, a contracts path; "" is MankitSchema.
 func schemaOf(root string) (*schema, error) {
 	if root == "" {
 		root = MankitSchema
@@ -44,11 +42,7 @@ func schemaOf(root string) (*schema, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the schema %s cannot be read: %w", root, err)
 	}
-	fields, err := r.Full([]byte("{}"), reader.Around{})
-	if err != nil {
-		return nil, fmt.Errorf("the schema %s cannot be read: %w", root, err)
-	}
-	s := &schema{r: r, none: len(fields) == 0}
+	s := &schema{r: r}
 	schemas[root] = s
 	return s, nil
 }
@@ -184,14 +178,11 @@ func Filled(root, id string, doc *yaml.Node) (map[string]any, error) {
 }
 
 // Fill is data, a file of the kind the schema at root (a contracts path) says, as the shared reader reads it: each missing field given its default, by the schema's markers (G-CODE-9), so a marker contracts adds later needs no new mankit code. Nothing is written.
-// Data the reader cannot read, such as text that is not one JSON value, is given as it is, so the caller's own check says what is wrong with it, as before; so is all data of a schema with no default to fill (Full of {} gives nothing), without the reader.
+// Data the reader cannot read, such as text that is not one JSON value, is given as it is, so the caller's own check says what is wrong with it, as before.
 func Fill(root string, data []byte) []byte {
 	s, err := schemaOf(root)
 	if err != nil {
 		panic(fmt.Sprintf("configdoc: %v", err)) // the schema is built into contracts, so one that cannot be read is a broken build
-	}
-	if s.none {
-		return data
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
