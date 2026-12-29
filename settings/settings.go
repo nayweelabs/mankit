@@ -375,6 +375,9 @@ func names(keys []Key) []string {
 	return out
 }
 
+// Doc is the config.yaml at path as every reader of it reads it (read): a node tree, nil for a missing file or one without keys, such as config check gives the migrate plan.
+func Doc(path string) (*yaml.Node, error) { return read(path) }
+
 // read is config.yaml as a node tree, nil for a missing file or one without keys.
 func read(path string) (*yaml.Node, error) {
 	if path == "" {

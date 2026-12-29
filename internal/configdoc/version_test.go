@@ -20,31 +20,17 @@ func acme(t *testing.T) string {
 func testSchema(t *testing.T, major, file string, reached ...string) string {
 	t.Helper()
 	root := "test/acme/config/" + major
-	files := map[string]json.RawMessage{}
-	var address string
+	var texts [][]byte
 	for _, f := range append([]string{file}, reached...) {
 		text, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var id struct {
-			ID string `json:"$id"`
-		}
-		if err := json.Unmarshal(text, &id); err != nil {
-			t.Fatal(err)
-		}
-		if address == "" {
-			address = id.ID
-		}
-		files[id.ID] = text
+		texts = append(texts, text)
 	}
-	s, err := newSchema(address, files)
-	if err != nil {
+	if err := Register(root, texts...); err != nil {
 		t.Fatal(err)
 	}
-	loading.Lock()
-	schemas[root] = s
-	loading.Unlock()
 	return root
 }
 

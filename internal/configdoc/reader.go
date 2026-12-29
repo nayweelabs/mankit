@@ -64,6 +64,32 @@ func schemaOf(root string) (*schema, error) {
 	return nil, fmt.Errorf("the schema %s cannot be read: %w", root, err)
 }
 
+// Register makes root, a name no contracts path takes, such as test/acme/config/v1, read the schema in texts, the first its root file and the rest the files it reaches, each by its $id, as schemaOf reads a contracts one: for a test of a reader outside this package, such as config check, on an invented schema.
+func Register(root string, texts ...[]byte) error {
+	files := map[string]json.RawMessage{}
+	var address string
+	for _, text := range texts {
+		var id struct {
+			ID string `json:"$id"`
+		}
+		if err := json.Unmarshal(text, &id); err != nil {
+			return fmt.Errorf("the schema %s cannot be read: %w", root, err)
+		}
+		if address == "" {
+			address = id.ID
+		}
+		files[id.ID] = text
+	}
+	s, err := newSchema(address, files)
+	if err != nil {
+		return fmt.Errorf("the schema %s cannot be read: %w", root, err)
+	}
+	loading.Lock()
+	schemas[root] = s
+	loading.Unlock()
+	return nil
+}
+
 // reading is the config doc of the app id (nil for no file) as the reader takes it (thing), with what D895 needs: its spec as written and its metadata.contracts (has false: none, the oldest).
 type reading struct {
 	thing []byte
