@@ -3,6 +3,7 @@ package configdoc
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"go.naywee.com/mankit/v5/problem"
@@ -86,30 +87,67 @@ func TestANeverSetKeyReadsAsItsVersionsDefault(t *testing.T) {
 	}
 }
 
-// A command that writes a file in full writes a key it never set with its version's default, so the write moves no default (G-CODE-9); a set to that default changes nothing.
-func TestAWriteKeepsTheVersionsDefault(t *testing.T) {
+// A full write never writes a history default: a key whose version's default is an older one is left out, so the file reads the same (G-CODE-9, D895); a set to that default changes nothing.
+func TestAWriteWritesNoHistoryDefault(t *testing.T) {
 	root := acme(t)
-	doc := docOf(t, resource("2.41.0", "  shape: square\n"))
+	doc := docOf(t, resource("2.41.0", "  size: small\n"))
 	fields, err := Full(root, "acme", doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
 	for _, f := range fields {
-		if f.Key == "size" {
-			found = true
-			if f.Value != "medium" {
-				t.Errorf("size written as %q, want medium", f.Value)
-			}
+		if f.Key == "size" || f.Key == "serve" {
+			t.Errorf("%s written as %q", f.Key, f.Value)
 		}
 	}
-	if !found {
-		t.Errorf("size not written: %v", fields)
+	doc = docOf(t, resource("2.41.0", "  shape: square\n"))
+	fields, err = Full(root, "acme", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fields {
+		if f.Key == "size" {
+			t.Errorf("size, never set and medium in 2.41.0, written as %q", f.Value)
+		}
 	}
 	if changes, err := Changes(root, "acme", doc, []string{"size"}, "medium"); err != nil || changes {
 		t.Errorf("set to the version's default: changes %v, %v", changes, err)
 	}
 	if changes, err := Changes(root, "acme", doc, []string{"size"}, "large"); err != nil || !changes {
+		t.Errorf("set to today's default: changes %v, %v", changes, err)
+	}
+}
+
+// D895 holds at every depth: serve.port, nested in the schema, reads its version's default in Filled and Changes.
+func TestANestedKeyReadsAsItsVersionsDefault(t *testing.T) {
+	root := acme(t)
+	port := func(spec map[string]any) any {
+		serve, _ := spec["serve"].(map[string]any)
+		return serve["port"]
+	}
+	for _, c := range []struct {
+		name, text string
+		want       string
+	}{
+		{"no metadata.contracts is the oldest", resource("", "  shape: square\n"), "7070"},
+		{"the entry's version", resource("2.42.0", "  shape: square\n"), "7070"},
+		{"newer than the entry", resource("2.43.0", "  shape: square\n"), "8080"},
+		{"set nested", resource("", "  serve:\n    port: 9090\n"), "9090"},
+	} {
+		spec, err := Filled(root, "acme", docOf(t, c.text))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got := port(spec)
+		if Text(got) != c.want {
+			t.Errorf("%s: serve.port %v, want %s", c.name, got, c.want)
+		}
+	}
+	doc := docOf(t, resource("2.41.0", "  shape: square\n"))
+	if changes, err := Changes(root, "acme", doc, []string{"serve", "port"}, json.Number("7070")); err != nil || changes {
+		t.Errorf("set to the version's default: changes %v, %v", changes, err)
+	}
+	if changes, err := Changes(root, "acme", doc, []string{"serve", "port"}, json.Number("8080")); err != nil || !changes {
 		t.Errorf("set to today's default: changes %v, %v", changes, err)
 	}
 }
@@ -181,5 +219,33 @@ func TestAConfigSchemaBuildsOnMankitConfigV1(t *testing.T) {
 	}
 	if ok, err := reaches(address, files, address); err != nil || !ok {
 		t.Errorf("acme does not reach itself: %v, %v", ok, err)
+	}
+}
+
+// A file mankit creates names this build's contracts release, so it reads today's defaults; a build with none writes none, and a text with a version or no Resource is given back as it is.
+func TestACreatedFileNamesTheBuildsRelease(t *testing.T) {
+	build := appContracts
+	t.Cleanup(func() { appContracts = build })
+	appContracts = func() (release, bool) { return release{2, 44, 0}, true }
+	created, err := Form("/cfg/acme/config.yaml", []byte("size: small\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(Created(created))
+	if !strings.Contains(got, "metadata:\n  id: acme\n  contracts: 2.44.0\n") || got != strings.Replace(string(created), "  id: acme\n", "  id: acme\n  contracts: 2.44.0\n", 1) {
+		t.Fatalf("created:\n%s", got)
+	}
+	spec, err := Filled(acme(t), "acme", docOf(t, got))
+	if err != nil || spec["size"] != "small" || Text(spec["serve"].(map[string]any)["port"]) != "8080" {
+		t.Errorf("created file reads %v, %v", spec, err)
+	}
+	for _, text := range []string{resource("2.40.0", "  size: small\n"), "size: small\n"} {
+		if got := string(Created([]byte(text))); got != text {
+			t.Errorf("changed %q to %q", text, got)
+		}
+	}
+	appContracts = func() (release, bool) { return release{}, false }
+	if got := Created(created); string(got) != string(created) {
+		t.Errorf("a build with no release wrote %q", got)
 	}
 }

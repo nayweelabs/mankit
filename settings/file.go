@@ -183,6 +183,9 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if err != nil {
 			return nil, err
 		}
+		if !there && configdoc.TakesContracts(d.Schema) {
+			full = configdoc.Created(full) // a new file is written at this build's version, so it reads today's defaults
+		}
 		if err := configdoc.Unchanged(path, body, full); err != nil {
 			return nil, err
 		}
@@ -208,6 +211,9 @@ func (d Door) Edit(edit func(old []byte, there bool) ([]byte, error)) error {
 			if out, err = configwrite.Full(d.Schema, path, old, out); err != nil {
 				return nil, refusedAt(path, err, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
 			}
+		}
+		if !there && configdoc.TakesContracts(d.Schema) {
+			out = configdoc.Created(out) // a new file is written at this build's version, so it reads today's defaults
 		}
 		if err := configdoc.Unchanged(path, old, out); err != nil {
 			return nil, err

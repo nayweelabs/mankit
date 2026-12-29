@@ -94,7 +94,7 @@ func TestReadOfNoFileAndFirstWrite(t *testing.T) {
 	if err := door(path).Write(context.Background(), []byte("theme: nord\n"), f.Version); err != nil {
 		t.Fatal(err)
 	}
-	if got := content(t, path); got != inForm(t, "theme: nord\n") {
+	if got := content(t, path); got != created(t, "theme: nord\n") {
 		t.Fatalf("file %q", got)
 	}
 }
@@ -523,4 +523,10 @@ func inForm(t *testing.T, bare string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// created is bare in the Resource form of the app app as mankit creates the file: at this build's contracts release (configdoc.Created).
+func created(t *testing.T, bare string) string {
+	t.Helper()
+	return string(configdoc.Created([]byte(inForm(t, bare))))
 }

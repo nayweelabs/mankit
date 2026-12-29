@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
 	"strconv"
 	"strings"
@@ -22,7 +21,7 @@ const MankitSchema = "mankit/config/v1/config.schema.json"
 type schema struct {
 	mu      sync.Mutex
 	r       *reader.Schema
-	history map[string][]entry
+	history map[string]history
 }
 
 // newSchema is the schema at root, read from files, each schema file's text by its address, as contracts.Closure gives them.
@@ -87,32 +86,58 @@ func read(id string, doc *yaml.Node) (reading, error) {
 	return reading{thing: t, spec: spec, file: doc != nil, at: at, has: has}, nil
 }
 
-// olden is each key of spec the file never sets that reads, in its version, as an older default than the schema's (D895), with that default; a missing file sets nothing yet takes today's defaults, as it has no version.
-func (s *schema) olden(r reading) map[string]any {
-	out := map[string]any{}
+// olden is each key of spec, at any depth and by its dotted name, the file never sets that reads, in its version, as an older default than the schema's (D895), with that default; a missing file sets nothing yet takes today's defaults, as it has no version.
+func (s *schema) olden(r reading) map[string]old {
+	out := map[string]old{}
 	if !r.file {
 		return out
 	}
-	for key, h := range s.history {
-		if setIn(r.spec, key) {
+	for name, h := range s.history {
+		if setIn(r.spec, h.path) {
 			continue
 		}
-		if v, ok := was(h, r.at, r.has); ok {
-			out[key] = v
+		if v, ok := was(h.entries, r.at, r.has); ok {
+			out[name] = old{h.path, v}
 		}
 	}
 	return out
 }
 
-// setIn reports whether spec, the keys as written, sets key with a value, flat or with any of its first parts nested (queue: {wait: 30s}); a key written empty (null) is not set.
-func setIn(spec map[string]any, key string) bool {
-	parts := strings.Split(key, ".")
+// old is a key's path in spec and the default it reads as in its file's version.
+type old struct {
+	path  []string
+	value any
+}
+
+// setIn reports whether m, keys as written, sets the key of parts with a value, its first parts joined as one key and the rest under it, in any form: flat (serve.port: 1), nested (serve: {port: 1}) or mixed; a key written empty (null) is not set.
+func setIn(m map[string]any, parts []string) bool {
 	for i := 1; i <= len(parts); i++ {
-		if v, ok := spec[strings.Join(parts[:i], ".")]; ok && v != nil {
+		v, ok := m[strings.Join(parts[:i], ".")]
+		switch {
+		case !ok || v == nil:
+		case i == len(parts):
 			return true
+		default:
+			if sub, isMap := v.(map[string]any); isMap && setIn(sub, parts[i:]) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// put sets the key of path in spec, as the reader gives spec, to value, making the objects above it that are missing.
+func put(spec map[string]any, path []string, value any) {
+	m := spec
+	for _, p := range path[:len(path)-1] {
+		sub, ok := m[p].(map[string]any)
+		if !ok {
+			sub = map[string]any{}
+			m[p] = sub
+		}
+		m = sub
+	}
+	m[path[len(path)-1]] = value
 }
 
 // thing is the config doc, a document node (nil for no file), as the reader takes it: the Resource of the app id, JSON, with the keys of either form under spec.
@@ -317,7 +342,9 @@ func Filled(root, id string, doc *yaml.Node) (map[string]any, error) {
 	if out.Spec == nil {
 		out.Spec = map[string]any{}
 	}
-	maps.Copy(out.Spec, s.olden(r))
+	for _, o := range s.olden(r) {
+		put(out.Spec, o.path, o.value)
+	}
 	return out.Spec, nil
 }
 
@@ -349,8 +376,8 @@ func Changes(root, id string, doc *yaml.Node, path []string, value any) (bool, e
 	if err != nil {
 		return false, err
 	}
-	if old, ok := s.olden(r)[strings.Join(path, ".")]; ok && len(path) == 1 {
-		return value != nil && !sameValue(value, old), nil // the key reads as its version's default, which the reader does not know
+	if o, ok := s.olden(r)[strings.Join(path, ".")]; ok {
+		return value != nil && !sameValue(value, o.value), nil // the key reads as its version's default, which the reader does not know
 	}
 	return s.r.Changes(r.thing, nil, pointer(path), value, reader.Around{})
 }
@@ -361,7 +388,8 @@ type Field struct {
 	Number     bool
 }
 
-// Full is the keys a command that changed the config doc of the app id writes with its change (G-CODE-9 bullet 3, D490), as the reader gives them with the schema at root: each key of spec that is missing and has a value, its version's default (D895), in the reader's order.
+// Full is the keys a command that changed the config doc of the app id writes with its change (G-CODE-9 bullet 3, D490), as the reader gives them with the schema at root: each key of spec that is missing and has a value, today's default, in the reader's order.
+// A key whose default in the file's version is an older one (D895, olden) is left out, so a write never moves a default and never writes a history default.
 // Only keys of spec itself are given: an entry of a list, such as a command of commands, is a thing of its own, written whole by the command that changes it.
 func Full(root, id string, doc *yaml.Node) ([]Field, error) {
 	s, err := schemaOf(root)
@@ -387,8 +415,8 @@ func Full(root, id string, doc *yaml.Node) ([]Field, error) {
 			continue
 		}
 		key = unesc.Replace(key)
-		if old, ok := olden[key]; ok {
-			f.Value = old // written as its version's default, so a write moves no default (D895)
+		if _, ok := olden[key]; ok {
+			continue // reads as its version's default until config migrate asks (D895)
 		}
 		if Text(f.Value) == "" {
 			continue
