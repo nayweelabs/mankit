@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // release2440 makes this build carry contracts 2.44.0 for the test.
@@ -43,7 +45,7 @@ func TestPlanAsksAboutEachChangedDefault(t *testing.T) {
 	}
 }
 
-// A key the file sets is never asked about, whatever its version, not even set to an old default (D901); in config/v1 no step changes a set value either. The file is behind only as it names no metadata.contracts.
+// A key the file sets is never asked about, whatever its version, not even set to an old default (D901); in config/v1 no step changes a set value either.
 func TestPlanNeverAsksAboutASetKey(t *testing.T) {
 	release2440(t)
 	for _, text := range []string{resource("", "  size: small\n  serve:\n    port: 7070\n"), resource("", "  size: small\n  serve.port: 7070\n")} {
@@ -51,7 +53,7 @@ func TestPlanNeverAsksAboutASetKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(m.Defaults) != 0 || len(m.Asked) != 0 || !m.Unstamped || m.UpToDate() {
+		if len(m.Defaults) != 0 || len(m.Asked) != 0 || !m.UpToDate() {
 			t.Errorf("%q: %+v", text, m)
 		}
 	}
@@ -147,12 +149,12 @@ func TestPlanOfANewerFileIsNothing(t *testing.T) {
 	}
 }
 
-// A file whose version has every default, a stamped one that sets every key, and a missing file, which reads today's defaults, are up to date; a build with no known release plans with no version to write, and migrate refuses on it.
+// A file whose version has every default, one that sets every key, and a missing file, which reads today's defaults, are up to date; a build with no known release plans with no version to write, and migrate refuses on it.
 func TestPlanUpToDate(t *testing.T) {
 	release2440(t)
 	appContracts = func() (release, bool) { return release{2, 44, 1}, true }
 	root := acme(t)
-	for name, text := range map[string]string{"newer than every entry": resource("2.44.1", "  serve: {}\n"), "every key set": resource("2.40.0", "  size: large\n  serve:\n    port: 8080\n")} {
+	for name, text := range map[string]string{"newer than every entry": resource("2.44.1", "  serve: {}\n"), "every key set": resource("", "  size: large\n  serve:\n    port: 8080\n")} {
 		if m, err := Plan(root, "acme", docOf(t, text)); err != nil || !m.UpToDate() {
 			t.Errorf("%s: %+v, %v", name, m, err)
 		}
@@ -176,15 +178,14 @@ func TestPlanUpToDate(t *testing.T) {
 	}
 }
 
-// A file that names no metadata.contracts is behind, from none, even when no key has history or every key is set: migrate stamps it. A stamped file and a missing one are not.
+// A file that names no metadata.contracts is behind, from none, on a schema that takes the field (TakesContracts), even with no key to move: migrate stamps it. A stamped file and a missing one are not; nor is an unstamped file on a schema that does not take the field, an app-config one, an invented one that does not build on mankit/config/v1, or "".
 func TestPlanOfAnUnstampedFileIsBehind(t *testing.T) {
 	release2440(t)
-	root := acme(t)
 	for name, c := range map[string]struct {
 		root, id, text string
 	}{
-		"every key set":            {root, "acme", resource("", "  size: large\n  shape: round\n  serve:\n    port: 8080\n")},
-		"a bare file":              {root, "acme", "size: large\nserve:\n  port: 8080\n"},
+		"the mankit sample":        {MankitSchema, "garden", resource("", "  theme: nord\n")},
+		"a bare file":              {MankitSchema, "garden", "theme: nord\n"},
 		"a schema with no history": {"designer/config/v1/config.schema.json", "designer", resource("", "  projects_home: /work\n")},
 	} {
 		m, err := Plan(c.root, c.id, docOf(t, c.text))
@@ -192,10 +193,18 @@ func TestPlanOfAnUnstampedFileIsBehind(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, m, err)
 		}
 	}
-	if m, err := Plan(root, "acme", docOf(t, resource("2.44.0", "  size: large\n  serve:\n    port: 8080\n"))); err != nil || m.Unstamped || !m.UpToDate() {
-		t.Errorf("stamped at the release: %+v, %v", m, err)
-	}
-	if m, err := Plan(root, "acme", nil); err != nil || m.Unstamped || !m.UpToDate() {
-		t.Errorf("no file: %+v, %v", m, err)
+	for name, c := range map[string]struct {
+		root string
+		doc  *yaml.Node
+	}{
+		"stamped at the release":  {MankitSchema, docOf(t, resource("2.44.0", "  theme: nord\n"))},
+		"no file":                 {MankitSchema, nil},
+		"an app-config schema":    {"mankit/v5/app-config.schema.json", docOf(t, "theme: nord\n")},
+		"not on mankit/config/v1": {acme(t), docOf(t, resource("", "  size: large\n"))},
+		"no schema":               {"", docOf(t, "theme: nord\n")},
+	} {
+		if m, err := Plan(c.root, "acme", c.doc); err != nil || m.Unstamped || !m.UpToDate() {
+			t.Errorf("%s: %+v, %v", name, m, err)
+		}
 	}
 }
