@@ -70,9 +70,11 @@ func History(path, product string) ([]events.Event, error) {
 
 // Route is GET Path, the bell's history as a NoticeList, which a page with live events off reads when the bell opens.
 // No command names it: a person reads the history on the page, and the log itself on the CLI.
-func (n Notices) Route(logPath string) serve.Route {
+// logPath is read on each request, because serve knows its log's path only once it has bound, after the routes are built: serve.Site.Logged hands it over,
+// as in `var logPath string; site.Logged = func(_ *slog.Logger, p string) { logPath = p }; site.Routes = append(site.Routes, n.Route(func() string { return logPath }))`.
+func (n Notices) Route(logPath func() string) serve.Route {
 	return serve.Route{Pattern: http.MethodGet + " " + Path, Handler: func(w http.ResponseWriter, r *http.Request) {
-		list, err := History(logPath, n.Product)
+		list, err := History(logPath(), n.Product)
 		if err != nil {
 			serve.WriteError(w, r, http.StatusInternalServerError, err)
 			return

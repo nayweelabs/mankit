@@ -279,7 +279,7 @@ func serving(t *testing.T) (notices.Notices, string, string) {
 	}
 	t.Cleanup(func() { f.Close() })
 	n := notices.Notices{Product: "shop", Log: logs.New(f, "shop", "1.0.0"), Events: list}
-	h, err := app.Handler(serve.Site{Routes: []serve.Route{n.Route(path)}, Features: list}, nil)
+	h, err := app.Handler(serve.Site{Routes: []serve.Route{n.Route(func() string { return path })}, Features: list}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,6 +371,29 @@ func TestTheHistoryIsReadFromTheLog(t *testing.T) {
 	}
 	if err := json.Unmarshal(body.Bytes(), &answer); err != nil || answer.Kind != notices.Kind || len(answer.Data) != 2 || answer.Data[0].ID != second.ID {
 		t.Fatalf("answer %s (%v)", body.Bytes(), err)
+	}
+}
+
+// The route reads its path on each request, so a path set after the route is built, as serve.Site.Logged hands it, is the file it reads.
+func TestTheRouteReadsAPathSetAfterItIsBuilt(t *testing.T) {
+	n, _, path := serving(t)
+	sent, err := n.Show(trace.With(context.Background(), tp), sender, notices.Note{Text: "Card 12 moved", Meaning: notices.Success})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logPath string
+	h, err := app.Handler(serve.Site{Routes: []serve.Route{n.Route(func() string { return logPath })}, Features: n.Events}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	logPath = path
+	resp := get(t, context.Background(), srv.URL+notices.Path)
+	defer resp.Body.Close()
+	var answer struct{ Data []events.Event }
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil || len(answer.Data) != 1 || answer.Data[0].ID != sent.ID {
+		t.Fatalf("answer %+v (%v), want the one message in the log set after the route was built", answer, err)
 	}
 }
 
