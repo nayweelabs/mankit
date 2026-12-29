@@ -31,6 +31,8 @@ func choose(t *testing.T, onTerminal bool, c Choice, stdin string, args ...strin
 		return err
 	}}
 	cmd.Flags().String("to", "", "a flag of the command's own")
+	cmd.Flags().StringP("output", "o", "table", "as serve's printer gives it")
+	cmd.Flags().String("contract", "", "as serve's printer gives it")
 	ChooseFlags(cmd)
 	var errOut bytes.Buffer
 	cmd.SetIn(strings.NewReader(stdin))
@@ -120,26 +122,58 @@ func TestChooseRefusesAQuestionNoOneCanAnswer(t *testing.T) {
 	}
 }
 
-// A choose question kept by Questions is taken once, only with one of its options, and never as a yes.
+// A choose question kept by Questions is taken once, only with one of its options, and never as a yes; one Choice.Check refuses is not kept.
 func TestQuestionsTakeAChoiceOnlyWithItsOption(t *testing.T) {
 	q := NewQuestions()
 	req := Request{Method: "POST", Path: "/api/config/migrate"}
-	asked := q.Choose(keepOrTake, req)
+	choose := func(c Choice) ChoiceQuestion {
+		t.Helper()
+		asked, err := q.Choose(c, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asked
+	}
+	if _, err := q.Choose(Choice{Action: keepOrTake.Action, Key: "serve.port"}, req); err == nil || len(q.waiting) != 0 {
+		t.Fatalf("a choice with no options: err %v, %d kept", err, len(q.waiting))
+	}
+	asked := choose(keepOrTake)
 	if asked.Style != QuestionChoose || asked.Key != "serve.port" || asked.Suggested != "take" {
 		t.Fatalf("question %+v", asked)
 	}
 	if _, ok := q.Take(asked.ID, req); ok {
 		t.Fatal("a choose question was taken as a yes")
 	}
-	again := q.Choose(keepOrTake, req)
+	again := choose(keepOrTake)
 	if _, ok := q.TakeChoice(again.ID, "later", req); ok {
 		t.Fatal("taken with an option it does not offer")
 	}
-	last := q.Choose(keepOrTake, req)
+	last := choose(keepOrTake)
 	if c, ok := q.TakeChoice(last.ID, "keep", req); !ok || c.Key != "serve.port" {
 		t.Fatalf("not taken: %+v %v", c, ok)
 	}
 	if _, ok := q.TakeChoice(last.ID, "keep", req); ok {
 		t.Fatal("taken twice")
+	}
+}
+
+// The terminal shows the Question's detail, the type when the change says nothing more.
+func TestChooseShowsTheQuestionsDetail(t *testing.T) {
+	bare := keepOrTake
+	bare.Action.What = ""
+	if errOut, _, _ := choose(t, true, bare, "\n"); !strings.HasPrefix(errOut, "settings\n  1) Keep 5173\n") {
+		t.Errorf("stderr:\n%s", errOut)
+	}
+}
+
+// How the command answers (-o, --contract) is not in the id: the Question asked with -o json is answered by a run without it.
+func TestChooseIDLeavesOutHowTheCommandAnswers(t *testing.T) {
+	_, _, err := choose(t, false, keepOrTake, "", "-o", "json", "--contract", "v2")
+	var asked *Asked
+	if !errors.As(err, &asked) {
+		t.Fatalf("err %v", err)
+	}
+	if _, picked, err := choose(t, false, keepOrTake, "", "--confirm", asked.Question.ID, "--choice", "keep"); err != nil || picked != "keep" {
+		t.Errorf("picked %q, err %v", picked, err)
 	}
 }

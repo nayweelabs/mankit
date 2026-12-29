@@ -410,12 +410,17 @@ new one". `ask.Choice` is that question: the change (`Action`), the settings
   <keep|take>, or pass --yes for take`. `serve.Printer.Asked(w, err)` prints
   that Question with `-o json` or `yaml`, the same answer serve's 428 carries;
 - `--confirm <id> --choice <option>` answers it. A command keeps nothing
-  between runs, so the id is a sum of the command, its arguments and flags and
-  the question: the same request asked the same question gets the same id.
+  between runs, so the id is a sum of the command, its arguments and flags
+  (not `-o` and `--contract`, which say only how it answers) and the question:
+  the same request asked the same question gets the same id.
 
 It asks whatever style the user picked for the type, since a remembered yes
 picks no option. A choice without a key or options, with an option twice or
-a suggested one not among them is the app's error, never a question.
+a suggested one not among them is the app's error, never a question
+(`Choice.Check`, the one check `ask.Choose`, `ask.Questions.Choose` and serve
+run). Only question/v2 has the style `choose`: in a contract before
+envelope/v3 it is refused `unsupported_contract`, naming the contract to ask
+with (406 on the web, the Problem from `Printer.Asked` on the CLI).
 
 ```go
 choice := ask.Choice{
@@ -600,7 +605,9 @@ What serve does for every app:
   of style `choose` whatever style the user picked, answered with
   `confirm=<id>&choice=<option>`, once; a wrong option or a used id asks again,
   a program's yes in one call takes the suggested option, and `remember=yes`
-  remembers nothing. The handler reads the option with `serve.Chosen(r)`.
+  remembers nothing. The handler reads the option with `serve.Chosen(r)`. A
+  ChoiceFor whose question `ask.Choice.Check` refuses is logged and answered
+  500 `failed`, as a failing ActionFor is, before any answer is taken.
 - reaches a switchable module only through `Site.Features`: the `serve.Part`
   attached to a feature adds its routes, answered 404 `not_found` while the
   feature is off and 503 `failed`, reason `feature_needs_values`, while it is on but misses a

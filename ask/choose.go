@@ -65,7 +65,7 @@ func ChooseFlags(cmd *cobra.Command) {
 // in a terminal it lists the options by number and Enter takes c.Suggested; with no terminal it is an *Asked carrying the Question. Any other answer is an ErrRefused.
 // A cmd without ChooseFlags, or a c without options, with an option twice or with a Suggested not among them, is an error of the app, never a question.
 func Choose(cmd *cobra.Command, c Choice) (string, error) {
-	if err := c.check(); err != nil {
+	if err := c.Check(); err != nil {
 		return "", fmt.Errorf("%s: %w", cmd.CommandPath(), err)
 	}
 	yes, confirm, choice := cmd.Flag(yesFlag), cmd.Flag(confirmFlag), cmd.Flag(choiceFlag)
@@ -83,7 +83,7 @@ func Choose(cmd *cobra.Command, c Choice) (string, error) {
 	if !isTerminal(in, out) {
 		return "", &Asked{Question: c.question(id)}
 	}
-	fmt.Fprintln(out, c.Action.What)
+	fmt.Fprintln(out, c.question(id).Detail)
 	at := 0
 	for i, o := range c.Options {
 		fmt.Fprintf(out, "  %d) %s\n", i+1, o.Label)
@@ -101,8 +101,8 @@ func Choose(cmd *cobra.Command, c Choice) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrRefused, c.Action.What)
 }
 
-// check refuses a choice no one can answer: no settings key, no options, an option without its id or label or twice, or a Suggested not among them.
-func (c Choice) check() error {
+// Check refuses a choice no one can answer: no settings key, no options, an option without its id or label or twice, or a Suggested not among them; Choose and Questions.Choose ask only a choice it takes.
+func (c Choice) Check() error {
 	if c.Key == "" || len(c.Options) == 0 {
 		return errors.New("a choose question needs its key and at least one option")
 	}
@@ -140,13 +140,16 @@ func (c Choice) question(id string) ChoiceQuestion {
 	return ChoiceQuestion{Question: c.Action.asQuestion(id, QuestionChoose), Key: c.Key, Options: slices.Clone(c.Options), Suggested: c.Suggested}
 }
 
-// cliID is the id of c's Question for this run of cmd: a sum of the command, its arguments and flags (the answer's own left out) and the question, so the same request asked the same question gets the same id in the next run, and any other none.
+// notInID are the flags of how a command answers, not what it changes: serve's printer's -o and --contract, so the same request answered in another format or contract takes the same id.
+var notInID = []string{yesFlag, confirmFlag, choiceFlag, "output", "contract"}
+
+// cliID is the id of c's Question for this run of cmd: a sum of the command, its arguments and flags (the answer's own and notInID left out) and the question, so the same request asked the same question gets the same id in the next run, and any other none.
 // A command keeps no question between runs, so the id binds the answer to its request by its sum; the yes is the person's, never a guard, as --yes shows.
 func cliID(cmd *cobra.Command, c Choice) string {
 	parts := []string{cmd.CommandPath()}
 	parts = append(parts, cmd.Flags().Args()...)
 	cmd.Flags().Visit(func(f *pflag.Flag) {
-		if f.Name != yesFlag && f.Name != confirmFlag && f.Name != choiceFlag {
+		if !slices.Contains(notInID, f.Name) {
 			parts = append(parts, "--"+f.Name+"="+f.Value.String())
 		}
 	})

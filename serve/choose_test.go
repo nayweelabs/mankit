@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 
-	"go.naywee.com/contracts/v2"
+	contracts "go.naywee.com/contracts/v2"
+	"go.naywee.com/mankit/v5/problem"
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/helpout"
@@ -108,5 +112,148 @@ func TestCLIChoiceExitsThreeWithTheQuestion(t *testing.T) {
 	var e struct{ Data ask.ChoiceQuestion }
 	if err := json.Unmarshal(out.Bytes(), &e); err != nil || e.Data.ID != asked.Question.ID || e.Data.Style != ask.QuestionChoose {
 		t.Fatalf("printed %+v (%v), want the Question %+v", e.Data, err, asked.Question)
+	}
+}
+
+// choiceSite is a site with one choose route, POST /api/migrate, asking what choiceFor gives, that logs to log and keeps a remembered answer in remembered.
+func choiceSite(choiceFor func(*http.Request) (ask.Choice, bool), log io.Writer, ran *[]string, remembered *[]ask.Type) serve.Site {
+	return serve.Site{Name: "shop", Log: log, Routes: []serve.Route{{Pattern: "POST /api/migrate", Action: ask.Action{Type: ask.Settings}, ChoiceFor: choiceFor,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			*ran = append(*ran, serve.Chosen(r))
+			w.WriteHeader(http.StatusOK)
+		}}},
+		Remember: func(t ask.Type) error { *remembered = append(*remembered, t); return nil }}
+}
+
+// problemOf checks w is an error answer, in whichever envelope, of status with one Problem of type typ whose detail holds detail.
+func problemOf(t *testing.T, w *httptest.ResponseRecorder, status int, typ, detail string) {
+	t.Helper()
+	var e serve.Envelope
+	if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil {
+		t.Fatalf("%v: %s", err, w.Body)
+	}
+	if w.Code != status || len(e.Errors) != 1 || e.Errors[0].Type != typ || !strings.Contains(e.Errors[0].Detail, detail) {
+		t.Fatalf("status %d, errors %+v, want %d %s with %q", w.Code, e.Errors, status, typ, detail)
+	}
+}
+
+// A choose question in a contract before envelope/v3, whose question/v1 has no style choose, is refused unsupported_contract naming the contract to ask with: 406 on the web, the Problem from Printer.Asked on the CLI, nothing printed.
+func TestAChoiceInAContractBeforeEnvelopeV3IsRefused(t *testing.T) {
+	var ran []string
+	var remembered []ask.Type
+	h, err := serveHandler(t, onV3, choiceSite(func(*http.Request) (ask.Choice, bool) { return keepOrTake, true }, io.Discard, &ran, &remembered), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	problemOf(t, call(t, h, "POST", "/api/migrate", "", map[string]string{serve.ContractHeader: "v1"}), http.StatusNotAcceptable, problem.TypeUnsupportedContract, "ask with contract v2")
+
+	migrate := &cobra.Command{Use: "migrate"}
+	p := onV3.Printer(migrate)
+	ask.ChooseFlags(migrate)
+	var out bytes.Buffer
+	migrate.SetOut(&out)
+	migrate.SetErr(io.Discard)
+	migrate.SetIn(&bytes.Buffer{})
+	migrate.SetArgs([]string{"-o", "json", "--contract", "v1"})
+	migrate.SilenceErrors, migrate.SilenceUsage = true, true
+	migrate.RunE = func(cmd *cobra.Command, _ []string) error {
+		_, err := ask.Choose(cmd, keepOrTake)
+		return p.Asked(cmd.OutOrStdout(), err)
+	}
+	err = migrate.Execute()
+	var refused *problem.Problem
+	if !errors.As(err, &refused) || refused.Type != problem.TypeUnsupportedContract || !strings.Contains(refused.Detail, "ask with contract v2") || out.Len() != 0 {
+		t.Fatalf("err %v, stdout %q", err, out.String())
+	}
+	if len(ran) != 0 {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+// A ChoiceFor giving a question no one can answer is the route's failure, as a panicking ActionFor is: logged, 500 failed, nothing changed, a program's yes in one call included.
+func TestAChoiceNoOneCanAnswerFails(t *testing.T) {
+	var ran []string
+	var remembered []ask.Type
+	var log bytes.Buffer
+	noOptions := ask.Choice{Action: keepOrTake.Action, Key: "serve.port", Suggested: "take"}
+	h, err := serveHandler(t, onV3, choiceSite(func(*http.Request) (ask.Choice, bool) { return noOptions, true }, &log, &ran, &remembered), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/api/migrate", "/api/migrate?confirm=yes"} {
+		problemOf(t, call(t, h, "POST", target, "", nil), http.StatusInternalServerError, problem.TypeFailed, "nothing was changed")
+	}
+	if len(ran) != 0 || strings.Count(log.String(), "no one can answer") != 2 {
+		t.Fatalf("ran %v, log:\n%s", ran, log.String())
+	}
+}
+
+// remember=yes on a choose answer remembers nothing: Site.Remember is not called.
+func TestAChoiceRemembersNothing(t *testing.T) {
+	var ran []string
+	var remembered []ask.Type
+	h, err := serveHandler(t, onV3, choiceSite(func(*http.Request) (ask.Choice, bool) { return keepOrTake, true }, io.Discard, &ran, &remembered), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := remembered2(t, h); w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	if len(ran) != 1 || ran[0] != "keep" || len(remembered) != 0 {
+		t.Fatalf("ran %v, remembered %v", ran, remembered)
+	}
+}
+
+// remembered2 answers the choose question of POST /api/migrate with keep and remember=yes.
+func remembered2(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
+	t.Helper()
+	w := call(t, h, "POST", "/api/migrate", "", nil)
+	var e struct{ Data ask.ChoiceQuestion }
+	if w.Code != http.StatusPreconditionRequired || json.Unmarshal(w.Body.Bytes(), &e) != nil {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	return call(t, h, "POST", "/api/migrate?confirm="+e.Data.ID+"&choice=keep&remember=yes", "", nil)
+}
+
+// A route takes ActionFor or ChoiceFor, never both.
+func TestARouteWithActionForAndChoiceForIsRefused(t *testing.T) {
+	rt := serve.Route{Pattern: "POST /api/migrate", Action: ask.Action{Type: ask.Settings}, Handler: func(http.ResponseWriter, *http.Request) {},
+		ActionFor: func(*http.Request) (ask.Action, bool) { return ask.Action{Type: ask.Settings}, true },
+		ChoiceFor: func(*http.Request) (ask.Choice, bool) { return keepOrTake, true }}
+	if _, err := serveHandler(t, onV3, serve.Site{Name: "shop", Routes: []serve.Route{rt}}, nil); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// A change to the system itself asks its choose question even when ChoiceFor says it does not ask.
+func TestASystemChoiceAsksWhateverChoiceForSays(t *testing.T) {
+	var ran []string
+	var remembered []ask.Type
+	s := choiceSite(func(*http.Request) (ask.Choice, bool) { return keepOrTake, false }, io.Discard, &ran, &remembered)
+	s.Routes[0].Action.System = true
+	h, err := serveHandler(t, onV3, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, h, "POST", "/api/migrate", "", map[string]string{serve.ContractHeader: "v2"})
+	var e struct{ Data ask.ChoiceQuestion }
+	if w.Code != http.StatusPreconditionRequired || json.Unmarshal(w.Body.Bytes(), &e) != nil || !e.Data.System || e.Data.Style != ask.QuestionChoose || len(ran) != 0 {
+		t.Fatalf("status %d, ran %v: %s", w.Code, ran, w.Body)
+	}
+}
+
+// Chosen is empty on a route without a choice, asked and answered with a yes.
+func TestChosenIsEmptyWithoutAChoice(t *testing.T) {
+	chosen := "unset"
+	s := serve.Site{Name: "shop", Routes: []serve.Route{{Pattern: "POST /api/x", Action: ask.Action{Type: ask.Edit}, Handler: func(w http.ResponseWriter, r *http.Request) {
+		chosen = serve.Chosen(r)
+		w.WriteHeader(http.StatusOK)
+	}}}}
+	h, err := serveHandler(t, onV3, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, h, "POST", "/api/x?confirm=yes", "", nil); w.Code != http.StatusOK || chosen != "" {
+		t.Fatalf("status %d, chosen %q", w.Code, chosen)
 	}
 }

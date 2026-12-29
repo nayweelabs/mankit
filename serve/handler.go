@@ -831,7 +831,35 @@ func choose(w http.ResponseWriter, r *http.Request, c ask.Choice, questions *ask
 		}
 	}
 	s := answering(r, "")
-	writeEnvelope(w, http.StatusPreconditionRequired, s.app.question(s.name, s.contract, questions.Choose(c, req)))
+	// A choose question is question/v2's alone: a contract before envelope/v3 is refused before any question is kept.
+	if err := s.app.choosable(s.contract); err != nil {
+		WriteError(w, r, http.StatusNotAcceptable, err)
+		return
+	}
+	q, err := questions.Choose(c, req)
+	if err != nil {
+		WriteError(w, r, http.StatusInternalServerError, problem.Fail(problem.TypeFailed, "", "nothing was changed: "+err.Error()))
+		return
+	}
+	writeEnvelope(w, http.StatusPreconditionRequired, s.app.question(s.name, s.contract, q))
+}
+
+// choosable refuses contract when a choose question cannot be answered in it: question/v1, the Question before envelope/v3, has no style choose; the problem names the contracts that can.
+func (a App) choosable(contract string) error {
+	if nayweeForms(a.question("", contract, nil).form) {
+		return nil
+	}
+	var can []string
+	for _, c := range a.Contracts {
+		if nayweeForms(a.question("", c.Version, nil).form) {
+			can = append(can, c.Version)
+		}
+	}
+	use := "none of its contracts can: it needs one on envelope/v3 or after"
+	if len(can) > 0 {
+		use = "ask with contract " + strings.Join(can, " or ")
+	}
+	return problem.Fail(problem.TypeUnsupportedContract, "", fmt.Sprintf("%s cannot ask a question with options in contract %s, whose Question has no style choose; %s", a.command(), contract, use))
 }
 
 // chosenKey is the context key of the option a choose question's answer picked.
@@ -957,10 +985,16 @@ func (rt Route) actionOf(r *http.Request, log io.Writer) (a ask.Action, c *ask.C
 		a.Type = rt.Action.Type
 	}
 	a.System = a.System || rt.Action.System
+	asks = asks || a.System
 	if c != nil {
 		c.Action = a
+		// One check for every choose question, before any answer, a program's yes in one call included: a choice no one can answer is the route's failure, as a panic is.
+		if err := c.Check(); asks && err != nil {
+			fmt.Fprintf(log, "%s %s: the route's ChoiceFor gave a question no one can answer: %v\n", r.Method, r.URL.Path, err)
+			return ask.Action{}, nil, false, problem.Fail(problem.TypeFailed, "", fmt.Sprintf("nothing was changed: %s %s asked a question no one can answer", r.Method, r.URL.Path))
+		}
 	}
-	return a, c, asks || a.System, nil
+	return a, c, asks, nil
 }
 
 func (rt Route) method() string {

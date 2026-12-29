@@ -82,11 +82,14 @@ func (q *Questions) Ask(a Action, style Style, req Request) Question {
 	return a.asQuestion(q.keep(pending{binding: req.binding(), action: a}), word)
 }
 
-// Choose is the choose question c asks for req, kept for its answer (TakeChoice); expired questions go as it asks.
-func (q *Questions) Choose(c Choice, req Request) ChoiceQuestion {
+// Choose is the choose question c asks for req, kept for its answer (TakeChoice); expired questions go as it asks. A c that Choice.Check refuses is the app's error, and nothing is kept.
+func (q *Questions) Choose(c Choice, req Request) (ChoiceQuestion, error) {
+	if err := c.Check(); err != nil {
+		return ChoiceQuestion{}, err
+	}
 	kept := c
 	kept.Options = slices.Clone(c.Options)
-	return c.question(q.keep(pending{binding: req.binding(), action: c.Action, choice: &kept}))
+	return c.question(q.keep(pending{binding: req.binding(), action: c.Action, choice: &kept})), nil
 }
 
 // keep keeps p under a new id until keepFor has passed, making room past atMost, and gives the id.

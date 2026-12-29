@@ -737,6 +737,7 @@ func (p Printer) Print(w io.Writer, name, kind string, data any, rows func(io.Wr
 }
 
 // Asked writes the Question an *ask.Asked err carries with -o json or yaml, the same answer a 428 carries, and gives err back, so the command still exits 3; any other err, or a table, it gives back untouched, the refusal's text saying how to answer.
+// In a contract before envelope/v3, whose Question has no style choose, it writes nothing and gives the unsupported_contract Problem naming the contracts that can, as serve's 406 does.
 func (p Printer) Asked(w io.Writer, err error) error {
 	var asked *ask.Asked
 	if !errors.As(err, &asked) || p.p.output == "table" {
@@ -747,6 +748,9 @@ func (p Printer) Asked(w io.Writer, err error) error {
 	}
 	contract, cerr := p.p.app.Contract(p.p.contract)
 	if cerr != nil {
+		return cerr
+	}
+	if cerr := p.p.app.choosable(contract); cerr != nil {
 		return cerr
 	}
 	if werr := p.p.write(w, p.p.app.question("", contract, asked.Question)); werr != nil {
