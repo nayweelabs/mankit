@@ -133,6 +133,9 @@ func Migrate(path string) (string, error) {
 		if !ok {
 			return nil // config.yaml's spec is not its last part; leave both files to the user
 		}
+		if err := configdoc.Unchanged(path, cur.Body, merged); err != nil {
+			return err
+		}
 		if err := tx.Put("config.yaml", merged, store.Holds(cur.Sum)); err != nil {
 			return err
 		}
@@ -660,13 +663,16 @@ func Init(path string, starter []byte, force bool) (wrote bool, backup string, e
 	name := filepath.Base(path)
 	// Keeping yours as .bak and writing the starter are one change in the folder's turn (ADR-S22).
 	err = ownChange(filepath.Dir(path), "write the starter "+name, func(tx store.Tx) error {
-		_, there, err := tx.Get(store.Key(name))
+		cur, there, err := tx.Get(store.Key(name))
 		if err != nil {
 			return err
 		}
 		if there {
 			if !force {
 				return nil
+			}
+			if err := configdoc.Unchanged(path, cur.Body, nil); err != nil {
+				return err
 			}
 			bak := store.Key(name + ".bak")
 			if err := tx.Remove(bak, store.Anything()); err != nil {

@@ -19,7 +19,7 @@ three, instead of being made three times.
 | `confirm` | Asking before acting: `y` or `enter` says yes, any other key cancels |
 | `list` | The left-hand list: the highlighted row wraps to show its whole text, with scrolling and mouse clicks that account for it |
 | `split` | The border between the list and the pane: `[` widens the pane, `]` the list, `=` resets, or drag the border; the list keeps its width when the window grows, saved in `<app folder>/split` |
-| `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own, each read flag first, then `NW_<APP>_<KEY>` (`settings.Variable`), then the file, then the default (G-STACK-19), by one reader (`settings.LoadFor`) that `theme.Resolve` uses too; an app key the app reads only through `settings.Load` says so (`Key.Loaded`), and only those, with mankit's colours, are named in the help. `settings/cli` adds `<app> config list`, which says where each value came from, and `<app> config set <key> <value>` |
+| `settings` | Every key of `config.yaml` to see and change: mankit's `theme`, `background` and `commands`, then the app's own, each read flag first, then `NW_<APP>_<KEY>` (`settings.Variable`), then the file, then the default (G-STACK-19), by one reader (`settings.LoadFor`) that `theme.Resolve` uses too; an app key the app reads only through `settings.Load` says so (`Key.Loaded`), and only those, with mankit's colours, are named in the help. `settings/cli` adds `<app> config list`, which says where each value came from, `<app> config set <key> <value>`, `<app> config check`, which says what `config migrate` would ask or move, or `settings up to date`, and `<app> config migrate`, which does it |
 | `usercmd` | Your own commands from `<app folder>/config.yaml` (an old `commands.yaml` is moved in on first load): palette entry, optional key, a line with the selection filled in, run without a shell (each value one argument) unless the command says `shell: true`. In `shell: true` commands values arrive as data in the environment, as `"${NW_MANKIT_V_name}"` (prefix `usercmd.ValuePrefix`; the old `MANKIT_V_name`, `usercmd.EnvPrefix`, now deprecated, is set too for one release); don't hand them to `eval`, `sh -c` or arithmetic. `usercmd/cli` is `<app> command path`, `create`, `check` and `edit`. The file's form, mankit's keys and a command's fields are contracts mankit/v3 app-config |
 | `helpout` | The one layout for `<app> help`, `<app> --help`, `<app> <thing> help` and a usage mistake: what the app is, how to start it, its commands, its flags (`--diagnose` among them), the environment variables that work (`NW_ACTOR`, and each writable setting's `NW_<APP>_<KEY>`, by name only), the repository |
 | `diagnose` | `--diagnose` on every command, added by `helpout.Execute`: the command runs as usual and also writes a report, the document `DiagnosticsReport` (contracts mankit/v5 diagnostics-report, the one home of its fields), safe to share (no file contents, tokens, license keys or a URL's user and password; home as `~`), to `diagnostics/` in the app's data folder, the last 10 kept and this user's alone, naming its path on stderr, also on failure. In human output a failing command's error ends with "run again with --diagnose to make a report"; with `-o json` nothing changes. An app says who it is with `diagnose.Use(diagnose.App{ID, Version, Keys, Project})`, times its work with `end := diagnose.Step(name)` and `end(err)`, adds what only it knows, a JSON object written under its product id beside the form it names, with `diagnose.Facts(form, func() any)`, and marks a command's arguments secret, such as a license key, with `diagnose.SecretArgs(cmd)` |
@@ -49,9 +49,11 @@ mankit/v3 app-config; a bare one is moved into `spec` once (`configdoc.Wrap`).
 `settings` lists its keys, with the value in the file or the default, and
 changes one key at a time: a value the key does not allow is refused, naming the
 allowed ones, and an empty value puts the key back to its default. The file is
-read through contracts' shared reader (`reader`, contracts v2.43.1), so a key it
-does not set reads as contracts mankit/v7 app-config's default, the one home of
-mankit's defaults (`internal/configdoc`). A set (`settings.Set`, `ask.Set`,
+read through contracts' shared reader (`reader`, contracts v2.45.0), so a key it
+does not set reads as contracts mankit/config/v1's default, the one home of
+mankit's defaults (`internal/configdoc`). An app names its `<app>/config/vN`
+schema in its door's `Schema`, and mankit's shared keys come from
+mankit/config/v1. A set (`settings.Set`, `ask.Set`,
 `ask.Remember`, and through `Door.Edit` the features store and the prefs confirm
 set) changes that key's line; through a door that names the app's own app-config
 `Schema`, it writes the file in full (`internal/configwrite`): each key that
@@ -96,7 +98,16 @@ cli.AddTo(root, app, keys, func() string { return settings.Path("hubman", "") })
 hubman config list            # KEY VALUE SOURCE HELP; -o json or -o yaml: ConfigList (contracts mankit/v3 config-list)
 hubman config set theme nord
 hubman config set theme ""   # back to the default
+hubman config check           # "settings up to date", or each changed default, moved and dropped key; -o json: ConfigCheck (contracts mankit/v5 config-check, mankit/v7 on envelope/v4); writes nothing
+hubman config migrate         # moves config.yaml to this release: per changed default, keep old, take new, keep old for all or take new for all
 ```
+
+`config check` prints the migrate plan (`configdoc.Plan`, the facts migrate
+uses too) and computes none of its own: exit 0 whether the settings are up to
+date or migrate has something to do, the answer says which; a file a newer
+release of the app moved is refused, "update the app first" (exit 1). A build
+that is no release still lists the plan and says it cannot migrate. A secret's
+value shows as `<hidden>`.
 
 `settings.Keys` gives every app mankit's keys: `theme`, `background`,
 `commands`, the app's own, then `retention.events.days` (whole days, 1 to
@@ -156,6 +167,26 @@ problem/v2 takes nowhere; its detail names the path.
 door := settings.Door{Path: func() string { return settings.Path("hubman", "") }, Keys: keys, Check: check, Apply: apply}
 site.Routes = append(site.Routes, cli.Routes(door)...)
 ```
+
+`settings/report` keeps what each `config migrate` did, the one record the
+command and the Settings page both show. `report.Write(ctx, app, r, before)`
+saves a `report.Report` in a new folder of the app's data folder,
+`migrate/<time>-<from>-<to>/` (`<time>` in UTC, so names sort oldest first;
+`<from>` is `none` for a file with no `metadata.contracts`), with
+`report.json`, `report.txt` (the same Report in plain words, `Report.Text`)
+and `config.yaml.before`, in one change of the store. A Report lists the keys
+moved, the changed defaults kept or taken, the keys kept because you set them,
+the values changed for you to check, and what was refused with what to do
+next. A Report with none of these but keys you set writes nothing. Two in the
+same instant never share a folder. `config.yaml.before` holds the file exactly
+as it was, secrets included: it stays in the app's private data folder and is
+never served by `report.Read`, `report.List` or the web. In the Report itself
+the caller (`config migrate`) gives a `Secret` key's value as
+`settings.Hidden`; `Write` does not check it. `report.List(id)` and
+`report.Read(id, name)` read the reports back; a name is one folder, and a
+report whose `report.json` cannot be read is listed with its `Problem`, the
+others as usual. contracts has no form for the report,
+so `report.json` is the Report's own small shape.
 
 ## Where the files are
 
@@ -397,6 +428,59 @@ app archive 7 < /dev/null; echo $?   # refused: archive card 7; pass --yes to ma
                                      # 3
 ```
 
+### Choose one option
+
+Some changes ask the person to pick one of several answers rather than say
+yes, such as `config migrate` asking per key "keep the old default or take the
+new one". `ask.Choice` is that question: the change (`Action`), the settings
+`Key` the options decide, the `Options` (`ask.Option{ID, Label}`) and the
+`Suggested` option. `ask.ChooseFlags` adds `--yes`, `--confirm` and
+`--choice`, and `ask.Choose(cmd, choice)` gives the option picked:
+
+- with `--yes` it takes the suggested option without a question;
+- in a terminal it lists the options by number, and Enter takes the suggested
+  one; a number or an option's id picks one, anything else says no
+  (`refused: <what>`);
+- with no terminal it is an `*ask.Asked`, a refusal (exit 3) carrying the
+  Question (contracts question/v2, style `choose`, with `key`, `options` and
+  `suggested`): `refused: <what>; answer with --confirm <id> --choice
+  <keep|take>, or pass --yes for take`. `serve.Printer.Asked(w, err)` prints
+  that Question with `-o json` or `yaml`, the same answer serve's 428 carries;
+- `--confirm <id> --choice <option>` answers it. A command keeps nothing
+  between runs, so the id is a sum of the command, its arguments and flags
+  (not `-o` and `--contract`, which say only how it answers) and the question:
+  the same request asked the same question gets the same id.
+
+It asks whatever style the user picked for the type, since a remembered yes
+picks no option. A choice without a key or options, with an option twice or
+a suggested one not among them is the app's error, never a question
+(`Choice.Check`, the one check `ask.Choose`, `ask.Questions.Choose` and serve
+run). Only question/v2 has the style `choose`: in a contract before
+envelope/v3 it is refused `unsupported_contract`, naming the contract to ask
+with (406 on the web, the Problem from `Printer.Asked` on the CLI).
+
+```go
+choice := ask.Choice{
+	Action:    ask.Action{Type: ask.Settings, What: "serve.port: the default changed from 5173 to 5174"},
+	Key:       "serve.port",
+	Options:   []ask.Option{{ID: "keep", Label: "Keep 5173"}, {ID: "take", Label: "Take 5174"}},
+	Suggested: "take",
+}
+picked, err := ask.Choose(cmd, choice)
+if err != nil {
+	return printer.Asked(cmd.OutOrStdout(), err)
+}
+```
+
+```sh
+app config migrate                    # serve.port: the default changed from 5173 to 5174
+                                      #   1) Keep 5173
+                                      #   2) Take 5174
+                                      # Choose 1-2 [Enter = 2]:
+app config migrate < /dev/null        # refused: ...; answer with --confirm <id> --choice <keep|take>, or pass --yes for take (exit 3)
+app config migrate --confirm <id> --choice keep
+```
+
 ### prefs: the same asking in every app
 
 `prefs.Asker` is the example above, done once: it resolves the style from the
@@ -553,6 +637,14 @@ What serve does for every app:
   fails is logged and answered 500 `failed`. A change to the system itself
   always asks. The question is for the person, never a guard:
   the token is the guard.
+- asks a choose question on a route with `Route.ChoiceFor` instead of
+  ActionFor (see [Choose one option](#choose-one-option)): 428 with a Question
+  of style `choose` whatever style the user picked, answered with
+  `confirm=<id>&choice=<option>`, once; a wrong option or a used id asks again,
+  a program's yes in one call takes the suggested option, and `remember=yes`
+  remembers nothing. The handler reads the option with `serve.Chosen(r)`. A
+  ChoiceFor whose question `ask.Choice.Check` refuses is logged and answered
+  500 `failed`, as a failing ActionFor is, before any answer is taken.
 - reaches a switchable module only through `Site.Features`: the `serve.Part`
   attached to a feature adds its routes, answered 404 `not_found` while the
   feature is off and 503 `failed`, reason `feature_needs_values`, while it is on but misses a

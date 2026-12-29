@@ -94,3 +94,25 @@ func TestASecretStaysHiddenInASetsRefusal(t *testing.T) {
 		t.Fatalf("file:\n%s", got)
 	}
 }
+
+// A file a newer release of the app moved (its metadata.contracts is newer than this build's) is read with the keys this app knows, and a set writes nothing to it.
+func TestTheDoorsSetWritesNothingToANewerFile(t *testing.T) {
+	const newer = "apiVersion: naywee/example/config/v1\nkind: Config\nmetadata:\n  id: example\n  contracts: 99.0.0\nspec:\n  theme: nord\n"
+	path := inExample(t, newer)
+	err := settings.Door{Path: func() string { return path }}.Set(settings.Keys("example"), "background", "dark")
+	if !problem.Is(err, problem.TypeRefused) || !strings.Contains(err.Error(), "newer release") {
+		t.Errorf("set = %v, want refused as newer", err)
+	}
+	if got := text(t, path); got != newer {
+		t.Errorf("set wrote:\n%s", got)
+	}
+	rows, err := settings.Load(path, settings.Keys("example"))
+	if err != nil {
+		t.Fatalf("a newer file does not read: %v", err)
+	}
+	for _, r := range rows {
+		if r.Key == "theme" && r.Value != "nord" {
+			t.Errorf("theme reads %q", r.Value)
+		}
+	}
+}

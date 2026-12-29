@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.test/acme/config/v2/config.schema.json",
+  "description": "An invented app's config/v2, built on the invented shared/config/v2: it drops colour, which shape takes the place of.",
+  "type": "object",
+  "allOf": [{ "$ref": "../../../shared/config/v2/config.schema.json" }],
+  "properties": {
+    "apiVersion": { "const": "naywee/acme/config/v2" },
+    "kind": { "const": "Config" },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "contracts": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "shape": { "type": "string", "default": "round" }
+      }
+    }
+  },
+  "x-nw-removed": { "colour": { "by": "shape", "in": "config/v2" } }
+}

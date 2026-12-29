@@ -100,7 +100,13 @@ func SetAll(path string, picks []Pick) error {
 		return errors.New("no config folder on this system")
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
-	return store.EditFile(path, edit)
+	return store.EditFile(path, func(old []byte, there bool) ([]byte, error) {
+		out, err := edit(old, there)
+		if err == nil {
+			err = configdoc.Unchanged(path, old, out)
+		}
+		return out, err
+	})
 }
 
 // EditAll is SetAll's change of the file at path, as store.EditFile takes it, for a writer that checks the whole file before it is written (settings.Door.Edit); a pick that is not a type and a style is refused before any edit.

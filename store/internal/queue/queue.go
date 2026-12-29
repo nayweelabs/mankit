@@ -39,7 +39,7 @@ const (
 	ReasonTooLong            = "change_too_long"           // the app's own write held the turn past the run limit; its turn ended once write returned
 )
 
-// The waits an app gets when it sets none, queue.wait and queue.limit as contracts mankit/v7 app-config gives them, read once through the shared reader (configdoc.Default); each only bounds this process's own waiting and holding, so apps may set them apart.
+// The waits an app gets when it sets none, queue.wait and queue.limit as contracts mankit/config/v1 gives them, read once through the shared reader (configdoc.Default); each only bounds this process's own waiting and holding, so apps may set them apart.
 var (
 	// DefaultWait is queue.wait's default: read from the mankit/v7 schema; do not assign.
 	DefaultWait = schemaDuration("queue.wait")
