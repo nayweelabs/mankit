@@ -349,10 +349,8 @@ func TestSetRefusesToLoseOrChangeOtherKeys(t *testing.T) {
 }
 
 func TestSetQuotesFlowCharactersInBraces(t *testing.T) {
-	// In braces no key can be added, so the file holds every key the full write would add.
-	full := strings.Join(configdoctest.MankitFull, ", ")
-	path := write(t, "{prefix: a, "+full+"}\n")
-	set(t, path, "prefix", "a, b", "{prefix: 'a, b', "+full+"}\n")
+	path := write(t, "{theme: nord, prefix: a}\n")
+	set(t, path, "prefix", "a, b", "{theme: nord, prefix: 'a, b'}\n")
 }
 
 func TestSetRefusesInvisibleCharacters(t *testing.T) {

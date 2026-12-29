@@ -432,7 +432,7 @@ func TestAskerRememberWritesThroughTheDoor(t *testing.T) {
 	}
 }
 
-// Remember through the door leaves the same file as ask.Remember, which writes without it, written in full (G-CODE-9).
+// Remember through the door leaves the same file as ask.Remember, which writes without it: both write the config in full (G-CODE-9).
 func TestAskerRememberLeavesWhatAskRememberLeaves(t *testing.T) {
 	config := sandbox(t)
 	start := inForm(t, "confirm:\n  create: name\n")
@@ -446,8 +446,11 @@ func TestAskerRememberLeavesWhatAskRememberLeaves(t *testing.T) {
 	if err := ask.Remember(plain, ask.Delete); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := readFile(t, config), configdoctest.InFull(readFile(t, plain)); got != want {
+	if got, want := readFile(t, config), readFile(t, plain); got != want {
 		t.Fatalf("Asker.Remember left:\n%s\nask.Remember left:\n%s", got, want)
+	}
+	if got := readFile(t, plain); got != configdoctest.InFull(got) {
+		t.Fatalf("ask.Remember did not write the config in full:\n%s", got)
 	}
 }
 

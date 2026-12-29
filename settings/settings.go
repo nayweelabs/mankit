@@ -20,6 +20,7 @@ import (
 	"go.naywee.com/mankit/v5/envname"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/configwrite"
 	"go.naywee.com/mankit/v5/internal/themenames"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
@@ -265,9 +266,9 @@ func (d Door) Set(keys []Key, key, value string) error {
 				return nil, err
 			}
 		}
-		out, err := patch(b, key, value, k.Number)
+		out, err := configwrite.Patch(b, key, value, k.Number)
 		if err == nil {
-			err = verify(b, out, key, value)
+			err = configwrite.Verify(b, out, key, value)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
