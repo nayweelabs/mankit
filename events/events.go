@@ -382,8 +382,15 @@ type thingKey struct{}
 
 // WithThing is ctx naming thing, such as a project, as the thing its told events are about: Tell, TellContext and TellEvent take it for an f.Thing left empty,
 // so a caller that tells through another package, such as notices, names the thing without a field of its own. A set f.Thing wins; an empty thing names none, which keeps Config.Thing (or Tell's ThingFor(r)).
-// It is checked as f.Thing is: one events does not take is refused (ErrNotAThing).
+// It is checked as f.Thing is: one events does not take is refused (ErrNotAThing). An empty thing answers ctx unchanged, so it never hides a thing set further out;
+// a nil ctx is context.Background(), so it never panics.
 func WithThing(ctx context.Context, thing string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if thing == "" {
+		return ctx
+	}
 	return context.WithValue(ctx, thingKey{}, thing)
 }
 

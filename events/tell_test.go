@@ -454,3 +454,23 @@ func TestAThingSetWinsOverTheContextsThing(t *testing.T) {
 		t.Fatalf("%q %v", e.Source, err)
 	}
 }
+
+func TestAnEmptyThingKeepsTheOuterOne(t *testing.T) {
+	ctx := events.WithThing(events.WithThing(context.Background(), "garden"), "")
+	e, _, err := events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Subject: "1"})
+	if err != nil || e.Source != "/shop/garden" {
+		t.Fatalf("%q %v", e.Source, err)
+	}
+}
+
+func TestWithThingTakesANilContext(t *testing.T) {
+	//nolint:staticcheck // a nil context is what this test gives
+	ctx := events.WithThing(nil, "garden")
+	if ctx == nil {
+		t.Fatal("a nil context")
+	}
+	e, _, err := events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Subject: "1"})
+	if err != nil || e.Source != "/shop/garden" {
+		t.Fatalf("%q %v", e.Source, err)
+	}
+}
