@@ -74,13 +74,11 @@ func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte,
 		case !keep:
 			value = c.New
 		}
-		holder := keys
-		for _, p := range c.Path[:len(c.Path)-1] {
-			if holder = Lookup(holder, p); holder == nil || holder.Kind != yaml.MappingNode {
-				return nil, fmt.Errorf("%s: %s cannot be written, as the object that holds it is not a map", path, c.Key)
-			}
+		holder, name, err := holderOf(keys, c.Path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s cannot be written: %w", path, c.Key, err)
 		}
-		if err := setValue(holder, c.Path[len(c.Path)-1], value, -1); err != nil {
+		if err := setValue(holder, name, value, -1); err != nil {
 			return nil, fmt.Errorf("%s: %s: %w", path, c.Key, err)
 		}
 	}
@@ -153,6 +151,46 @@ func entryOf(keys *yaml.Node, parts []string) (holder *yaml.Node, at int, prefix
 		}
 	}
 	return nil, 0, ""
+}
+
+// holderOf is the mapping of keys, a config's keys as written, to write the key of parts in, and its name there, in the form the file uses: under each object that holds it, nested or dotted (notify.toast: {...});
+// an object that is missing or null is made a mapping, nested, unless the file holds its keys flat beside it (serve.browser: x), where the key is written flat too, dots and all, as config set writes it. An object that holds something else is refused.
+func holderOf(keys *yaml.Node, parts []string) (*yaml.Node, string, error) {
+	holder, rest := keys, parts[:len(parts)-1]
+walk:
+	for len(rest) > 0 {
+		for i := len(rest); i >= 1; i-- {
+			if v := Lookup(holder, strings.Join(rest[:i], ".")); v != nil && v.Kind == yaml.MappingNode {
+				holder, rest = v, rest[i:]
+				continue walk
+			}
+		}
+		k := KeyAt(holder, rest[0])
+		if k >= 0 && holder.Content[k+1].Tag != "!!null" {
+			return nil, "", fmt.Errorf("%s is not a map", rest[0])
+		}
+		if k < 0 && flatIn(holder, rest[0]) {
+			return holder, strings.Join(append(slices.Clone(rest), parts[len(parts)-1]), "."), nil
+		}
+		m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		if k >= 0 {
+			holder.Content[k+1] = m
+		} else {
+			holder.Content = append(holder.Content, Scalar(rest[0]), m)
+		}
+		holder, rest = m, rest[1:]
+	}
+	return holder, parts[len(parts)-1], nil
+}
+
+// flatIn reports whether the mapping m holds a key of the object name flat, as name.<key>.
+func flatIn(m *yaml.Node, name string) bool {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if strings.HasPrefix(m.Content[i].Value, name+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // setValue sets key in the mapping m to value, a JSON value as the reader gives it: in place when m holds key, else at index at of m's entries, or at its end when at is -1.

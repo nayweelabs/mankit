@@ -99,6 +99,31 @@ func TestMigratedNeverTouchesASetKey(t *testing.T) {
 	}
 }
 
+// An answer whose object is missing or null makes it a mapping, nested; one whose object the file holds flat (serve.browser: x) is written flat beside it, as config set writes it: kept old, or a taken new in a partial run.
+func TestMigratedWritesAKeyWhoseObjectIsMissing(t *testing.T) {
+	release2440(t)
+	port := Changed{Key: "serve.port", Path: []string{"serve", "port"}, Old: json.Number("7070"), New: json.Number("8080")}
+	size := Changed{Key: "size", Path: []string{"size"}, Old: "small", New: "large"}
+	for _, c := range []struct{ spec, kept, taken string }{
+		{"  shape: square\n", "  shape: square\n  serve:\n    port: 7070\n", "  shape: square\n  serve:\n    port: 8080\n"},
+		{"  serve: null\n", "  serve:\n    port: 7070\n", "  serve:\n    port: 8080\n"},
+		{"  serve.browser: firefox\n", "  serve.browser: firefox\n  serve.port: 7070\n", "  serve.browser: firefox\n  serve.port: 8080\n"},
+	} {
+		text := []byte(resource("", c.spec))
+		kept, err := Migrated(acmePath, text, Moves{To: "2.44.0", Defaults: []Changed{port}}, Answers{Keep: map[string]bool{"serve.port": true}}, true)
+		if want := resource("2.44.0", c.kept); err != nil || string(kept) != want {
+			t.Errorf("%q, keep old: %v\n%s\nwant:\n%s", c.spec, err, kept, want)
+		}
+		taken, err := Migrated(acmePath, text, Moves{To: "2.44.0", Defaults: []Changed{port, size}}, Answers{Keep: map[string]bool{"serve.port": false}}, true)
+		if want := resource("", c.taken); err != nil || string(taken) != want {
+			t.Errorf("%q, take new in a partial run: %v\n%s\nwant:\n%s", c.spec, err, taken, want)
+		}
+	}
+	if _, err := Migrated(acmePath, []byte(resource("", "  serve: on\n")), Moves{To: "2.44.0", Defaults: []Changed{port}}, Answers{Keep: map[string]bool{"serve.port": true}}, true); err == nil || !strings.Contains(err.Error(), "serve is not a map") {
+		t.Errorf("an object that holds a value: %v", err)
+	}
+}
+
 // A renamed key moves to the key in its place with its value, where it was and in the same form, and the old key is dropped; nothing is asked.
 func TestMigratedMovesARenamedKey(t *testing.T) {
 	release2440(t)

@@ -250,6 +250,29 @@ func TestMigrateKeepsTheReport(t *testing.T) {
 	}
 }
 
+// A partial run whose report cannot be kept still says the next question: the error is an *ask.Asked, and says the report was not kept.
+func TestMigrateAsksOnWhenTheReportIsNotKept(t *testing.T) {
+	text := "theme: nord\n"
+	path := configAt(t, text)
+	blocked := filepath.Join(t.TempDir(), "data")
+	if err := os.WriteFile(blocked, []byte("not a folder\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", blocked) // a file where the data folder goes, so report.Write fails
+	both := configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime, queueWait}}
+	var asked *ask.Asked
+	if _, err := migrateAs(t, path, true, both); !errors.As(err, &asked) {
+		t.Fatalf("no answer: %v", err)
+	}
+	_, err := migrateAs(t, path, true, both, "--confirm", asked.Question.ID, "--choice", keepOld)
+	if !errors.As(err, &asked) || asked.Question.Key != queueWait.Key || !strings.Contains(err.Error(), "its report was not kept") {
+		t.Fatalf("the partial run: %v", err)
+	}
+	if got, want := file(t, path), "theme: nord\nnotify.toast.time: 5s\n"; got != want {
+		t.Errorf("the file:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A refusal writes nothing and keeps no report: a file newer than the app, and a build that names no contracts release.
 func TestMigrateRefusesInOneLine(t *testing.T) {
 	text := "theme: nord\n"
