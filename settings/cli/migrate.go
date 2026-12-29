@@ -2,11 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -49,14 +51,28 @@ func migrateConfig(a serve.App, _ []settings.Key, d settings.Door, _ string) *co
 	}
 	ask.ChooseFlags(c)
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		return migrate(cmd, a, d, func(doc *yaml.Node) (configdoc.Moves, error) { return configdoc.Plan(d.Schema, a.ID, doc) })
+		path := d.Path()
+		if path == "" {
+			return settings.ErrNoConfigDir
+		}
+		takes, err := configdoc.TakesContracts(d.Schema)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if !takes {
+			// M9: without a stamp, the next read would not know the answers were given, so nothing is written.
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: these settings are not on config/v1 yet, so there is nothing to migrate\n", path)
+			return nil
+		}
+		return migrate(cmd, a, d, true, func(doc *yaml.Node) (configdoc.Moves, error) { return configdoc.Plan(d.Schema, a.ID, doc) })
 	}
 	return c
 }
 
-// migrate is config migrate of d's file with plan, configdoc.Plan for the file's schema: "settings up to date" when there is no file or nothing to do, refused as the plan's Refusal says, else each question asked, the file written once through d (d.Edit, so every writer rule holds), and the report kept with the text before.
+// migrate is config migrate of d's file with plan, configdoc.Plan for the file's schema, stamping metadata.contracts when stamp is set: "settings up to date" when there is no file or nothing to do, refused as the plan's Refusal says, else each question asked, the file written once through d (d.Edit, so every writer rule holds), and the report kept with the text before.
 // The questions are the asking (M5): silent renames and removals write without one, and the report lists them.
-func migrate(cmd *cobra.Command, a serve.App, d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) error {
+// With no terminal, a run writes the answers it was given and then refuses with the next question (M7), so each run answers one more; a run given no answer writes nothing.
+func migrate(cmd *cobra.Command, a serve.App, d settings.Door, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) error {
 	path := d.Path()
 	if path == "" {
 		return settings.ErrNoConfigDir
@@ -79,19 +95,16 @@ func migrate(cmd *cobra.Command, a serve.App, d settings.Door, plan func(*yaml.N
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	if err := m.Refusal(path); err != nil {
-		return err
+		return err // before UpToDate: a build with no release cannot tell whether the file is up to date
 	}
 	if m.UpToDate() {
 		fmt.Fprintln(out, upToDate)
 		return nil
 	}
-	stamp, err := configdoc.TakesContracts(d.Schema)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	answers, r, err := answer(cmd, a, d.Keys, m)
-	if err != nil {
-		return err
+	answers, r, next := answer(cmd, a, d.Keys, m)
+	var asked *ask.Asked
+	if next != nil && (!errors.As(next, &asked) || len(answers.Keep)+len(answers.OldKey) == 0) {
+		return next
 	}
 	text, err := configdoc.Migrated(path, before, m, answers, stamp)
 	if err != nil {
@@ -114,10 +127,11 @@ func migrate(cmd *cobra.Command, a serve.App, d settings.Door, plan func(*yaml.N
 	if folder != "" {
 		fmt.Fprintf(out, "\nreport: %s\n", folder)
 	}
-	return nil
+	return next
 }
 
-// answer asks m's questions, one key at a time, and gives the answers and the report of what migrate does with them: a person's answer, "for all" too, in Defaults or Moved; a --yes pick in ChangedForYou (M4); a removal in ChangedForYou, with what takes its place and in which major.
+// answer asks m's questions, one key at a time, and gives the answers and the report of what migrate does with them: a person's answer, "for all" too, in Defaults or Moved; a --yes pick in ChangedForYou (M4); a removal in ChangedForYou, with what takes its place and in which major; each Kept key in SetByYou (M8).
+// A question with no answer yet (*ask.Asked, M7) ends the asking: the answers so far are given with it, and the report holds only them, as only they are written.
 func answer(cmd *cobra.Command, a serve.App, keys []settings.Key, m configdoc.Moves) (configdoc.Answers, report.Report, error) {
 	yes := cmd.Flag("yes").Value.String() == "true" // as ask.Choose reads it, so a --yes the app has already counts
 	answers := configdoc.Answers{Keep: map[string]bool{}, OldKey: map[string]bool{}}
@@ -128,6 +142,10 @@ func answer(cmd *cobra.Command, a serve.App, keys []settings.Key, m configdoc.Mo
 		}
 		return configdoc.Text(v)
 	}
+	for _, k := range m.Kept {
+		r.SetByYou = append(r.SetByYou, report.Kept{Key: k.Key, Value: shown(k.Key, k.Value)})
+	}
+	var silent []report.Moved
 	all := ""
 	for _, c := range m.Defaults {
 		old, now := shown(c.Key, c.Old), shown(c.Key, c.New)
@@ -140,7 +158,7 @@ func answer(cmd *cobra.Command, a serve.App, keys []settings.Key, m configdoc.Mo
 				Suggested: takeNew,
 			})
 			if err != nil {
-				return configdoc.Answers{}, report.Report{}, err
+				return answers, r, err
 			}
 			switch pick = id; id {
 			case keepOldAll:
@@ -159,7 +177,7 @@ func answer(cmd *cobra.Command, a serve.App, keys []settings.Key, m configdoc.Mo
 	for _, n := range m.Renames {
 		value := shown(n.Key, n.Value)
 		if !n.Conflict {
-			r.Moved = append(r.Moved, report.Moved{From: n.Key, To: n.By, Value: value})
+			silent = append(silent, report.Moved{From: n.Key, To: n.By, Value: value})
 			continue
 		}
 		byValue := shown(n.By, n.ByValue)
@@ -170,7 +188,7 @@ func answer(cmd *cobra.Command, a serve.App, keys []settings.Key, m configdoc.Mo
 			Suggested: newKey,
 		})
 		if err != nil {
-			return configdoc.Answers{}, report.Report{}, err
+			return answers, r, err
 		}
 		answers.OldKey[n.Key] = id == oldKey
 		switch {
@@ -182,6 +200,8 @@ func answer(cmd *cobra.Command, a serve.App, keys []settings.Key, m configdoc.Mo
 			r.Moved = append(r.Moved, report.Moved{From: n.Key, To: n.By, Value: byValue})
 		}
 	}
+	r.Moved = append(r.Moved, silent...)
+	slices.SortStableFunc(r.Moved, func(a, b report.Moved) int { return cmp.Compare(a.From, b.From) })
 	for _, x := range m.Removals {
 		r.ChangedForYou = append(r.ChangedForYou, report.Changed{Key: x.Key, From: shown(x.Key, x.Value), To: "removed", Why: fmt.Sprintf("in %s, %s takes its place", x.In, x.By)})
 	}

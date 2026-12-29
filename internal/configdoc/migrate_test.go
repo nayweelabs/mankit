@@ -38,12 +38,36 @@ func TestMigratedKeepsOrTakesEachDefault(t *testing.T) {
 		want string
 	}{
 		{"keep old for all", map[string]bool{"size": true, "serve.port": true}, resource("2.44.0", "  serve:\n    browser: firefox\n    port: 7070\n  size: small\n")},
-		{"take new for all", nil, resource("2.44.0", "  serve:\n    browser: firefox\n")},
-		{"keep one, take the other", map[string]bool{"serve.port": true}, resource("2.44.0", "  serve:\n    browser: firefox\n    port: 7070\n")},
+		{"take new for all", map[string]bool{"size": false, "serve.port": false}, resource("2.44.0", "  serve:\n    browser: firefox\n")},
+		{"keep one, take the other", map[string]bool{"serve.port": true, "size": false}, resource("2.44.0", "  serve:\n    browser: firefox\n    port: 7070\n")},
 	} {
 		if got := migrated(t, acme(t), text, Answers{Keep: c.keep}); got != c.want {
 			t.Errorf("%s:\n%s\nwant:\n%s", c.name, got, c.want)
 		}
+	}
+}
+
+// With a question not answered yet, only the answers are written, a taken new default too, and the file is not stamped, so the next Plan asks the rest and the answer after it finishes it (M7).
+func TestMigratedWritesTheAnswersSoFar(t *testing.T) {
+	release2440(t)
+	text := resource("", "  serve:\n    browser: firefox\n")
+	first := migrated(t, acme(t), text, Answers{Keep: map[string]bool{"serve.port": false}})
+	if want := resource("", "  serve:\n    browser: firefox\n    port: 8080\n"); first != want {
+		t.Fatalf("the first answer:\n%s\nwant:\n%s", first, want)
+	}
+	m, err := Plan(acme(t), "acme", docOf(t, first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Defaults) != 1 || m.Defaults[0].Key != "size" {
+		t.Fatalf("the next plan: %+v", m.Defaults)
+	}
+	if got, want := migrated(t, acme(t), first, Answers{Keep: map[string]bool{"size": true}}), resource("2.44.0", "  serve:\n    browser: firefox\n    port: 8080\n  size: small\n"); got != want {
+		t.Errorf("the second answer:\n%s\nwant:\n%s", got, want)
+	}
+	conflict := resource("", "  serve:\n    open: true\n    browser: firefox\n")
+	if got, want := migrated(t, acme(t), conflict, Answers{Keep: map[string]bool{"size": true, "serve.port": true}}), resource("", "  serve:\n    open: true\n    browser: firefox\n    port: 7070\n  size: small\n"); got != want {
+		t.Errorf("a conflict not answered yet:\n%s\nwant:\n%s", got, want)
 	}
 }
 

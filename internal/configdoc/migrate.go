@@ -12,8 +12,9 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 )
 
-// Answers is what config migrate was told about a Plan's questions: Keep names each changed default (Changed.Key) whose old value is kept, written in the file as a set value; one it does not name takes the new default and writes nothing.
-// OldKey names each rename Conflict (Rename.Key) where the old key's value is kept, written under By; one it does not name keeps By's value. Either way the old key is dropped.
+// Answers is what config migrate was told about a Plan's questions, by key; a question a map does not name is not answered yet (M7).
+// Keep is each changed default (Changed.Key): true keeps the old value, written in the file as a set value; false takes the new default.
+// OldKey is each rename Conflict (Rename.Key): true keeps the old key's value, written under By; false keeps By's value. Either way the old key is dropped.
 type Answers struct {
 	Keep   map[string]bool
 	OldKey map[string]bool
@@ -37,11 +38,15 @@ func newerFile(path, file, app string) error {
 
 // Migrated is text, the config.yaml at path, moved as m plans with a's answers, for config migrate to write once: each kept old default written as a set value, each renamed key moved to its By with its value (a Conflict's value as a says) and dropped,
 // each removed key dropped, and, when stamp is set (the file's schema takes it, TakesContracts), metadata.contracts set to m.To. A bare file that is stamped is put in the Resource form first (Form), as only a Resource holds metadata.
+// When a leaves a question unanswered (M7), only the answers are written, each taken new default too, as a set value, so the next Plan no longer asks it; nothing else moves and nothing is stamped, so the next run plans the rest.
 // m is refused as Refusal refuses it. Asked is empty in config/v1: a new major's upgrade step fills it, and migrate then asks each with its Suggested preselected (D904).
 func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte, error) {
 	if err := m.Refusal(path); err != nil {
 		return nil, err
 	}
+	done := !slices.ContainsFunc(m.Defaults, func(c Changed) bool { _, ok := a.Keep[c.Key]; return !ok }) &&
+		!slices.ContainsFunc(m.Renames, func(r Rename) bool { _, ok := a.OldKey[r.Key]; return r.Conflict && !ok })
+	stamp = stamp && done
 	if stamp {
 		var err error
 		if text, err = Form(path, text); err != nil {
@@ -58,8 +63,15 @@ func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte,
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for _, c := range m.Defaults {
-		if !a.Keep[c.Key] {
-			continue // the new default: the file follows it without the key
+		keep, answered := a.Keep[c.Key]
+		value := c.Old
+		switch {
+		case !answered:
+			continue
+		case !keep && done:
+			continue // the new default: the file follows it without the key, and the stamped write's Full writes today's value (D480)
+		case !keep:
+			value = c.New
 		}
 		holder := keys
 		for _, p := range c.Path[:len(c.Path)-1] {
@@ -67,11 +79,14 @@ func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte,
 				return nil, fmt.Errorf("%s: %s cannot be written, as the object that holds it is not a map", path, c.Key)
 			}
 		}
-		if err := setValue(holder, c.Path[len(c.Path)-1], c.Old, -1); err != nil {
+		if err := setValue(holder, c.Path[len(c.Path)-1], value, -1); err != nil {
 			return nil, fmt.Errorf("%s: %s: %w", path, c.Key, err)
 		}
 	}
 	for _, r := range m.Renames {
+		if _, answered := a.OldKey[r.Key]; !done && !(r.Conflict && answered) {
+			continue
+		}
 		holder, at, prefix := entryOf(keys, r.Path)
 		if holder == nil {
 			return nil, fmt.Errorf("%s: %s is no longer in the file", path, r.Key)
@@ -102,6 +117,9 @@ func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte,
 		}
 	}
 	for _, r := range m.Removals {
+		if !done {
+			break
+		}
 		if holder, at, _ := entryOf(keys, strings.Split(r.Key, ".")); holder != nil {
 			holder.Content = slices.Delete(holder.Content, at, at+2)
 		}

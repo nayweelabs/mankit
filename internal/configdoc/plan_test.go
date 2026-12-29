@@ -57,6 +57,31 @@ func TestPlanNeverAsksAboutASetKey(t *testing.T) {
 	}
 }
 
+// A set key whose default changed since the file's version is Kept, with the file's value and today's default (D901, M8); one whose default did not change, or whose version has today's, is not.
+func TestPlanKeepsASetKeyWhoseDefaultChanged(t *testing.T) {
+	release2440(t)
+	root := acme(t)
+	size := Kept{Key: "size", Path: []string{"size"}, Value: "small", New: "large"}
+	port := Kept{Key: "serve.port", Path: []string{"serve", "port"}, Value: 7070, New: json.Number("8080")}
+	for _, c := range []struct {
+		name, text string
+		want       []Kept
+	}{
+		{"nested", resource("", "  size: small\n  shape: round\n  serve:\n    port: 7070\n"), []Kept{port, size}},
+		{"flat", resource("", "  size: small\n  serve.port: 7070\n"), []Kept{port, size}},
+		{"the version after port's change", resource("2.43.0", "  size: small\n  serve:\n    port: 7070\n"), []Kept{size}},
+		{"the version with today's defaults", resource("2.44.1", "  size: small\n"), nil},
+	} {
+		m, err := Plan(root, "acme", docOf(t, c.text))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !reflect.DeepEqual(m.Kept, c.want) {
+			t.Errorf("%s: kept %#v, want %#v", c.name, m.Kept, c.want)
+		}
+	}
+}
+
 // A key x-nw-replaced marks moves to the key in its place with its value, in either form of the file, and asks nothing (D904).
 func TestPlanMovesARenamedKey(t *testing.T) {
 	release2440(t)

@@ -26,14 +26,20 @@ var (
 	queueWait = configdoc.Changed{Key: "queue.wait", Path: []string{"queue.wait"}, Old: "10s", New: "30s"}
 )
 
-// migrateRun is config migrate of the config.yaml at path, which d's Path names, with m as its plan and no terminal, run with args.
+// migrateRun is config migrate of the config.yaml at path, which d's Path names, with m as its plan and no terminal, run with args; it does not stamp.
 func migrateRun(t *testing.T, path string, m configdoc.Moves, args ...string) (string, error) {
+	t.Helper()
+	return migrateAs(t, path, false, m, args...)
+}
+
+// migrateAs is migrateRun, stamping metadata.contracts when stamp is set.
+func migrateAs(t *testing.T, path string, stamp bool, m configdoc.Moves, args ...string) (string, error) {
 	t.Helper()
 	c := &cobra.Command{Use: "migrate", Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true}
 	ask.ChooseFlags(c)
 	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		return migrate(cmd, migrateApp, d, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+		return migrate(cmd, migrateApp, d, stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
 	}
 	var out bytes.Buffer
 	c.SetOut(&out)
@@ -110,6 +116,52 @@ func TestMigrateAsksAboutEachDefault(t *testing.T) {
 		if strings.Contains(out, byYes) {
 			t.Errorf("%s: a person's answer is reported as --yes's:\n%s", c.choice, out)
 		}
+	}
+}
+
+// With no terminal, each run answers one question and writes it, unstamped, then asks the next; the run that answers the last stamps the file (M7). A run given no answer writes nothing.
+func TestMigrateAnswersOneQuestionEachRun(t *testing.T) {
+	text := "theme: nord\n"
+	path := configAt(t, text)
+	both := configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime, queueWait}}
+	var asked *ask.Asked
+	if _, err := migrateAs(t, path, true, both); !errors.As(err, &asked) || file(t, path) != text {
+		t.Fatalf("no answer: %v, the file:\n%s", err, file(t, path))
+	}
+	out, err := migrateAs(t, path, true, both, "--confirm", asked.Question.ID, "--choice", keepOld)
+	if !errors.As(err, &asked) || asked.Question.Key != queueWait.Key {
+		t.Fatalf("the first run: %v", err)
+	}
+	if got, want := file(t, path), "theme: nord\nnotify.toast.time: 5s\n"; got != want {
+		t.Errorf("the first run's file:\n%s\nwant:\n%s", got, want)
+	}
+	if !strings.Contains(out, "notify.toast.time: old default kept") || strings.Contains(out, queueWait.Key) {
+		t.Errorf("the first run's report:\n%s", out)
+	}
+	rest := configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{queueWait}}
+	if out, err = migrateAs(t, path, true, rest, "--confirm", asked.Question.ID, "--choice", takeNew); err != nil {
+		t.Fatalf("the second run: %v", err)
+	}
+	want := "apiVersion: naywee/app/config/v1\nkind: Config\nmetadata:\n  id: app\n  contracts: 2.44.0\nspec:\n  theme: nord\n  notify.toast.time: 5s\n"
+	if got := file(t, path); got != want {
+		t.Errorf("the second run's file:\n%s\nwant:\n%s", got, want)
+	}
+	if !strings.Contains(out, "queue.wait: new default taken") {
+		t.Errorf("the second run's report:\n%s", out)
+	}
+}
+
+// Each set key whose default changed is in the report's "Kept, you set them", with its value, and the file keeps it (D901, M8).
+func TestMigrateReportsTheKeysYouSet(t *testing.T) {
+	text := "theme: dracula\n"
+	path := configAt(t, text)
+	m := configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}, Kept: []configdoc.Kept{{Key: "theme", Path: []string{"theme"}, Value: "dracula", New: "nord"}}}
+	out, err := migrateRun(t, path, m, "--yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Kept, you set them\n  theme: dracula\n") || file(t, path) != text {
+		t.Errorf("the report:\n%s\nthe file:\n%s", out, file(t, path))
 	}
 }
 

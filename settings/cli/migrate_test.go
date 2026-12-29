@@ -14,10 +14,35 @@ import (
 	"go.naywee.com/mankit/v5/settings/cli"
 )
 
+// configV1 is the app with its config door at path, checked against mankit/config/v1, whose files name their contracts release.
+func configV1(path string) *cobra.Command {
+	root := &cobra.Command{Use: testApp.Command}
+	cli.AddDoorTo(root, testApp, settings.Keys(testApp.ID), settings.Door{Path: func() string { return path }, Schema: configdoc.MankitSchema})
+	return root
+}
+
+// A door whose schema does not take metadata.contracts says so in one line and writes nothing, so no answer is ever kept without a stamp (M9).
+func TestMigrateOfSettingsNotOnConfigV1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app", "config.yaml")
+	text := "theme: nord\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, app(path), "config", "migrate", "--yes"); err != nil || out != path+": these settings are not on config/v1 yet, so there is nothing to migrate\n" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != text {
+		t.Errorf("the file changed:\n%s", got)
+	}
+}
+
 // No file, and a file with nothing to ask, migrate to nothing: "settings up to date", and the file stays byte-for-byte the same, metadata.contracts too.
 func TestMigrateWithNothingToDoWritesNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app", "config.yaml")
-	if out, err := run(t, app(path), "config", "migrate"); err != nil || out != "settings up to date\n" {
+	if out, err := run(t, configV1(path), "config", "migrate"); err != nil || out != "settings up to date\n" {
 		t.Fatalf("no file: %q %v", out, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -56,7 +81,7 @@ func TestMigrateRefusesANewerFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := run(t, app(path), "config", "migrate", "--yes")
+	_, err := run(t, configV1(path), "config", "migrate", "--yes")
 	if err == nil || !strings.Contains(err.Error(), "contracts 99.0.0") || !strings.Contains(err.Error(), "update the app first") || strings.Contains(err.Error(), "\n") {
 		t.Fatalf("%v", err)
 	}
