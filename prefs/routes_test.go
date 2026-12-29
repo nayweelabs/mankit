@@ -82,7 +82,7 @@ func answer[T any](t *testing.T, rec *httptest.ResponseRecorder, schema string) 
 	return e.Data
 }
 
-// GET /api/confirm and GET /api/locations answer as confirm list and location list do, with each type's default and system style, and each place's key.
+// GET /api/confirm and GET /api/locations answer as confirm list and location list do, with each type's default and system style, and each place's key; on envelope/v2 the rows carry no sizes, as mankit/v3 has none.
 func TestTheGetsAnswerAsTheCLI(t *testing.T) {
 	_, h, config := served(t)
 	list := answer[prefs.Confirm](t, call(t, h, "GET", prefs.ConfirmPath), "mankit/v3/confirm-list.schema.json")
@@ -90,7 +90,7 @@ func TestTheGetsAnswerAsTheCLI(t *testing.T) {
 		t.Fatalf("confirm list = %+v", list)
 	}
 	locs := answer[[]prefs.Location](t, call(t, h, "GET", prefs.LocationPath), "mankit/v3/location-list.schema.json")
-	if len(locs) != 3 || locs[0].Key != "config" || locs[0].Path != config || locs[1].Key != "data" || locs[2].Key != "token" {
+	if len(locs) != 5 || locs[0].Key != "config" || locs[0].Path != config || locs[1].Key != "data" || locs[2].Key != "events" || locs[3].Key != "logs" || locs[4].Key != "token" {
 		t.Fatalf("location list = %+v", locs)
 	}
 }

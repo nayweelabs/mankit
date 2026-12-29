@@ -18,10 +18,11 @@ const (
 	TypeOld                 = "old"
 )
 
-// The apiVersion and kind every Problem carries (problem/v2), filled in where one is answered or logged; a contract on envelope/v2 answers it in its released form, ReleasedAPIVersion (problem/v1), the same shape.
+// The apiVersion and kind every Problem carries (problem/v2), filled in where one is answered or logged; a contract on envelope/v2 answers it in its released form, ReleasedAPIVersion (problem/v1), and one on envelope/v4 in V3APIVersion (problem/v3, problem/v2 with its markers), the same shape.
 const (
 	APIVersion         = "naywee/contracts/problem/v2"
 	ReleasedAPIVersion = "elderlygate/contracts/problem/v1"
+	V3APIVersion       = "naywee/contracts/problem/v3"
 	Kind               = "Problem"
 )
 

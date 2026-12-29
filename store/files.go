@@ -59,6 +59,20 @@ func (f *files) get(key Key) (Item, bool, error) {
 	return Item{Body: body, Sum: SumOf(body)}, true, nil
 }
 
+func (f *files) head(key Key, n int) (Head, bool, error) {
+	body, info, err := disk.ReadHead(f.r, slash(key), n)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Head{}, false, nil
+	}
+	if err != nil {
+		return Head{}, false, diskFail(err, string(key), string(key))
+	}
+	if body == nil {
+		body = []byte{}
+	}
+	return Head{Body: body, Size: info.Size(), Written: info.ModTime()}, true, nil
+}
+
 // current is what the file at key holds, or nil when there is none; one that cannot be read is an error, never taken for absent (G-CODE-6).
 func (f *files) current(key Key) ([]byte, error) {
 	body, _, err := disk.Read(f.r, slash(key))

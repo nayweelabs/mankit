@@ -195,7 +195,7 @@ func Load(path string, s Spec) ([]Command, error) {
 	for i := range f.Commands {
 		c := &f.Commands[i]
 		if c.View == "" {
-			c.View = "all"
+			c.View = configdoc.Default("commands", "0", "view") // as contracts mankit/v7 gives it; each entry has the same
 		}
 		key, err := normalizeKey(c.Key)
 		if err != nil {

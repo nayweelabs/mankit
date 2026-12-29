@@ -29,3 +29,14 @@ func TestANewTraceParentIsValidAndItsOwn(t *testing.T) {
 		t.Fatalf("%q and %q", a, b)
 	}
 }
+
+func TestACarriedTraceWithoutAValidOneIsMadeOnceOnFirstUse(t *testing.T) {
+	ctx := trace.Carry(context.Background(), "junk", "shop=1")
+	tp, ts, ok := trace.Get(ctx)
+	if !ok || !trace.Valid(tp) || ts != "" || trace.Of(ctx) != tp {
+		t.Fatalf("Get %q %q %v, Of %q", tp, ts, ok, trace.Of(ctx))
+	}
+	if _, _, ok := trace.Get(context.Background()); ok {
+		t.Fatal("an untraced context answered a trace")
+	}
+}

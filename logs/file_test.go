@@ -16,7 +16,7 @@ import (
 
 // A rotation that cannot open the new file leaves no closed file behind: the next write opens it, and nothing is written to a closed file.
 func TestALogFileOpensAgainWhenARotationCouldNot(t *testing.T) {
-	defer logs.Rotation(50, 5)()
+	defer logs.Rotation(50)()
 	path := filepath.Join(t.TempDir(), "x.log")
 	f, err := logs.Open(path)
 	if err != nil {
@@ -38,8 +38,10 @@ func TestALogFileOpensAgainWhenARotationCouldNot(t *testing.T) {
 	if b, _ := os.ReadFile(path); string(b) != three {
 		t.Errorf("the file holds %q, want the write after the failed rotation", b)
 	}
-	if b, _ := os.ReadFile(path + ".1"); string(b) != one {
-		t.Errorf("%s.1 holds %q, want the file before the rotation", path, b)
+	if files := logs.Files(path); len(files) != 2 {
+		t.Errorf("files %v, want the one rotated and the log", files)
+	} else if b, _ := os.ReadFile(files[0]); string(b) != one {
+		t.Errorf("%s holds %q, want the file before the rotation", files[0], b)
 	}
 }
 
@@ -50,7 +52,7 @@ func TestTakeStdFollowsTheFileAcrossARotation(t *testing.T) {
 	}
 	path := os.Getenv("NW_MANKIT_TEST_LOGS_TAKESTD_CHILD")
 	if path != "" {
-		defer logs.Rotation(50, 5)()
+		defer logs.Rotation(50)()
 		f, err := logs.Open(path)
 		if err != nil {
 			t.Fatal(err)
@@ -79,12 +81,16 @@ func TestTakeStdFollowsTheFileAcrossARotation(t *testing.T) {
 		t.Fatalf("the child failed: %v\n%s", err, out)
 	}
 	now, _ := os.ReadFile(path)
-	old, _ := os.ReadFile(path + ".1")
+	files := logs.Files(path)
+	if len(files) != 2 {
+		t.Fatalf("files %v, want the one rotated and the log", files)
+	}
+	old, _ := os.ReadFile(files[0])
 	if !strings.Contains(string(now), "after\n") || strings.Contains(string(now), "before\n") {
 		t.Errorf("the file now holds %q, want what stdout said after the rotation", now)
 	}
 	if !strings.Contains(string(old), "before\n") || strings.Contains(string(old), "after\n") {
-		t.Errorf("%s.1 holds %q, want what stdout said before it", path, old)
+		t.Errorf("%s holds %q, want what stdout said before it", files[0], old)
 	}
 }
 

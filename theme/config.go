@@ -51,13 +51,18 @@ type Choice struct {
 }
 
 // Pick turns a theme name and a background (auto, dark, light or "") into
-// a Choice. "light" is kept as the default theme on a light background.
+// a Choice; "" is each one's default, as settings gives it (Theme.Default,
+// Background.Default). "light" is kept as the "default" theme
+// (themenames.Default) on a light background.
 func Pick(name, background string) (Choice, error) {
 	if name == "" {
-		name = "default"
+		name = settings.Theme.Default
 	}
 	if name == "light" {
-		name, background = "default", "light"
+		name, background = themenames.Default, "light"
+	}
+	if background == "" {
+		background = settings.Background.Default
 	}
 	if name == "mono" {
 		return Choice{Base: Mono, Mono: true}, nil
@@ -68,7 +73,7 @@ func Pick(name, background string) (Choice, error) {
 	}
 	dark := true
 	switch background {
-	case "", "auto":
+	case "auto":
 		dark = darkTerminal()
 	case "dark":
 	case "light":

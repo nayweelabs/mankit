@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
+	engine "go.naywee.com/mankit/v5/store/internal/queue"
 	"go.naywee.com/mankit/v5/store/queue"
 )
 
@@ -65,7 +66,8 @@ func TestQueueSetsAWaitAndPutsTheDefaultBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait, limit, err := queue.Waits(path)
-	if err != nil || wait != "45s" || limit != "" {
+	// The set wrote the config in full (G-CODE-9), so limit is in the file with its default.
+	if err != nil || wait != "45s" || limit != engine.DefaultLimit.String() {
 		t.Fatalf("waits %q %q, %v", wait, limit, err)
 	}
 	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "# mine") || !strings.Contains(string(raw), "theme: dark") {
@@ -168,7 +170,7 @@ func TestTheWaitAndLimitComeFromTheAppsSettingsRows(t *testing.T) {
 			t.Errorf("%+v needs a queue. name and a purpose line", k)
 		}
 	}
-	if queue.WaitKey.Default != queue.DefaultWait.String() || queue.LimitKey.Default != queue.DefaultLimit.String() {
+	if queue.WaitKey.Default != engine.DefaultWait.String() || queue.LimitKey.Default != engine.DefaultLimit.String() {
 		t.Errorf("the rows' defaults %s, %s are not the queue's", queue.WaitKey.Default, queue.LimitKey.Default)
 	}
 }
@@ -238,7 +240,7 @@ func TestQueueSetOverADoorIsCheckedByItsSchema(t *testing.T) {
 }
 
 func TestEveryValueTheQueueWritesIsInTheContractsForm(t *testing.T) {
-	for _, in := range []string{"1s", "45s", "1000ms", "90s", "2m", "1.5m", "1h30m", "3600s", queue.DefaultWait.String(), queue.DefaultLimit.String()} {
+	for _, in := range []string{"1s", "45s", "1000ms", "90s", "2m", "1.5m", "1h30m", "3600s", queue.WaitKey.Default, queue.LimitKey.Default} {
 		d, err := queue.Duration(queue.WaitKey, in)
 		if err != nil {
 			t.Fatalf("%s: %v", in, err)
@@ -246,5 +248,12 @@ func TestEveryValueTheQueueWritesIsInTheContractsForm(t *testing.T) {
 		if _, err := settings.Duration(queue.WaitKey, d.String()); err != nil {
 			t.Errorf("%s is written as %s, which settings.Duration refuses: %v", in, d, err)
 		}
+	}
+}
+
+// The deprecated consts, kept for v5, are the defaults the queue reads from the mankit/v7 schema, so they cannot drift apart.
+func TestTheDeprecatedDefaultsAreTheSchemas(t *testing.T) {
+	if queue.DefaultWait != engine.DefaultWait || queue.DefaultLimit != engine.DefaultLimit {
+		t.Fatalf("the consts are %s and %s; the schema gives %s and %s", queue.DefaultWait, queue.DefaultLimit, engine.DefaultWait, engine.DefaultLimit)
 	}
 }

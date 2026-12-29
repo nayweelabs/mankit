@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,10 +53,15 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out, "\n")
-	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || !strings.Contains(lines[2], "nord") || !strings.Contains(lines[2], "file") || !strings.Contains(lines[3], "default") {
+	// A heading line over each group of keys (settings.Group), each key under it indented, and the columns aligned across the groups; the set wrote the config in full (G-CODE-9), so background is in the file too.
+	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || lines[2] != "General" || !strings.HasPrefix(lines[3], "  theme ") || !strings.Contains(lines[3], "nord") || !strings.Contains(lines[3], "file") || !strings.Contains(lines[4], "auto") || !strings.Contains(lines[4], "file") {
 		t.Fatalf("table:\n%s", out)
 	}
-	if strings.Index(lines[1], "VALUE") != strings.Index(lines[2], "nord") {
+	events := slices.Index(lines, "Retention › Events")
+	if events < 0 || !strings.HasPrefix(lines[events+1], "  retention.events.days ") || !strings.HasPrefix(lines[events+2], "  retention.events.size-mb ") || lines[events+3] != "Retention › Logs" {
+		t.Fatalf("retention keys not under their groups:\n%s", out)
+	}
+	if strings.Index(lines[1], "VALUE") != strings.Index(lines[3], "nord") || strings.Index(lines[1], "VALUE") != strings.Index(lines[events+1], "30") {
 		t.Fatalf("columns not aligned:\n%s", out)
 	}
 
@@ -73,7 +79,7 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 	}
 	answer.Data = cli.List{}
 	out, _ = run(t, app(path), "config", "list", "-o", "yaml")
-	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != 3 || rows()[1].Key != "background" || rows()[1].Set {
+	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != len(settings.Keys("app")) || rows()[1].Key != "background" || !rows()[1].Set {
 		t.Fatalf("yaml: %q %v", out, err)
 	}
 	if _, err := run(t, app(path), "config", "list", "-o", "xml"); err == nil {
@@ -166,7 +172,7 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out, "\n")
-	if !strings.Contains(lines[2], "gruvbox") || !strings.Contains(lines[2], "environment") || !strings.Contains(lines[3], "dark") || !strings.Contains(lines[3], "flag") || strings.Contains(out, namedLikeASecret) || strings.Contains(out, invented) {
+	if !strings.Contains(lines[3], "gruvbox") || !strings.Contains(lines[3], "environment") || !strings.Contains(lines[4], "dark") || !strings.Contains(lines[4], "flag") || strings.Contains(out, namedLikeASecret) || strings.Contains(out, invented) {
 		t.Fatalf("table:\n%s", out)
 	}
 
@@ -190,7 +196,10 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &answer); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"}}
+	// The sets wrote the config in full (G-CODE-9), so the retention keys are in the file with their defaults.
+	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"},
+		"retention.events.days": {"30", "file"}, "retention.events.size-mb": {"200", "file"},
+		"retention.logs.days": {"90", "file"}, "retention.logs.size-mb": {"500", "file"}}
 	for _, r := range answer.Data.Rows {
 		if r.Key == "sync-token" || r.Key == "api-key" {
 			if !r.Redacted || r.Value != nil || r.Source != map[string]string{"sync-token": "environment", "api-key": "file"}[r.Key] {
@@ -217,6 +226,72 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	}
 	if r := released.Data.Rows[3]; r.Key != "sync-token" || r.Value != settings.Hidden {
 		t.Fatalf("the secret is not shown as %s: %+v", settings.Hidden, r)
+	}
+}
+
+// On a contract on mankit/v6 config list -o json gives each row the group it sits under, as the table heads it (settings.Group), in the grouped order (settings.Grouped):
+// a General key listed after a grouped one comes up with General, and the answer meets contracts mankit/v6 config-list; the same app on mankit/v5 answers as before, with no group.
+func TestConfigListOnMankitV6NamesEachRowsGroup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme-app", "config.yaml")
+	keys := settings.Keys("acme-app", settings.Key{Name: "queue.wait", Help: "how long a change waits"}, settings.Key{Name: "sync-token", Secret: true, Help: "the sync token"})
+	list := func(mankit string) string {
+		t.Helper()
+		acme := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: mankit}}}
+		root := &cobra.Command{Use: "nw-acme-app"}
+		cli.AddTo(root, acme, keys, func() string { return path })
+		out, err := run(t, root, "config", "list", "-o", "json")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return out
+	}
+
+	out := list("v6")
+	if err := contracts.Validate("mankit/v6/config-list.schema.json", []byte(out)); err != nil {
+		t.Fatalf("not a mankit/v6 ConfigList: %v\n%s", err, out)
+	}
+	var answer struct {
+		APIVersion string
+		Source     struct{ Contract string }
+		Data       struct {
+			Rows []struct{ Key, Group string }
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.APIVersion != "naywee/acme-app/app/v4" || answer.Source.Contract != "v4" {
+		t.Errorf("apiVersion %s, contract %s, want the app's own", answer.APIVersion, answer.Source.Contract)
+	}
+	want := [][2]string{{"theme", "General"}, {"background", "General"}, {"commands", "General"}, {"sync-token", "General"}, {"queue.wait", "Queue"},
+		{"retention.events.days", "Retention › Events"}, {"retention.events.size-mb", "Retention › Events"},
+		{"retention.logs.days", "Retention › Logs"}, {"retention.logs.size-mb", "Retention › Logs"}}
+	got := make([][2]string, len(answer.Data.Rows))
+	for i, r := range answer.Data.Rows {
+		got[i] = [2]string{r.Key, r.Group}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rows %v, want %v", got, want)
+	}
+
+	out = list("v5")
+	if err := contracts.Validate("mankit/v5/config-list.schema.json", []byte(out)); err != nil || strings.Contains(out, `"group"`) {
+		t.Fatalf("not the mankit/v5 ConfigList, with no group: %v\n%s", err, out)
+	}
+}
+
+// On a contract on mankit/v7, on envelope/v4, config list -o json keeps each row's group and meets contracts mankit/v7 config-list.
+func TestConfigListOnMankitV7MeetsIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme-app", "config.yaml")
+	acme := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v4", Mankit: "v7"}}}
+	root := &cobra.Command{Use: "nw-acme-app"}
+	cli.AddTo(root, acme, settings.Keys("acme-app"), func() string { return path })
+	out, err := run(t, root, "config", "list", "-o", "json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := contracts.Validate("mankit/v7/config-list.schema.json", []byte(out)); err != nil || !strings.Contains(out, `"group"`) {
+		t.Fatalf("not a mankit/v7 ConfigList with groups: %v\n%s", err, out)
 	}
 }
 

@@ -33,16 +33,16 @@ type SettingsData struct {
 // keys are the queue's rows in an app's config.yaml.
 func keys() []settings.Key { return []settings.Key{WaitKey, LimitKey} }
 
-// Waits are queue.wait and queue.limit as the app's config.yaml at path says them, in the form d.String() gives, empty where it says nothing; a hand-edited value the queue would refuse is reported, never passed on.
+// Waits are queue.wait and queue.limit as the app's variable (NW_<APP>_QUEUE_WAIT, NW_<APP>_QUEUE_LIMIT) or else its config.yaml at path says them, in the form d.String() gives, empty where neither says anything; a value the queue would refuse is reported, never passed on.
 func Waits(path string) (wait, limit string, err error) {
-	data, err := settingsAt(path)
+	data, given, err := load(path)
 	if err != nil {
 		return "", "", err
 	}
-	if data.Wait.Set {
+	if given[WaitKey.Name] {
 		wait = data.Wait.Value
 	}
-	if data.Limit.Set {
+	if given[LimitKey.Name] {
 		limit = data.Limit.Value
 	}
 	return wait, limit, nil
@@ -67,7 +67,9 @@ func CommandDoor(a serve.App, d settings.Door, confirm func(*cobra.Command, ask.
 		Long: "Every change to a served thing waits its turn in that thing's change queue.\n" +
 			"queue.wait is how long it waits before it gives up, and queue.limit how long it\n" +
 			"may hold its turn; each is at least a second. `queue set wait 45s` and\n" +
-			"`queue set limit 3m` set one, `queue unset wait` puts it back.",
+			"`queue set limit 3m` set one, `queue unset wait` puts it back.\n" +
+			"A variable such as " + settings.Variable(a.ID, WaitKey.Name) + " beats config.yaml: set and unset\n" +
+			"still write the file, and show the value in use.",
 	}
 	show := &cobra.Command{
 		Use:   "show",
@@ -162,13 +164,20 @@ func setCommand(a serve.App, door settings.Door, path func() string, confirm fun
 	return cmd
 }
 
-// settingsAt is the queue's two settings as the app's config.yaml at path has them, each in the form d.String() gives; a value the queue would refuse is reported as the config that cannot be read.
+// settingsAt is the queue's two settings as the app's variables and config.yaml at path have them (load).
 func settingsAt(path string) (SettingsData, error) {
+	data, _, err := load(path)
+	return data, err
+}
+
+// load is the queue's two settings as settings.Load reads them, the variable over config.yaml at path over the default, each in the form d.String() gives, and by key whether the variable or the file gave it; Set is the file's, as in config list. A value the queue would refuse is reported as the config that cannot be read.
+func load(path string) (SettingsData, map[string]bool, error) {
 	rows, err := settings.Load(path, keys())
 	if err != nil {
-		return SettingsData{}, problem.Fail(problem.TypeFailed, serve.ReasonConfigUnreadable, err.Error())
+		return SettingsData{}, nil, problem.Fail(problem.TypeFailed, serve.ReasonConfigUnreadable, err.Error())
 	}
 	var data SettingsData
+	given := map[string]bool{}
 	for _, r := range rows {
 		key := WaitKey
 		if r.Key == LimitKey.Name {
@@ -177,8 +186,9 @@ func settingsAt(path string) (SettingsData, error) {
 		d, err := Duration(key, r.Value)
 		var p *problem.Problem
 		if errors.As(err, &p) {
-			return SettingsData{}, problem.Fail(problem.TypeFailed, serve.ReasonConfigUnreadable, p.Detail)
+			return SettingsData{}, nil, problem.Fail(problem.TypeFailed, serve.ReasonConfigUnreadable, p.Detail)
 		}
+		given[r.Key] = r.Source != settings.SourceDefault
 		s := Setting{Value: d.String(), Default: r.Default, Set: r.Set}
 		switch r.Key {
 		case WaitKey.Name:
@@ -187,5 +197,5 @@ func settingsAt(path string) (SettingsData, error) {
 			data.Limit = s
 		}
 	}
-	return data, nil
+	return data, given, nil
 }
