@@ -3,6 +3,7 @@ package notices_test
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,6 +32,15 @@ type answer struct {
 
 // sending is a shop whose settings in effect are read from config, its file, and the environment, serving Send behind serve's guard and logging to the buffer it answers.
 func sending(t *testing.T, config string) (string, *bytes.Buffer) {
+	t.Helper()
+	return sendingThrough(t, config, func(n notices.Notices, out *bytes.Buffer) serve.Route {
+		n.Log = logs.New(out, "shop", "1.0.0")
+		return n.Send(nil)
+	})
+}
+
+// sendingThrough is sending with the route route builds from the shop's module, whose Log is unset, and the buffer its log should write to.
+func sendingThrough(t *testing.T, config string, route func(n notices.Notices, out *bytes.Buffer) serve.Route) (string, *bytes.Buffer) {
 	t.Helper()
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
@@ -61,8 +71,8 @@ func sending(t *testing.T, config string) (string, *bytes.Buffer) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	n := notices.Notices{Product: "shop", Settings: func(key string) string { return set[key] }, Log: logs.New(&out, "shop", "1.0.0"), Events: list}
-	h, err := app.Handler(serve.Site{Routes: []serve.Route{n.Send()}, Features: list}, nil)
+	n := notices.Notices{Product: "shop", Settings: func(key string) string { return set[key] }, Events: list}
+	h, err := app.Handler(serve.Site{Routes: []serve.Route{route(n, &out)}, Features: list}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,5 +234,40 @@ func TestAPagesUndoNoticeTakesTheUndoDisplay(t *testing.T) {
 	}
 	if recs := lines(t, out); len(recs) != 1 || recs[0].SeverityText != "INFO" || recs[0].Attributes[notices.SenderKey] != notices.SenderPage {
 		t.Fatalf("log %+v, want one info line from the page", recs)
+	}
+}
+
+func TestAPagesNoticeReachesTheLogMadeAfterItsRouteWasBuilt(t *testing.T) {
+	var log *slog.Logger
+	url, out := sendingThrough(t, "", func(n notices.Notices, out *bytes.Buffer) serve.Route {
+		route := n.Send(func() *slog.Logger { return log })
+		log = logs.New(out, "shop", "1.0.0") // as serve.Site.Logged hands it over, once the routes are built
+		return route
+	})
+	if status, a := post(t, url, `{"text": "Card 12 moved", "meaning": "info"}`); status != http.StatusOK || a.Kind != notices.ShownKind {
+		t.Fatalf("%d %+v", status, a)
+	}
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 moved" || recs[0].Attributes[notices.SenderKey] != notices.SenderPage {
+		t.Fatalf("lines %+v", recs)
+	}
+}
+
+func TestSendWithNoLoggerToReadLogsToTheModulesOwn(t *testing.T) {
+	for name, log := range map[string]func() *slog.Logger{
+		"no func":        nil,
+		"func of no log": func() *slog.Logger { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			url, out := sendingThrough(t, "", func(n notices.Notices, out *bytes.Buffer) serve.Route {
+				n.Log = logs.New(out, "shop", "1.0.0")
+				return n.Send(log)
+			})
+			if status, a := post(t, url, `{"text": "Card 12 moved", "meaning": "info"}`); status != http.StatusOK || a.Kind != notices.ShownKind {
+				t.Fatalf("%d %+v", status, a)
+			}
+			if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 moved" {
+				t.Fatalf("lines %+v", recs)
+			}
+		})
 	}
 }
