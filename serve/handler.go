@@ -33,6 +33,8 @@ const (
 	RememberParam  = "remember"
 	RememberYes    = "yes"
 	ConfirmYes     = "yes" // with Bearer only
+	// ChoiceParam carries the option picked for a choose question (Route.ChoiceFor): confirm=<id>&choice=<option>.
+	ChoiceParam = "choice"
 )
 
 // QuestionKind and QuestionAPIVersion are the kind and the form of the answer to a change waiting for a yes, the same for every app (contracts question/v2); a contract on envelope/v1 or v2 answers it in its released form, ReleasedQuestionAPIVersion (question/v1).
@@ -85,6 +87,10 @@ type Route struct {
 	// ActionFor may read the body: it gets a copy, and the handler gets the body whole. A request that does not ask goes through as it is, so remember=yes on it remembers nothing; one that asks remembers the type ActionFor gave.
 	// The confirm is a question to the person, never a guard: the token is the guard, so a client sending a request that does not ask only skips a question.
 	ActionFor func(*http.Request) (a ask.Action, asks bool)
+	// ChoiceFor, instead of ActionFor, is the choose question one request asks, and whether it asks: the person picks one of its options rather than saying yes.
+	// It answers 428 with a Question of style choose whatever style the user picked, since a remembered yes picks no option; the answer is confirm=<id>&choice=<option>, and a program's yes in one call takes the suggested option.
+	// The handler reads the option picked with Chosen. remember=yes on its answer remembers nothing. It may read the body: it gets a copy, as ActionFor does.
+	ChoiceFor func(*http.Request) (c ask.Choice, asks bool)
 	// Command is the thing-first command the route runs over HTTP, such as config apply, so a machine can make it CLI only (CLIOnlyVariable, ADR-S04); empty, with no Commands, is a route no command names, never CLI only.
 	// Two routes may name one command, such as license show with and without an id: one variable makes both CLI only.
 	Command string
@@ -752,7 +758,7 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		action, asks, err := rt.actionOf(r, log)
+		action, choice, asks, err := rt.actionOf(r, log)
 		if err != nil {
 			writeBodyError(w, r, err)
 			return
@@ -763,6 +769,10 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 		}
 		// From here the request is asked, or resolved by the user's style; the handler reads it with Asked.
 		r = r.WithContext(context.WithValue(r.Context(), askedKey{}, true))
+		if choice != nil {
+			choose(w, r, *choice, questions, run)
+			return
+		}
 		if YesInOneCall(r) {
 			// A program's yes in one call, its token in the header the guard checked.
 			rt.Handler(w, r)
@@ -805,13 +815,80 @@ func (a App) gate(site Site, rt Route, parts []part, questions *ask.Questions) h
 			return
 		}
 		s := answering(r, "")
-		e := s.app.Answer(s.name, s.contract, QuestionKind, questions.Ask(action, style, req))
-		e.APIVersion = QuestionAPIVersion
-		if !nayweeForms(e.form) {
-			e.APIVersion = ReleasedQuestionAPIVersion
-		}
-		writeEnvelope(w, http.StatusPreconditionRequired, e)
+		writeEnvelope(w, http.StatusPreconditionRequired, s.app.question(s.name, s.contract, questions.Ask(action, style, req)))
 	})
+}
+
+// choose asks the choose question c for r: a program's yes in one call takes c's suggested option, confirm=<id>&choice=<option> the option picked for the Question asked, once; anything else is 428 with the Question.
+func choose(w http.ResponseWriter, r *http.Request, c ask.Choice, questions *ask.Questions, run func(http.ResponseWriter, *http.Request, ask.Action, bool)) {
+	picked := func(option string) *http.Request {
+		return r.WithContext(context.WithValue(r.Context(), chosenKey{}, option))
+	}
+	if YesInOneCall(r) {
+		run(w, picked(c.Suggested), c.Action, false)
+		return
+	}
+	req, err := requestOf(r)
+	if err != nil {
+		writeBodyError(w, r, err)
+		return
+	}
+	if confirm := r.URL.Query().Get(ConfirmParam); confirm != "" {
+		option := r.URL.Query().Get(ChoiceParam)
+		if asked, ok := questions.TakeChoice(confirm, option, req); ok {
+			run(w, picked(option), asked.Action, false)
+			return
+		}
+	}
+	s := answering(r, "")
+	// A choose question is question/v2's alone: a contract before envelope/v3 is refused before any question is kept.
+	if err := s.app.choosable(s.contract); err != nil {
+		WriteError(w, r, http.StatusNotAcceptable, err)
+		return
+	}
+	q, err := questions.Choose(c, req)
+	if err != nil {
+		WriteError(w, r, http.StatusInternalServerError, problem.Fail(problem.TypeFailed, "", "nothing was changed: "+err.Error()))
+		return
+	}
+	writeEnvelope(w, http.StatusPreconditionRequired, s.app.question(s.name, s.contract, q))
+}
+
+// choosable refuses contract when a choose question cannot be answered in it: question/v1, the Question before envelope/v3, has no style choose; the problem names the contracts that can.
+func (a App) choosable(contract string) error {
+	if nayweeForms(a.question("", contract, nil).form) {
+		return nil
+	}
+	var can []string
+	for _, c := range a.Contracts {
+		if nayweeForms(a.question("", c.Version, nil).form) {
+			can = append(can, c.Version)
+		}
+	}
+	use := "none of its contracts can: it needs one on envelope/v3 or after"
+	if len(can) > 0 {
+		use = "ask with contract " + strings.Join(can, " or ")
+	}
+	return problem.Fail(problem.TypeUnsupportedContract, "", fmt.Sprintf("%s cannot ask a question with options in contract %s, whose Question has no style choose; %s", a.command(), contract, use))
+}
+
+// chosenKey is the context key of the option a choose question's answer picked.
+type chosenKey struct{}
+
+// Chosen is the option the person picked for the choose question (Route.ChoiceFor) serve's gate asked for r, or the suggested one for a program's yes in one call; empty for any other request.
+func Chosen(r *http.Request) string {
+	option, _ := r.Context().Value(chosenKey{}).(string)
+	return option
+}
+
+// question is the answer that carries q, a change waiting for a yes, about name in contract: in question/v2, or question/v1 for a contract on envelope/v1 or v2.
+func (a App) question(name, contract string, q any) Envelope {
+	e := a.Answer(name, contract, QuestionKind, q)
+	e.APIVersion = QuestionAPIVersion
+	if !nayweeForms(e.form) {
+		e.APIVersion = ReleasedQuestionAPIVersion
+	}
+	return e
 }
 
 // askedKey marks in a request's context that serve's gate asked it, or resolved it by the user's style.
@@ -880,33 +957,50 @@ func requestOf(r *http.Request) (ask.Request, error) {
 	q := r.URL.Query()
 	q.Del(ConfirmParam)
 	q.Del(RememberParam)
+	q.Del(ChoiceParam)
 	return ask.Request{Method: r.Method, Path: r.URL.Path, Query: q, Body: body, ContentType: r.Header.Get("Content-Type")}, nil
 }
 
-// actionOf is the change the request r makes on rt, and whether it asks: ActionFor's when set, with rt's type for one it does not know, and never lowered from a change to the system itself.
-// ActionFor reads a copy of the body, which is read once within serve's cap, so the handler still gets it whole; an ActionFor that panics is said on log and answered failed, and nothing is changed.
-func (rt Route) actionOf(r *http.Request, log io.Writer) (a ask.Action, asks bool, err error) {
-	if rt.ActionFor == nil {
-		return rt.Action, true, nil
+// actionOf is the change the request r makes on rt, and whether it asks: ActionFor's when set, with rt's type for one it does not know, and never lowered from a change to the system itself;
+// with ChoiceFor it is ChoiceFor's choose question, its action set so too, and c is that question, nil for a yes.
+func (rt Route) actionOf(r *http.Request, log io.Writer) (a ask.Action, c *ask.Choice, asks bool, err error) {
+	if rt.ActionFor == nil && rt.ChoiceFor == nil {
+		return rt.Action, nil, true, nil
 	}
 	body, err := ReadBody(r)
 	if err != nil {
-		return ask.Action{}, false, err
+		return ask.Action{}, nil, false, err
 	}
 	read := r.Clone(r.Context())
 	read.Body = io.NopCloser(bytes.NewReader(body))
 	defer func() {
 		if p := recover(); p != nil {
 			fmt.Fprintf(log, "%s %s: the route's ActionFor failed: %v\n", r.Method, r.URL.Path, p)
-			a, asks, err = ask.Action{}, false, problem.Fail(problem.TypeFailed, "", fmt.Sprintf("nothing was changed: %s %s could not say what it changes", r.Method, r.URL.Path))
+			a, c, asks, err = ask.Action{}, nil, false, problem.Fail(problem.TypeFailed, "", fmt.Sprintf("nothing was changed: %s %s could not say what it changes", r.Method, r.URL.Path))
 		}
 	}()
-	a, asks = rt.ActionFor(read)
+	if rt.ChoiceFor != nil {
+		var choice ask.Choice
+		choice, asks = rt.ChoiceFor(read)
+		c = &choice
+		a = choice.Action
+	} else {
+		a, asks = rt.ActionFor(read)
+	}
 	if !ask.ValidType(string(a.Type)) {
 		a.Type = rt.Action.Type
 	}
 	a.System = a.System || rt.Action.System
-	return a, asks || a.System, nil
+	asks = asks || a.System
+	if c != nil {
+		c.Action = a
+		// One check for every choose question, before any answer, a program's yes in one call included: a choice no one can answer is the route's failure, as a panic is.
+		if err := c.Check(); asks && err != nil {
+			fmt.Fprintf(log, "%s %s: the route's ChoiceFor gave a question no one can answer: %v\n", r.Method, r.URL.Path, err)
+			return ask.Action{}, nil, false, problem.Fail(problem.TypeFailed, "", fmt.Sprintf("nothing was changed: %s %s asked a question no one can answer", r.Method, r.URL.Path))
+		}
+	}
+	return a, c, asks, nil
 }
 
 func (rt Route) method() string {
@@ -949,8 +1043,10 @@ func (rt Route) check() error {
 		return fmt.Errorf("serve: read %q never asks, so it takes no action type", rt.Pattern)
 	case !changes && rt.Gated:
 		return fmt.Errorf("serve: read %q never asks, so it is not Gated", rt.Pattern)
-	case !changes && rt.ActionFor != nil:
-		return fmt.Errorf("serve: read %q never asks, so it takes no ActionFor", rt.Pattern)
+	case !changes && (rt.ActionFor != nil || rt.ChoiceFor != nil):
+		return fmt.Errorf("serve: read %q never asks, so it takes no ActionFor or ChoiceFor", rt.Pattern)
+	case rt.ActionFor != nil && rt.ChoiceFor != nil:
+		return fmt.Errorf("serve: route %q takes ActionFor or ChoiceFor, not both", rt.Pattern)
 	case !changes && rt.Changes.Thing != "":
 		return fmt.Errorf("serve: read %q changes nothing", rt.Pattern)
 	case rt.Changes.Thing != "" && rt.Changes.ID == nil:
