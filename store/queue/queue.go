@@ -24,8 +24,8 @@ const (
 	ReasonTooLong            = engine.ReasonTooLong            // the app's own write held the turn past its limit
 )
 
-// The waits an app gets when it sets none.
-const (
+// The waits an app gets when it sets none, as contracts mankit/v7 app-config gives them (the engine reads them once).
+var (
 	DefaultWait  = engine.DefaultWait
 	DefaultLimit = engine.DefaultLimit
 )

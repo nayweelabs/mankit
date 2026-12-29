@@ -53,8 +53,8 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(out, "\n")
-	// A heading line over each group of keys (settings.Group), each key under it indented, and the columns aligned across the groups.
-	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || lines[2] != "General" || !strings.HasPrefix(lines[3], "  theme ") || !strings.Contains(lines[3], "nord") || !strings.Contains(lines[3], "file") || !strings.Contains(lines[4], "default") {
+	// A heading line over each group of keys (settings.Group), each key under it indented, and the columns aligned across the groups; the set wrote the config in full (G-CODE-9), so background is in the file too.
+	if lines[0] != "file: "+path || !strings.HasPrefix(lines[1], "KEY") || lines[2] != "General" || !strings.HasPrefix(lines[3], "  theme ") || !strings.Contains(lines[3], "nord") || !strings.Contains(lines[3], "file") || !strings.Contains(lines[4], "auto") || !strings.Contains(lines[4], "file") {
 		t.Fatalf("table:\n%s", out)
 	}
 	events := slices.Index(lines, "Retention › Events")
@@ -79,7 +79,7 @@ func TestSetThenGetConfigInEveryFormat(t *testing.T) {
 	}
 	answer.Data = cli.List{}
 	out, _ = run(t, app(path), "config", "list", "-o", "yaml")
-	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != len(settings.Keys("app")) || rows()[1].Key != "background" || rows()[1].Set {
+	if err := yaml.Unmarshal([]byte(out), &answer); err != nil || len(rows()) != len(settings.Keys("app")) || rows()[1].Key != "background" || !rows()[1].Set {
 		t.Fatalf("yaml: %q %v", out, err)
 	}
 	if _, err := run(t, app(path), "config", "list", "-o", "xml"); err == nil {
@@ -196,9 +196,10 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &answer); err != nil {
 		t.Fatal(err)
 	}
+	// The sets wrote the config in full (G-CODE-9), so the retention keys are in the file with their defaults.
 	want := map[string][2]string{"theme": {"gruvbox", "environment"}, "background": {"light", "environment"}, "commands": {"0 commands", "default"},
-		"retention.events.days": {"30", "default"}, "retention.events.size-mb": {"200", "default"},
-		"retention.logs.days": {"90", "default"}, "retention.logs.size-mb": {"500", "default"}}
+		"retention.events.days": {"30", "file"}, "retention.events.size-mb": {"200", "file"},
+		"retention.logs.days": {"90", "file"}, "retention.logs.size-mb": {"500", "file"}}
 	for _, r := range answer.Data.Rows {
 		if r.Key == "sync-token" || r.Key == "api-key" {
 			if !r.Redacted || r.Value != nil || r.Source != map[string]string{"sync-token": "environment", "api-key": "file"}[r.Key] {

@@ -200,8 +200,43 @@ func (d Door) Edit(edit func(old []byte, there bool) ([]byte, error)) error {
 		if err != nil || out == nil {
 			return out, err
 		}
+		if !there || !bytes.Equal(out, old) {
+			if out, err = d.full(path, old, out); err != nil {
+				return nil, refusedAt(path, err, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
+			}
+		}
 		return d.checkWhole(path, out, false, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
 	})
+}
+
+// full is out, the config edit made of old, written in full (G-CODE-9 bullet 3, D480): each key of spec the door's Schema gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old.
+// A text that is no config is given back as it is, for checkWhole to refuse.
+func (d Door) full(path string, old, out []byte) ([]byte, error) {
+	var doc, was yaml.Node
+	if yaml.Unmarshal(out, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return out, nil
+	}
+	_ = yaml.Unmarshal(old, &was)
+	fields, err := configdoc.Full(d.Schema, configdoc.IDOf(path), &doc)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range fields {
+		if len(was.Content) > 0 && was.Content[0].Kind == yaml.MappingNode {
+			if v := value(&was, f.Key); v != nil && !(v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")) {
+				continue // taken out by the edit
+			}
+		}
+		next, err := patch(out, f.Key, f.Value, f.Number)
+		if err == nil {
+			err = verify(out, next, f.Key, f.Value)
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = next
+	}
+	return out, nil
 }
 
 // checkWhole is text, a whole config about to be written at path, as it is written, or its refusal: the one check of every write of the door.

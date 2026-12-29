@@ -21,6 +21,7 @@ import (
 
 	"github.com/gofrs/flock"
 
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
@@ -38,11 +39,20 @@ const (
 	ReasonTooLong            = "change_too_long"           // the app's own write held the turn past the run limit; its turn ended once write returned
 )
 
-// The waits an app gets when it sets none; each only bounds this process's own waiting and holding, so apps may set them apart.
-const (
-	DefaultWait  = 30 * time.Second
-	DefaultLimit = 2 * time.Minute
+// The waits an app gets when it sets none, queue.wait and queue.limit as contracts mankit/v7 app-config gives them, read once through the shared reader (configdoc.Default); each only bounds this process's own waiting and holding, so apps may set them apart.
+var (
+	DefaultWait  = schemaDuration("queue.wait")
+	DefaultLimit = schemaDuration("queue.limit")
 )
+
+// schemaDuration is the duration the schema gives key; the schema is built into contracts, so one it does not give is a broken build and panics.
+func schemaDuration(key string) time.Duration {
+	d, err := time.ParseDuration(configdoc.Default(key))
+	if err != nil {
+		panic(fmt.Sprintf("queue: %s in %s: %v", key, configdoc.MankitSchema, err))
+	}
+	return d
+}
 
 // Kind is the kind of a ticket, and ListKind the kind of the answer <app> queue gives (contracts mankit/v1).
 const (

@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
 )
@@ -128,6 +129,9 @@ func (t Trust) check() error {
 	}
 	return nil
 }
+
+// fileSchema is the license file's schema, read through the shared reader (G-CODE-9).
+const fileSchema = "mankit/v7/license-file.schema.json"
 
 // file is a license file on disk (contracts mankit/v5 license-file, and mankit/v4 for the forms before it).
 type file struct {
@@ -253,7 +257,7 @@ func verify(raw []byte, t Trust, app string) (License, error) {
 	if err := decode(raw, &head, false); err == nil && head.APIVersion == forms.RefusedLicense {
 		return License{}, refused(ReasonUnreadable, fmt.Sprintf("it is a license of the old form %s, which mankit v5 no longer reads; ask for a new license file", forms.RefusedLicense))
 	}
-	if err := decode(raw, &head, true); err != nil || !forms.Reads(FileForm, head.APIVersion) || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
+	if err := decode(configdoc.Fill(fileSchema, raw), &head, true); err != nil || !forms.Reads(FileForm, head.APIVersion) || head.Kind != FileKind || decode(head.Spec, &f.Spec, false) != nil || len(f.Spec.Payload) == 0 || len(f.Spec.Signature) == 0 {
 		if what := keyText(raw); what != "" {
 			return License{}, refused(ReasonUnreadable, fmt.Sprintf("This is a signing key's %s, not a license. Make a license with `nw-licenser license create <file> --product %s …` and paste that file's text.", what, app))
 		}

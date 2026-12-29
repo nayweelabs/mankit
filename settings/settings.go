@@ -3,6 +3,7 @@ package settings
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -74,22 +75,22 @@ func Path(app, dir string) string {
 	return path
 }
 
-// Theme and Background are read-only templates of the colour keys; Keys hands out copies.
+// Theme and Background are read-only templates of the colour keys; Keys hands out copies. Each default of mankit's own keys is contracts mankit/v7 app-config's, read through the shared reader (configdoc.Default).
 var (
-	Theme      = Key{Name: "theme", Default: themenames.Default, Values: themenames.All(), Help: "the colours (--theme wins)", Loaded: true}
-	Background = Key{Name: "background", Default: "auto", Values: []string{"auto", "dark", "light"}, Help: "which variant of the theme", Loaded: true}
+	Theme      = Key{Name: "theme", Default: configdoc.Default("theme"), Values: themenames.All(), Help: "the colours (--theme wins)", Loaded: true}
+	Background = Key{Name: "background", Default: configdoc.Default("background"), Values: []string{"auto", "dark", "light"}, Help: "which variant of the theme", Loaded: true}
 )
 
 // RetentionEventsDays and RetentionEventsSize are how long and how much an app keeps of its event history, all its servers' segments together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
 var (
-	RetentionEventsDays = Key{Name: "retention.events.days", Default: "30", Help: "how many days the event history is kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650), Number: true}
-	RetentionEventsSize = Key{Name: "retention.events.size-mb", Default: "200", Help: "how many megabytes all the servers' event history may take together, 10 to 100000", Loaded: true, Check: wholeIn(10, 100000), Number: true}
+	RetentionEventsDays = Key{Name: "retention.events.days", Default: configdoc.Default("retention.events.days"), Help: "how many days the event history is kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650), Number: true}
+	RetentionEventsSize = Key{Name: "retention.events.size-mb", Default: configdoc.Default("retention.events.size-mb"), Help: "how many megabytes all the servers' event history may take together, 10 to 100000", Loaded: true, Check: wholeIn(10, 100000), Number: true}
 )
 
 // RetentionLogsDays and RetentionLogsSize are how long and how much an app keeps of its log files, all its servers' together, whichever limit comes first (ADR-E10); serve reads them, and contracts mankit/v5 app-config describes them.
 var (
-	RetentionLogsDays = Key{Name: "retention.logs.days", Default: "90", Help: "how many days the log files are kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650), Number: true}
-	RetentionLogsSize = Key{Name: "retention.logs.size-mb", Default: "500", Help: "how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file", Loaded: true, Check: wholeIn(10, 100000), Number: true}
+	RetentionLogsDays = Key{Name: "retention.logs.days", Default: configdoc.Default("retention.logs.days"), Help: "how many days the log files are kept, 1 to 3650", Loaded: true, Check: wholeIn(1, 3650), Number: true}
+	RetentionLogsSize = Key{Name: "retention.logs.size-mb", Default: configdoc.Default("retention.logs.size-mb"), Help: "how many megabytes all the servers' log files may take together, 10 to 100000; under 20 keeps no rotated file", Loaded: true, Check: wholeIn(10, 100000), Number: true}
 )
 
 // wholeIn is a Check that takes a whole number from lo to hi, written plain, such as 90; what it refuses is said with ADR-S21's reasons: empty, wrong_type for no whole number, out_of_range past the limits.
@@ -153,9 +154,17 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The file as the shared contracts reader reads it, each missing key of mankit's given its default (G-CODE-9).
+	filled, err := configdoc.Filled("", id, doc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	rows := make([]Row, 0, len(keys))
 	for _, k := range keys {
 		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Redacted: k.Secret || redact.Name(k.Name), Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
+		if v := configdoc.Text(filled[k.Name]); v != "" && !k.ReadOnly {
+			r.Value = v
+		}
 		v := value(doc, k.Name)
 		empty := v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
 		switch {
@@ -246,10 +255,10 @@ func (d Door) Set(keys []Key, key, value string) error {
 		if err != nil {
 			return err
 		}
-		return d.Edit(edit)
+		return d.Edit(d.unlessSame(path, key, value, k.Number, edit))
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
-	return d.Edit(func(b []byte, there bool) ([]byte, error) {
+	return d.Edit(d.unlessSame(path, key, value, k.Number, func(b []byte, there bool) ([]byte, error) {
 		if len(bytes.TrimSpace(b)) == 0 && value != "" {
 			var err error
 			if b, err = configdoc.Form(path, b); err != nil { // a new file is a Resource
@@ -267,7 +276,44 @@ func (d Door) Set(keys []Key, key, value string) error {
 			return nil, nil // removing a key from a missing file
 		}
 		return out, nil
-	})
+	}))
+}
+
+// unlessSame is edit, unless setting key to value ("" takes it out) changes nothing of what the file reads as, by the door's Schema through the shared reader (G-CODE-9): a set to the value the key already reads as, written or by its default, gives the file back as it is, so it is not written and keeps its time.
+func (d Door) unlessSame(path, key, value string, number bool, edit func([]byte, bool) ([]byte, error)) func([]byte, bool) ([]byte, error) {
+	return func(b []byte, there bool) ([]byte, error) {
+		var doc yaml.Node
+		if yaml.Unmarshal(b, &doc) != nil || len(doc.Content) > 0 && doc.Content[0].Kind != yaml.MappingNode {
+			return edit(b, there) // the edit says what is wrong with the file
+		}
+		var to any = value
+		switch {
+		case value == "":
+			to = nil
+		case number && strconv.Itoa(atoi(value)) == value:
+			to = json.Number(value) // a whole number, as it is written bare
+		}
+		changes, err := configdoc.Changes(d.Schema, configdoc.IDOf(path), &doc, keyPath(key), to)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if changes {
+			return edit(b, there)
+		}
+		if !there {
+			return nil, nil
+		}
+		return b, nil
+	}
+}
+
+// atoi is value as a whole number, -1 when it is none.
+func atoi(value string) int {
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return -1
+	}
+	return n
 }
 
 // Next is the value after current in k's allowed values, wrapping around; free text keeps current.
