@@ -99,6 +99,40 @@ func TestAnUnknownMeaningFallsBackToWarning(t *testing.T) {
 	}
 }
 
+func TestShowGivesNoMeaningTheFallback(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: notices.Warning})
+	s := show(t, n, notices.Note{Text: "Card 12 is blocked"})
+	if s.Meaning != notices.Warning || s.Kind != notices.KindStandard || s.Place != "bottom-right" {
+		t.Fatalf("shown as %+v, want warning and its display", s)
+	}
+	recs := lines(t, out)
+	if len(recs) != 1 || recs[0].SeverityText != "WARN" || recs[0].Body != "Card 12 is blocked" {
+		t.Fatalf("log %+v, want one ordinary line at warning's level", recs)
+	}
+}
+
+func TestShowGivesNoMeaningTheDefaultFallback(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: "Not A Word"})
+	s := show(t, n, notices.Note{Text: "Card 12 is blocked"})
+	k, _ := settings.Find(notices.Keys, notices.FallbackKey)
+	if s.Meaning != k.Default || s.Meaning == "" {
+		t.Fatalf("shown as %+v, want the fallback's default %q", s, k.Default)
+	}
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 is blocked" {
+		t.Fatalf("log %+v, want one ordinary line", recs)
+	}
+}
+
+func TestShowRefusesNoMeaningWithNoQuestionWhenTheFallbackIsQuestion(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: notices.Question})
+	if _, err := n.Show(context.Background(), sender, notices.Note{Text: "Card 12 is blocked"}); err == nil {
+		t.Fatal("taken")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("logged %s", out)
+	}
+}
+
 func TestAMeaningMappedToNoKindFallsBackAsAnUnknownOne(t *testing.T) {
 	n, out := shop(map[string]string{notices.ShowKey(notices.Success): "popup", notices.FallbackKey: notices.Info})
 	s := show(t, n, notices.Note{Text: "Card 12 moved", Meaning: notices.Success})
