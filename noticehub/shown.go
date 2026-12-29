@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
@@ -56,7 +57,7 @@ var Keys = []settings.Key{
 	showKey(Info),
 	showKey(Warning),
 	showKey(Error),
-	{Name: FallbackKey, Default: configdoc.Default(FallbackKey), Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps, never undo; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
+	{Name: FallbackKey, Default: configdoc.Default(FallbackKey), Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps; undo is read as warning, with a log line; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
 	placeKey(KindQuestion),
 	placeKey(KindToast),
 	{Name: TimeKey, Default: configdoc.Default(TimeKey), Help: "how long a toast stays before it leaves", Loaded: true, Check: checkTime},
@@ -99,19 +100,16 @@ func checkTime(k settings.Key, value string) error {
 	return err
 }
 
-// checkWord is FallbackKey's Check: a word of the meanings' form, never undo (MeaningUndo); whether a notify.as.<word>.show maps it is Check's, which sees the whole file, as a key's Check sees no other key.
+// checkWord is FallbackKey's Check: a word of the meanings' form, undo among them, which fallback reads as warning; whether a notify.as.<word>.show maps it is Check's, which sees the whole file, as a key's Check sees no other key.
 func checkWord(k settings.Key, value string) error {
 	if !settings.Word(value) {
 		return problem.Fail(problem.TypeRefused, "wrong_type", fmt.Sprintf("%s is %q, not a lowercase word such as %s", k.Name, value, k.Default))
-	}
-	if value == MeaningUndo {
-		return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("%s is %q, which only a sender that offers an undo means, so it is no fallback", k.Name, value))
 	}
 	return nil
 }
 
 // Check refuses text, a whole config.yaml about to be written at path, in either form, where a notify key holds a value Set would refuse (settings.CheckText),
-// or notify.as.fallback is a meaning the app cannot show: not one of the five meanings, and no notify.as.<word>.show in text maps it to a display kind (contracts mankit/v5 app-config), naming the line.
+// or notify.as.fallback is a meaning the app cannot show: not one of the five meanings nor undo, which fallback reads as warning, and no notify.as.<word>.show in text maps it to a display kind (contracts mankit/v5 app-config), naming the line.
 // An app's config door check (settings.Door.Check) calls it, as it does settings.CheckText, so a write it refuses writes nothing and the last good value stays in effect.
 func Check(path string, text []byte) error {
 	if err := settings.CheckText(path, text, Keys); err != nil {
@@ -126,7 +124,7 @@ func Check(path string, text []byte) error {
 		return nil
 	}
 	v := configdoc.Lookup(m, FallbackKey)
-	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || slices.Contains(meanings, v.Value) {
+	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || v.Value == MeaningUndo || slices.Contains(meanings, v.Value) {
 		return nil
 	}
 	if show := configdoc.Lookup(m, ShowKey(v.Value)); show != nil && show.Kind == yaml.ScalarNode && slices.Contains(kinds, show.Value) {
@@ -159,9 +157,12 @@ type Details struct {
 // Shown is a message as the page shows it, the data of <product>.notice.shown (contracts mankit/v5 notice.shown): the note and the display the settings gave it.
 type Shown struct {
 	Note
-	Kind  string `json:"kind"`
-	Place string `json:"place"`
-	Time  string `json:"time,omitempty"` // a toast's alone
+	// ShownAs is the meaning whose display the page shows when the settings do not map the note's and it fell back (fallen.meaning), the sender's word kept in Meaning;
+	// "" when it did not fall back, a note with no meaning, which takes the fallback meaning as its own, and an undo among them, so the display is Meaning's own.
+	ShownAs string `json:"shownAs,omitempty"`
+	Kind    string `json:"kind"`
+	Place   string `json:"place"`
+	Time    string `json:"time,omitempty"` // a toast's alone
 }
 
 // ShownType ends the type of the event each message shown sends, <product>.notice.shown.
@@ -244,11 +245,12 @@ func (n Notices) meaningInText(text, meaning string) error {
 	return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("a notice's text starts with %q: give the meaning as its meaning, not in the text", "["+inner+"]"))
 }
 
-// fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting when it is a word a notify.as.<word>.show maps to a kind,
-// else the key's default when one maps it, else standard; set says whether the setting was taken. undo is never taken: it offers to undo what the person did,
-// which only a sender that asks for it means, so a note with no meaning or an unmapped one never gets an Undo (checkWord refuses it too).
+// fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting (fallbackSetting) when it is a word a notify.as.<word>.show maps to a kind,
+// else the key's default when one maps it, else standard; set says whether the setting was taken.
+// undo set there is read as warning, said once in the log (saidUndo): it offers to undo what the person did, which only a sender that asks for it means,
+// so a note with no meaning or an unmapped one never gets an Undo.
 func (n Notices) fallback() (meaning, kind string, set bool) {
-	if v := n.setting(FallbackKey); settings.Word(v) && v != MeaningUndo {
+	if v := n.fallbackSetting(); settings.Word(v) {
 		if kind, ok := n.kind(v); ok {
 			return v, kind, true
 		}
@@ -258,6 +260,29 @@ func (n Notices) fallback() (meaning, kind string, set bool) {
 		return k.Default, kind, false
 	}
 	return KindStandard, KindStandard, false
+}
+
+// undoFallbackLine is the log line, at warn, that says notify.as.fallback: undo is read as warning (fallbackSetting).
+const undoFallbackLine = "notify.as.fallback is 'undo', which is the offer to undo and never a fallback; read as warning"
+
+// saidUndo holds each logger that has said undoFallbackLine since the fallback setting last read undo, so the line is said once each time the setting
+// comes to read undo, not for every note; a read of another value forgets the logger, so undo set again is said again.
+var saidUndo sync.Map
+
+// fallbackSetting is FallbackKey's setting with undo read as warning (D1034), saying undoFallbackLine once in Log when it reads undo (saidUndo).
+func (n Notices) fallbackSetting() string {
+	v := n.setting(FallbackKey)
+	if n.Log != nil {
+		if v != MeaningUndo {
+			saidUndo.Delete(n.Log)
+		} else if _, said := saidUndo.LoadOrStore(n.Log, true); !said {
+			n.Log.Log(context.Background(), slog.LevelWarn, undoFallbackLine)
+		}
+	}
+	if v == MeaningUndo {
+		return Warning
+	}
+	return v
 }
 
 // tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after a line saying why when the fallback maps to no kind,
@@ -275,11 +300,8 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 	}
 	if fell != nil && fell.key != "" {
 		why := "which no notify.as.<word>.show maps"
-		switch {
-		case fell.key != FallbackKey:
+		if fell.key != FallbackKey {
 			why = "which is no display kind"
-		case fell.value == MeaningUndo:
-			why = "which is no fallback"
 		}
 		n.Log.Log(ctx, slog.LevelWarn, fmt.Sprintf("%s is '%s', %s; shown as %s", fell.key, fell.value, why, fell.meaning), slog.String(SenderKey, sender))
 	}
@@ -306,7 +328,7 @@ type fallen struct {
 }
 
 // display is note shown as the settings say, and, when they do not map its meaning, how it fell back: to the fallback meaning's kind,
-// else, when the fallback maps to no kind, to its default's, else standard. A note of meaning undo takes Undo's display and never falls back.
+// else, when the fallback maps to no kind, to its default's, else standard, the meaning it took named in ShownAs. A note of meaning undo takes Undo's display and never falls back.
 func (n Notices) display(note Note) (Shown, *fallen) {
 	if note.Meaning == MeaningUndo {
 		shown := Shown{Note: note}
@@ -319,14 +341,17 @@ func (n Notices) display(note Note) (Shown, *fallen) {
 		fell = &fallen{}
 		var set bool
 		if fell.meaning, kind, set = n.fallback(); !set {
-			v := n.setting(FallbackKey)
+			v := n.fallbackSetting()
 			fell.key, fell.value = FallbackKey, v
-			if s := n.setting(ShowKey(v)); s != "" && v != MeaningUndo {
+			if s := n.setting(ShowKey(v)); s != "" {
 				fell.key, fell.value = ShowKey(v), s
 			}
 		}
 	}
 	shown := Shown{Note: note, Kind: kind}
+	if fell != nil {
+		shown.ShownAs = fell.meaning
+	}
 	shown.Place, shown.Time = n.look(kind, PlaceKey(kind), TimeKey)
 	return shown, fell
 }
