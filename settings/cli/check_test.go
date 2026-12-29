@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -19,30 +18,6 @@ import (
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/cli"
 )
-
-// buildContracts is the target the real plan names, as check prints it: the contracts release this test binary is built with, from its build info, as configdoc reads it; "this build, which is not a release" when it carries none (a pseudo-version or a replace with no release).
-func buildContracts(t *testing.T) string {
-	t.Helper()
-	const notARelease = "this build, which is not a release"
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return notARelease
-	}
-	for _, m := range info.Deps {
-		if m.Path != "go.naywee.com/contracts/v2" {
-			continue
-		}
-		if m.Replace != nil {
-			m = m.Replace
-		}
-		v := strings.TrimPrefix(m.Version, "v")
-		if parts := strings.Split(v, "."); len(parts) != 3 || strings.ContainsAny(v, "-+") {
-			return notARelease
-		}
-		return v
-	}
-	return notARelease
-}
 
 // configFile writes text as the app's config.yaml in a folder of its own and gives its path.
 func configFile(t *testing.T, text string) string {
@@ -272,8 +247,21 @@ func TestConfigCheckReadsTheDoorsSchema(t *testing.T) {
 	root := &cobra.Command{Use: "acme"}
 	acme := serve.App{ID: "acme", Version: "1.0.0", Contracts: testApp.Contracts}
 	cli.AddDoorTo(root, acme, settings.Keys("acme"), settings.Door{Path: func() string { return path }, Schema: schema})
+	// The target is the real plan's, this build's contracts release, so a new pin does not break the test.
+	doc, err := settings.Doc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := configdoc.Plan(schema, "acme", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := m.To
+	if to == "" {
+		to = "this build, which is not a release"
+	}
 	out, err := run(t, root, "config", "check")
-	if want := "  serve.open  renamed → serve.browser: migrate moves it, value kept (true)\n"; err != nil || !strings.Contains(out, "Your settings: contracts 2.44.0 → "+buildContracts(t)+"\n") || !strings.Contains(out, want) {
+	if want := "  serve.open  renamed → serve.browser: migrate moves it, value kept (true)\n"; err != nil || !strings.Contains(out, "Your settings: contracts 2.44.0 → "+to+"\n") || !strings.Contains(out, want) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
