@@ -157,6 +157,20 @@ door := settings.Door{Path: func() string { return settings.Path("hubman", "") }
 site.Routes = append(site.Routes, cli.Routes(door)...)
 ```
 
+`settings/report` keeps what each `config migrate` did, the one record the
+command and the Settings page both show. `report.Write(ctx, app, r, before)`
+saves a `report.Report` in a new folder of the app's data folder,
+`migrate/<time>-<from>-<to>/` (`<time>` in UTC, so names sort oldest first;
+`<from>` is `none` for a file with no `metadata.contracts`), with
+`report.json`, `report.txt` (the same Report in plain words, `Report.Text`)
+and `config.yaml.before`, in one change of the store. A Report lists the keys
+moved, the changed defaults kept or taken, the keys kept because you set them,
+the values changed for you to check, and what was refused with what to do
+next. A Report with none of these but keys you set writes nothing. Two in the
+same instant never share a folder. `report.List(id)` and
+`report.Read(id, name)` read them back. contracts has no form for the report,
+so `report.json` is the Report's own small shape.
+
 ## Where the files are
 
 Every app of the org keeps its files in one place, the same on Linux and macOS
