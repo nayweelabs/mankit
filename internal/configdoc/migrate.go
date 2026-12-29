@@ -100,17 +100,23 @@ func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte,
 			if err := setValue(by, by.Content[i].Value, r.Value, i); err != nil {
 				return nil, fmt.Errorf("%s: %s: %w", path, r.By, err)
 			}
-		case r.ByValue != nil:
-			// By holds its own value: the old key is dropped, nothing else changes.
+		case r.Conflict, r.ByValue != nil:
+			// By is present, its own value kept (a Conflict answered new-key, a null too, or the same value): the old key is dropped, nothing else changes.
 		default:
-			// By goes where the old key was, in the same form, when they share the object that holds it; else flat at the top of spec, as config set writes a key.
-			target, name := keys, r.By
-			if rest, ok := strings.CutPrefix(r.By, prefix); ok {
+			// By goes in the form the file holds it: in its object when the file sets that object (holderOf); else where the old key was, in the same form, when they share the object that holds it; else flat at the top of spec, as config set writes a key.
+			parts := strings.Split(r.By, ".")
+			target, name, place := keys, r.By, -1
+			if h, i, _ := entryOf(keys, parts[:len(parts)-1]); h != nil && h.Content[i+1].Kind == yaml.MappingNode {
+				if target, name, err = holderOf(keys, parts); err != nil {
+					return nil, fmt.Errorf("%s: %s cannot be written: %w", path, r.By, err)
+				}
+			} else if rest, ok := strings.CutPrefix(r.By, prefix); ok {
 				target, name = holder, rest
-			} else {
-				at = -1
 			}
-			if err := setValue(target, name, r.Value, at); err != nil {
+			if target == holder {
+				place = at
+			}
+			if err := setValue(target, name, r.Value, place); err != nil {
 				return nil, fmt.Errorf("%s: %s: %w", path, r.By, err)
 			}
 		}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,6 +20,9 @@ import (
 
 // migrateApp is the invented app the migrate tests answer as.
 var migrateApp = serve.App{ID: "app", Command: "app", Version: "1.0.0"}
+
+// migrateKeys is the invented app's own keys, as config migrate is given them: relay.code is Secret only here, not in d.Keys.
+var migrateKeys = []settings.Key{{Name: "relay.code", Secret: true}}
 
 // The invented changed defaults the tests plan: what the file reads as at its version, and today's.
 var (
@@ -39,7 +43,7 @@ func migrateAs(t *testing.T, path string, stamp bool, m configdoc.Moves, args ..
 	ask.ChooseFlags(c)
 	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		return migrate(cmd, migrateApp, d, stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+		return migrate(cmd, migrateApp, d, secrets(migrateKeys, d.Keys), stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
 	}
 	var out bytes.Buffer
 	c.SetOut(&out)
@@ -287,6 +291,45 @@ func TestMigrateRefusesInOneLine(t *testing.T) {
 		out, err := migrateRun(t, path, c.m, "--yes")
 		if err == nil || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), "\n") || out != "" || file(t, path) != text {
 			t.Errorf("%s: %q, %v", name, out, err)
+		}
+	}
+}
+
+// A secret's value is shown settings.Hidden as config check shows it: a key named like a secret and a key Secret only in the app's keys, in the question (its text and its JSON), in what migrate prints, and in report.txt and report.json.
+func TestMigrateHidesSecretsAsCheck(t *testing.T) {
+	for _, key := range []string{"relay.token", "relay.code"} {
+		m := configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{{Key: key, Path: []string{key}, Old: "s3cr3t-old", New: "s3cr3t-new"}}}
+		path := configAt(t, "theme: nord\n")
+		_, err := migrateRun(t, path, m)
+		var asked *ask.Asked
+		if !errors.As(err, &asked) {
+			t.Fatalf("%s: no question: %v", key, err)
+		}
+		question, jerr := json.Marshal(asked.Question)
+		if jerr != nil {
+			t.Fatal(jerr)
+		}
+		out, err := migrateRun(t, path, m, "--yes")
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		_, folder, ok := strings.Cut(out, "report: ")
+		if !ok {
+			t.Fatalf("%s: no report folder in:\n%s", key, out)
+		}
+		folder = strings.TrimSpace(folder)
+		hidden, _ := json.Marshal(settings.Hidden)
+		hiddenJSON := strings.Trim(string(hidden), `"`) // JSON writes its < and > escaped
+		for name, text := range map[string]string{
+			"the question":      asked.Error(),
+			"the question JSON": string(question),
+			"the output":        out,
+			"report.txt":        file(t, filepath.Join(folder, "report.txt")),
+			"report.json":       file(t, filepath.Join(folder, "report.json")),
+		} {
+			if strings.Contains(text, "s3cr3t") || !strings.Contains(text, settings.Hidden) && !strings.Contains(text, hiddenJSON) {
+				t.Errorf("%s: %s shows the value:\n%s", key, name, text)
+			}
 		}
 	}
 }

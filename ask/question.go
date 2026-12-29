@@ -127,10 +127,10 @@ func (a Action) asQuestion(id, word string) Question {
 }
 
 // Take is the change the question id asked about, when it waits and req is the request it was asked for; it is taken once, so a second yes with the same id finds nothing.
-// A choose question is never taken as a yes: only TakeChoice takes it.
+// A choose question is never taken as a yes, and a yes leaves it waiting: only TakeChoice takes it.
 func (q *Questions) Take(id string, req Request) (Action, bool) {
-	p, ok := q.take(id, req)
-	if !ok || p.choice != nil {
+	p, ok := q.take(id, req, false)
+	if !ok {
 		return Action{}, false
 	}
 	return p.action, true
@@ -138,19 +138,19 @@ func (q *Questions) Take(id string, req Request) (Action, bool) {
 
 // TakeChoice is the choose question id asked, when it waits, req is the request it was asked for and option is one of its options; it is taken once, whatever the option, so a wrong one asks again.
 func (q *Questions) TakeChoice(id, option string, req Request) (Choice, bool) {
-	p, ok := q.take(id, req)
-	if !ok || p.choice == nil || !p.choice.has(option) {
+	p, ok := q.take(id, req, true)
+	if !ok || !p.choice.has(option) {
 		return Choice{}, false
 	}
 	return *p.choice, true
 }
 
-// take removes the question id and gives it, when it has not expired and req is the request it was asked for.
-func (q *Questions) take(id string, req Request) (pending, bool) {
+// take removes the question id and gives it, when it has not expired and req is the request it was asked for; a question of the other kind (choose, or a yes) is left waiting, so the answer it should get still takes it.
+func (q *Questions) take(id string, req Request, choose bool) (pending, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	p, ok := q.waiting[id]
-	if !ok {
+	if !ok || (p.choice != nil) != choose {
 		return pending{}, false
 	}
 	delete(q.waiting, id)

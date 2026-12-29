@@ -155,6 +155,33 @@ func TestMigratedSettlesARenameConflict(t *testing.T) {
 	}
 }
 
+// A rename whose old key is set flat beside a nested object that holds the key in its place writes it in that object, as the file holds it, not flat at the top.
+func TestMigratedMovesARenamedKeyIntoItsNestedObject(t *testing.T) {
+	release2440(t)
+	spec := "  size: small\n  serve.open: true\n  serve:\n    port: 7070\n"
+	if got, want := migrated(t, acme(t), resource("2.44.0", spec), Answers{}), resource("2.44.0", "  size: small\n  serve:\n    port: 7070\n    browser: true\n"); got != want {
+		t.Errorf("%s\nwant:\n%s", got, want)
+	}
+}
+
+// A rename Conflict whose key in its place is set to null, answered new-key, keeps the null and drops the old key: By is present, so the old value is not moved over it.
+func TestMigratedKeepsANullNewKeyWhenAnswered(t *testing.T) {
+	release2440(t)
+	text := resource("2.44.0", "  size: small\n  serve:\n    open: true\n    browser: null\n")
+	m, err := Plan(acme(t), "acme", docOf(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Renames = []Rename{{Key: "serve.open", Path: []string{"serve", "open"}, By: "serve.browser", Value: true, Conflict: true}}
+	out, err := Migrated(acmePath, []byte(text), m, Answers{OldKey: map[string]bool{"serve.open": false}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := resource("2.44.0", "  size: small\n  serve:\n    browser: null\n"); string(out) != want {
+		t.Errorf("%s\nwant:\n%s", out, want)
+	}
+}
+
 // A key the schema's major removed is dropped, flat or nested, from the root's note or a reached file's.
 func TestMigratedDropsARemovedKey(t *testing.T) {
 	release2440(t)
