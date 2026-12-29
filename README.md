@@ -53,7 +53,8 @@ an empty value puts the key back to its default. The file is read through
 contracts' shared reader (`reader`, contracts v2.43.1), so a key it does not
 set reads as contracts mankit/v7 app-config's default, the one home of
 mankit's defaults (`internal/configdoc`). A set (`settings.Set`, `ask.Set`,
-`ask.Remember`) changes that key's line and writes the file in full
+`ask.Remember`, and through `Door.Edit` the features store and the prefs
+confirm set) changes that key's line and writes the file in full
 (`internal/configwrite`): each of mankit's keys the file does not hold is added
 at its end with its default (G-CODE-9); every other byte stays as it was. On a
 file whose keys are in `{braces}` or whose `spec` is not last, where no key can
