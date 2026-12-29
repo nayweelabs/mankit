@@ -1053,7 +1053,7 @@ Which to use: `Config.Causes` when each answered change is one event of one
 type about the thing its route changes; `events.Tell` when a handler sends
 several events, or of another thing, while it answers; `events.TellContext`
 for such events from work with no request; `events.TellEvent` when the caller
-keeps the event it told, sent or not, as notice does; `Config.Source` for a
+keeps the event it told, sent or not, as notices does; `Config.Source` for a
 change no request made, such as a file another program wrote.
 
 `events.Feature` is `streaming-events`, free on every tier and on until

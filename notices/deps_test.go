@@ -1,6 +1,7 @@
 package notices_test
 
 import (
+	"errors"
 	"os/exec"
 	"slices"
 	"strings"
@@ -8,10 +9,15 @@ import (
 )
 
 // A server using the bell links no terminal library: notices depends on neither theme nor notice, nor on lipgloss, bubbletea or any other charmbracelet or termenv package.
+// Only go list's standard output is the list: a "go: downloading ..." line goes to standard error and is kept for the failure message alone.
 func TestNoticesLinksNoTerminalLibrary(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
+	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {
-		t.Fatalf("go list -deps: %v\n%s", err, out)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Fatalf("go list -deps: %v\n%s", err, exit.Stderr)
+		}
+		t.Fatalf("go list -deps: %v", err)
 	}
 	terminal := []string{"go.naywee.com/mankit/v5/theme", "go.naywee.com/mankit/v5/notice"}
 	for _, dep := range strings.Fields(string(out)) {
