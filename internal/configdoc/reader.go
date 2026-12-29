@@ -49,12 +49,17 @@ func schemaOf(root string) (*schema, error) {
 
 // thing is the config doc, a document node (nil for no file), as the reader takes it: the Resource of the app id, JSON, with the keys of either form under spec.
 // A key written empty (null) is kept as null: the reader reads it as missing, as the schema says (contracts v2.43.1).
+// A key written twice reads as its first, as every reader of a key finds it (KeyAt), so a file that holds one twice still reads.
 func thing(id string, doc *yaml.Node) ([]byte, error) {
 	spec := map[string]any{}
 	if doc != nil && len(doc.Content) > 0 {
 		if keys := Keys(doc.Content[0]); keys != nil {
 			if err := keys.Decode(&spec); err != nil {
-				return nil, err
+				v, ferr := firstOfEach(keys)
+				if ferr != nil {
+					return nil, err
+				}
+				spec, _ = v.(map[string]any)
 			}
 		}
 	}
@@ -64,6 +69,67 @@ func thing(id string, doc *yaml.Node) ([]byte, error) {
 		out["apiVersion"], out["metadata"] = APIVersion(id), map[string]any{"id": id}
 	}
 	return json.Marshal(out)
+}
+
+// firstOfEach is n decoded as yaml decodes it, save that a key a mapping holds twice takes its first value, for thing to read a file yaml.v3 refuses to decode for that alone; a merge key (<<) gives only the keys the mapping does not write itself.
+func firstOfEach(n *yaml.Node) (any, error) {
+	switch n.Kind {
+	case yaml.AliasNode:
+		return firstOfEach(n.Alias)
+	case yaml.SequenceNode:
+		l := make([]any, 0, len(n.Content))
+		for _, e := range n.Content {
+			v, err := firstOfEach(e)
+			if err != nil {
+				return nil, err
+			}
+			l = append(l, v)
+		}
+		return l, nil
+	case yaml.MappingNode:
+		m := map[string]any{}
+		var merged []*yaml.Node
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			if k.Tag == "!!merge" {
+				merged = append(merged, v)
+				continue
+			}
+			if _, seen := m[k.Value]; seen {
+				continue
+			}
+			val, err := firstOfEach(v)
+			if err != nil {
+				return nil, err
+			}
+			m[k.Value] = val
+		}
+		for _, v := range merged {
+			from, err := firstOfEach(v)
+			if err != nil {
+				return nil, err
+			}
+			// A merge names one mapping or a list of them; the earlier of the list wins, as yaml merges them.
+			list, ok := from.([]any)
+			if !ok {
+				list = []any{from}
+			}
+			for _, e := range list {
+				em, _ := e.(map[string]any)
+				for k, ev := range em {
+					if _, seen := m[k]; !seen {
+						m[k] = ev
+					}
+				}
+			}
+		}
+		return m, nil
+	}
+	var v any
+	if err := n.Decode(&v); err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 // finite turns each float inside v, a map or list as yaml decodes it, that JSON cannot hold (.inf, -.inf, .nan) into its YAML text, so a config that holds one still reads.

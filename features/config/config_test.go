@@ -10,7 +10,6 @@ import (
 
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/features/config"
-	"go.naywee.com/mankit/v5/internal/configdoc/configdoctest"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -279,7 +278,7 @@ func TestAStoreWithoutASchemaSwitchesAsBefore(t *testing.T) {
 	if err := features.New(all, config.Store(path, all)).Set("export", true); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, path); got != configdoctest.InFull("theme: Nord Bad\n") {
+	if got := read(t, path); got != "theme: Nord Bad\n" {
 		t.Fatalf("file:\n%s", got)
 	}
 }
