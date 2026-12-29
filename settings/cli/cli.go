@@ -1,4 +1,4 @@
-// Package cli is `<app> config list`, `<app> config set <key> <value>` and `<app> config migrate`, to see, change and migrate an app's config.yaml.
+// Package cli is `<app> config list`, `<app> config set <key> <value>`, `<app> config check` and `<app> config migrate`, to see, change and migrate an app's config.yaml and to see what `config migrate` would do to it.
 package cli
 
 import (
@@ -15,7 +15,7 @@ import (
 	"go.naywee.com/mankit/v5/settings"
 )
 
-// AddTo is AddToE that never fails (keeps an existing `config list` or `config set`, drops a taken -o); call it after the app defines its flags.
+// AddTo is AddToE that never fails (keeps an existing `config list`, `config set`, `config check` or `config migrate`, drops a taken -o); call it after the app defines its flags.
 func AddTo(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) {
 	_ = add(root, a, keys, settings.Door{Path: path}, false)
 }
@@ -25,12 +25,12 @@ func AddDoorTo(root *cobra.Command, a serve.App, keys []settings.Key, d settings
 	_ = add(root, a, keys, d, false)
 }
 
-// AddToE adds `config list`, `config set` and `config migrate` under root's config (made when missing), after the app's flags, each answering ListKind through a's Printer; a clash adds nothing.
+// AddToE adds `config list` and `config set`, each answering ListKind, `config check`, answering CheckKind, and `config migrate` under root's config (made when missing), after the app's flags, through a's Printer; a clash adds nothing.
 func AddToE(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) error {
 	return add(root, a, keys, settings.Door{Path: path}, true)
 }
 
-// add puts list and set under the thing config; strict refuses clashes, else it works around them.
+// add puts list, set, check and migrate under the thing config; strict refuses clashes, else it works around them.
 func add(root *cobra.Command, a serve.App, keys []settings.Key, d settings.Door, strict bool) error {
 	if d.Path == nil {
 		d.Path = func() string { return "" }
@@ -38,7 +38,7 @@ func add(root *cobra.Command, a serve.App, keys []settings.Key, d settings.Door,
 	verbs := []struct {
 		name  string
 		build func(serve.App, []settings.Key, settings.Door, string) *cobra.Command
-	}{{"list", listConfig}, {"set", setConfig}, {"migrate", migrateConfig}}
+	}{{"list", listConfig}, {"set", setConfig}, {"check", checkConfig}, {"migrate", migrateConfig}}
 	config := child(root, "config")
 	parent := config
 	if parent == nil {
