@@ -68,7 +68,8 @@ file whose keys are in `{braces}`, whose `spec` is not last, that ends in
 `...`, or whose top mapping is indented, or any file where a default cannot be
 written, a set changes only its key, and the defaults come with a later write
 that can hold them (D480). A set to what the key already reads as writes
-nothing. A whole-file write (`config apply`, the editor's `PUT`) keeps the
+nothing, save, with no `Schema`, a set to a default the file does not write,
+which writes the key. A whole-file write (`config apply`, the editor's `PUT`) keeps the
 user's text as written; only a set writes in full. A value a set cannot change
 in place (a block, a list, an anchor, a key written twice, a second document)
 is refused, to be changed by hand.

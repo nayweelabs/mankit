@@ -281,11 +281,15 @@ func (d Door) Set(keys []Key, key, value string) error {
 }
 
 // unlessSame is edit, unless setting key to value ("" takes it out) changes nothing of what the file reads as, by the door's Schema through the shared reader (G-CODE-9): a set to the value the key already reads as, written or by its default, gives the file back as it is, so it is not written and keeps its time.
+// A door with no Schema writes its key alone (configwrite.Full), so a set to a key's default that the file does not write is written: it is the only write that puts the key in the file.
 func (d Door) unlessSame(path, key, value string, number bool, edit func([]byte, bool) ([]byte, error)) func([]byte, bool) ([]byte, error) {
 	return func(b []byte, there bool) ([]byte, error) {
 		var doc yaml.Node
 		if yaml.Unmarshal(b, &doc) != nil || len(doc.Content) > 0 && doc.Content[0].Kind != yaml.MappingNode {
 			return edit(b, there) // the edit says what is wrong with the file
+		}
+		if d.Schema == "" && value != "" && !written(&doc, keyPath(key)) {
+			return edit(b, there)
 		}
 		var to any = value
 		switch {
@@ -306,6 +310,23 @@ func (d Door) unlessSame(path, key, value string, number bool, edit func([]byte,
 		}
 		return b, nil
 	}
+}
+
+// written reports whether doc, a config document, writes the key at path, each part a key inside the one before, among its keys (configdoc.Keys).
+func written(doc *yaml.Node, path []string) bool {
+	if len(doc.Content) == 0 {
+		return false
+	}
+	m := configdoc.Keys(doc.Content[0])
+	for _, p := range path {
+		if m == nil || m.Kind != yaml.MappingNode {
+			return false
+		}
+		if m = configdoc.Lookup(m, p); m == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // atoi is value as a whole number, -1 when it is none.
