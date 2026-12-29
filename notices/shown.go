@@ -30,6 +30,10 @@ const (
 	Error    = "error"
 )
 
+// MeaningUndo is the meaning of a message that offers to undo what the person just did, Arrange, Tidy or a group (contracts mankit/v5 notice meaning):
+// it shows as the Undo after Arrange's settings say (Undo), never through notify.as.undo.show, and the page draws the Undo button itself, as nothing on the wire carries it.
+const MeaningUndo = "undo"
+
 // The display kinds, the module's own words that no sender names: a question waits for its answer, a toast leaves after its time, a standard stays until closed.
 const (
 	KindQuestion = "question"
@@ -189,6 +193,14 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 	return n.tell(ctx, sender, note.Text, note.Meaning, fell, ShownType, shown)
 }
 
+// ShowUndo shows the person text from sender with meaning undo, the offer to undo what they just did: Show with MeaningUndo, so it takes the Undo after Arrange's
+// kind, place and time (Undo), never falls back, and goes to the page as <product>.notice.shown and to the log as one line under ctx's trace.
+// It serves the page's undo notice, which the page posts through Send under its own traceparent after Arrange, Tidy or a group, holding the Undo button by that trace;
+// the server and the CLI send none. An empty text is refused and shown nowhere.
+func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Event, error) {
+	return n.Show(ctx, sender, Note{Text: text, Meaning: MeaningUndo})
+}
+
 // tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after a line saying why when the fallback maps to no kind,
 // both under ctx's trace, or a new one: the one home of a message's event and log line, a notice's and a page question's alike.
 func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *fallen, typ string, data any) (events.Event, error) {
@@ -232,8 +244,13 @@ type fallen struct {
 }
 
 // display is note shown as the settings say, and, when they do not map its meaning, how it fell back: to the fallback meaning's kind,
-// else, when the fallback maps to no kind, to its default's, else standard.
+// else, when the fallback maps to no kind, to its default's, else standard. A note of meaning undo takes Undo's display and never falls back.
 func (n Notices) display(note Note) (Shown, *fallen) {
+	if note.Meaning == MeaningUndo {
+		shown := Shown{Note: note}
+		shown.Kind, shown.Place, shown.Time = n.Undo()
+		return shown, nil
+	}
 	kind, mapped := n.kind(note.Meaning)
 	var fell *fallen
 	if !mapped {
@@ -256,7 +273,7 @@ func (n Notices) display(note Note) (Shown, *fallen) {
 }
 
 // Undo is how the Undo after Arrange shows as the settings say, the one home of its derived defaults: its kind (notify.arrange.undo.kind), its place, the kind's place when
-// notify.arrange.undo.place is unset, and, a toast's alone, its time, notify.toast.time when notify.arrange.undo.time is unset.
+// notify.arrange.undo.place is unset, and, a toast's alone, its time, notify.toast.time when notify.arrange.undo.time is unset. It is the display of every message of meaning undo (ShowUndo).
 func (n Notices) Undo() (kind, place, time string) {
 	kind = n.value(UndoKindKey, kinds)
 	place, time = n.look(kind, UndoPlaceKey, UndoTimeKey)

@@ -48,7 +48,7 @@ type Asked struct {
 }
 
 // Send is POST Path, the page telling its own message through the module (contracts mankit/v5 notice-send), so the page holds no map or defaults:
-// a notice is shown as Show shows a sender's, a page question is told as <product>.notice.asked, both from SenderPage under the request's traceparent.
+// a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's traceparent.
 // It answers the event told; a body the contract refuses, or a question naming one choice value twice, is refused and shown nowhere.
 // It asks nothing (Reads): a message changes nothing a person would be asked about.
 func (n Notices) Send() serve.Route {
