@@ -163,7 +163,7 @@ func shownValue(v any, hide bool) string {
 	return string(b)
 }
 
-// printCheck prints c as CheckKind, or as lines: "settings up to date", or the versions, one line per thing migrate would ask or move, and how to run it; app is the command that runs migrate.
+// printCheck prints c as CheckKind, or as lines: "settings up to date", or the versions, one line per thing migrate would ask or move, and how to run it, or, when the stamp is migrate's only work, that it stamps metadata.contracts; app is the command that runs migrate.
 func printCheck(w io.Writer, out serve.Printer, app string, c Check) error {
 	return out.Print(w, "", CheckKind, c, func(tw io.Writer) {
 		if c.UpToDate {
@@ -178,6 +178,10 @@ func printCheck(w io.Writer, out serve.Printer, app string, c Check) error {
 			to = "this build, which is not a release"
 		}
 		fmt.Fprintf(w, "file: %s\nYour settings: %s → %s\n\n", c.File, from, to)
+		if len(c.Defaults)+len(c.Asked)+len(c.Renames)+len(c.Removals) == 0 && c.To != "" {
+			fmt.Fprintf(w, "Nothing else moves: migrate stamps metadata.contracts with %s. Run `%s config migrate` to stamp it.\n", c.To, app)
+			return
+		}
 		for _, d := range c.Defaults {
 			fmt.Fprintf(tw, "  %s\tdefault changed %s → %s (you never set it): migrate asks to keep %s or take %s\n", d.Key, d.Old, d.New, d.Old, d.New)
 		}

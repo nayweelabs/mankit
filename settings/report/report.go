@@ -87,9 +87,9 @@ type Refused struct {
 	Next string `json:"next"`
 }
 
-// Empty says the migrate has nothing to report: nothing moved, taken, kept, changed or refused. Keys set by you alone change nothing.
+// Empty says the migrate has nothing to report: nothing moved, taken, kept, changed or refused, and the file's version unchanged. Keys set by you alone change nothing; a file stamped with its first metadata.contracts is reported, from none.
 func (r Report) Empty() bool {
-	return len(r.Moved)+len(r.Defaults)+len(r.ChangedForYou)+len(r.Refused) == 0
+	return len(r.Moved)+len(r.Defaults)+len(r.ChangedForYou)+len(r.Refused) == 0 && r.From == r.To
 }
 
 // Text is the Report in plain words, the report.txt of its folder and what the command prints.

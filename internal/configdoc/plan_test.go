@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // release2440 makes this build carry contracts 2.44.0 for the test.
@@ -43,7 +45,7 @@ func TestPlanAsksAboutEachChangedDefault(t *testing.T) {
 	}
 }
 
-// A key the file sets is never asked about, whatever its version, not even set to an old default (D901); in config/v1 no step changes a set value either.
+// A key the file sets is never asked about, whatever its version, not even set to an old default (D901); in config/v1 no step changes a set value either. The file is behind only as it names no metadata.contracts.
 func TestPlanNeverAsksAboutASetKey(t *testing.T) {
 	release2440(t)
 	for _, text := range []string{resource("", "  size: small\n  serve:\n    port: 7070\n"), resource("", "  size: small\n  serve.port: 7070\n")} {
@@ -51,7 +53,7 @@ func TestPlanNeverAsksAboutASetKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(m.Defaults) != 0 || len(m.Asked) != 0 || !m.UpToDate() {
+		if len(m.Defaults) != 0 || len(m.Asked) != 0 || !m.Unstamped || m.UpToDate() {
 			t.Errorf("%q: %+v", text, m)
 		}
 	}
@@ -147,12 +149,12 @@ func TestPlanOfANewerFileIsNothing(t *testing.T) {
 	}
 }
 
-// A file whose version has every default, and a missing file, which reads today's defaults, are up to date; a build with no known release plans with no version to write, and migrate refuses on it.
+// A file whose version has every default, a stamped one that sets every key, and a missing file, which reads today's defaults, are up to date; a build with no known release plans with no version to write, and migrate refuses on it.
 func TestPlanUpToDate(t *testing.T) {
 	release2440(t)
 	appContracts = func() (release, bool) { return release{2, 44, 1}, true }
 	root := acme(t)
-	for name, text := range map[string]string{"newer than every entry": resource("2.44.1", "  serve: {}\n"), "every key set": resource("", "  size: large\n  serve:\n    port: 8080\n")} {
+	for name, text := range map[string]string{"newer than every entry": resource("2.44.1", "  serve: {}\n"), "every key set": resource("2.40.0", "  size: large\n  serve:\n    port: 8080\n")} {
 		if m, err := Plan(root, "acme", docOf(t, text)); err != nil || !m.UpToDate() {
 			t.Errorf("%s: %+v, %v", name, m, err)
 		}
@@ -160,10 +162,11 @@ func TestPlanUpToDate(t *testing.T) {
 	if m, err := Plan(root, "acme", nil); err != nil || !m.UpToDate() || m.To != "2.44.1" {
 		t.Errorf("no file: %+v, %v", m, err)
 	}
-	for _, schema := range []string{"", "designer/config/v1/config.schema.json"} {
-		if m, err := Plan(schema, "designer", docOf(t, resource("", "  projects_home: /work\n"))); err != nil || !m.UpToDate() {
-			t.Errorf("contracts %q, which has no history yet: %+v, %v", schema, m, err)
-		}
+	if m, err := Plan("designer/config/v1/config.schema.json", "designer", docOf(t, resource("2.44.1", "  projects_home: /work\n"))); err != nil || !m.UpToDate() {
+		t.Errorf("contracts designer/config/v1, which has no history yet: %+v, %v", m, err)
+	}
+	if m, err := Plan("", "designer", docOf(t, resource("", "  projects_home: /work\n"))); err != nil || m.Unstamped || !m.UpToDate() {
+		t.Errorf("no schema named, which takes no metadata.contracts: %+v, %v", m, err)
 	}
 	appContracts = func() (release, bool) { return release{}, false }
 	m, err := Plan(root, "acme", docOf(t, resource("99.0.0", "  serve: {}\n")))
@@ -172,5 +175,54 @@ func TestPlanUpToDate(t *testing.T) {
 	}
 	if _, err := Plan(root, "acme", docOf(t, resource("latest", "  serve: {}\n"))); err == nil {
 		t.Error("a metadata.contracts that is no release planned")
+	}
+}
+
+// A file that names no metadata.contracts is behind, from none, on a schema that takes the field (TakesContracts), even with no key to move: migrate stamps it. A stamped file and a missing one are not; nor is an unstamped file on a schema that does not take the field, an app-config one or "".
+func TestPlanOfAnUnstampedFileIsBehind(t *testing.T) {
+	release2440(t)
+	for name, c := range map[string]struct {
+		root, id, text string
+	}{
+		"the mankit sample":        {MankitSchema, "garden", resource("", "  theme: nord\n")},
+		"a bare file":              {MankitSchema, "garden", "theme: nord\n"},
+		"a schema with no history": {"designer/config/v1/config.schema.json", "designer", resource("", "  projects_home: /work\n")},
+		"a test schema":            {acme(t), "acme", resource("", "  size: large\n  shape: round\n  serve:\n    port: 8080\n")},
+	} {
+		m, err := Plan(c.root, c.id, docOf(t, c.text))
+		if err != nil || !m.Unstamped || m.UpToDate() || m.From != "" || m.To != "2.44.0" || len(m.Defaults)+len(m.Renames)+len(m.Removals)+len(m.Asked) != 0 {
+			t.Errorf("%s: %+v, %v", name, m, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		root string
+		doc  *yaml.Node
+	}{
+		"stamped at the release": {MankitSchema, docOf(t, resource("2.44.0", "  theme: nord\n"))},
+		"no file":                {MankitSchema, nil},
+		"an app-config schema":   {"mankit/v5/app-config.schema.json", docOf(t, "theme: nord\n")},
+		"no schema":              {"", docOf(t, "theme: nord\n")},
+	} {
+		if m, err := Plan(c.root, "acme", c.doc); err != nil || m.Unstamped || !m.UpToDate() {
+			t.Errorf("%s: %+v, %v", name, m, err)
+		}
+	}
+}
+
+// A schema that takes no metadata.contracts (TakesContracts), an app-config one or "", plans only To, so check says up to date as migrate turns its door away: even for an unstamped file that sets an old key, which on mankit/config/v1 is behind (mankit/config/v1 has no default history, so the stamp is its only move). A file a newer release wrote is still Newer, as every writer refuses it.
+func TestPlanOfASchemaThatTakesNoContractsIsOnlyTo(t *testing.T) {
+	release2440(t)
+	text := resource("", "  theme: nord\n  queue.wait: 10s\n")
+	if m, err := Plan(MankitSchema, "garden", docOf(t, text)); err != nil || m.UpToDate() {
+		t.Fatalf("on mankit/config/v1 the file is not behind: %+v, %v", m, err)
+	}
+	for _, root := range []string{"mankit/v5/app-config.schema.json", ""} {
+		if m, err := Plan(root, "garden", docOf(t, text)); err != nil || !reflect.DeepEqual(m, Moves{To: "2.44.0"}) || !m.UpToDate() {
+			t.Errorf("%q: %+v, %v; want only To", root, m, err)
+		}
+		newer := resource("99.0.0", "  theme: nord\n")
+		if m, err := Plan(root, "garden", docOf(t, newer)); err != nil || !reflect.DeepEqual(m, Moves{From: "99.0.0", To: "2.44.0", Newer: true}) || m.UpToDate() {
+			t.Errorf("%q, written by a newer release: %+v, %v; want Newer", root, m, err)
+		}
 	}
 }

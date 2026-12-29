@@ -10,7 +10,7 @@ import (
 )
 
 // Moves is what config migrate would do to a config doc to move it to this build's contracts release (Plan): the facts migrate and config check both read, kept here once. Nothing is written.
-// A plan with nothing in it is "settings up to date" (UpToDate); a file newer than the app is its own result (Newer).
+// A plan with nothing in it, of a file that names its metadata.contracts, is "settings up to date" (UpToDate); a file newer than the app is its own result (Newer).
 type Moves struct {
 	// From is the file's metadata.contracts, "" when it names none: such a file is the oldest.
 	From string
@@ -18,6 +18,8 @@ type Moves struct {
 	To string
 	// Newer is true when the file names a newer contracts release than To: the app is older, so nothing is planned.
 	Newer bool
+	// Unstamped is true when the file names no metadata.contracts and its schema takes one: it is read as the oldest, so it is behind even with nothing else to move, and migrate stamps it (From "", the report's "none").
+	Unstamped bool
 	// Defaults is each key the file never sets whose default changed since From: migrate asks whether to keep the old one (D884, D890).
 	Defaults []Changed
 	// Kept is each key the file sets whose default changed since From: migrate never touches it, and its report lists it as "Kept, you set them" (D901).
@@ -67,14 +69,19 @@ type Removed struct {
 	Value       any
 }
 
-// UpToDate reports whether m holds nothing to do: config check says "settings up to date", and migrate changes nothing, not even metadata.contracts. Kept is no work: migrate never touches it.
+// UpToDate reports whether m holds nothing to do: config check says "settings up to date", and migrate changes nothing, not even metadata.contracts. Kept is no work: migrate never touches it. An Unstamped file is behind: migrate stamps it.
 func (m Moves) UpToDate() bool {
-	return !m.Newer && len(m.Defaults) == 0 && len(m.Asked) == 0 && len(m.Renames) == 0 && len(m.Removals) == 0
+	return !m.Newer && !m.Unstamped && len(m.Defaults) == 0 && len(m.Asked) == 0 && len(m.Renames) == 0 && len(m.Removals) == 0
 }
 
 // Plan is what config migrate would do to the config doc of the app id, a document node (nil for no file), with the schema at root ("" is MankitSchema), to move it to this build's contracts release. It is the same for every app (the schema is the app's) and writes nothing.
 // A metadata.contracts that is no release is refused, as every reader refuses it (fileContracts). A missing file plans nothing: it reads today's defaults.
+// A schema that takes no metadata.contracts (TakesContracts), such as an app-config one or "", plans nothing but To, and From and Newer as for any file: it is up to date, as migrate turns such a door away, unless a newer release wrote it, which every writer refuses. On one that takes it, a file that names no metadata.contracts is Unstamped.
 func Plan(root, id string, doc *yaml.Node) (Moves, error) {
+	takes, err := TakesContracts(root)
+	if err != nil {
+		return Moves{}, err
+	}
 	s, err := schemaOf(root)
 	if err != nil {
 		return Moves{}, err
@@ -86,16 +93,20 @@ func Plan(root, id string, doc *yaml.Node) (Moves, error) {
 		return Moves{}, err
 	}
 	var m Moves
-	if r.has {
-		m.From = r.at.String()
-	}
 	if app, known := appContracts(); known {
 		m.To = app.String()
+	}
+	if r.has {
+		m.From = r.at.String()
 	}
 	if _, _, ok := newer(doc); ok {
 		m.Newer = true
 		return m, nil
 	}
+	if !takes {
+		return m, nil
+	}
+	m.Unstamped = r.file && !r.has
 	today, err := s.today(r)
 	if err != nil {
 		return Moves{}, err

@@ -8,14 +8,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/settings/report"
 )
 
 // migrateApp is the invented app the migrate tests answer as.
@@ -284,8 +287,9 @@ func TestMigrateRefusesInOneLine(t *testing.T) {
 		m    configdoc.Moves
 		says string
 	}{
-		"newer":      {configdoc.Moves{From: "9.0.0", To: "2.44.0", Newer: true}, "update the app first"},
-		"no release": {configdoc.Moves{Defaults: []configdoc.Changed{toastTime}}, "this build names no contracts release, so it cannot migrate; use a released build"},
+		"newer":                 {configdoc.Moves{From: "9.0.0", To: "2.44.0", Newer: true}, "update the app first"},
+		"no release":            {configdoc.Moves{Defaults: []configdoc.Changed{toastTime}}, "this build names no contracts release, so it cannot migrate; use a released build"},
+		"no release, unstamped": {configdoc.Moves{Unstamped: true}, "this build names no contracts release, so it cannot migrate; use a released build"},
 	} {
 		path := configAt(t, text)
 		out, err := migrateRun(t, path, c.m, "--yes")
@@ -331,5 +335,182 @@ func TestMigrateHidesSecretsAsCheck(t *testing.T) {
 				t.Errorf("%s: %s shows the value:\n%s", key, name, text)
 			}
 		}
+	}
+}
+
+// doorRun is `<id> config <args>` through a real config door on schema for the config.yaml at path, with no terminal.
+func doorRun(t *testing.T, schema, id, path string, args ...string) (string, error) {
+	t.Helper()
+	a := serve.App{ID: id, Command: id, Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
+	root := &cobra.Command{Use: id, SilenceUsage: true, SilenceErrors: true}
+	AddDoorTo(root, a, settings.Keys(id), settings.Door{Path: func() string { return path }, Schema: schema})
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetIn(strings.NewReader(""))
+	root.SetArgs(append([]string{"config"}, args...))
+	err := root.Execute()
+	return out.String(), err
+}
+
+// release is this build's contracts release, the one migrate stamps.
+func release(t *testing.T) string {
+	t.Helper()
+	m, err := configdoc.Plan(configdoc.MankitSchema, "garden", nil)
+	if err != nil || m.To == "" {
+		t.Fatalf("this build names no contracts release: %+v, %v", m, err)
+	}
+	return m.To
+}
+
+// gardenFile is the mankit sample config.yaml (contracts' mankit/config/v1/samples), which sets every key, at version, "" for no metadata.contracts.
+func gardenFile(t *testing.T, version string) string {
+	t.Helper()
+	sample, err := contracts.FS.ReadFile("mankit/config/v1/samples/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := ""
+	if version != "" {
+		stamp = `,
+    "contracts": "` + version + `"`
+	}
+	text := strings.Replace(string(sample), `,
+    "contracts": "2.43.1"`, stamp, 1)
+	if text == string(sample) && version != "2.43.1" {
+		t.Fatal("the sample names no metadata.contracts 2.43.1 to replace")
+	}
+	return text
+}
+
+// configFile writes text as the config.yaml of the app id in a new folder and gives its path.
+func configFile(t *testing.T, id, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), id, "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// An unstamped file on mankit/config/v1 is behind, from none, though it sets every key: check says so, in -o json and in words, the stamp as migrate's only work; migrate, asking nothing, stamps metadata.contracts with this build's release and keeps the report, from none, nothing moved; then check and migrate say up to date.
+func TestAnUnstampedFileIsBehindUntilMigrateStampsIt(t *testing.T) {
+	to := release(t)
+	text := gardenFile(t, "")
+	path := configFile(t, "garden", text)
+
+	out, err := doorRun(t, configdoc.MankitSchema, "garden", path, "check", "-o", "json")
+	var answer struct{ Data Check }
+	if err != nil || json.Unmarshal([]byte(out), &answer) != nil {
+		t.Fatalf("check -o json: %q, %v", out, err)
+	}
+	if c := answer.Data; c.UpToDate || c.From != "" || c.To != to || len(c.Defaults)+len(c.Asked)+len(c.Renames)+len(c.Removals) != 0 {
+		t.Errorf("check -o json: %+v, want behind from \"\" to %s", c, to)
+	}
+	out, err = doorRun(t, configdoc.MankitSchema, "garden", path, "check")
+	want := "file: " + path + "\nYour settings: no metadata.contracts, read as the oldest → " + to + "\n\nNothing else moves: migrate stamps metadata.contracts with " + to + ". Run `garden config migrate` to stamp it.\n"
+	if err != nil || out != want {
+		t.Errorf("check: %q, %v; want %q", out, err, want)
+	}
+
+	out, err = doorRun(t, configdoc.MankitSchema, "garden", path, "migrate")
+	if err != nil {
+		t.Fatalf("migrate: %q, %v", out, err)
+	}
+	var doc struct {
+		Metadata struct{ Contracts string }
+		Spec     map[string]any
+	}
+	if err := yaml.Unmarshal([]byte(file(t, path)), &doc); err != nil || doc.Metadata.Contracts != to || doc.Spec["theme"] != "nord" || doc.Spec["queue.wait"] != "45s" {
+		t.Errorf("the file, %v:\n%s", err, file(t, path))
+	}
+	_, folder, ok := strings.Cut(out, "report: ")
+	folder = strings.TrimSpace(folder)
+	if !ok || !strings.HasSuffix(folder, "-"+report.NoVersion+"-"+to) {
+		t.Fatalf("no report from none in:\n%s", out)
+	}
+	if got := file(t, filepath.Join(folder, "config.yaml.before")); got != text {
+		t.Errorf("config.yaml.before:\n%s", got)
+	}
+	rec, err := report.Read("garden", filepath.Base(folder))
+	r := rec.Report
+	if err != nil || r.From != "" || r.To != to || len(r.Moved)+len(r.Defaults)+len(r.ChangedForYou)+len(r.Refused) != 0 {
+		t.Errorf("the report: %+v, %v", r, err)
+	}
+
+	stamped := file(t, path)
+	for _, verb := range []string{"check", "migrate"} {
+		if out, err := doorRun(t, configdoc.MankitSchema, "garden", path, verb); err != nil || out != UpToDate+"\n" {
+			t.Errorf("%s after migrate: %q, %v", verb, out, err)
+		}
+	}
+	if got := file(t, path); got != stamped {
+		t.Errorf("the stamped file changed:\n%s", got)
+	}
+}
+
+// An unstamped file on a schema that takes no metadata.contracts (TakesContracts), an app-config one, stays as it is: check says up to date, and migrate says there is nothing to migrate and writes neither the file nor a report.
+func TestAnUnstampedFileOnAnAppConfigSchemaIsUpToDate(t *testing.T) {
+	const schema = "mankit/v5/app-config.schema.json"
+	text := "theme: nord\n"
+	path := configFile(t, "app-config", text)
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := configdoc.Plan(schema, "app-config", &doc); err != nil || m.Unstamped || !m.UpToDate() {
+		t.Fatalf("plan: %+v, %v", m, err)
+	}
+	if out, err := doorRun(t, schema, "app-config", path, "check"); err != nil || out != UpToDate+"\n" {
+		t.Errorf("check: %q, %v", out, err)
+	}
+	if out, err := doorRun(t, schema, "app-config", path, "migrate"); err != nil || out != path+": these settings are not on config/v1 yet, so there is nothing to migrate\n" {
+		t.Errorf("migrate: %q, %v", out, err)
+	}
+	if got := file(t, path); got != text {
+		t.Errorf("the file changed:\n%s", got)
+	}
+	if list, err := report.List("app-config"); err != nil || len(list) != 0 {
+		t.Errorf("reports %+v, %v; want none", list, err)
+	}
+}
+
+// A file stamped at this build's release is up to date, and migrate leaves it byte for byte, its time too, keeping no report.
+func TestAFileStampedAtTheReleaseIsUntouched(t *testing.T) {
+	text := gardenFile(t, release(t))
+	path := configFile(t, "garden-stamped", text)
+	then := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, then, then); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"check", "migrate"} {
+		if out, err := doorRun(t, configdoc.MankitSchema, "garden-stamped", path, verb); err != nil || out != UpToDate+"\n" {
+			t.Errorf("%s: %q, %v", verb, out, err)
+		}
+	}
+	if info, err := os.Stat(path); err != nil || file(t, path) != text || !info.ModTime().Equal(then) {
+		t.Errorf("the file changed, %v:\n%s", err, file(t, path))
+	}
+	if list, err := report.List("garden-stamped"); err != nil || len(list) != 0 {
+		t.Errorf("reports %+v, %v; want none", list, err)
+	}
+}
+
+// No file is nothing to migrate: up to date, and neither a file nor a report is written.
+func TestMigrateOfNoFileWritesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "garden-none", "config.yaml")
+	for _, verb := range []string{"check", "migrate"} {
+		if out, err := doorRun(t, configdoc.MankitSchema, "garden-none", path, verb); err != nil || out != UpToDate+"\n" {
+			t.Errorf("%s: %q, %v", verb, out, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Errorf("the config folder was made: %v", err)
+	}
+	if list, err := report.List("garden-none"); err != nil || len(list) != 0 {
+		t.Errorf("reports %+v, %v; want none", list, err)
 	}
 }

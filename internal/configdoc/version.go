@@ -397,10 +397,18 @@ func reachesMankit(schema string) (bool, error) {
 }
 
 // TakesContracts reports whether schema, a config door's Schema, takes metadata.contracts, so a file created for it may name its version (Created): it must build on mankit/config/v1. "" (settings.Set, a door that names no schema) is false, as such an app may check its file against an older app-config schema, which does not take the field; its file reads as the oldest (R4b).
-// A schema that cannot be read is its error, for the writer to report rather than write a file with no version.
+// A schema that cannot be read is its error, for the writer to report rather than write a file with no version. A test schema (Register) takes it: it stands in for an app's config/vN schema, which builds on mankit/config/v1 (SharesMankit).
 func TakesContracts(schema string) (bool, error) {
 	if schema == "" {
 		return false, nil
+	}
+	if strings.HasPrefix(schema, "test/") {
+		loading.Lock()
+		_, registered := schemas[schema]
+		loading.Unlock()
+		if registered {
+			return true, nil
+		}
 	}
 	ok, err := buildsOnMankit(schema)
 	if err != nil {
