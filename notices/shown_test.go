@@ -123,13 +123,34 @@ func TestShowGivesNoMeaningTheDefaultFallback(t *testing.T) {
 	}
 }
 
+func TestShowGivesNoMeaningTheDefaultWhenTheFallbackIsUnmapped(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: "blabla"})
+	s := show(t, n, notices.Note{Text: "Card 12 is blocked"})
+	k, _ := settings.Find(notices.Keys, notices.FallbackKey)
+	if s.Meaning != k.Default || s.Kind != notices.KindStandard {
+		t.Fatalf("shown as %+v, want the fallback's default %q and its display", s, k.Default)
+	}
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 is blocked" {
+		t.Fatalf("log %+v, want one ordinary line", recs)
+	}
+}
+
 func TestShowRefusesNoMeaningWithNoQuestionWhenTheFallbackIsQuestion(t *testing.T) {
 	n, out := shop(map[string]string{notices.FallbackKey: notices.Question})
-	if _, err := n.Show(context.Background(), sender, notices.Note{Text: "Card 12 is blocked"}); err == nil {
-		t.Fatal("taken")
+	_, err := n.Show(context.Background(), sender, notices.Note{Text: "Card 12 is blocked"})
+	if err == nil || !strings.Contains(err.Error(), notices.FallbackKey) {
+		t.Fatalf("%v, want a refusal naming %s", err, notices.FallbackKey)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("logged %s", out)
+	}
+}
+
+func TestShowGivesNoMeaningAndAQuestionTheQuestionFallback(t *testing.T) {
+	n, _ := shop(map[string]string{notices.FallbackKey: notices.Question})
+	s := show(t, n, notices.Note{Text: "Remove card 12?", Question: json.RawMessage(`{"id":"q1a2b3c4d5e6f7g8h9","action":"delete","system":false,"style":"yes_no","detail":"Card 12 is removed."}`)})
+	if s.Meaning != notices.Question || s.Kind != notices.KindQuestion || s.Place != "center" {
+		t.Fatalf("shown as %+v, want a question", s)
 	}
 }
 
