@@ -38,6 +38,9 @@ func Patch(b []byte, key, value string, bare bool) ([]byte, error) {
 		return nil, err
 	}
 	root := configdoc.Keys(top)
+	if Nested(root, key) {
+		return nil, fmt.Errorf("%s is written nested; %s", key, errByHand) // a flat key beside it would write it twice
+	}
 	if configdoc.IsResource(top) && (root == nil || len(root.Content) == 0) {
 		if value == "" {
 			return b, nil
@@ -340,7 +343,7 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 	}
 	edited, keys := out, configdoc.Keys(doc.Content[0])
 	for _, f := range fields {
-		if nested(keys, f.Key) {
+		if Nested(keys, f.Key) {
 			continue // held in the other form, so it is never written twice
 		}
 		if before != nil {
@@ -361,29 +364,36 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 	return out, nil
 }
 
-// nested reports whether keys, a config's keys, hold key, dots and all, in the nested form, split at any of its dots, such as queue: {wait: 30s} for queue.wait or notify.toast: {place: center} and notify: {toast.place: center} for notify.toast.place: the same key in another form, which a full write does not add again.
-func nested(keys *yaml.Node, key string) bool {
-	return heldIn(keys, strings.Split(key, "."), false)
+// Nested reports whether keys, a config's keys, hold key, dots and all, in the nested form, split at any of its dots, such as queue: {wait: 30s} for queue.wait or notify.toast: {place: center} and notify: {toast.place: center} for notify.toast.place: the same key in another form, which a full write does not add again and a patch does not change.
+func Nested(keys *yaml.Node, key string) bool {
+	return heldAt(keys, strings.Split(key, "."), false) != nil
 }
 
-// heldIn reports whether keys holds the key of parts, its first parts joined as one key and the rest under it, split again the same way; the whole key at the top, the flat form, counts only when inner is set, as a full write finds that form itself.
-func heldIn(keys *yaml.Node, parts []string, inner bool) bool {
+// At is the value keys, a config's keys, hold for key, dots and all, in any form: flat (queue.wait: 30s), nested (queue: {wait: 30s}) or mixed; nil when they hold none.
+func At(keys *yaml.Node, key string) *yaml.Node {
+	return heldAt(keys, strings.Split(key, "."), true)
+}
+
+// heldAt is the value keys hold for the key of parts, its first parts joined as one key and the rest under it, split again the same way, or nil; the whole key at the top, the flat form, counts only when flat is set, as a full write finds that form itself.
+func heldAt(keys *yaml.Node, parts []string, flat bool) *yaml.Node {
 	if keys == nil || keys.Kind != yaml.MappingNode {
-		return false
+		return nil
 	}
 	for i := 1; i <= len(parts); i++ {
 		v := configdoc.Lookup(keys, strings.Join(parts[:i], "."))
 		switch {
 		case v == nil:
 		case i == len(parts):
-			if inner {
-				return true
+			if flat {
+				return v
 			}
-		case heldIn(v, parts[i:], true):
-			return true
+		default:
+			if n := heldAt(v, parts[i:], true); n != nil {
+				return n
+			}
 		}
 	}
-	return false
+	return nil
 }
 
 // holds reports whether a key can be added at the end of the config whose top mapping is top, as Patch adds one: not when its keys are in {braces}, nor in a Resource whose spec is not its last part.

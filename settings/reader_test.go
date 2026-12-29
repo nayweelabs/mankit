@@ -242,3 +242,34 @@ func TestAFullWriteKeepsCRLFAndAMissingNewline(t *testing.T) {
 		t.Fatalf("not written in full in CRLF:\n%q", text)
 	}
 }
+
+// A set with no Schema to a key's default writes the key when the file does not, or writes it empty or null: the set is the only write that puts it in the file.
+func TestASetWithNoSchemaToADefaultWritesTheKey(t *testing.T) {
+	for text, want := range map[string]string{
+		"background: dark\n":         "background: dark\ntheme: default\n",
+		"theme:\nbackground: dark\n": "theme: default\nbackground: dark\n",
+	} {
+		path := acmeConfig(t, text)
+		if err := settings.Set(path, settings.Keys("acme"), "theme", "default"); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != want {
+			t.Fatalf("on %q wrote %q, want %q", text, b, want)
+		}
+	}
+}
+
+// A set never writes a key twice: on a file that holds it nested or in a mixed form it is refused, to be changed by hand, and the file is kept.
+func TestASetRefusesAKeyWrittenNested(t *testing.T) {
+	const text = "retention:\n  logs.days: 90\n"
+	path := acmeConfig(t, text)
+	for _, value := range []string{"90", "60"} {
+		err := settings.Set(path, settings.Keys("acme"), "retention.logs.days", value)
+		if err == nil || !strings.Contains(err.Error(), "retention.logs.days is written nested") {
+			t.Fatalf("%s: %v", value, err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != text {
+			t.Fatalf("%s wrote %q", value, b)
+		}
+	}
+}

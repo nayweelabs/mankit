@@ -45,3 +45,24 @@ func lines(text, key string) int {
 	}
 	return n
 }
+
+// A patch refuses a key the file holds nested or in a mixed form, to be changed by hand: a flat key beside it would write it twice.
+func TestAPatchRefusesAKeyWrittenNested(t *testing.T) {
+	for name, text := range map[string]string{
+		"nested":        "queue:\n  wait: 40s\n",
+		"mixed":         "retention:\n  logs.days: 90\n",
+		"mixed in spec": "apiVersion: naywee/acme/config/v1\nkind: Config\nmetadata:\n  id: acme\nspec:\n  retention.logs:\n    days: 90\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			key := "retention.logs.days"
+			if strings.HasPrefix(text, "queue") {
+				key = "queue.wait"
+			}
+			for _, value := range []string{"60s", ""} {
+				if _, err := Patch([]byte(text), key, value, false); err == nil || !strings.Contains(err.Error(), key+" is written nested; "+errByHand) {
+					t.Fatalf("%s=%q: %v", key, value, err)
+				}
+			}
+		})
+	}
+}
