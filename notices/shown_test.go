@@ -99,6 +99,61 @@ func TestAnUnknownMeaningFallsBackToWarning(t *testing.T) {
 	}
 }
 
+func TestShowGivesNoMeaningTheFallback(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: notices.Warning})
+	s := show(t, n, notices.Note{Text: "Card 12 is blocked"})
+	if s.Meaning != notices.Warning || s.Kind != notices.KindStandard || s.Place != "bottom-right" {
+		t.Fatalf("shown as %+v, want warning and its display", s)
+	}
+	recs := lines(t, out)
+	if len(recs) != 1 || recs[0].SeverityText != "WARN" || recs[0].Body != "Card 12 is blocked" {
+		t.Fatalf("log %+v, want one ordinary line at warning's level", recs)
+	}
+}
+
+func TestShowGivesNoMeaningTheDefaultFallback(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: "Not A Word"})
+	s := show(t, n, notices.Note{Text: "Card 12 is blocked"})
+	k, _ := settings.Find(notices.Keys, notices.FallbackKey)
+	if s.Meaning != k.Default || s.Meaning == "" {
+		t.Fatalf("shown as %+v, want the fallback's default %q", s, k.Default)
+	}
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 is blocked" {
+		t.Fatalf("log %+v, want one ordinary line", recs)
+	}
+}
+
+func TestShowGivesNoMeaningTheDefaultWhenTheFallbackIsUnmapped(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: "blabla"})
+	s := show(t, n, notices.Note{Text: "Card 12 is blocked"})
+	k, _ := settings.Find(notices.Keys, notices.FallbackKey)
+	if s.Meaning != k.Default || s.Kind != notices.KindStandard {
+		t.Fatalf("shown as %+v, want the fallback's default %q and its display", s, k.Default)
+	}
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 is blocked" {
+		t.Fatalf("log %+v, want one ordinary line", recs)
+	}
+}
+
+func TestShowRefusesNoMeaningWithNoQuestionWhenTheFallbackIsQuestion(t *testing.T) {
+	n, out := shop(map[string]string{notices.FallbackKey: notices.Question})
+	_, err := n.Show(context.Background(), sender, notices.Note{Text: "Card 12 is blocked"})
+	if err == nil || !strings.Contains(err.Error(), notices.FallbackKey) {
+		t.Fatalf("%v, want a refusal naming %s", err, notices.FallbackKey)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("logged %s", out)
+	}
+}
+
+func TestShowGivesNoMeaningAndAQuestionTheQuestionFallback(t *testing.T) {
+	n, _ := shop(map[string]string{notices.FallbackKey: notices.Question})
+	s := show(t, n, notices.Note{Text: "Remove card 12?", Question: json.RawMessage(`{"id":"q1a2b3c4d5e6f7g8h9","action":"delete","system":false,"style":"yes_no","detail":"Card 12 is removed."}`)})
+	if s.Meaning != notices.Question || s.Kind != notices.KindQuestion || s.Place != "center" {
+		t.Fatalf("shown as %+v, want a question", s)
+	}
+}
+
 func TestAMeaningMappedToNoKindFallsBackAsAnUnknownOne(t *testing.T) {
 	n, out := shop(map[string]string{notices.ShowKey(notices.Success): "popup", notices.FallbackKey: notices.Info})
 	s := show(t, n, notices.Note{Text: "Card 12 moved", Meaning: notices.Success})
@@ -575,5 +630,30 @@ func TestAnUndoWithNoTextIsShownNowhere(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatalf("logged %s", out)
+	}
+}
+
+func TestUndoIsNeverTheFallback(t *testing.T) {
+	k, _ := settings.Find(notices.Keys, notices.FallbackKey)
+	if err := k.Check(k, notices.MeaningUndo); err == nil {
+		t.Fatal("notify.as.fallback: undo taken")
+	}
+	// Were it in effect all the same, a note with no meaning or an unmapped one takes the default fallback, never the Undo's display.
+	set := map[string]string{notices.FallbackKey: notices.MeaningUndo, notices.ShowKey(notices.MeaningUndo): notices.KindToast, notices.UndoPlaceKey: "top-center"}
+	for _, meaning := range []string{"", "blabla"} {
+		n, out := shop(set)
+		s := show(t, n, notices.Note{Text: "Card 12 is blocked", Meaning: meaning})
+		if s.Meaning == notices.MeaningUndo || s.Kind != notices.KindStandard || s.Place != "bottom-right" {
+			t.Errorf("%q: shown as %+v, want warning's display", meaning, s)
+		}
+		if meaning == "" {
+			continue
+		}
+		if r := lines(t, out)[0]; r.Body != "notify.as.fallback is 'undo', which is no fallback; shown as warning" {
+			t.Errorf("%q: first line %q", meaning, r.Body)
+		}
+	}
+	if err := notices.Check("config.yaml", []byte("notify.as.fallback: undo\nnotify.as.undo.show: toast\n")); err == nil {
+		t.Fatal("a config.yaml with notify.as.fallback: undo taken")
 	}
 }
