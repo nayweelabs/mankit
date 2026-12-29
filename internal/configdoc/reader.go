@@ -4,22 +4,38 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
 	"sync"
 
+	"go.naywee.com/contracts/v2"
 	"go.naywee.com/contracts/v2/reader"
 	"gopkg.in/yaml.v3"
 )
 
-// MankitSchema is the schema of mankit's own keys, contracts mankit/v7 app-config: the one place its defaults are read from, through the shared contracts reader (G-CODE-9), so mankit keeps none of its own.
-const MankitSchema = "mankit/v7/app-config.schema.json"
+// MankitSchema is the schema of mankit's own keys, contracts mankit/config/v1: the one place its defaults are read from, through the shared contracts reader (G-CODE-9), so mankit keeps none of its own.
+const MankitSchema = "mankit/config/v1/config.schema.json"
 
-// schema is the reader of one schema; mu keeps its calls one at a time, as a reader.Schema fills its caches as it reads, so the readers of other schemas never wait on it.
+// schema is the reader of one schema and each spec key's x-nw-default-history (historyOf); mu keeps its calls one at a time, as a reader.Schema fills its caches as it reads, so the readers of other schemas never wait on it.
 type schema struct {
-	mu sync.Mutex
-	r  *reader.Schema
+	mu      sync.Mutex
+	r       *reader.Schema
+	history map[string][]entry
+}
+
+// newSchema is the schema at root, read from files, each schema file's text by its address, as contracts.Closure gives them.
+func newSchema(root string, files map[string]json.RawMessage) (*schema, error) {
+	r, err := reader.New(root, files)
+	if err != nil {
+		return nil, err
+	}
+	h, err := historyOf(root, files)
+	if err != nil {
+		return nil, err
+	}
+	return &schema{r: r, history: h}, nil
 }
 
 // schemas is each schema the reader has read, by its contracts path; loading keeps their loads one at a time.
@@ -38,26 +54,79 @@ func schemaOf(root string) (*schema, error) {
 	if s, ok := schemas[root]; ok {
 		return s, nil
 	}
-	r, err := reader.Load(root)
-	if err != nil {
-		return nil, fmt.Errorf("the schema %s cannot be read: %w", root, err)
+	address, files, err := contracts.Closure(root)
+	if err == nil {
+		var s *schema
+		if s, err = newSchema(address, files); err == nil {
+			schemas[root] = s
+			return s, nil
+		}
 	}
-	s := &schema{r: r}
-	schemas[root] = s
-	return s, nil
+	return nil, fmt.Errorf("the schema %s cannot be read: %w", root, err)
+}
+
+// reading is the config doc of the app id (nil for no file) as the reader takes it (thing), with what D895 needs: its spec as written and its metadata.contracts (has false: none, the oldest).
+type reading struct {
+	thing []byte
+	spec  map[string]any
+	file  bool
+	at    release
+	has   bool
+}
+
+// read is reading of the config doc of the app id; a metadata.contracts that is no release is refused (fileContracts).
+func read(id string, doc *yaml.Node) (reading, error) {
+	at, has, err := fileContracts(doc)
+	if err != nil {
+		return reading{}, err
+	}
+	t, spec, err := thing(id, doc, at, has)
+	if err != nil {
+		return reading{}, err
+	}
+	return reading{thing: t, spec: spec, file: doc != nil, at: at, has: has}, nil
+}
+
+// olden is each key of spec the file never sets that reads, in its version, as an older default than the schema's (D895), with that default; a missing file sets nothing yet takes today's defaults, as it has no version.
+func (s *schema) olden(r reading) map[string]any {
+	out := map[string]any{}
+	if !r.file {
+		return out
+	}
+	for key, h := range s.history {
+		if setIn(r.spec, key) {
+			continue
+		}
+		if v, ok := was(h, r.at, r.has); ok {
+			out[key] = v
+		}
+	}
+	return out
+}
+
+// setIn reports whether spec, the keys as written, sets key with a value, flat or with any of its first parts nested (queue: {wait: 30s}); a key written empty (null) is not set.
+func setIn(spec map[string]any, key string) bool {
+	parts := strings.Split(key, ".")
+	for i := 1; i <= len(parts); i++ {
+		if v, ok := spec[strings.Join(parts[:i], ".")]; ok && v != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // thing is the config doc, a document node (nil for no file), as the reader takes it: the Resource of the app id, JSON, with the keys of either form under spec.
 // A key written empty (null) is kept as null: the reader reads it as missing, as the schema says (contracts v2.43.1).
 // A key written twice reads as its first, as every reader of a key finds it (KeyAt), so a file that holds one twice still reads.
-func thing(id string, doc *yaml.Node) ([]byte, error) {
+// The file's metadata.contracts (at, when has) is kept, as mankit/config/v1 names it; spec is the keys as written, before the reader fills them.
+func thing(id string, doc *yaml.Node, at release, has bool) ([]byte, map[string]any, error) {
 	spec := map[string]any{}
 	if doc != nil && len(doc.Content) > 0 {
 		if keys := Keys(doc.Content[0]); keys != nil {
 			if err := keys.Decode(&spec); err != nil {
 				v, ferr := firstOfEach(keys)
 				if ferr != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				spec, _ = v.(map[string]any)
 			}
@@ -66,9 +135,14 @@ func thing(id string, doc *yaml.Node) ([]byte, error) {
 	finite(spec)
 	out := map[string]any{"kind": Kind, "spec": spec}
 	if id != "" {
-		out["apiVersion"], out["metadata"] = APIVersion(id), map[string]any{"id": id}
+		meta := map[string]any{"id": id}
+		if has {
+			meta["contracts"] = at.String()
+		}
+		out["apiVersion"], out["metadata"] = APIVersion(id), meta
 	}
-	return json.Marshal(out)
+	b, err := json.Marshal(out)
+	return b, spec, err
 }
 
 // firstOfEach is n decoded as yaml decodes it, save that a key a mapping holds twice takes its first value, for thing to read a file yaml.v3 refuses to decode for that alone; a merge key (<<) gives only the keys the mapping does not write itself.
@@ -216,7 +290,7 @@ func holder(path []string) any {
 	return map[string]any{path[0]: inner}
 }
 
-// Filled is the keys of the config doc of the app id, a document node (nil for no file), as the reader reads them with the schema at root ("" is MankitSchema): each missing key given its default. Nothing is written.
+// Filled is the keys of the config doc of the app id, a document node (nil for no file), as the reader reads them with the schema at root ("" is MankitSchema): each missing key given its default, the one its file's version had (D895, olden). Nothing is written.
 func Filled(root, id string, doc *yaml.Node) (map[string]any, error) {
 	s, err := schemaOf(root)
 	if err != nil {
@@ -224,11 +298,11 @@ func Filled(root, id string, doc *yaml.Node) (map[string]any, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, err := thing(id, doc)
+	r, err := read(id, doc)
 	if err != nil {
 		return nil, err
 	}
-	b, err := s.r.Fill(t, nil, reader.Around{})
+	b, err := s.r.Fill(r.thing, nil, reader.Around{})
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +314,10 @@ func Filled(root, id string, doc *yaml.Node) (map[string]any, error) {
 	if err := dec.Decode(&out); err != nil {
 		return nil, err
 	}
+	if out.Spec == nil {
+		out.Spec = map[string]any{}
+	}
+	maps.Copy(out.Spec, s.olden(r))
 	return out.Spec, nil
 }
 
@@ -259,7 +337,7 @@ func Fill(root string, data []byte) []byte {
 	return filled
 }
 
-// Changes is whether setting the key at path of the config doc of the app id to value changes what it reads as, with the schema at root: value nil takes the key out, and a json.Number is a number. A set to what the key already reads as, written or by its default, changes nothing, so nothing is written.
+// Changes is whether setting the key at path of the config doc of the app id to value changes what it reads as, with the schema at root: value nil takes the key out, and a json.Number is a number. A set to what the key already reads as, written or by its default (its version's, D895), changes nothing, so nothing is written.
 func Changes(root, id string, doc *yaml.Node, path []string, value any) (bool, error) {
 	s, err := schemaOf(root)
 	if err != nil {
@@ -267,11 +345,14 @@ func Changes(root, id string, doc *yaml.Node, path []string, value any) (bool, e
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, err := thing(id, doc)
+	r, err := read(id, doc)
 	if err != nil {
 		return false, err
 	}
-	return s.r.Changes(t, nil, pointer(path), value, reader.Around{})
+	if old, ok := s.olden(r)[strings.Join(path, ".")]; ok && len(path) == 1 {
+		return value != nil && !sameValue(value, old), nil // the key reads as its version's default, which the reader does not know
+	}
+	return s.r.Changes(r.thing, nil, pointer(path), value, reader.Around{})
 }
 
 // Field is one key a full write adds: its name in spec, and its value as Text gives it, Number when it is written bare, such as 90.
@@ -280,7 +361,7 @@ type Field struct {
 	Number     bool
 }
 
-// Full is the keys a command that changed the config doc of the app id writes with its change (G-CODE-9 bullet 3, D490), as the reader gives them with the schema at root: each key of spec that is missing and has a value, in the reader's order.
+// Full is the keys a command that changed the config doc of the app id writes with its change (G-CODE-9 bullet 3, D490), as the reader gives them with the schema at root: each key of spec that is missing and has a value, its version's default (D895), in the reader's order.
 // Only keys of spec itself are given: an entry of a list, such as a command of commands, is a thing of its own, written whole by the command that changes it.
 func Full(root, id string, doc *yaml.Node) ([]Field, error) {
 	s, err := schemaOf(root)
@@ -289,23 +370,38 @@ func Full(root, id string, doc *yaml.Node) ([]Field, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, err := thing(id, doc)
+	r, err := read(id, doc)
 	if err != nil {
 		return nil, err
 	}
-	fields, err := s.r.Full(t, reader.Around{})
+	fields, err := s.r.Full(r.thing, reader.Around{})
 	if err != nil {
 		return nil, err
 	}
 	unesc := strings.NewReplacer("~1", "/", "~0", "~")
+	olden := s.olden(r)
 	var out []Field
 	for _, f := range fields {
 		key, ok := strings.CutPrefix(f.Pointer, "/spec/")
-		if !ok || strings.Contains(key, "/") || Text(f.Value) == "" {
+		if !ok || strings.Contains(key, "/") {
+			continue
+		}
+		key = unesc.Replace(key)
+		if old, ok := olden[key]; ok {
+			f.Value = old // written as its version's default, so a write moves no default (D895)
+		}
+		if Text(f.Value) == "" {
 			continue
 		}
 		_, number := f.Value.(json.Number)
-		out = append(out, Field{Key: unesc.Replace(key), Value: Text(f.Value), Number: number})
+		out = append(out, Field{Key: key, Value: Text(f.Value), Number: number})
 	}
 	return out, nil
+}
+
+// sameValue reports whether a and b, JSON values as the reader gives them, are one value; numbers by their text.
+func sameValue(a, b any) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
 }

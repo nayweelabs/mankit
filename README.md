@@ -49,9 +49,11 @@ mankit/v3 app-config; a bare one is moved into `spec` once (`configdoc.Wrap`).
 `settings` lists its keys, with the value in the file or the default, and
 changes one key at a time: a value the key does not allow is refused, naming the
 allowed ones, and an empty value puts the key back to its default. The file is
-read through contracts' shared reader (`reader`, contracts v2.43.1), so a key it
-does not set reads as contracts mankit/v7 app-config's default, the one home of
-mankit's defaults (`internal/configdoc`). A set (`settings.Set`, `ask.Set`,
+read through contracts' shared reader (`reader`, contracts v2.44.0), so a key it
+does not set reads as contracts mankit/config/v1's default, the one home of
+mankit's defaults (`internal/configdoc`). An app names its `<app>/config/vN`
+schema in its door's `Schema`, and mankit's shared keys come from
+mankit/config/v1. A set (`settings.Set`, `ask.Set`,
 `ask.Remember`, and through `Door.Edit` the features store and the prefs confirm
 set) changes that key's line; through a door that names the app's own app-config
 `Schema`, it writes the file in full (`internal/configwrite`): each key that
