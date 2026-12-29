@@ -55,7 +55,7 @@ type Put struct {
 type Door struct {
 	Path func() string // the app's config.yaml, as AddTo takes it; "" is no config folder
 	Keys []Key         // the app's keys (Keys); a Secret one is shown Hidden
-	// Schema is the contracts path of the config's schema, such as mankit/v3/app-config.schema.json: a write it refuses is refused at every problem's line (Problems), and the schemas routes check the config against it; "" checks against none.
+	// Schema is the contracts path of the config's schema, such as mankit/v3/app-config.schema.json: a write it refuses is refused at every problem's line (Problems), and the schemas routes check the config against it, and a set writes the config in full by it, adding only the keys it takes (configwrite.Full); "" checks against none and a set writes its key alone.
 	Schema string
 	// Check is the app's own reading of a whole config, text as it would be written; nil checks it is YAML with keys at the top, which mankit checks first anyway.
 	// A *problem.Problem it gives keeps its type and reason; any other error is refused, pointing at the file and at the line its message names ("line 3: …"). Either way no secret value shows in it.

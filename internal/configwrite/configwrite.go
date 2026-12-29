@@ -1,4 +1,4 @@
-// Package configwrite changes keys of an app's config.yaml in place, in either form of the file (configdoc), keeping every other byte, and writes a changed config in full (G-CODE-9 bullet 3, D480): settings and ask both write through it, so a set writes the same whatever package makes it.
+// Package configwrite changes keys of an app's config.yaml in place, in either form of the file (configdoc), keeping every other byte, and writes a changed config in full by the app's own schema (G-CODE-9 bullet 3, D480): settings and ask both write through it, so a set writes the same whatever package makes it.
 package configwrite
 
 import (
@@ -322,11 +322,12 @@ func Verify(old, out []byte, key, value string) error {
 	return nil
 }
 
-// Full is out, the config edit made of old at path, written in full (G-CODE-9 bullet 3, D480): each key of spec the schema at root ("" is configdoc.MankitSchema) gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old.
+// Full is out, the config edit made of old at path, written in full (G-CODE-9 bullet 3, D480): each key of spec root, the app's own app-config schema, gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old or holds in the nested form (queue: {wait: 30s}), so a key is never written twice.
+// root "" names no schema of the app's: only the edit is written, as mankit/v7 app-config is the part every app shares and each app closes spec with its own keys, so without the app's schema no key is known to be one it takes (designer refuses theme).
 // A text that is no config is given back as it is, for the writer's own check to refuse. So is a config that cannot hold a key added at its end, its keys in {braces} or its spec not its last part, or one that cannot take a default as written, such as after a "..." end or in an indented top mapping: only the edit is written, and the defaults come with the next write that can hold them (D480).
 func Full(root, path string, old, out []byte) ([]byte, error) {
 	var doc, was yaml.Node
-	if yaml.Unmarshal(out, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode || !holds(doc.Content[0]) {
+	if root == "" || yaml.Unmarshal(out, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode || !holds(doc.Content[0]) {
 		return out, nil
 	}
 	var before *yaml.Node // old's keys
@@ -337,8 +338,11 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	edited := out
+	edited, keys := out, configdoc.Keys(doc.Content[0])
 	for _, f := range fields {
+		if nested(keys, f.Key) {
+			continue // held in the other form, so it is never written twice
+		}
 		if before != nil {
 			// A flat lookup is enough: configdoc.Full gives only top-level spec keys.
 			if v := configdoc.Lookup(before, f.Key); v != nil && !(v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")) {
@@ -355,6 +359,25 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 		out = next
 	}
 	return out, nil
+}
+
+// nested reports whether keys, a config's keys, hold key, dots and all, in the nested form, such as queue: {wait: 30s} for queue.wait: the same key in the other form, which a full write does not add again.
+func nested(keys *yaml.Node, key string) bool {
+	parts := strings.Split(key, ".")
+	for i, p := range parts {
+		if keys == nil || keys.Kind != yaml.MappingNode {
+			return false
+		}
+		v := configdoc.Lookup(keys, p)
+		if v == nil {
+			return false
+		}
+		if i == len(parts)-1 {
+			return i > 0
+		}
+		keys = v
+	}
+	return false
 }
 
 // holds reports whether a key can be added at the end of the config whose top mapping is top, as Patch adds one: not when its keys are in {braces}, nor in a Resource whose spec is not its last part.

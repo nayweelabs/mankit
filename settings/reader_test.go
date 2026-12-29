@@ -31,6 +31,11 @@ func acmeConfig(t *testing.T, text string) string {
 	return path
 }
 
+// inFull is the config door of acme at path that names its app-config schema, mankit/v7's here, so a set writes the config in full (G-CODE-9 bullet 3, D480).
+func inFull(path string) settings.Door {
+	return settings.Door{Path: func() string { return path }, Schema: "mankit/v7/app-config.schema.json"}
+}
+
 func TestTheShortestConfigReadsWithMankitsDefaults(t *testing.T) {
 	path := acmeConfig(t, shortest)
 	rows, err := settings.Load(path, settings.Keys("acme"))
@@ -55,7 +60,7 @@ func TestTheShortestConfigReadsWithMankitsDefaults(t *testing.T) {
 
 func TestASetWritesTheConfigInFull(t *testing.T) {
 	path := acmeConfig(t, shortest)
-	if err := settings.Set(path, settings.Keys("acme"), "theme", "nord"); err != nil {
+	if err := inFull(path).Set(settings.Keys("acme"), "theme", "nord"); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(path)
@@ -96,7 +101,7 @@ func TestASetToTheValueAKeyReadsAsWritesNothing(t *testing.T) {
 		{"retention.logs.days", "90"}, // a number, by its default
 		{"prefix", ""},                // taking out a key that is not there
 	} {
-		if err := settings.Set(path, settings.Keys("acme", prefix), c.key, c.value); err != nil {
+		if err := inFull(path).Set(settings.Keys("acme", prefix), c.key, c.value); err != nil {
 			t.Fatal(err)
 		}
 		fi, err := os.Stat(path)
@@ -122,7 +127,7 @@ func TestAKeyWrittenEmptyReadsAsItsDefault(t *testing.T) {
 			t.Errorf("%s reads %q, want its default %q", r.Key, r.Value, want)
 		}
 	}
-	if err := settings.Set(path, settings.Keys("acme"), "theme", "nord"); err != nil {
+	if err := inFull(path).Set(settings.Keys("acme"), "theme", "nord"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
@@ -136,7 +141,7 @@ func TestAKeyWrittenEmptyReadsAsItsDefault(t *testing.T) {
 // A set on a file whose keys are in {braces} changes only that key: no key can be added there, so the full write waits for a write that can hold it (D480).
 func TestASetOnABracesFileChangesOnlyThatKey(t *testing.T) {
 	path := acmeConfig(t, "{theme: nord, background: dark}\n")
-	if err := settings.Set(path, settings.Keys("acme"), "theme", "mono"); err != nil {
+	if err := inFull(path).Set(settings.Keys("acme"), "theme", "mono"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "{theme: mono, background: dark}\n" {
@@ -148,7 +153,7 @@ func TestASetOnABracesFileChangesOnlyThatKey(t *testing.T) {
 func TestASetOnAFileEndingInDotsChangesOnlyThatKey(t *testing.T) {
 	for _, text := range []string{"theme: dark\n...\n", "---\ntheme: dark\n...\n"} {
 		path := acmeConfig(t, text)
-		if err := settings.Set(path, settings.Keys("acme"), "theme", "nord"); err != nil {
+		if err := inFull(path).Set(settings.Keys("acme"), "theme", "nord"); err != nil {
 			t.Fatalf("%q: %v", text, err)
 		}
 		if b, _ := os.ReadFile(path); string(b) != strings.Replace(text, "dark", "nord", 1) {
@@ -160,7 +165,7 @@ func TestASetOnAFileEndingInDotsChangesOnlyThatKey(t *testing.T) {
 // A set on a file whose top mapping is indented changes only that key: a default cannot be added at the right indent, so the full write waits for a write that can hold it (D480).
 func TestASetOnAnIndentedTopMappingChangesOnlyThatKey(t *testing.T) {
 	path := acmeConfig(t, "  theme: dark\n")
-	if err := settings.Set(path, settings.Keys("acme"), "theme", "nord"); err != nil {
+	if err := inFull(path).Set(settings.Keys("acme"), "theme", "nord"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "  theme: nord\n" {
@@ -172,7 +177,7 @@ func TestASetOnAnIndentedTopMappingChangesOnlyThatKey(t *testing.T) {
 func TestASetWhereSpecIsNotLastChangesOnlyThatKey(t *testing.T) {
 	const text = "apiVersion: naywee/acme/config/v1\nkind: Config\nspec:\n  theme: nord\nmetadata:\n  id: acme\n"
 	path := acmeConfig(t, text)
-	if err := settings.Set(path, settings.Keys("acme"), "theme", "mono"); err != nil {
+	if err := inFull(path).Set(settings.Keys("acme"), "theme", "mono"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != strings.Replace(text, "theme: nord", "theme: mono", 1) {
@@ -185,5 +190,41 @@ func TestANonFiniteValueLoads(t *testing.T) {
 	path := acmeConfig(t, "theme: nord\nratio: .inf\nlow: -.inf\nodd: .nan\n")
 	if _, err := settings.Load(path, settings.Keys("acme")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A set through a door that names no schema writes its key alone: mankit/v7 app-config is the part every app shares and each app closes spec with its own keys, so with no schema of the app's no default is one it is known to take.
+func TestASetThatNamesNoSchemaWritesOnlyItsKey(t *testing.T) {
+	const text = "apiVersion: naywee/acme/config/v1\nkind: Config\nmetadata:\n  id: acme\nspec:\n  theme: dark # mine\n"
+	path := acmeConfig(t, text)
+	if err := settings.Set(path, settings.Keys("acme"), "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != strings.Replace(text, "dark", "nord", 1) {
+		t.Fatalf("wrote more than its key:\n%s", b)
+	}
+}
+
+// A full write adds only the keys the app's own schema takes: Designer's refuses theme, background and commands, so they are never added and the write meets it.
+func TestAFullWriteAddsNoKeyTheAppsSchemaRefuses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "designer", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("apiVersion: naywee/designer/config/v1\nkind: Config\nmetadata:\n  id: designer\nspec:\n  queue.wait: 30s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	door := settings.Door{Path: func() string { return path }, Schema: "designer/v7/app-config.schema.json"}
+	if err := door.Set(settings.Keys("designer"), "retention.logs.days", "60"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	for _, refused := range []string{"theme", "background", "commands"} {
+		if strings.Contains(string(b), refused+":") {
+			t.Errorf("the write added %s, which Designer's schema refuses:\n%s", refused, b)
+		}
+	}
+	if !strings.Contains(string(b), "  retention.logs.days: 60\n") || !strings.Contains(string(b), "  retention.events.days: 30\n") {
+		t.Fatalf("not written in full by Designer's schema:\n%s", b)
 	}
 }

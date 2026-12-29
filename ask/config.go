@@ -11,7 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/internal/configwrite"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -65,7 +64,7 @@ func stylesIn(path string, doc *yaml.Node) (map[Type]Style, error) {
 }
 
 // Remember saves never for t in the config file at path, after the user asked to stop asking for it.
-// It writes without the app's config door, in full as SetAll writes; an app with one keeps the answer through prefs.Asker.Remember, which the door checks.
+// It writes without the app's config door, the edit alone as SetAll writes it; an app with one keeps the answer through prefs.Asker.Remember, which the door checks.
 func Remember(path string, t Type) error { return SetAll(path, []Pick{Remembered(t)}) }
 
 // Remembered is the pick "Remember my answer" keeps for t: never; the one home of a remembered answer's value.
@@ -91,7 +90,7 @@ type Pick struct {
 }
 
 // SetAll is Set for each of picks, in one edit of the file: all are written or none.
-// A change is written in full, as a config door with no Schema writes it (configwrite.Full of mankit's schema, G-CODE-9 bullet 3, D480): each of mankit's keys the file leaves out is added with its default.
+// Only the change is written, as a config door with no Schema writes it (configwrite.Full): with no door ask knows no schema of the app's, so no default is known to be a key the app takes; a door that names the app's Schema writes in full (G-CODE-9 bullet 3, D480).
 func SetAll(path string, picks []Pick) error {
 	edit, err := EditAll(path, picks)
 	if err != nil {
@@ -101,13 +100,7 @@ func SetAll(path string, picks []Pick) error {
 		return errors.New("no config folder on this system")
 	}
 	// Read, changed and written in the file's turn, so a change made meanwhile is never lost (ADR-S22).
-	return store.EditFile(path, func(old []byte, there bool) ([]byte, error) {
-		out, err := edit(old, there)
-		if err != nil || out == nil || there && bytes.Equal(out, old) {
-			return out, err
-		}
-		return configwrite.Full("", path, old, out)
-	})
+	return store.EditFile(path, edit)
 }
 
 // EditAll is SetAll's change of the file at path, as store.EditFile takes it, for a writer that checks the whole file before it is written (settings.Door.Edit); a pick that is not a type and a style is refused before any edit.
