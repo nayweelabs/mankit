@@ -271,3 +271,20 @@ func TestSendWithNoLoggerToReadLogsToTheModulesOwn(t *testing.T) {
 		})
 	}
 }
+
+func TestAPagesMeaningInTheTextIsRefused(t *testing.T) {
+	url, out := sending(t, "")
+	for _, body := range []string{
+		`{"text": "[warning] Card 12 is blocked", "meaning": "warning"}`,
+		`{"text": "[undo] Tidied 4 boxes", "meaning": "undo"}`,
+		`{"text": "[question] Leave?", "meaning": "question", "choices": [{"value": "stay", "label": "Stay"}]}`,
+	} {
+		status, a := post(t, url, body)
+		if status != http.StatusBadRequest || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != "out_of_range" {
+			t.Errorf("%s: %d %+v, want refused out_of_range", body, status, a)
+		}
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused body was logged: %s", out)
+	}
+}

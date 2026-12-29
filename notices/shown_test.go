@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/notices"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/trace"
@@ -681,5 +683,43 @@ func TestUndoIsNeverTheFallback(t *testing.T) {
 	}
 	if err := notices.Check("config.yaml", []byte("notify.as.fallback: undo\nnotify.as.undo.show: toast\n")); err == nil {
 		t.Fatal("a config.yaml with notify.as.fallback: undo taken")
+	}
+}
+
+func TestAMeaningInTheTextIsRefused(t *testing.T) {
+	set := map[string]string{notices.ShowKey("blocked"): notices.KindToast}
+	for _, c := range []struct {
+		name, text, meaning, refused string // refused is the bracket the refusal names, "" when the note passes
+		undo                         bool
+	}{
+		{name: "a meaning", text: "[warning] Card is blocked", meaning: notices.Warning, refused: "[warning]"},
+		{name: "another meaning, after a space, in capitals", text: " [Error] Card is blocked", meaning: notices.Info, refused: "[Error]"},
+		{name: "undo", text: "[undo] Tidied 4 boxes", undo: true, refused: "[undo]"},
+		{name: "question", text: "[question] Card is blocked", meaning: notices.Info, refused: "[question]"},
+		{name: "a word the settings map", text: "[blocked] Card 12", meaning: "blocked", refused: "[blocked]"},
+		{name: "brackets later in the text", text: "Card [x] moved", meaning: notices.Info},
+		{name: "a bracket that is no known meaning", text: "[draft-7] Card moved", meaning: notices.Info},
+		{name: "a word no setting maps", text: "[later] Card moved", meaning: notices.Info},
+	} {
+		n, out := shop(set)
+		var err error
+		if c.undo {
+			_, err = n.ShowUndo(context.Background(), sender, c.text)
+		} else {
+			_, err = n.Show(context.Background(), sender, notices.Note{Text: c.text, Meaning: c.meaning})
+		}
+		if c.refused == "" {
+			if err != nil {
+				t.Errorf("%s: refused: %v", c.name, err)
+			}
+			continue
+		}
+		var p *problem.Problem
+		if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != "out_of_range" || !strings.Contains(p.Detail, `starts with "`+c.refused+`"`) {
+			t.Errorf("%s: %v, want refused out_of_range naming %s", c.name, err, c.refused)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%s: logged %s", c.name, out)
+		}
 	}
 }
