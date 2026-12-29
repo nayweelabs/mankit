@@ -456,8 +456,12 @@ func TestAnUnstampedFileOnAnAppConfigSchemaIsUpToDate(t *testing.T) {
 	const schema = "mankit/v5/app-config.schema.json"
 	text := "theme: nord\n"
 	path := configFile(t, "app-config", text)
-	if m, err := configdoc.Plan(schema, "app-config", nil); err != nil || m.Unstamped || !m.UpToDate() {
-		t.Fatalf("no file: %+v, %v", m, err)
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := configdoc.Plan(schema, "app-config", &doc); err != nil || m.Unstamped || !m.UpToDate() {
+		t.Fatalf("plan: %+v, %v", m, err)
 	}
 	if out, err := doorRun(t, schema, "app-config", path, "check"); err != nil || out != UpToDate+"\n" {
 		t.Errorf("check: %q, %v", out, err)

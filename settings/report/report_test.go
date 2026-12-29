@@ -112,6 +112,21 @@ func TestWriteWithNothingToSayWritesNone(t *testing.T) {
 	}
 }
 
+// A report whose file's version changed is not empty, though nothing else moved: a file stamped with its first metadata.contracts is reported, from none.
+func TestAReportOfAChangedVersionIsNotEmpty(t *testing.T) {
+	for name, r := range map[string]report.Report{
+		"stamped, from none": {From: "", To: "2.44.0"},
+		"to a new release":   {From: "2.43.1", To: "2.44.0", SetByYou: []report.Kept{{Key: "theme", Value: "dark"}}},
+	} {
+		if r.Empty() {
+			t.Errorf("%s: %+v is empty", name, r)
+		}
+	}
+	if r := (report.Report{From: "2.44.0", To: "2.44.0", SetByYou: []report.Kept{{Key: "theme", Value: "dark"}}}); !r.Empty() {
+		t.Errorf("the same version, only keys set by you: %+v is not empty", r)
+	}
+}
+
 func TestWriteRefusedKeySaysWhatNext(t *testing.T) {
 	app := store.App{ID: "report-refused"}
 	r := report.Report{App: app.ID, To: "2.44.0", At: at,

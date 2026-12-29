@@ -87,16 +87,9 @@ func Register(root string, texts ...[]byte) error {
 	if err != nil {
 		return fmt.Errorf("the schema %s cannot be read: %w", root, err)
 	}
-	ok, err := reachesMankitIn(address, files)
-	if err != nil {
-		return fmt.Errorf("the schema %s cannot be read: %w", root, err)
-	}
 	loading.Lock()
 	schemas[root] = s
 	loading.Unlock()
-	building.Lock()
-	built[root] = builds{ok: ok} // TakesContracts answers a test schema from its own files, as it answers a contracts one
-	building.Unlock()
 	return nil
 }
 

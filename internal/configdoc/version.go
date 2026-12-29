@@ -383,18 +383,13 @@ func buildsOnMankit(schema string) (bool, error) {
 	return b.ok, b.err
 }
 
-// reachesMankit is buildsOnMankit, read from the schema's closure.
+// reachesMankit is buildsOnMankit, read from the schemas' closures.
 func reachesMankit(schema string) (bool, error) {
-	root, files, err := contracts.Closure(schema)
+	mankit, _, err := contracts.Closure(MankitSchema)
 	if err != nil {
 		return false, err
 	}
-	return reachesMankitIn(root, files)
-}
-
-// reachesMankitIn reports whether the schema at root, read from files, each by its address, reaches mankit/config/v1 through its $ref and allOf: the one test of buildsOnMankit, for a contracts schema and a registered one (Register) alike.
-func reachesMankitIn(root string, files map[string]json.RawMessage) (bool, error) {
-	mankit, _, err := contracts.Closure(MankitSchema)
+	root, files, err := contracts.Closure(schema)
 	if err != nil {
 		return false, err
 	}
@@ -402,10 +397,18 @@ func reachesMankitIn(root string, files map[string]json.RawMessage) (bool, error
 }
 
 // TakesContracts reports whether schema, a config door's Schema, takes metadata.contracts, so a file created for it may name its version (Created): it must build on mankit/config/v1. "" (settings.Set, a door that names no schema) is false, as such an app may check its file against an older app-config schema, which does not take the field; its file reads as the oldest (R4b).
-// A schema that cannot be read is its error, for the writer to report rather than write a file with no version. A test schema (Register) is answered from its own files, by the same test.
+// A schema that cannot be read is its error, for the writer to report rather than write a file with no version. A test schema (Register) takes it: it stands in for an app's config/vN schema, which builds on mankit/config/v1 (SharesMankit).
 func TakesContracts(schema string) (bool, error) {
 	if schema == "" {
 		return false, nil
+	}
+	if strings.HasPrefix(schema, "test/") {
+		loading.Lock()
+		_, registered := schemas[schema]
+		loading.Unlock()
+		if registered {
+			return true, nil
+		}
 	}
 	ok, err := buildsOnMankit(schema)
 	if err != nil {

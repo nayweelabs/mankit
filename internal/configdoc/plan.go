@@ -76,7 +76,7 @@ func (m Moves) UpToDate() bool {
 
 // Plan is what config migrate would do to the config doc of the app id, a document node (nil for no file), with the schema at root ("" is MankitSchema), to move it to this build's contracts release. It is the same for every app (the schema is the app's) and writes nothing.
 // A metadata.contracts that is no release is refused, as every reader refuses it (fileContracts). A missing file plans nothing: it reads today's defaults.
-// A file that names no metadata.contracts is Unstamped when the schema takes the field (TakesContracts); a schema that does not, such as an app-config one or "", leaves such a file as it is, as migrate does.
+// A schema that takes no metadata.contracts (TakesContracts), such as an app-config one or "", plans nothing but To: its file is up to date, as migrate turns such a door away. On one that takes it, a file that names no metadata.contracts is Unstamped.
 func Plan(root, id string, doc *yaml.Node) (Moves, error) {
 	takes, err := TakesContracts(root)
 	if err != nil {
@@ -92,12 +92,16 @@ func Plan(root, id string, doc *yaml.Node) (Moves, error) {
 	if err != nil {
 		return Moves{}, err
 	}
-	m := Moves{Unstamped: r.file && !r.has && takes}
-	if r.has {
-		m.From = r.at.String()
-	}
+	var m Moves
 	if app, known := appContracts(); known {
 		m.To = app.String()
+	}
+	if !takes {
+		return m, nil
+	}
+	m.Unstamped = r.file && !r.has
+	if r.has {
+		m.From = r.at.String()
 	}
 	if _, _, ok := newer(doc); ok {
 		m.Newer = true

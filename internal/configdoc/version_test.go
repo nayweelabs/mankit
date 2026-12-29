@@ -325,10 +325,10 @@ func TestHistoryInAnyOrderReadsTheSame(t *testing.T) {
 	}
 }
 
-// TakesContracts gives the error of a schema that cannot be read, for the writer to report it; a registered test schema is answered from its own files, with no error.
+// TakesContracts gives the error of a schema that cannot be read, for the writer to report it; a registered test schema takes the field, as the app's config/vN schema it stands in for does.
 func TestTakesContractsGivesTheSchemasError(t *testing.T) {
-	if ok, err := TakesContracts(acme(t)); ok || err != nil {
-		t.Errorf("a test schema not on mankit/config/v1: %v, %v", ok, err)
+	if ok, err := TakesContracts(acme(t)); !ok || err != nil {
+		t.Errorf("a test schema: %v, %v", ok, err)
 	}
 	if ok, err := TakesContracts(""); ok || err != nil {
 		t.Errorf("no schema: %v, %v", ok, err)
