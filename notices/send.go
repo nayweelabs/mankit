@@ -48,7 +48,8 @@ type Asked struct {
 	Place   string   `json:"place"`
 }
 
-// Send is POST Path, the page telling its own message through the module (contracts mankit/v5 notice-send), so the page holds no map or defaults:
+// Send is the app's notice route, the page telling its own message through the module (contracts mankit/v5 notice-send), so the page holds no map or defaults:
+// it answers POST Path by default; the app names its own route as its contract does by setting the Pattern of the route Send answers (Designer: POST /api/projects/{project}/notices), and its Config.ThingFor reads the thing from it.
 // a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's traceparent.
 // Its event names the thing the request is about as a change of it does: the source is /<product>/<thing> with the thing Events' Config.ThingFor reads from the request (events.ThingOf, ADR-S08), else Config.Thing.
 // ThingFor runs once per POST, before the body is checked, so a refused body asks it too; that is accepted, as a bad answer is said once in the log.
