@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -16,6 +17,7 @@ import (
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
+	"go.naywee.com/mankit/v5/settings/report"
 )
 
 // migrateApp is the invented app the migrate tests answer as.
@@ -331,5 +333,172 @@ func TestMigrateHidesSecretsAsCheck(t *testing.T) {
 				t.Errorf("%s: %s shows the value:\n%s", key, name, text)
 			}
 		}
+	}
+}
+
+// acmeSchema is the invented acme schema (configdoc's testdata) the unstamped-file tests plan on: no key a file below sets or leaves out has a default newer than its release, so only metadata.contracts can be behind.
+const acmeSchema = "test/acme/config/v1"
+
+// acmeRun is `<id> config check` or `<id> config migrate` (verb) of the config.yaml at path, planned by configdoc.Plan on acmeSchema, with no terminal. Check reads the schema as the door's; migrate stamps, as for a schema that takes metadata.contracts, through a door that names no schema, as a test schema is no contracts path for the door's write check.
+func acmeRun(t *testing.T, id, path, verb string, args ...string) (string, error) {
+	t.Helper()
+	registerAcme(t)
+	a := serve.App{ID: id, Command: id, Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(id)}
+	var c *cobra.Command
+	if verb == "check" {
+		check := d
+		check.Schema = acmeSchema
+		c = checkConfig(a, nil, check, "o")
+	} else {
+		c = &cobra.Command{Use: "migrate", Args: cobra.NoArgs}
+		ask.ChooseFlags(c)
+		c.RunE = func(cmd *cobra.Command, _ []string) error {
+			return migrate(cmd, a, d, secrets(nil, d.Keys), true, func(doc *yaml.Node) (configdoc.Moves, error) { return configdoc.Plan(acmeSchema, id, doc) })
+		}
+	}
+	root := &cobra.Command{Use: id, SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(c)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetIn(strings.NewReader(""))
+	root.SetArgs(append([]string{verb}, args...))
+	err := root.Execute()
+	return out.String(), err
+}
+
+// registerAcme makes acmeSchema read configdoc's testdata acme schema.
+func registerAcme(t *testing.T) {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join("..", "..", "internal", "configdoc", "testdata", "acme-config.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := configdoc.Register(acmeSchema, text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// acmeRelease is this build's contracts release, the one migrate stamps.
+func acmeRelease(t *testing.T) string {
+	t.Helper()
+	registerAcme(t)
+	m, err := configdoc.Plan(acmeSchema, "acme", nil)
+	if err != nil || m.To == "" {
+		t.Fatalf("this build names no contracts release: %+v, %v", m, err)
+	}
+	return m.To
+}
+
+// acmeFile is the invented acme config.yaml at contracts, "" for none, that sets every key with a history to today's default.
+func acmeFile(contracts string) string {
+	meta := "metadata:\n  id: acme\n"
+	if contracts != "" {
+		meta += "  contracts: " + contracts + "\n"
+	}
+	return "apiVersion: naywee/acme/config/v1\nkind: Config\n" + meta + "spec:\n  size: large\n  serve:\n    port: 8080\n"
+}
+
+// An unstamped file is behind, from none, though no key has anything to move: check says so, in -o json and in words; migrate, asking nothing, stamps metadata.contracts with this build's release and keeps the report, from none, nothing moved; then check and migrate say up to date.
+func TestAnUnstampedFileIsBehindUntilMigrateStampsIt(t *testing.T) {
+	to := acmeRelease(t)
+	path := filepath.Join(t.TempDir(), "acme", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(acmeFile("")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := acmeRun(t, "acme", path, "check", "-o", "json")
+	var answer struct{ Data Check }
+	if err != nil || json.Unmarshal([]byte(out), &answer) != nil {
+		t.Fatalf("check -o json: %q, %v", out, err)
+	}
+	if c := answer.Data; c.UpToDate || c.From != "" || c.To != to || len(c.Defaults)+len(c.Asked)+len(c.Renames)+len(c.Removals) != 0 {
+		t.Errorf("check -o json: %+v, want behind from \"\" to %s", c, to)
+	}
+	out, err = acmeRun(t, "acme", path, "check")
+	if err != nil || !strings.Contains(out, "Your settings: no metadata.contracts, read as the oldest → "+to+"\n") || strings.Contains(out, UpToDate) {
+		t.Errorf("check: %q, %v", out, err)
+	}
+
+	out, err = acmeRun(t, "acme", path, "migrate")
+	if err != nil {
+		t.Fatalf("migrate: %q, %v", out, err)
+	}
+	var doc struct {
+		Metadata struct{ Contracts string }
+		Spec     map[string]any
+	}
+	if err := yaml.Unmarshal([]byte(file(t, path)), &doc); err != nil || doc.Metadata.Contracts != to || doc.Spec["size"] != "large" {
+		t.Errorf("the file, %v:\n%s", err, file(t, path))
+	}
+	_, folder, ok := strings.Cut(out, "report: ")
+	folder = strings.TrimSpace(folder)
+	if !ok || !strings.HasSuffix(folder, "-"+report.NoVersion+"-"+to) {
+		t.Fatalf("no report from none in:\n%s", out)
+	}
+	if got := file(t, filepath.Join(folder, "config.yaml.before")); got != acmeFile("") {
+		t.Errorf("config.yaml.before:\n%s", got)
+	}
+	rec, err := report.Read("acme", filepath.Base(folder))
+	r := rec.Report
+	if err != nil || r.From != "" || r.To != to || len(r.Moved)+len(r.Defaults)+len(r.ChangedForYou)+len(r.Refused) != 0 {
+		t.Errorf("the report: %+v, %v", r, err)
+	}
+
+	stamped := file(t, path)
+	for _, verb := range []string{"check", "migrate"} {
+		if out, err := acmeRun(t, "acme", path, verb); err != nil || out != UpToDate+"\n" {
+			t.Errorf("%s after migrate: %q, %v", verb, out, err)
+		}
+	}
+	if got := file(t, path); got != stamped {
+		t.Errorf("the stamped file changed:\n%s", got)
+	}
+}
+
+// A file stamped at this build's release is up to date, and migrate leaves it byte for byte, its time too, keeping no report.
+func TestAFileStampedAtTheReleaseIsUntouched(t *testing.T) {
+	text := acmeFile(acmeRelease(t))
+	path := filepath.Join(t.TempDir(), "acme-stamped", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	then := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, then, then); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"check", "migrate"} {
+		if out, err := acmeRun(t, "acme-stamped", path, verb); err != nil || out != UpToDate+"\n" {
+			t.Errorf("%s: %q, %v", verb, out, err)
+		}
+	}
+	if info, err := os.Stat(path); err != nil || file(t, path) != text || !info.ModTime().Equal(then) {
+		t.Errorf("the file changed, %v:\n%s", err, file(t, path))
+	}
+	if list, err := report.List("acme-stamped"); err != nil || len(list) != 0 {
+		t.Errorf("reports %+v, %v; want none", list, err)
+	}
+}
+
+// No file is nothing to migrate: up to date, and neither a file nor a report is written.
+func TestMigrateOfNoFileWritesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme-none", "config.yaml")
+	for _, verb := range []string{"check", "migrate"} {
+		if out, err := acmeRun(t, "acme-none", path, verb); err != nil || out != UpToDate+"\n" {
+			t.Errorf("%s: %q, %v", verb, out, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Errorf("the config folder was made: %v", err)
+	}
+	if list, err := report.List("acme-none"); err != nil || len(list) != 0 {
+		t.Errorf("reports %+v, %v; want none", list, err)
 	}
 }
