@@ -682,6 +682,12 @@ decides by its type and reason as a reader of an answer does.
   start warnings and before it serves, with the server's own logger, so an
   app's start warning is a record in the same log. serve waits for it before
   it serves, so it must return quickly.
+- `serve.Site.Logged`, when set, is called once just before `Started`, with
+  the same logger and the path of the file serve logs to, the one the
+  server's record names: a detached server's file, named for the address it
+  bound, so the app reads its own log back, such as the bell's history
+  (`notices.Route`). A server in the foreground logs to stdout and gets `""`:
+  there is no file, so there is nothing to read back.
 - A person at a terminal reads each record as one plain line,
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
   Problem's detail after it; JSON lines go to anything else: a pipe, a file,

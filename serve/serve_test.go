@@ -219,6 +219,48 @@ func TestADetachedServersStartedWarningReachesItsLogAndTheLogStream(t *testing.T
 	}
 }
 
+// A detached server hands Logged the path of the file it logs to, the one its record names, named for the address it bound.
+func TestADetachedServerHandsLoggedItsLogPath(t *testing.T) {
+	const body = "the log path"
+	writeToken(t, machine(t), token)
+	t.Setenv(loggedEnv, body)
+	rec := detached(t)
+	path, _ := rec["spec"].(map[string]any)["log"].(string)
+	if want := strings.TrimSuffix(serve.FileName(addrOf(rec)), ".json") + ".log"; filepath.Base(path) != want {
+		t.Fatalf("the record names the log %q, want one named %q for the address bound", path, want)
+	}
+	var raw []byte
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if raw, _ = os.ReadFile(path); servingAt(string(raw)) != "" {
+			break
+		}
+	}
+	var handed []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		var r struct {
+			Body       string
+			Attributes struct{ Path string }
+		}
+		if json.Unmarshal([]byte(line), &r) == nil && r.Body == body {
+			handed = append(handed, r.Attributes.Path)
+		}
+	}
+	if len(handed) != 1 || handed[0] != path {
+		t.Fatalf("Logged was handed %q, want once the record's log %q:\n%s", handed, path, raw)
+	}
+}
+
+// A server in the foreground logs to stdout, so Logged is handed no path: there is no file to read back.
+func TestAForegroundServerHandsLoggedNoPath(t *testing.T) {
+	s := site(nil)
+	var handed []string
+	s.Logged = func(_ *slog.Logger, path string) { handed = append(handed, path) }
+	startedRecords(t, s)
+	if len(handed) != 1 || handed[0] != "" {
+		t.Fatalf("Logged was handed %q, want once \"\"", handed)
+	}
+}
+
 func TestServeEndsALongAnswerWhenItStops(t *testing.T) {
 	machine(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

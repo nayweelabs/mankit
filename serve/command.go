@@ -189,7 +189,11 @@ command a tool runs, and no tool can change them.`,
 			return err
 		}
 		child := os.Getenv(detachedEnv) != ""
-		logPath := os.Getenv(logEnv)
+		// Only a detached child logs to a file; any other server logs to stdout, so it has no log path.
+		logPath := ""
+		if child {
+			logPath = os.Getenv(logEnv)
+		}
 		// Read once, so a server this child starts later is not taken for a detached child itself.
 		os.Unsetenv(detachedEnv)
 		os.Unsetenv(logEnv)
@@ -205,7 +209,7 @@ command a tool runs, and no tool can change them.`,
 			return fmt.Errorf("cannot listen on %s: %w", addr, err)
 		}
 		bound := ln.Addr().String()
-		if child && logPath != "" {
+		if logPath != "" {
 			// The log was named for the address asked for; port 0 binds another, and the log follows the address bound.
 			if named := filepath.Join(filepath.Dir(logPath), logName(bound)); named != logPath && os.Rename(logPath, named) == nil {
 				logPath = named
@@ -243,6 +247,9 @@ command a tool runs, and no tool can change them.`,
 			return err
 		}
 		defer unrecord()
+		if site.Logged != nil {
+			site.Logged(log, logPath)
+		}
 		if site.Started != nil {
 			site.Started(log)
 		}
