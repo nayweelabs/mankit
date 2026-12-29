@@ -736,6 +736,25 @@ func (p Printer) Print(w io.Writer, name, kind string, data any, rows func(io.Wr
 	return p.p.print(w, name, kind, data, rows)
 }
 
+// Asked writes the Question an *ask.Asked err carries with -o json or yaml, the same answer a 428 carries, and gives err back, so the command still exits 3; any other err, or a table, it gives back untouched, the refusal's text saying how to answer.
+func (p Printer) Asked(w io.Writer, err error) error {
+	var asked *ask.Asked
+	if !errors.As(err, &asked) || p.p.output == "table" {
+		return err
+	}
+	if cerr := p.p.app.check(); cerr != nil {
+		return cerr
+	}
+	contract, cerr := p.p.app.Contract(p.p.contract)
+	if cerr != nil {
+		return cerr
+	}
+	if werr := p.p.write(w, p.p.app.question("", contract, asked.Question)); werr != nil {
+		return werr
+	}
+	return err
+}
+
 // Fail writes err as kind Error with -o json or yaml, in the contract asked with --contract, each problem of a problem.Problems in errors; nil once written, so the caller keeps err for its exit code.
 // With a table it writes nothing and gives err back for the caller to report.
 func (p Printer) Fail(w io.Writer, name string, err error) error {
