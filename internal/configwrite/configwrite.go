@@ -361,21 +361,27 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 	return out, nil
 }
 
-// nested reports whether keys, a config's keys, hold key, dots and all, in the nested form, such as queue: {wait: 30s} for queue.wait: the same key in the other form, which a full write does not add again.
+// nested reports whether keys, a config's keys, hold key, dots and all, in the nested form, split at any of its dots, such as queue: {wait: 30s} for queue.wait or notify.toast: {place: center} and notify: {toast.place: center} for notify.toast.place: the same key in another form, which a full write does not add again.
 func nested(keys *yaml.Node, key string) bool {
-	parts := strings.Split(key, ".")
-	for i, p := range parts {
-		if keys == nil || keys.Kind != yaml.MappingNode {
-			return false
+	return heldIn(keys, strings.Split(key, "."), false)
+}
+
+// heldIn reports whether keys holds the key of parts, its first parts joined as one key and the rest under it, split again the same way; the whole key at the top, the flat form, counts only when inner is set, as a full write finds that form itself.
+func heldIn(keys *yaml.Node, parts []string, inner bool) bool {
+	if keys == nil || keys.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 1; i <= len(parts); i++ {
+		v := configdoc.Lookup(keys, strings.Join(parts[:i], "."))
+		switch {
+		case v == nil:
+		case i == len(parts):
+			if inner {
+				return true
+			}
+		case heldIn(v, parts[i:], true):
+			return true
 		}
-		v := configdoc.Lookup(keys, p)
-		if v == nil {
-			return false
-		}
-		if i == len(parts)-1 {
-			return i > 0
-		}
-		keys = v
 	}
 	return false
 }

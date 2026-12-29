@@ -57,8 +57,9 @@ mankit's defaults (`internal/configdoc`). A set (`settings.Set`, `ask.Set`,
 confirm set) changes that key's line; through a door that names the app's own
 app-config `Schema`, it writes the file in full (`internal/configwrite`): each
 key that schema takes and the file does not hold is added at its end with its
-default, once, never beside the same key in the other form (G-CODE-9); every
-other byte stays as it was. A set that names no schema of the app's
+default, once, never beside the same key in the nested form, such as
+`queue: {wait: 30s}` (G-CODE-9); every other byte stays as it was. A set that
+names no schema of the app's
 (`settings.Set`, `ask.Set`, `ask.Remember`, a door with no `Schema`) writes its
 key alone: each app closes `spec` with its own keys, so a key of mankit's is not
 known to be one it takes (Designer refuses `theme`). A key written twice reads

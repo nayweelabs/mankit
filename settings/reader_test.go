@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -33,7 +34,7 @@ func acmeConfig(t *testing.T, text string) string {
 
 // inFull is the config door of acme at path that names its app-config schema, mankit/v7's here, so a set writes the config in full (G-CODE-9 bullet 3, D480).
 func inFull(path string) settings.Door {
-	return settings.Door{Path: func() string { return path }, Schema: "mankit/v7/app-config.schema.json"}
+	return settings.Door{Path: func() string { return path }, Schema: configdoc.MankitSchema}
 }
 
 func TestTheShortestConfigReadsWithMankitsDefaults(t *testing.T) {
@@ -226,5 +227,18 @@ func TestAFullWriteAddsNoKeyTheAppsSchemaRefuses(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "  retention.logs.days: 60\n") || !strings.Contains(string(b), "  retention.events.days: 30\n") {
 		t.Fatalf("not written in full by Designer's schema:\n%s", b)
+	}
+}
+
+// A full write keeps a file's CRLF line ends, and a last line with no newline gets one before the keys it adds, so no key runs into another.
+func TestAFullWriteKeepsCRLFAndAMissingNewline(t *testing.T) {
+	path := acmeConfig(t, "theme: dark\r\nbackground: dark")
+	if err := inFull(path).Set(settings.Keys("acme"), "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	text := string(b)
+	if !strings.HasPrefix(text, "theme: nord\r\nbackground: dark\r\n") || !strings.Contains(text, "\r\nqueue.wait: 30s\r\n") || strings.Count(text, "\n") != strings.Count(text, "\r\n") {
+		t.Fatalf("not written in full in CRLF:\n%q", text)
 	}
 }
