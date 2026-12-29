@@ -122,7 +122,7 @@ func TestChooseRefusesAQuestionNoOneCanAnswer(t *testing.T) {
 	}
 }
 
-// A choose question kept by Questions is taken once, only with one of its options, and never as a yes; one Choice.Check refuses is not kept.
+// A choose question kept by Questions is taken once, only with one of its options, and never as a yes, which leaves it waiting; one Choice.Check refuses is not kept.
 func TestQuestionsTakeAChoiceOnlyWithItsOption(t *testing.T) {
 	q := NewQuestions()
 	req := Request{Method: "POST", Path: "/api/config/migrate"}
@@ -143,6 +143,9 @@ func TestQuestionsTakeAChoiceOnlyWithItsOption(t *testing.T) {
 	}
 	if _, ok := q.Take(asked.ID, req); ok {
 		t.Fatal("a choose question was taken as a yes")
+	}
+	if c, ok := q.TakeChoice(asked.ID, "keep", req); !ok || c.Key != "serve.port" {
+		t.Fatalf("a yes took the choose question away: %+v %v", c, ok)
 	}
 	again := choose(keepOrTake)
 	if _, ok := q.TakeChoice(again.ID, "later", req); ok {
