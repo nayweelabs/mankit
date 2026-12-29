@@ -261,6 +261,54 @@ func TestAForegroundServerHandsLoggedNoPath(t *testing.T) {
 	}
 }
 
+// The log variable is the detached child's alone: a foreground server given it still logs to stdout, so Logged and its record name no file.
+func TestAForegroundServerWithTheLogVariableSetNamesNoLog(t *testing.T) {
+	machine(t)
+	t.Setenv("NW_MANKIT_SERVE_LOG", filepath.Join(t.TempDir(), "given.log"))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var handed []string
+	out := &syncBuffer{}
+	r := root(func(*cobra.Command) (serve.Site, error) {
+		s := site(nil)
+		s.Logged = func(_ *slog.Logger, path string) { handed = append(handed, path) }
+		return s, nil
+	})
+	r.SetOut(out)
+	r.SetErr(out)
+	r.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- r.ExecuteContext(ctx) }()
+	for servingAt(out.String()) == "" && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
+	list, _ := answer(t, "mankit/v1/server-list.schema.json", "server", "list").Data.([]any)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("servers lists %v", list)
+	}
+	if spec := list[0].(map[string]any)["record"].(map[string]any)["spec"].(map[string]any); spec["log"] != nil {
+		t.Fatalf("the record names the log %v, want none", spec["log"])
+	}
+	if len(handed) != 1 || handed[0] != "" {
+		t.Fatalf("Logged was handed %q, want once \"\"", handed)
+	}
+}
+
+func TestServeCallsLoggedBeforeStarted(t *testing.T) {
+	s := site(nil)
+	var calls []string
+	s.Logged = func(*slog.Logger, string) { calls = append(calls, "Logged") }
+	s.Started = func(*slog.Logger) { calls = append(calls, "Started") }
+	startedRecords(t, s)
+	if strings.Join(calls, " ") != "Logged Started" {
+		t.Fatalf("called %q, want Logged then Started", calls)
+	}
+}
+
 func TestServeEndsALongAnswerWhenItStops(t *testing.T) {
 	machine(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
