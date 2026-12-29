@@ -402,11 +402,17 @@ var _ io.Writer = (*syncBuffer)(nil)
 // startedWarnEnv, set in a test, is the warning the detached child's Started hook writes; unset, the child's site has no hook.
 const startedWarnEnv = "NW_MANKIT_TEST_STARTED_WARN"
 
-// childOpen is the detached child's site: the test site, with a Started hook writing startedWarnEnv's warning when it is set.
+// loggedEnv, set in a test, makes the detached child's Logged hook write the path it is handed, as the attribute path of a record with this body.
+const loggedEnv = "NW_MANKIT_TEST_LOGGED"
+
+// childOpen is the detached child's site: the test site, with a Started hook writing startedWarnEnv's warning and a Logged hook writing its path, each when its variable is set.
 func childOpen(*cobra.Command) (serve.Site, error) {
 	s := site(nil)
 	if warn := os.Getenv(startedWarnEnv); warn != "" {
 		s.Started = func(log *slog.Logger) { log.Warn(warn) }
+	}
+	if body := os.Getenv(loggedEnv); body != "" {
+		s.Logged = func(log *slog.Logger, path string) { log.Info(body, "path", path) }
 	}
 	return s, nil
 }
