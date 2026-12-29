@@ -118,7 +118,7 @@ func TestRememberSavesNeverInTheAppsConfig(t *testing.T) {
 	if asked != ask.YesNo {
 		t.Fatalf("asked in %q, want the default yes-no", asked)
 	}
-	if got := readFile(t, config); got != created(t, "confirm:\n  delete: never\n") {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: never\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 }
@@ -150,7 +150,7 @@ func TestAskDoneKeepsNeverAskAgainOnlyOnceTheChangeWorks(t *testing.T) {
 		t.Fatalf("asked in %q after the failed change, want the question still on (yes-no)", asked)
 	}
 	done(nil)
-	if got := readFile(t, config); got != created(t, "confirm:\n  edit: never\n") {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  edit: never\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 }
@@ -311,7 +311,7 @@ func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "confirm.delete") && strings.Contains(out, "name") {
 		t.Fatalf("set: %v\n%s", err, out)
 	}
-	if got := readFile(t, config); got != created(t, "confirm:\n  delete: name\n") {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: name\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 	if _, err := cli(t, config, "config", "set", "confirm.delete", UseDefault, "-y"); err != nil {
@@ -422,7 +422,7 @@ func TestAskerRememberWritesThroughTheDoor(t *testing.T) {
 	if err := k.Remember(ask.Delete); err != nil {
 		t.Fatal(err)
 	}
-	want := created(t, "confirm:\n  delete: never\n")
+	want := inForm(t, "confirm:\n  delete: never\n")
 	if got := readFile(t, config); got != want {
 		t.Fatalf("app config:\n%s", got)
 	}
@@ -470,10 +470,4 @@ func TestAskerRememberIsRefusedWhereTheSchemaRefuses(t *testing.T) {
 	if got := readFile(t, config); got != bad {
 		t.Fatalf("app config:\n%s", got)
 	}
-}
-
-// created is bare in the Resource form of the app app as mankit creates the file: at this build's contracts release (configdoc.Created).
-func created(t *testing.T, bare string) string {
-	t.Helper()
-	return string(configdoc.Created([]byte(inForm(t, bare))))
 }

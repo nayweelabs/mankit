@@ -131,7 +131,7 @@ func TestSetMakesTheFileAndFolder(t *testing.T) {
 	if err := settings.Set(path, keys, "background", "light"); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(path); string(b) != created(t, "background: light\n") {
+	if b, _ := os.ReadFile(path); string(b) != inForm(t, "background: light\n") {
 		t.Fatalf("%q", b)
 	}
 }

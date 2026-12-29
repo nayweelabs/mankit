@@ -331,11 +331,11 @@ func reachesMankit(schema string) (bool, error) {
 	return reaches(root, files, mankit)
 }
 
-// TakesContracts reports whether schema, a config door's Schema, takes metadata.contracts, so a file created for it may name its version (Created): "" is mankit's own, mankit/config/v1, and any other must build on it; an older app-config schema does not take the field.
+// TakesContracts reports whether schema, a config door's Schema, takes metadata.contracts, so a file created for it may name its version (Created): it must build on mankit/config/v1. "" (settings.Set, a door that names no schema) is false, as such an app may check its file against an older app-config schema, which does not take the field; its file reads as the oldest (R4b).
 // A schema that cannot be read is its error, for the writer to report rather than write a file with no version.
 func TakesContracts(schema string) (bool, error) {
 	if schema == "" {
-		return true, nil
+		return false, nil
 	}
 	ok, err := buildsOnMankit(schema)
 	if err != nil {

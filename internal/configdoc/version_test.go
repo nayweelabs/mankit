@@ -297,8 +297,11 @@ func TestHistoryInAnyOrderReadsTheSame(t *testing.T) {
 
 // TakesContracts gives the error of a schema that cannot be read, for the writer to report it.
 func TestTakesContractsGivesTheSchemasError(t *testing.T) {
-	if ok, err := TakesContracts(""); !ok || err != nil {
-		t.Errorf("mankit's own: %v, %v", ok, err)
+	if ok, err := TakesContracts(""); ok || err != nil {
+		t.Errorf("no schema: %v, %v", ok, err)
+	}
+	if ok, err := TakesContracts(MankitSchema); !ok || err != nil {
+		t.Errorf("mankit/config/v1: %v, %v", ok, err)
 	}
 	if ok, err := TakesContracts("mankit/v3/app-config.schema.json"); ok || err != nil {
 		t.Errorf("an old app-config schema: %v, %v", ok, err)
