@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/cli"
 )
@@ -219,5 +222,56 @@ func TestConfigCheckWritesNothing(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(path))
 	if len(entries) != 1 {
 		t.Fatalf("check left %d files in the config folder", len(entries))
+	}
+}
+
+// The door's Schema reaches the real plan: on the invented acme schema (configdoc's testdata), whose serve.open x-nw-replaced moves to serve.browser, a file that sets it lists the rename.
+func TestConfigCheckReadsTheDoorsSchema(t *testing.T) {
+	text, err := os.ReadFile(filepath.Join("..", "..", "internal", "configdoc", "testdata", "acme-config.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const schema = "test/acme/config/v1"
+	if err := configdoc.Register(schema, text); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "acme", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := "apiVersion: naywee/acme/config/v1\nkind: Config\nmetadata:\n  id: acme\n  contracts: 2.44.0\nspec:\n  size: small\n  serve:\n    open: true\n"
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := &cobra.Command{Use: "acme"}
+	acme := serve.App{ID: "acme", Version: "1.0.0", Contracts: testApp.Contracts}
+	cli.AddDoorTo(root, acme, settings.Keys("acme"), settings.Door{Path: func() string { return path }, Schema: schema})
+	out, err := run(t, root, "config", "check")
+	if want := "  serve.open  renamed → serve.browser: migrate moves it, value kept (true)\n"; err != nil || !strings.Contains(out, "Your settings: contracts 2.44.0 → 2.44.0\n") || !strings.Contains(out, want) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// A key a new major's step would change is listed as set by you, migrate asking, its values hidden when it is a secret.
+func TestConfigCheckListsAnAskedKey(t *testing.T) {
+	cli.PlanAs(t, configdoc.Moves{From: "2.44.0", To: "3.0.0", Asked: []configdoc.Ask{
+		{Path: []string{"serve", "view"}, Value: "grid", Suggested: "board"},
+		{Path: []string{"hook", "token"}, Value: "tok-x5", Suggested: "tok-x6"},
+	}})
+	path := configFile(t, appConfig("2.44.0", "  theme: nord\n"))
+	out, err := run(t, app(path), "config", "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"  serve.view  set by you to grid, a new major changes it to board: migrate asks\n",
+		"  hook.token  set by you to " + settings.Hidden + ", a new major changes it to " + settings.Hidden + ": migrate asks\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "x5") || strings.Contains(out, "x6") {
+		t.Errorf("a secret shows:\n%s", out)
 	}
 }
