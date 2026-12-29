@@ -51,7 +51,7 @@ func TestMankitKeysAreReadFromConfigV1(t *testing.T) {
 	if MankitSchema != "mankit/config/v1/config.schema.json" {
 		t.Fatalf("MankitSchema is %s", MankitSchema)
 	}
-	if got := Default("queue", "wait"); got != "30s" {
+	if got := Default("queue.wait"); got != "30s" {
 		t.Fatalf("queue.wait default %q", got)
 	}
 }
@@ -129,9 +129,10 @@ func TestANestedKeyReadsAsItsVersionsDefault(t *testing.T) {
 		name, text string
 		want       string
 	}{
-		{"no metadata.contracts is the oldest", resource("", "  shape: square\n"), "7070"},
-		{"the entry's version", resource("2.42.0", "  shape: square\n"), "7070"},
-		{"newer than the entry", resource("2.43.0", "  shape: square\n"), "8080"},
+		{"no metadata.contracts is the oldest", resource("", "  serve: {}\n"), "7070"},
+		{"the entry's version", resource("2.42.0", "  serve: {}\n"), "7070"},
+		{"newer than the entry", resource("2.43.0", "  serve: {}\n"), "8080"},
+		{"no object holds it, as the reader fills none", resource("", "  shape: square\n"), ""},
 		{"set nested", resource("", "  serve:\n    port: 9090\n"), "9090"},
 	} {
 		spec, err := Filled(root, "acme", docOf(t, c.text))
@@ -143,7 +144,7 @@ func TestANestedKeyReadsAsItsVersionsDefault(t *testing.T) {
 			t.Errorf("%s: serve.port %v, want %s", c.name, got, c.want)
 		}
 	}
-	doc := docOf(t, resource("2.41.0", "  shape: square\n"))
+	doc := docOf(t, resource("2.41.0", "  serve: {}\n"))
 	if changes, err := Changes(root, "acme", doc, []string{"serve", "port"}, json.Number("7070")); err != nil || changes {
 		t.Errorf("set to the version's default: changes %v, %v", changes, err)
 	}
@@ -227,7 +228,7 @@ func TestACreatedFileNamesTheBuildsRelease(t *testing.T) {
 	build := appContracts
 	t.Cleanup(func() { appContracts = build })
 	appContracts = func() (release, bool) { return release{2, 44, 0}, true }
-	created, err := Form("/cfg/acme/config.yaml", []byte("size: small\n"))
+	created, err := Form("/cfg/acme/config.yaml", []byte("size: small\nserve: {}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +237,8 @@ func TestACreatedFileNamesTheBuildsRelease(t *testing.T) {
 		t.Fatalf("created:\n%s", got)
 	}
 	spec, err := Filled(acme(t), "acme", docOf(t, got))
-	if err != nil || spec["size"] != "small" || Text(spec["serve"].(map[string]any)["port"]) != "8080" {
+	serve, _ := spec["serve"].(map[string]any)
+	if err != nil || spec["size"] != "small" || Text(serve["port"]) != "8080" {
 		t.Errorf("created file reads %v, %v", spec, err)
 	}
 	for _, text := range []string{resource("2.40.0", "  size: small\n"), "size: small\n"} {
@@ -255,7 +257,7 @@ func TestAMissingFileReadsTodaysDefaults(t *testing.T) {
 	root := acme(t)
 	for name, doc := range map[string]*yaml.Node{"no file": nil, "empty node": {}, "empty file": docOf(t, ""), "blank file": docOf(t, "\n\n")} {
 		spec, err := Filled(root, "acme", doc)
-		if err != nil || spec["size"] != "large" || Text(spec["serve"].(map[string]any)["port"]) != "8080" {
+		if err != nil || spec["size"] != "large" || spec["serve"] != nil {
 			t.Errorf("%s reads %v, %v", name, spec, err)
 		}
 		if doc == nil {

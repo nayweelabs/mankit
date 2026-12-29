@@ -127,14 +127,13 @@ func setIn(m map[string]any, parts []string) bool {
 	return false
 }
 
-// put sets the key of path in spec, as the reader gives spec, to value, making the objects above it that are missing.
+// put sets the key of path in spec, as the reader gives spec, to value, where the reader would give the key today's default: under an object the file holds, as the reader fills no object the file leaves out.
 func put(spec map[string]any, path []string, value any) {
 	m := spec
 	for _, p := range path[:len(path)-1] {
 		sub, ok := m[p].(map[string]any)
 		if !ok {
-			sub = map[string]any{}
-			m[p] = sub
+			return
 		}
 		m = sub
 	}
