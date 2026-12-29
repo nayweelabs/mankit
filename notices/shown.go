@@ -128,9 +128,12 @@ func Check(path string, text []byte) error {
 		path, v.Line, FallbackKey, v.Value, strings.Join(meanings, ", "), ShowKey(v.Value), strings.Join(kinds, ", "))
 }
 
-// Note is what a sender hands the module (contracts mankit/v5 notice): plain text, a meaning and, when it has any, technical details; its trace comes with the sender's context.
+// Note is what a sender hands the module: plain text, a meaning and, when it has any, technical details; its trace comes with the sender's context.
+// It is contracts mankit/v5 notice but for one thing: the Go Note takes an empty meaning as none given, as rule-kit/v2's left-out as, and Show fills it in
+// before the contract's checks, so the shown event always carries a word of the contract's form.
 type Note struct {
-	Text    string   `json:"text"`
+	Text string `json:"text"`
+	// Meaning is what the message means to the person, a lowercase word; "" is none given, which Show replaces with the fallback meaning in effect.
 	Meaning string   `json:"meaning"`
 	Details *Details `json:"details,omitempty"`
 	// Question is the change waiting for the person's yes, as question/v2's data; given exactly when Meaning is Question.
@@ -175,18 +178,42 @@ type Notices struct {
 // Show shows the person note from sender, such as a rule's name: the settings map its meaning to a display kind, and a meaning they do not map,
 // or map to no kind the module has, takes the fallback meaning's display and is logged as such. The message goes to the page as <product>.notice.shown
 // and to the log as one line, both under ctx's trace, or a new one when ctx carries none, so its Technical details, event and log line share one id.
-// It answers the event; a note the contract refuses (empty text, a meaning not of its form, a question given or missing against its meaning) is refused and shown nowhere.
+// A note with no meaning ("") is one whose sender gave none, such as a rule with no as: it takes the fallback meaning in effect (fallback) as its own,
+// before the checks, so the page and the event carry that word; it is no fallback, so it is logged as one ordinary line at that meaning's level.
+// When the fallback in effect is question, such a note needs a question as every question does, and its refusal names the fallback.
+// It answers the event; a note the contract refuses (empty text, a meaning given that is not of its form, a question given or missing against its meaning) is refused and shown nowhere.
 func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Event, error) {
+	filled := note.Meaning == ""
+	if filled {
+		note.Meaning, _, _ = n.fallback()
+	}
 	switch {
 	case note.Text == "":
 		return events.Event{}, problem.Fail(problem.TypeRefused, "empty", "a notice needs a text")
 	case !settings.Word(note.Meaning):
 		return events.Event{}, problem.Fail(problem.TypeRefused, "wrong_type", fmt.Sprintf("a notice's meaning is %q, not a lowercase word", note.Meaning))
+	case filled && (note.Meaning == Question) != (len(note.Question) > 0):
+		return events.Event{}, problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("a notice with no meaning takes the fallback meaning (%s), here %q, and carries a question exactly when that is question", FallbackKey, note.Meaning))
 	case (note.Meaning == Question) != (len(note.Question) > 0):
 		return events.Event{}, problem.Fail(problem.TypeRefused, "out_of_range", "a notice carries a question exactly when its meaning is question")
 	}
 	shown, fell := n.display(note)
 	return n.tell(ctx, sender, note.Text, note.Meaning, fell, ShownType, shown)
+}
+
+// fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting when it is a word a notify.as.<word>.show maps to a kind,
+// else the key's default when one maps it, else standard; set says whether the setting was taken.
+func (n Notices) fallback() (meaning, kind string, set bool) {
+	if v := n.setting(FallbackKey); settings.Word(v) {
+		if kind, ok := n.kind(v); ok {
+			return v, kind, true
+		}
+	}
+	k, _ := settings.Find(Keys, FallbackKey)
+	if kind, ok := n.kind(k.Default); ok {
+		return k.Default, kind, false
+	}
+	return KindStandard, KindStandard, false
 }
 
 // tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after a line saying why when the fallback maps to no kind,
@@ -237,16 +264,13 @@ func (n Notices) display(note Note) (Shown, *fallen) {
 	kind, mapped := n.kind(note.Meaning)
 	var fell *fallen
 	if !mapped {
-		fell = &fallen{meaning: n.setting(FallbackKey)}
-		if kind, mapped = n.kind(fell.meaning); !mapped {
-			fell.key, fell.value = FallbackKey, fell.meaning
-			if v := n.setting(ShowKey(fell.meaning)); v != "" {
-				fell.key, fell.value = ShowKey(fell.meaning), v
-			}
-			k, _ := settings.Find(Keys, FallbackKey)
-			fell.meaning = k.Default
-			if kind, mapped = n.kind(k.Default); !mapped {
-				kind, fell.meaning = KindStandard, KindStandard
+		fell = &fallen{}
+		var set bool
+		if fell.meaning, kind, set = n.fallback(); !set {
+			v := n.setting(FallbackKey)
+			fell.key, fell.value = FallbackKey, v
+			if s := n.setting(ShowKey(v)); s != "" {
+				fell.key, fell.value = ShowKey(v), s
 			}
 		}
 	}
