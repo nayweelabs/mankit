@@ -64,8 +64,11 @@ func schemaOf(root string) (*schema, error) {
 	return nil, fmt.Errorf("the schema %s cannot be read: %w", root, err)
 }
 
-// Register makes root, a name no contracts path takes, such as test/acme/config/v1, read the schema in texts, the first its root file and the rest the files it reaches, each by its $id, as schemaOf reads a contracts one: for a test of a reader outside this package, such as config check, on an invented schema.
+// Register makes root, a name under test/, which no contracts path takes, such as test/acme/config/v1, read the schema in texts, the first its root file and the rest the files it reaches, each by its $id, as schemaOf reads a contracts one: for a test of a reader outside this package, such as config check, on an invented schema.
 func Register(root string, texts ...[]byte) error {
+	if !strings.HasPrefix(root, "test/") {
+		return fmt.Errorf("the schema %s is not registered: only a test schema, under test/, is, so no contracts path is ever replaced", root)
+	}
 	files := map[string]json.RawMessage{}
 	var address string
 	for _, text := range texts {
