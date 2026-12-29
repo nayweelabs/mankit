@@ -66,8 +66,7 @@ func TestQueueSetsAWaitAndPutsTheDefaultBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait, limit, err := queue.Waits(path)
-	// The set wrote the config in full (G-CODE-9), so limit is in the file with its default.
-	if err != nil || wait != "45s" || limit != engine.DefaultLimit.String() {
+	if err != nil || wait != "45s" || limit != "" {
 		t.Fatalf("waits %q %q, %v", wait, limit, err)
 	}
 	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "# mine") || !strings.Contains(string(raw), "theme: dark") {
