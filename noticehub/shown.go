@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
@@ -157,8 +156,7 @@ type Details struct {
 // Shown is a message as the page shows it, the data of <product>.notice.shown (contracts mankit/v5 notice.shown): the note and the display the settings gave it.
 type Shown struct {
 	Note
-	// ShownAs is the meaning whose display the page shows when the settings do not map the note's and it fell back (fallen.meaning), the sender's word kept in Meaning;
-	// "" when it did not fall back, a note with no meaning, which takes the fallback meaning as its own, and an undo among them, so the display is Meaning's own.
+	// ShownAs is the fallback meaning a note the settings do not map is shown as, always a meaning, never a kind; "" when it did not fall back.
 	ShownAs string `json:"shownAs,omitempty"`
 	Kind    string `json:"kind"`
 	Place   string `json:"place"`
@@ -188,15 +186,16 @@ type Notices struct {
 // or map to no kind the module has, takes the fallback meaning's display and is logged as such. The message goes to the page as <product>.notice.shown
 // and to the log as one line, both under ctx's trace, or a new one when ctx carries none, so its Technical details, event and log line share one id.
 // A note with no meaning ("") is one whose sender gave none, such as a rule with no as: it takes the fallback meaning in effect (fallback) as its own,
-// before the checks, so the page and the event carry that word; it is no fallback, so it is logged as one ordinary line at that meaning's level.
+// before the checks, so the page and the event carry that word; it is no fallback, so it is logged as one ordinary line at that meaning's level, after the undo line when the fallback is undo read as warning.
 // When the fallback in effect is question, such a note needs a question as every question does, and its refusal names the fallback.
 // The event's source is /<product>/<thing> with the thing ctx names (events.WithThing), such as the project the note is about, else Events' Config.Thing, /<product>/<product> by default; one events does not take is refused (events.ErrNotAThing).
 // It answers the event; a note the contract refuses (empty text, a meaning given that is not of its form, a question given or missing against its meaning)
 // or one whose text starts with a known meaning in brackets (meaningInText) is refused and shown nowhere.
 func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Event, error) {
 	filled := note.Meaning == ""
+	var undo *fallen
 	if filled {
-		note.Meaning, _, _ = n.fallback()
+		note.Meaning, _, _, undo = n.fallback()
 	}
 	switch {
 	case note.Text == "":
@@ -212,6 +211,9 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 		return events.Event{}, err
 	}
 	shown, fell := n.display(note)
+	if fell == nil {
+		fell = undo
+	}
 	return n.tell(ctx, sender, note.Text, note.Meaning, fell, ShownType, shown)
 }
 
@@ -238,7 +240,7 @@ func (n Notices) meaningInText(text, meaning string) error {
 	if !ok || !settings.Word(word) {
 		return nil
 	}
-	fallback, _, _ := n.fallback()
+	fallback, _, _, _ := n.fallback()
 	if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
 		return nil
 	}
@@ -246,47 +248,36 @@ func (n Notices) meaningInText(text, meaning string) error {
 }
 
 // fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting (fallbackSetting) when it is a word a notify.as.<word>.show maps to a kind,
-// else the key's default when one maps it, else standard; set says whether the setting was taken.
-// undo set there is read as warning, said once in the log (saidUndo): it offers to undo what the person did, which only a sender that asks for it means,
+// else the key's default when one maps it, else standard with the setting's word, or the default when it is none: the meaning is always a meaning; set says whether the setting was taken.
+// undo set there is read as warning, and undo says so (fallbackSetting): it offers to undo what the person did, which only a sender that asks for it means,
 // so a note with no meaning or an unmapped one never gets an Undo.
-func (n Notices) fallback() (meaning, kind string, set bool) {
-	if v := n.fallbackSetting(); settings.Word(v) {
+func (n Notices) fallback() (meaning, kind string, set bool, undo *fallen) {
+	v, undo := n.fallbackSetting()
+	if settings.Word(v) {
 		if kind, ok := n.kind(v); ok {
-			return v, kind, true
+			return v, kind, true, undo
 		}
 	}
 	k, _ := settings.Find(Keys, FallbackKey)
 	if kind, ok := n.kind(k.Default); ok {
-		return k.Default, kind, false
+		return k.Default, kind, false, undo
 	}
-	return KindStandard, KindStandard, false
+	if settings.Word(v) {
+		return v, KindStandard, false, undo
+	}
+	return k.Default, KindStandard, false, undo
 }
 
-// undoFallbackLine is the log line, at warn, that says notify.as.fallback: undo is read as warning (fallbackSetting).
-const undoFallbackLine = "notify.as.fallback is 'undo', which is the offer to undo and never a fallback; read as warning"
-
-// saidUndo holds each logger that has said undoFallbackLine since the fallback setting last read undo, so the line is said once each time the setting
-// comes to read undo, not for every note; a read of another value forgets the logger, so undo set again is said again.
-var saidUndo sync.Map
-
-// fallbackSetting is FallbackKey's setting with undo read as warning (D1034), saying undoFallbackLine once in Log when it reads undo (saidUndo).
-func (n Notices) fallbackSetting() string {
-	v := n.setting(FallbackKey)
-	if n.Log != nil {
-		if v != MeaningUndo {
-			saidUndo.Delete(n.Log)
-		} else if _, said := saidUndo.LoadOrStore(n.Log, true); !said {
-			n.Log.Log(context.Background(), slog.LevelWarn, undoFallbackLine)
-		}
+// fallbackSetting is FallbackKey's setting with undo read as warning (D1034), and, when it reads undo, the why that tell writes under each note's trace.
+func (n Notices) fallbackSetting() (string, *fallen) {
+	if v := n.setting(FallbackKey); v != MeaningUndo {
+		return v, nil
 	}
-	if v == MeaningUndo {
-		return Warning
-	}
-	return v
+	return Warning, &fallen{key: FallbackKey, value: MeaningUndo, shown: Warning}
 }
 
-// tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after a line saying why when the fallback maps to no kind,
-// both under ctx's trace, or a new one: the one home of a message's event and log line, a notice's and a page question's alike.
+// tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after one warn line saying why when the fallback maps to no kind
+// or is undo read as warning, both under ctx's trace, or a new one: the one home of a message's event and log lines, a notice's and a page question's alike.
 func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *fallen, typ string, data any) (events.Event, error) {
 	if trace.Of(ctx) == "" {
 		ctx = trace.With(ctx, trace.New())
@@ -300,15 +291,18 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 	}
 	if fell != nil && fell.key != "" {
 		why := "which no notify.as.<word>.show maps"
-		if fell.key != FallbackKey {
+		switch {
+		case fell.key != FallbackKey:
 			why = "which is no display kind"
+		case fell.value == MeaningUndo:
+			why = "which is the offer to undo and never a fallback"
 		}
-		n.Log.Log(ctx, slog.LevelWarn, fmt.Sprintf("%s is '%s', %s; shown as %s", fell.key, fell.value, why, fell.meaning), slog.String(SenderKey, sender))
+		n.Log.Log(ctx, slog.LevelWarn, fmt.Sprintf("%s is '%s', %s; shown as %s", fell.key, fell.value, why, fell.shown), slog.String(SenderKey, sender))
 	}
 	level, body, attrs := slog.LevelInfo, text, []any{slog.String(SenderKey, sender), slog.Any(NoticeKey, e)}
 	switch {
-	case fell != nil:
-		level, body = slog.LevelWarn, fmt.Sprintf("no mapping for '%s' from %s, shown as %s", meaning, sender, fell.meaning)
+	case fell != nil && fell.meaning != "":
+		level, body = slog.LevelWarn, fmt.Sprintf("no mapping for '%s' from %s, shown as %s", meaning, sender, fell.shown)
 		attrs = append(attrs, slog.String(TextKey, text))
 	case meaning == Warning:
 		level = slog.LevelWarn
@@ -319,16 +313,18 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 	return e, nil
 }
 
-// fallen is how a message the settings do not map fell back: the meaning whose display it took, or standard when none maps, and, when the fallback maps to no kind,
-// the key that failed and its value: notify.as.fallback, a word no notify.as.<word>.show maps, or that word's notify.as.<word>.show, set to no kind.
+// fallen is how a message's display was read from the fallback: meaning, the fallback meaning a note the settings do not map takes (ShownAs), "" for a note
+// with no meaning, which takes it as its own; shown, what the log says it is shown as, that meaning, or standard when it maps to no kind; and the key whose value the
+// why line names: notify.as.fallback, undo or a word no notify.as.<word>.show maps, or that word's notify.as.<word>.show, set to no kind; "" when there is no why.
 type fallen struct {
 	meaning string
+	shown   string
 	key     string
 	value   string
 }
 
 // display is note shown as the settings say, and, when they do not map its meaning, how it fell back: to the fallback meaning's kind,
-// else, when the fallback maps to no kind, to its default's, else standard, the meaning it took named in ShownAs. A note of meaning undo takes Undo's display and never falls back.
+// else, when the fallback maps to no kind, to its default's, else standard, the fallback meaning named in ShownAs either way. A note of meaning undo takes Undo's display and never falls back.
 func (n Notices) display(note Note) (Shown, *fallen) {
 	if note.Meaning == MeaningUndo {
 		shown := Shown{Note: note}
@@ -338,14 +334,20 @@ func (n Notices) display(note Note) (Shown, *fallen) {
 	kind, mapped := n.kind(note.Meaning)
 	var fell *fallen
 	if !mapped {
-		fell = &fallen{}
-		var set bool
-		if fell.meaning, kind, set = n.fallback(); !set {
-			v := n.fallbackSetting()
+		meaning, k, set, undo := n.fallback()
+		kind = k
+		fell = &fallen{meaning: meaning, shown: meaning}
+		if _, ok := n.kind(meaning); !ok {
+			fell.shown = KindStandard
+		}
+		if !set {
+			v, _ := n.fallbackSetting()
 			fell.key, fell.value = FallbackKey, v
 			if s := n.setting(ShowKey(v)); s != "" {
 				fell.key, fell.value = ShowKey(v), s
 			}
+		} else if undo != nil {
+			fell.key, fell.value = undo.key, undo.value
 		}
 	}
 	shown := Shown{Note: note, Kind: kind}
