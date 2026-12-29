@@ -171,6 +171,28 @@ func TestTheLogStreamResumesExactlyAfterARotation(t *testing.T) {
 	}
 }
 
+// A rotation names the file by the UTC time it closed (G-STACK-8): a place in it, or in an older file named by number from before, resumes as it did.
+func TestTheLogStreamResumesAcrossATimeNamedRotation(t *testing.T) {
+	at := time.Now().Add(-time.Minute)
+	addr, path := logServer(t, consoleList(false), true, logRecord(at.Add(time.Second), "second", "INFO", 9))
+	if err := os.WriteFile(path+".1", []byte(logRecord(at, "first", "INFO", 9)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ids, _ := replayed(t, addr, "", nil)
+	if err := os.Rename(path, path+"."+at.UTC().Format("20060102T150405Z")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(logRecord(at.Add(2*time.Second), "third", "INFO", 9)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, data := replayed(t, addr, "", map[string]string{"Last-Event-ID": ids[1]}); len(data) != 1 || !strings.Contains(data[0], `"third"`) {
+		t.Fatalf("after %s sends %q, want only the third", ids[1], data)
+	}
+	if _, data := replayed(t, addr, "", map[string]string{"Last-Event-ID": ids[0]}); len(data) != 2 || !strings.Contains(data[0], `"second"`) || !strings.Contains(data[1], `"third"`) {
+		t.Fatalf("after %s in the numbered file sends %q, want the second, then the third", ids[0], data)
+	}
+}
+
 // With Last-Event-ID the stream sends everything after it, however many: ?replay caps only a stream that comes with no place.
 func TestAResumeIsNotCutToTheReplay(t *testing.T) {
 	at := time.Now().Add(-time.Minute)

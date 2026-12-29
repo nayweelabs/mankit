@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/mankitset"
 	"go.naywee.com/mankit/v5/problem"
 )
 
@@ -73,7 +74,7 @@ func (r ShownFile) ForMankit(set string) any { return r.inSet(set) }
 
 // inSet is r without its products unless set is mankit/v5, the one home of which set has them.
 func (r ShownFile) inSet(set string) ShownFile {
-	if set != "v5" {
+	if !mankitset.HasV5(set) {
 		r.Products = nil
 	}
 	return r
@@ -190,8 +191,8 @@ func (s Show) Released() any {
 // ForMankit is s as the mankit set (serve's Contract.Mankit) answers it: the pro features, their count and the active license's products in mankit/v5 only, as the sets before it have none;
 // a pro feature left out is taken out of the on and locked counts too, so the counts add up to the rows (serve's inMankit).
 func (s Show) ForMankit(set string) any {
-	s.Counts.noPro = s.Counts.noPro || set != "v5"
-	if set != "v5" {
+	s.Counts.noPro = s.Counts.noPro || !mankitset.HasV5(set)
+	if !mankitset.HasV5(set) {
 		kept := make([]FeatureRow, 0, len(s.Features))
 		for _, row := range s.Features {
 			if row.Tier != features.Pro {

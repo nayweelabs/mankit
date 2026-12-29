@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"go.naywee.com/mankit/v5/internal/mankitset"
 )
 
 // Feature is one part of an app that can be switched off, what it covers, the values it needs, whether it starts off and its tier.
@@ -69,7 +71,7 @@ var MCP = Feature{ID: "mcp", Title: "Assistant apps", Covers: "the mcp command: 
 
 // StreamingLogs is mankit's own feature in every app: GET /api/logs, the live stream of the server's own log, which serve serves (serve.App's log stream), free on every tier (its Tier left zero, features.Free) and on until switched off (ADR-E9).
 // No app names it: New, EnvOff and a license's closer add it to the app's features with WithBuiltIn.
-var StreamingLogs = Feature{ID: "streaming-logs", Title: "Streaming logs", Covers: "GET /api/logs, the live stream of the server's own log"}
+var StreamingLogs = Feature{ID: "streaming-logs", Title: "Streaming logs", Covers: "GET /api/logs, the live stream of the server's own log, and GET /api/logs/history, what it keeps"}
 
 // WithBuiltIn is all, an app's features, and after them mankit's own every app has (MCP, StreamingLogs): the one home of which features mankit adds.
 func WithBuiltIn(all []Feature) []Feature { return append(slices.Clip(all), MCP, StreamingLogs) }
@@ -98,7 +100,7 @@ type StateList []State
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: without the pro features in a set before v5, whose feature list has no pro tier (serve's inMankit).
 func (l StateList) ForMankit(set string) any {
-	if set == "v5" {
+	if mankitset.HasV5(set) {
 		return l
 	}
 	return slices.DeleteFunc(slices.Clone(l), func(s State) bool { return s.Tier == Pro })

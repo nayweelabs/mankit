@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.naywee.com/mankit/v5/home"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
@@ -150,6 +151,9 @@ func (a App) serversChange(dir, what string, fn func(store.Tx) error) error {
 // serversKey is name in dir as a key of the folder dir is in.
 func serversKey(dir, name string) store.Key { return store.Key(filepath.Base(dir) + "/" + name) }
 
+// recordSchema is the server record's schema, read through the shared reader (G-CODE-9).
+const recordSchema = "mankit/v7/server.schema.json"
+
 // readRecords is every record in dir, unprobed; a file it cannot read or understand is an error naming it (G-CODE-6).
 func readRecords(dir string) ([]record, error) {
 	entries, err := os.ReadDir(dir)
@@ -170,7 +174,7 @@ func readRecords(dir string) ([]record, error) {
 			return nil, fmt.Errorf("cannot read server record %s: %w", path, err)
 		}
 		var r record
-		if err := json.Unmarshal(data, &r); err != nil {
+		if err := json.Unmarshal(configdoc.Fill(recordSchema, data), &r); err != nil {
 			return nil, fmt.Errorf("server record %s is not JSON: %w; remove it if no server is on its address", path, err)
 		}
 		if !forms.Reads(forms.Server, r.APIVersion) || r.Kind != recordKind || r.Metadata.Addr == "" || r.Metadata.PID < 1 {

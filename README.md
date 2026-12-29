@@ -11,7 +11,7 @@ three, instead of being made three times.
 | `textinput` | bubbles' text input, with paste through `desktop` |
 | `selection` | Drag with the mouse to select text on the screen and copy it |
 | `light` | The header's traffic light: 🟢 focused, 🟡 refreshing in the background, 🔴 not updating, and 🔵 busy while work runs: a spinner and a clue (`fetching`, `pushing +1`). `Busy(label)` marks a job and returns its `Job` and the spinner's first tick, `Idle(job)` ends it on success or error; hand messages to `Update` and return `Next()`. Busy wins over green and yellow, red wins over everything; with `NO_MOTION` set the spinner stands still and the clue stays |
-| `notice` | Short messages for a person: the terminal line and the notices a page shows. `Notice` is the status line's latest message, put first for a few seconds so "copied 2 lines" shows even over a search or a running action. `Notices.Show(ctx, sender, note)` shows a page a sender's message as the `notify.*` settings say (`notice.Keys`, their one home of defaults; a meaning they do not map, or map to no kind, takes `notify.as.fallback`'s display; `notice.Check`, in the app's config door check, refuses a fallback that is not one of the five meanings and that no `notify.as.<word>.show` maps), sends `<product>.notice.shown` and writes it as one log line under the context's trace; `notice.History` and `Notices.Route` (`GET /api/notices`, `NoticeList`) read the bell's history back from the log, which only a server logging to a file, a detached one, has: a foreground server has no history; `Notices.Send` (`POST /api/notices`, contracts `mankit/v5/notice-send`) takes the page's own message from sender `page` under the request's traceparent: a notice is shown as `Show` shows it, a page question with its own choices is told as `<product>.notice.asked` (each app lists it in its catalog); `settings.Duration` and `settings.Word` are the contracts' duration and word forms |
+| `notice` | Short messages for a person: the terminal line and the notices a page shows. `Notice` is the status line's latest message, put first for a few seconds so "copied 2 lines" shows even over a search or a running action. `Notices.Show(ctx, sender, note)` shows a page a sender's message as the `notify.*` settings say (`notice.Keys`, their defaults read from the mankit/v7 schema; a meaning they do not map, or map to no kind, takes `notify.as.fallback`'s display; `notice.Check`, in the app's config door check, refuses a fallback that is not one of the five meanings and that no `notify.as.<word>.show` maps), sends `<product>.notice.shown` and writes it as one log line under the context's trace; `notice.History` and `Notices.Route` (`GET /api/notices`, `NoticeList`) read the bell's history back from the log, which only a server logging to a file, a detached one, has: a foreground server has no history; `Notices.Send` (`POST /api/notices`, contracts `mankit/v5/notice-send`) takes the page's own message from sender `page` under the request's traceparent: a notice is shown as `Show` shows it, a page question with its own choices is told as `<product>.notice.asked` (each app lists it in its catalog); `settings.Duration` and `settings.Word` are the contracts' duration and word forms |
 | `search` | Search the pane: every hit marked, `n`/`N` between them, the status line |
 | `theme` | The shared colours: five palettes (`default`, `nord`, `gruvbox`, `solarized`, `high-contrast`), each with a dark- and a light-terminal variant, plus `mono`. `theme.Resolve(app, flag, set)` picks one from `--theme`, then `NO_COLOR`, then `theme:` and `background:` (auto, dark, light) in `<app folder>/config.yaml` (see [Where the files are](#where-the-files-are)). An app's theme embeds `theme.Base` and builds its own colours from the chosen `Colors` |
 | `header` | Pieces of the top line: `Location` shortens a path from the left |
@@ -32,10 +32,11 @@ three, instead of being made three times.
 | `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`); a tool call over `/mcp` with that header runs its command with `NW_ACTOR` set to it, its source still `header` (the app's `NW_{APP}_ACTOR_SOURCE=header`, `actor.SourceVariable`, which only ever lowers trust). A name with a control or format character is passed over, from the header, `NW_ACTOR` or git alike (`actor.Name`). The actor is attribution, not authentication: every client of a server holds the same token, so a name is a claim of who did a thing, never a check of who may. Every log record (`actor` and `actorsource`), every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
-| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)); `events.Tell` builds an event no change route causes, such as a notice shown, as a live one is built, and sends it when the stream is on |
+| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)); `events.Tell` (a handler's, by its request) and `events.TellContext` (work with no request, by its context) send an event no change route causes while the stream is on; `events.TellEvent` tells one the same way and answers the event built, sent or not, such as a notice shown, with no list too |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: a name holding a secret word marks its value secret (`redact.Name`; `redact.Rule` says the words, and the report's left-out line is built from it), in a `name=value` pair in a text too; credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
-| `trace` | The W3C trace context a thing is done under (ADR-E6), the one home of a traceparent's check (`trace.Valid`): `trace.With`/`Of`, the traceparent a context carries, which every log record written in it carries; an event takes its own from its request; `trace.New` starts one for a thing no request caused |
+| `trace` | The W3C trace context a thing is done under (ADR-E6), the one home of a traceparent's check (`trace.Valid`), of a new one (`trace.New`) and of the trace a context carries (`trace.Carry`/`Get`, `trace.With`/`Of`): `serve.WithTrace`, `serve.TraceOf` and `serve.Trace` give a request serve serves its trace through it, and every log record written in a context carries that context's traceparent, the one `serve.TraceOf` answers; a context with no trace logs none |
+| `retention` | Which whole files of a stream go, by age and then by size, oldest first, never the open one (ADR-E10): `retention.Doomed` and `retention.Clean`; each stream lists its files and deletes them its own way |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
 | `store` | The one storage port (ADR-S22): a scope names its things by keys, reading never waits, every change takes the thing's turn and is made all or nothing, then read back; `store.Migrate` and `store.CopyOnce` bring old files along; `store/cli` is `<app> store unfinished`; `store/storetest` is the conformance suite every adapter passes (see [Store](#store)) |
@@ -49,10 +50,22 @@ contracts mankit/v3 app-config; a bare one is moved into `spec` once
 (`configdoc.Wrap`). `settings` lists its
 keys, with the value in the file or the default, and changes one key at a
 time: a value the key does not allow is refused, naming the allowed ones, and
-an empty value puts the key back to its default. Only that key's line changes;
-every other byte of the file stays as it was. A value it cannot change in place
-(a block, a list, an anchor, a key written twice, a second document) is refused,
-to be changed by hand.
+an empty value puts the key back to its default. The file is read through
+contracts' shared reader (`reader`, contracts v2.43.1), so a key it does not
+set reads as contracts mankit/v7 app-config's default, the one home of
+mankit's defaults (`internal/configdoc`). A set (`settings.Set`, `ask.Set`,
+`ask.Remember`, and through `Door.Edit` the features store and the prefs
+confirm set) changes that key's line and writes the file in full
+(`internal/configwrite`): each of mankit's keys the file does not hold is added
+at its end with its default (G-CODE-9); every other byte stays as it was. On a
+file whose keys are in `{braces}`, whose `spec` is not last, that ends in
+`...`, or whose top mapping is indented, or any file where a default cannot be
+written, a set changes only its key, and the defaults come with a later write
+that can hold them (D480). A set to what the key already reads as writes
+nothing. A whole-file write (`config apply`, the editor's `PUT`) keeps the
+user's text as written; only a set writes in full. A value a set cannot change
+in place (a block, a list, an anchor, a key written twice, a second document)
+is refused, to be changed by hand.
 
 Every write of mankit's own goes through the store (ADR-S22), like every app's:
 `config.yaml` (`settings.Set`, `ask.Set`, `usercmd`), the split's width, the
@@ -80,6 +93,13 @@ hubman config set theme nord
 hubman config set theme ""   # back to the default
 ```
 
+`settings.Keys` gives every app mankit's keys: `theme`, `background`,
+`commands`, the app's own, then `retention.events.days` (whole days, 1 to
+3650, 30 by default), `retention.events.size-mb` (whole megabytes, 10 to
+100000, 200 by default), `retention.logs.days` (1 to 3650, 90) and
+`retention.logs.size-mb` (10 to 100000, 500), whose `Check` refuses any other
+value (contracts mankit/v5 app-config).
+
 `settings.Path(app, dir)` is `<dir>/<app>/config.yaml`, the app folder
 (`home.File(app, "config.yaml")`) when `dir` is empty; `theme.ResolveIn(path, flag, set)` reads the colours from
 any path, and `usercmd/cli.CommandAt` serves `<app> command` for any path.
@@ -101,6 +121,14 @@ checks and writes the file; the app plugs in what only it knows:
   would be written. mankit first checks it is YAML with keys at the top.
 - `Apply(ctx, text, write)`: the app's `config apply`, which makes what the
   text lists and calls `write`, mankit's one writer, last. Nil writes the text.
+
+The same routes add `GET /api/config/values`, read only: the `config list`
+answer (contracts mankit/v5 config-list), each value with where it came from;
+on a mankit v6 contract each row names its group, in the grouped order
+(contracts mankit/v6 config-list).
+`config list` and the root help's Environment group keys by name
+(`settings.Group`): `retention.events.days` under Retention › Events, a key
+with no dot under General.
 
 `GET` answers a `ConfigFile` (contracts mankit/v3 config-file): the text with
 secrets hidden and its `version`, the sum of that shown text, so it gives no
@@ -147,7 +175,9 @@ never reads or writes a release's config and data. The org's own files, the
 org's licenses among them, are in `home.OrgDir()`: the org's config folder in a
 release, `naywee-dev` beside it in a dev build. The logs folders are the
 same in both. mankit's own files are in naywee forms (contracts mankit/v4,
-`internal/forms` says what is read and what is rewritten).
+`internal/forms` says what is read and what is rewritten); each is read
+through contracts' shared reader with its mankit/v7 schema (`configdoc.Fill`),
+so a default contracts adds to one needs no new mankit code.
 
 Up to mankit v4 the folders were named `elderlygate` (`home.OldOrg`); the
 first ask for an app's folders moves them once (`store.MoveOld`,
@@ -289,7 +319,8 @@ The style lives in the app's own config only, as `confirm: {delete: name, move: 
 `ask.Load(path)` reads it, `ask.Set(path, type, style)` writes one type (`""`
 puts it back to its default) and `ask.Remember(path, type)` saves `never` after
 "Remember my answer" (`prefs.Asker.Remember` saves it through the app's config
-door instead); each keeps the rest of the file. `<app> config set
+door instead); each keeps the rest of the file and writes it in full, as a
+set does. `<app> config set
 confirm.delete never` does the same from the command line and refuses a style
 that is not one of the three.
 
@@ -370,11 +401,14 @@ keeps it at the same moment). `asker.Remember(type)` is that save on its own,
 through the asker's `Door`, so a config its schema refuses is refused and
 nothing is written; give it to serve as `Site.Remember`. `prefs.AddTo` (after `settings/cli`) adds `confirm list` (each
 type's style and whether it is the app's or the default), `location list`
-(the app's config, its data and the app's `Extra` places) and makes
+(the app's config, its data, its `events` history and its `logs`, then the
+app's `Extra` places; in mankit v5 or v6 `events` and `logs` carry sizes,
+which contracts mankit/v5 location-list describes) and makes
 `config set` ask first and take `confirm.<type>` (`default` puts the type
 back). Each answers through the app's Printer (`Options.App`, a `serve.App`):
 `-o json` is `ConfirmList` or `LocationList` in the app's envelope, contracts
-mankit/v3 confirm-list and location-list; `config set` answers `ConfigList`.
+mankit/v3 confirm-list and mankit/v5 location-list (mankit/v3's before it);
+`config set` answers `ConfigList`.
 
 `prefs.Routes(o)` is the same over HTTP (its doc comment).
 
@@ -459,7 +493,10 @@ referrer. `serve.WriteError` gives it too.
 Each of `App.Contracts` is a `serve.Contract`, oldest first, the last the
 default; its doc comment says how its Org names its answers, which
 envelope it is answered in and which mankit set its mankit answers meet
-(`Mankit`). A
+(`Mankit`). v6 is allowed: mankit/v6 holds only ConfigList, and the other
+answers are v5's. A contract on envelope/v4 answers with each Problem as
+problem/v3; mankit's own answers (set v6), the version and the question stay
+on envelope/v3. A
 contract on envelope/v1 is written as mankit v2 wrote it, byte for byte: `ran`,
 and error/v1 items with the code each refusal had before Problems
 (`token_refused` …) and `supported` for `unsupported_contract`. A reader
@@ -578,7 +615,7 @@ the variable, and `server events` prints that one line. `server logs` reads the
 log file, not the stream. The feature `serve.Console`, pro (a pro or
 enterprise license, or the trial, opens it), gates only the page's console,
 which reads it from the feature list; an app adds it once its contract answers
-mankit/v5.
+mankit v5 or v6 (`mankitset.HasV5`).
 
 `<folder>` is `App.ID`: since v5 an app's folders are named by its product ID
 (an old folder of another name moves there by itself, `home.Renamed`).
@@ -642,16 +679,28 @@ decides by its type and reason as a reader of an answer does.
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
   Problem's detail after it; JSON lines go to anything else: a pipe, a file,
   a container's log.
-- `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB with
-  the five before it kept as `<name>.1` (the newest) to `<name>.5` (G-STACK-8).
-  Logs are the one thing an app writes outside the store (ADR-S22).
+- `logs.Open(path)` is a log file, this user's alone, rotated at 10 MB to a
+  file named by the UTC time it closed, `<name>.<YYYYMMDDTHHMMSSZ>` such as
+  `127.0.0.1-5174.log.20261230T101500Z`, so a rotation is one rename
+  (G-STACK-8). `logs.Files(path)` lists them oldest first, the files named
+  `<name>.1`..`<name>.<n>` before that first. Logs are the one thing an app
+  writes outside the store (ADR-S22).
+- A detached server keeps its logs folder within `retention.logs.days` (90)
+  and `retention.logs.size-mb` (500), all its servers' files together
+  (ADR-E10): at its start, after each rotation and once an hour, `logs.Clean`
+  deletes whole files, oldest first by modification time, first those past
+  the age, then until under the size, never a `<name>.log` a live server's
+  record names; one left by a server gone goes like the rest. A size under
+  20 MB keeps no rotated file. A value the key refuses stops the server from
+  starting. Only a detached server keeps logs on disk and cleans them.
 - Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
   process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
   no record waits for git.
 - A record logged with a `…Context` call (`InfoContext`, `WarnContext`,
   `ErrorContext`, `Log`) carries the attribute `traceparent`
   (`logs.TraceParentKey`) when its context carries one
-  (`trace.With`), so a reader finds every line of a trace its
+  (`trace.With`, `serve.WithTrace`, or the request serve serves: the one
+  `serve.TraceOf` answers), so a reader finds every line of a trace its
   events carry. A record logged without a context (`Info`) or under an
   untraced one carries none: none is made up. So a caller that has a context
   logs with the `…Context` calls. The key is reserved: on a traced record a
@@ -723,8 +772,8 @@ it. `Feature.TierOrFree()` names an empty tier free, so no app restates it.
 Only a lockable feature can be locked (ADR-L2, L9): a closer
 `By: features.License` never closes a free one. A tier the list does not know
 is a wrong wiring too, and so is a pro feature while no contract of the app
-answers mankit/v5 (`serve.App.CheckFeatures`, `Contract.Mankit`). A contract on
-a set before v5 answers `feature list` and `license show` without the pro
+answers mankit v5 or v6 (`mankitset.HasV5`, `serve.App.CheckFeatures`,
+`Contract.Mankit`). A contract on a set before v5 answers `feature list` and `license show` without the pro
 features, their counts too, as those sets have no pro tier; the license gates
 the feature whatever contract a reader asks for.
 `events.Feature` (`streaming-events`) and mankit's own `features.StreamingLogs`
@@ -854,7 +903,7 @@ saying to ask for a new license file.
   (`LicenseList`): every license and every refused file. `Checker.License(id)`
   is `license show <id>` (`License`), not_found for an id with no license. All
   three take a license's row from one place; it names the license's products
-  only on a contract on mankit/v5 (`serve.Contract.Mankit`).
+  only on a contract on mankit v5 or v6 (`mankitset.HasV5`).
 - `Checker.Add`, `Checker.Use` and `Checker.Removing`/`Remove` are `license
   add <file> [--org]`, `license use <id>` and `license remove <id>`.
 - `cli.Routes(c, list)` is the thing over HTTP: GET `cli.Path` is `license
@@ -886,10 +935,11 @@ An app never builds its own list, which would skip ADR-L5; only a test hands
 `events` tells the app's page, and any other reader, what changed as it
 happens. Every event is a CloudEvent 1.0 in structured JSON, in the shape of
 contracts `event/v1`. It is a feature of its own, reached only through the
-app's feature list: no handler sends an event, and the routes say nothing about
-events. A change route says the thing it changes (`serve.Change`); serve tells
-the module attached to the list of each change answered well with
-`serve.Write`, and events sends the event its config names for that route.
+app's feature list: a handler sends an event only when it calls
+`events.Tell`, and the routes say nothing about events. A change route says
+the thing it changes (`serve.Change`); serve tells the module attached to the
+list of each change answered well with `serve.Write`, and events sends the
+event its config names for that route.
 
 ```go
 list := features.New([]features.Feature{events.Feature}, store) // store keeps On: events starts off
@@ -949,6 +999,56 @@ Source: func(ctx context.Context, send func(events.Found)) {
 },
 ```
 
+A handler whose change is more than its route's one event, such as one event
+per step of an upgrade, of more than one type, calls `events.Tell(list, r,
+found)` while it answers `r`, once per event. The broker sends it as a
+change's event: checked against the catalog (`events.ErrNotInCatalog`),
+numbered, kept, sent to every open stream, its data redacted, and a gapped
+event in its place when it cannot be built, which Tell answers as an error. It
+is not tied to a route's cause, so its thing need not be the route's. Its
+source is `Found.Thing`'s, else ThingFor's, else `Thing`'s, and a thing that
+would break the event names is refused (`events.ErrNotAThing`); its actor is
+the request's, unless `Found.Actor` names one. While the feature is off it
+sends nothing and answers nil, and a stream that comes back gets the gapped
+event, as after a change skipped. A list events was not attached to answers
+`events.ErrNotAttached`. A told event is sent when Tell is called, whatever
+the handler answers after: a handler that then fails leaves its told events
+sent, and only its change's own event unsent. A nil `r` is work without a
+request: its event has a trace of its own and `Config.Actor`'s actor.
+
+```go
+for _, s := range steps {
+	if err := events.Tell(list, r, events.Found{Type: "designer.upgrade.stepped", Thing: project, Subject: s.ID, Data: s}); err != nil {
+		return err
+	}
+}
+```
+
+Work with no request, such as a start that shows a waiting upgrade report,
+calls `events.TellContext(ctx, list, found)`, and never makes up a request to
+call Tell. Its trace is `serve.TraceOf(ctx)`'s, else one new trace for that
+call alone: work that sends several events gives `ctx` its trace first with
+`serve.WithTrace`, so they share it. Its actor is `Found.Actor`, else ctx's
+(`actor.Of`, who runs the server when ctx names nobody). Its source is
+`Found.Thing`'s, and an empty Thing is `Config.Thing`'s, as a Source's is:
+there is no request for ThingFor to read. Off, not attached and a bad thing
+answer as Tell does, and a nil `ctx` has a trace of its own. `events.Tell` is
+TellContext on `r`'s context with `r`'s trace, its Thing filled by ThingFor.
+
+```go
+ctx = serve.WithTrace(ctx, traceparent, tracestate)
+if err := events.TellContext(ctx, list, events.Found{Type: "designer.upgrade.waited", Thing: project, Subject: report.ID, Data: report}); err != nil {
+	return err
+}
+```
+
+Which to use: `Config.Causes` when each answered change is one event of one
+type about the thing its route changes; `events.Tell` when a handler sends
+several events, or of another thing, while it answers; `events.TellContext`
+for such events from work with no request; `events.TellEvent` when the caller
+keeps the event it told, sent or not, as notice does; `Config.Source` for a
+change no request made, such as a file another program wrote.
+
 `events.Feature` is `streaming-events`, free on every tier and on until
 switched off (ADR-E9): serve serves `GET /api/events` and tells the module of a
 change only while it is on, so off there is no stream and nothing is kept.
@@ -974,6 +1074,19 @@ call: the routes stay as they are, and `GET /api/events` answers 404.
   on `event/v2`. Its gapped event is then contracts `mankit/v5`'s.
 - Every event carries `traceparent`: the request's `traceparent` and
   `tracestate` headers, or a new trace when there is none or it is not valid.
+  serve makes that new trace once per request (`serve.Trace`), so every
+  `Tell` in one request and its change's own event share one trace; a
+  `Source`'s event has a trace of its own. `serve.TraceOf(ctx)` answers the
+  trace of the work a context belongs to, the same as `serve.Trace(r)` for a
+  served request, and ok false for a context that never went through serve
+  and has no `serve.WithTrace`. Work with no request of its own, such as a
+  start that carries a CLI run's `traceparent`, gives its context that trace
+  with `serve.WithTrace(ctx, traceparent, tracestate)`; every `Tell` on a
+  request with that context, and its change's own event, then share it. An
+  invalid traceparent is ignored with its tracestate, and a new trace is made
+  once on first use instead. Header first: a request's own valid `traceparent`
+  header comes before its context's trace, for `serve.Trace` and, on a served
+  request, for `serve.TraceOf` and every event too.
 - `GET /api/events` is `text/event-stream`: `id:` is the event's id and `data:`
   the event. An idle stream gets a `: heartbeat` comment. A stream that comes
   back with `Last-Event-ID` gets the events after that one, from the last
@@ -995,6 +1108,27 @@ call: the routes stay as they are, and `GET /api/events` answers 404.
   the gap's id is no gap. An event that cannot be built after a change is said
   on stderr (its type and route, never its data) and the gapped event takes
   its place. Each app lists `<product>.stream.gapped` in its AsyncAPI file.
+- A server keeps its events on disk too (ADR-E10), never a CLI process: events
+  is a `serve.Recorder`, which `serve` starts with the app's data folder through
+  the store. Segments are `events/<UTC day>/<run>-<first seq>.jsonl`, written
+  whole about once a second or every 256 events, each a store change of its
+  own: a header line (`first`, `last`, `count`, `time`, `server`, `prev`, the
+  run before on this server), then one CloudEvent a line. Each run also writes
+  an open mark, `<run>-0-open.jsonl`, as it starts, and a closed mark,
+  `<run>-<last seq>-closed.jsonl`, once everything is written as it stops, with
+  any hole still open. These writes are left out of the data folder's change
+  log (`store.App.Unlogged`). A `Last-Event-ID` older than what is kept in
+  memory is looked up there, through this server's runs since by `prev`, a
+  restart included, and what was missed comes with no gap while it is kept, up
+  to 2000 events. A run is crossed only through a closed mark that ends where
+  its disk ends, so after a crash the stream gets the gapped event. Where events were not
+  made (a `Source` with nobody listening, the feature off, a change skipped) or
+  a segment could not be written, the history holds a gapped event before the
+  next one, and a resume across it gets the gapped event as today. A segment
+  that cannot be written is said once; the streams go on. Segments are cleaned
+  as logs are (`retention`), by `retention.events.days` then
+  `retention.events.size-mb`, all the app's servers together, never the one
+  written last, at the start, after each segment and hourly.
 - serve's guard stands in front of the stream: no stream without the token.
   The browser's `EventSource` sends the page's cookie.
 - The feature off, by the owner or a license, neither ends a stream nor stops
@@ -1034,12 +1168,13 @@ s, err := store.Served(store.App{ID: "designer", Version: version, Wait: wait, L
 Every app adds `queue.WaitKey` and `queue.LimitKey` to its settings keys, so a
 user sets `queue.wait` (30s) and `queue.limit` (2m) the same way in each.
 `queue.Settings` refuses a value that is not a duration of at least a second in whole
-seconds, naming the row; `queue.Duration` takes any Go duration of at least 1 s in
-whole seconds and writes `d.String()` (`45s`, `2m0s`), the contracts' form
-(`settings.Duration`'s), which is also the form shown. So `queue.wait` takes `1000ms`,
-which `notify.toast.time`, checked by `settings.Duration` alone, refuses. Each bounds only this process's own waiting and holding, so apps
-sharing a queue may set them apart. `queue.Waits(path)` reads the two rows from
-the app's config.yaml for `queue.Settings`.
+seconds, naming the row; `queue.Duration` is that one rule, the one contracts
+mankit/v1 queue-settings states, and `d.String()` (`45s`, `2m0s`) is the form
+written and shown. So `queue.wait` takes `1000ms`, which `notify.toast.time`,
+checked by `settings.Duration` alone, refuses. Each bounds only this process's own waiting and holding, so apps
+sharing a queue may set them apart. `queue.Waits(path)` reads the two rows for
+`queue.Settings`: the variable `NW_<APP>_QUEUE_WAIT` or `NW_<APP>_QUEUE_LIMIT`
+first, then the app's config.yaml, then the default (G-STACK-19).
 
 `queue.Command(app, path, confirm)` is the thing `<app> queue`, which each app
 mounts at its root: `queue show` shows both rows with the value in effect, the
@@ -1048,8 +1183,10 @@ default and whether the config sets it (`-o json` answers contracts mankit/v1
 the app's confirm asks, written as `d.String()` gives it, and `queue unset wait`
 puts the default back. An argument the queue would refuse is refused with
 ADR-S21's reasons (`refused` with `wrong_type`, `out_of_range`, `empty` or
-`unknown_key`), and a value edited by hand into the file is reported as
-`config_unreadable`. An app with a queue of its own adds its verbs, such as
+`unknown_key`). A value edited by hand into the file, or a variable the queue
+would refuse, is reported as `config_unreadable`, naming the key. Under a
+variable, set and unset still write the file and show the variable's value, the
+one in use. An app with a queue of its own adds its verbs, such as
 `list`, to the thing. It prints through
 `serve.App.Printer`, which another package's command uses to answer as serve's
 own commands do.
@@ -1166,7 +1303,12 @@ err = s.Change(ctx, "shop", "design apply", func(tx store.Tx) error {
   never taken for each other; bytes no kept change left, a writer outside
   the store's, name nobody, and the event names no actor. The file
   sits in `.queue/`, whose `.gitignore` (`*`) keeps it out of `git status` in
-  a project git tracks.
+  a project git tracks. A scope opened with `App.Unlogged` writes no entry, so
+  a writer as frequent as a server's event history never pushes the folder's
+  other changes out of the file; `WhoLeft` names nobody for its writes.
+- `s.Head(key, n)` is a thing's first `n` bytes, its size and when it was last
+  written, so a reader weighs a big thing, such as an event history segment
+  whose header is its first line, without reading it whole.
 - Putting a change back removes the core's temporary files, named
   `.<file>.~disk-<random>`, beside each file it puts back and inside each
   folder it takes away.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.naywee.com/mankit/v5/actor"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/forms"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store/internal/disk"
@@ -73,6 +74,9 @@ func (s *Scope) WhoLeft(thing, key Key, sum string) (actor.Actor, bool, error) {
 	return actor.Actor{}, false, nil
 }
 
+// changesSchema is the changes file's schema, read through the shared reader (G-CODE-9).
+const changesSchema = "mankit/v7/store-changes.schema.json"
+
 // readChanges is the file at path, empty when there is none.
 func readChanges(path string) (changesFile, error) {
 	var f changesFile
@@ -81,7 +85,7 @@ func readChanges(path string) (changesFile, error) {
 		return f, nil
 	}
 	if err == nil {
-		err = json.Unmarshal(data, &f)
+		err = json.Unmarshal(configdoc.Fill(changesSchema, data), &f)
 	}
 	if err != nil || f.APIVersion != forms.Changes || f.Kind != ChangesKind {
 		return changesFile{}, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s is not a readable %s %s (%v)", path, forms.Changes, ChangesKind, err))

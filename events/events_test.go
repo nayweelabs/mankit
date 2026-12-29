@@ -521,6 +521,37 @@ func TestWithActorEveryEventNamesWhoRunsTheServer(t *testing.T) {
 	}
 }
 
+// An event an app declares on event/v3, as designer/app/v8 does, is the event Attach writes with Actor on: event/v3 is event/v2 with markers, the same on the wire (contracts UpgradeEventV3),
+// so a real frame meets both, naming its actor and actorsource, with a tracestate, and naming none.
+func TestAnAppsEventMeetsEventV3(t *testing.T) {
+	s := serving(t, true, withActor)
+	live := s.open(t, "")
+	s.change(t, http.MethodPost, "/api/items/item-1", map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "tracestate": "shop=1"})
+	named, data := live.next(t)
+	if named.Actor == "" || named.ActorSource == "" || named.TraceState == "" {
+		t.Fatalf("the event names no actor or tracestate: %s", data)
+	}
+	frames := map[string][]byte{"named": data}
+	dir, watched := watchedFolder(t)
+	writeAs(t, dir, "alice", "order-1.yml", "total: 3\n")
+	watched.next(t)
+	if err := os.WriteFile(filepath.Join(dir, "order-1.yml"), []byte("edited by hand\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	none, data := watched.next(t)
+	if none.Actor != "" || none.ActorSource != "" {
+		t.Fatalf("the outside edit names an actor: %s", data)
+	}
+	frames["none"] = data
+	for name, frame := range frames {
+		for _, schema := range []string{"event/v2/event.schema.json", "event/v3/event.schema.json"} {
+			if err := contracts.Validate(schema, frame); err != nil {
+				t.Errorf("the event naming %s is not %s: %v\n%s", name, schema, err, frame)
+			}
+		}
+	}
+}
+
 // A change a signed-in request names an actor for is that actor's, with source header.
 func TestARequestsNWActorHeaderNamesTheEventsActor(t *testing.T) {
 	s := serving(t, true, withActor)
@@ -1388,19 +1419,19 @@ func same(a, b events.Event) bool {
 		a.TraceParent == b.TraceParent && a.Actor == b.Actor && a.ActorSource == b.ActorSource && a.DataContentType == b.DataContentType
 }
 
-// While live events are off, Tell sends nothing, yet answers the event as a sent one is: its source, a run-seq id, the actor gated by Config.Actor, the data without a secret.
-func TestTellWhileOffAnswersTheEventUnsent(t *testing.T) {
+// While live events are off, TellEvent sends nothing, yet answers the event as a sent one is: its source, a run-seq id, the actor gated by Config.Actor, the data without a secret.
+func TestTellEventWhileOffAnswersTheEventUnsent(t *testing.T) {
 	for _, withActor := range []bool{true, false} {
 		s := serving(t, true, func(c *events.Config) { c.Actor = withActor })
 		data := map[string]string{"id": "item-9", "note": "pasted " + token + " by mistake"}
-		live, sent, err := events.Tell(tellCtx(), s.list, "shop.item.added", "item-9", data)
+		live, sent, err := events.TellEvent(tellCtx(), s.list, events.Found{Type: "shop.item.added", Subject: "item-9", Data: data})
 		if err != nil || !sent {
 			t.Fatalf("on: sent %v, %v", sent, err)
 		}
 		if err := s.list.Set(events.Feature.ID, false); err != nil {
 			t.Fatal(err)
 		}
-		off, sent, err := events.Tell(tellCtx(), s.list, "shop.item.added", "item-9", data)
+		off, sent, err := events.TellEvent(tellCtx(), s.list, events.Found{Type: "shop.item.added", Subject: "item-9", Data: data})
 		if err != nil || sent {
 			t.Fatalf("off: sent %v, %v", sent, err)
 		}
@@ -1413,11 +1444,11 @@ func TestTellWhileOffAnswersTheEventUnsent(t *testing.T) {
 	}
 }
 
-// With no live events on the list, Tell builds the event as a zero Config says: source /<product>/<product>, no actor; a type outside the event names is refused.
-func TestTellWithoutLiveEventsAnswersTheEvent(t *testing.T) {
+// With no live events on the list, TellEvent builds the event as a zero Config says: source /<product>/<product>, no actor; a type outside the event names is refused.
+func TestTellEventWithoutLiveEventsAnswersTheEvent(t *testing.T) {
 	list := features.New(nil, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return nil, nil }})
 	for _, l := range []*features.List{list, nil} {
-		e, sent, err := events.Tell(tellCtx(), l, "shop.item.added", "item-9", map[string]string{"note": "pasted " + token})
+		e, sent, err := events.TellEvent(tellCtx(), l, events.Found{Type: "shop.item.added", Subject: "item-9", Data: map[string]string{"note": "pasted " + token}})
 		if err != nil || sent {
 			t.Fatalf("sent %v, %v", sent, err)
 		}
@@ -1428,23 +1459,23 @@ func TestTellWithoutLiveEventsAnswersTheEvent(t *testing.T) {
 			t.Fatalf("not event/v1: %s", b)
 		}
 	}
-	if _, _, err := events.Tell(context.Background(), nil, "Shop", "item-9", nil); err == nil {
+	if _, _, err := events.TellEvent(context.Background(), nil, events.Found{Type: "Shop", Subject: "item-9"}); err == nil {
 		t.Fatal("a type outside the event names was taken")
 	}
 	// No trace in the context starts one.
-	if e, _, _ := events.Tell(context.Background(), nil, "shop.item.added", "item-9", nil); e.TraceParent == "" {
+	if e, _, _ := events.TellEvent(context.Background(), nil, events.Found{Type: "shop.item.added", Subject: "item-9"}); e.TraceParent == "" {
 		t.Fatal("no traceparent")
 	}
 }
 
 // A type not in the catalog is refused whether live events are on or off, so a wiring error shows before streaming is turned on.
-func TestTellRefusesATypeNotInTheCatalogOnOrOff(t *testing.T) {
+func TestTellEventRefusesATypeNotInTheCatalogOnOrOff(t *testing.T) {
 	s := serving(t, true)
 	for _, on := range []bool{true, false} {
 		if err := s.list.Set(events.Feature.ID, on); err != nil {
 			t.Fatal(err)
 		}
-		if _, sent, err := events.Tell(tellCtx(), s.list, "shop.item.sold", "item-9", nil); !errors.Is(err, events.ErrNotInCatalog) || sent {
+		if _, sent, err := events.TellEvent(tellCtx(), s.list, events.Found{Type: "shop.item.sold", Subject: "item-9"}); !errors.Is(err, events.ErrNotInCatalog) || sent {
 			t.Fatalf("on %v: sent %v, %v", on, sent, err)
 		}
 	}

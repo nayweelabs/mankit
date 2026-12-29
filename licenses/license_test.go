@@ -577,3 +577,54 @@ func TestTheLicenseRowsNameTheTierOnMankitV5(t *testing.T) {
 		}
 	}
 }
+
+// license show, list and show <id> on a contract on mankit/v6 answer as on mankit/v5, the pro feature, its counts and the products kept, meeting mankit/v5, as mankit/v6 holds only ConfigList.
+func TestTheLicenseAnswersOnMankitV6AreV5s(t *testing.T) {
+	org(t)
+	k, release, _ := signer(t)
+	put(t, appFile(t, "acme-app", "acme-tier"), sign(t, k, tiered(features.Enterprise, "export")))
+	c := checkerOf(t, "acme-app", release, "2026-12-02", 1)
+	pro := []features.Feature{{ID: "edit", Title: "Edit", Covers: "changes"}, {ID: "export", Title: "Export", Covers: "files", Tier: features.Pro}}
+	s, err := c.Show(features.New(pro, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }}, c.Closer(pro)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := c.License("acme-tier")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "naywee", Envelope: "v3", Mankit: "v5"}, {Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v6"}}}
+	data := func(contract, kind string, v any) []byte {
+		var out bytes.Buffer
+		if err := serve.Encode(&out, app.Answer("", contract, kind, v)); err != nil {
+			t.Fatal(err)
+		}
+		var e struct{ Data json.RawMessage }
+		if err := json.Unmarshal(out.Bytes(), &e); err != nil {
+			t.Fatal(err)
+		}
+		if contract == "v4" {
+			if err := contracts.Validate("mankit/v5/"+map[string]string{licenses.ShowKind: "license-show", licenses.ListKind: "license-list", licenses.LicenseKind: "license"}[kind]+".schema.json", out.Bytes()); err != nil {
+				t.Fatalf("contract v4 %s: %v\n%s", kind, err, out.Bytes())
+			}
+		}
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, e.Data); err != nil {
+			t.Fatal(err)
+		}
+		return compact.Bytes()
+	}
+	for _, tc := range []struct {
+		kind, kept string
+		v          any
+	}{{licenses.ShowKind, `"pro":1`, s}, {licenses.ListKind, `"products":{"acme-app":`, l}, {licenses.LicenseKind, `"products":{"acme-app":`, one}} {
+		v5, v6 := data("v3", tc.kind, tc.v), data("v4", tc.kind, tc.v)
+		if !bytes.Equal(v5, v6) || !strings.Contains(string(v6), tc.kept) {
+			t.Fatalf("%s on mankit/v6 = %s, want v5's %s with %s", tc.kind, v6, v5, tc.kept)
+		}
+	}
+}

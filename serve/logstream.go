@@ -12,6 +12,7 @@ import (
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
@@ -57,7 +58,7 @@ func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 			return
 		}
 		q := r.URL.Query()
-		keep, err := logFilter(q.Get("since"), q.Get("level"), time.Now())
+		keep, err := logFilter(q.Get("since"), q.Get("level"), "", time.Now())
 		if err != nil {
 			WriteError(w, r, http.StatusBadRequest, problem.Fail(problem.TypeRefused, ReasonBadLogFilter, err.Error()))
 			return
@@ -81,7 +82,7 @@ func (a App) logStream(list *features.List, path string) http.HandlerFunc {
 		frameOf := func(line []byte, at logPos) []byte {
 			line = redact.JSON(line, true)
 			var rec logs.Record
-			if json.Unmarshal(line, &rec) != nil || rec.Timestamp == "" {
+			if json.Unmarshal(configdoc.Fill(logRecordSchema, line), &rec) != nil || rec.Timestamp == "" {
 				return nil
 			}
 			if _, ok := keep(line, true); !ok {

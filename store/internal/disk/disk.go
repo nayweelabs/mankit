@@ -53,7 +53,15 @@ func NoLinks(r *os.Root, name string) error {
 }
 
 // Read is the regular file name inside r, read through no link and without waiting on a pipe or a device; what it read is checked to be a file once open, so a file swapped after the look is still refused.
-func Read(r *os.Root, name string) ([]byte, fs.FileInfo, error) {
+func Read(r *os.Root, name string) ([]byte, fs.FileInfo, error) { return read(r, name, -1) }
+
+// ReadHead is Read of at most the first n bytes, with the file's info, so a big file is weighed without being read whole.
+func ReadHead(r *os.Root, name string, n int) ([]byte, fs.FileInfo, error) {
+	return read(r, name, max(n, 0))
+}
+
+// read is the file's first n bytes, all of it when n is below 0.
+func read(r *os.Root, name string, n int) ([]byte, fs.FileInfo, error) {
 	if err := NoLinks(r, name); err != nil {
 		return nil, nil, err
 	}
@@ -76,7 +84,11 @@ func Read(r *os.Root, name string) ([]byte, fs.FileInfo, error) {
 	if !info.Mode().IsRegular() {
 		return nil, info, &fs.PathError{Op: "read", Path: name, Err: ErrNotFile}
 	}
-	body, err := io.ReadAll(f)
+	var from io.Reader = f
+	if n >= 0 {
+		from = io.LimitReader(f, int64(n))
+	}
+	body, err := io.ReadAll(from)
 	if err != nil {
 		return nil, nil, err
 	}

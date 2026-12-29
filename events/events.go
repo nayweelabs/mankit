@@ -1,6 +1,9 @@
 // Package events is an app's live events: CloudEvents 1.0 in structured JSON, checked against the app's catalog,
 // sent on GET /api/events as Server-Sent Events through serve. It is a feature of its own: attached to the app's feature list,
-// it hears of each change through serve, so no handler calls it and removing it touches only the list.
+// it hears of each change through serve (Config.Causes), so a handler calls it only to tell more than its change's one event (Tell),
+// work with no request tells its events by its context (TellContext), a caller that keeps the event it told, such as notice, takes TellEvent, and a Source finds changes no request made;
+// a told event shares the trace of its request, or of the work its context carries (serve.TraceOf, serve.WithTrace).
+// Removing it touches only the list and the code that tells.
 package events
 
 import (
@@ -22,17 +25,19 @@ import (
 
 	"go.naywee.com/mankit/v5/actor"
 	"go.naywee.com/mankit/v5/features"
+	"go.naywee.com/mankit/v5/internal/historypage"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
-	"go.naywee.com/mankit/v5/trace"
 )
 
 // Feature is streaming events for the app's list: GET /api/events, the live stream of the server's own events, free on every tier (its Tier left zero, features.Free) and on until switched off (ADR-E9).
 // serve gates the stream and Changed by it like any part's: off, there is no stream and the broker is not fed; NW_<PRODUCT>_FEATURE_STREAMING_EVENTS_OFF=true closes it on a machine.
-var Feature = features.Feature{ID: "streaming-events", Title: "Streaming events", Covers: "GET /api/events, the live stream of the server's own events"}
+var Feature = features.Feature{ID: "streaming-events", Title: "Streaming events", Covers: "GET /api/events, the live stream of the server's own events, and GET /api/events/history, those it keeps"}
 
 // Event is one CloudEvent 1.0 in structured JSON with the distributed tracing extension (contracts event/v1),
 // and with Config.Actor, who caused it (contracts event/v2).
+// It is also the event/v3 event, event/v2 with markers: the wire carries no event version, so an app declaring its events on event/v3 gets the same event.
 type Event struct {
 	SpecVersion     string          `json:"specversion"`
 	ID              string          `json:"id"`
@@ -63,6 +68,12 @@ const ReasonTooManyStreams = serve.ReasonTooManyStreams
 
 // ErrNotInCatalog is an event type the app did not declare; a program tells it by errors.Is, never by the message.
 var ErrNotInCatalog = errors.New("not in the app's event catalog")
+
+// ErrNotAttached is a feature list events was not attached to (Attach), so Tell has no broker to send through; a program tells it by errors.Is.
+var ErrNotAttached = errors.New("events is not attached to the feature list")
+
+// ErrNotAThing is a thing events does not take, as Tell refuses it: more than 64 characters, only dots, or other than letters, digits, '.', '_' and '-'; a program tells it by errors.Is.
+var ErrNotAThing = errors.New("a thing events does not take (at most 64 letters, digits, '.', '_' and '-', not only dots)")
 
 // Config is what an app tells events about itself.
 type Config struct {
@@ -128,12 +139,18 @@ type broker struct {
 	sourceRun uint64
 	// sourceDone is closed when the latest run has returned, so the next waits for it.
 	sourceDone chan struct{}
+	// hist is the event history on disk while a server records it (Record); nil keeps events in memory only, as in a CLI process.
+	hist *history
+	// pages counts the history pages being read (historyPage).
+	pages historypage.Gate
 }
 
-// frame is one event as the stream sends it.
+// frame is one event as the stream sends it, and its seq in its run; holeBefore marks the first event the history keeps after a hole.
 type frame struct {
-	id   string
-	text []byte
+	id         string
+	text       []byte
+	seq        uint64
+	holeBefore bool
 }
 
 var (
@@ -192,55 +209,14 @@ func newBroker(cfg Config) *broker {
 	return &broker{cfg: cfg, source: "/" + cfg.Product + "/" + cfg.Thing, log: os.Stderr, run: newRun(), subs: map[chan []byte]struct{}{}}
 }
 
-// Tell tells the live events of the app whose list it is of typ about subject with data, an event no change route causes, traced by the traceparent ctx carries (trace.With), else a new one,
-// and naming actor.Of(ctx) with Config.Actor. It answers the event built as a sent one is, and whether it was sent: while live events are off, or list has none, nobody is told,
-// yet the event is answered all the same, with no error, so a caller that keeps it, such as notice's log, keeps one shape. A type not in the catalog is ErrNotInCatalog, checked first, so a wiring error shows while streaming is off too.
-// With no live events on list there is no Config: typ needs only the event names' form, the source is /<product>/<product>, and the event names no actor, as a zero Config says.
-func Tell(ctx context.Context, list *features.List, typ, subject string, data any) (e Event, sent bool, err error) {
-	var b *broker
-	if list != nil {
-		for _, p := range list.Parts() {
-			if p.ID == Feature.ID {
-				b, _ = p.Part.(*broker)
-			}
-		}
-	}
-	switch {
-	case b == nil:
-		if !typePattern.MatchString(typ) {
-			return Event{}, false, fmt.Errorf("events: type %q is not <product>.<thing>.<verb>", typ)
-		}
-		product, _, _ := strings.Cut(typ, ".")
-		b = newBroker(Config{Product: product, Thing: product})
-	case !slices.Contains(b.cfg.Catalog, typ):
-		return Event{}, false, fmt.Errorf("events: %s: %w", typ, ErrNotInCatalog)
-	}
-	tp := trace.Of(ctx)
-	if tp == "" {
-		tp = trace.New()
-	}
-	who := actor.Of(ctx)
-	// Whether it is served is asked under the lock, so a stream that opens after a switch-on is never forgotten by an event told while it was off.
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.list != nil && b.served() {
-		if e, err = b.publishLocked(tp, "", b.source, typ, subject, data, who); err != nil {
-			return Event{}, false, err
-		}
-		return e, true, nil
-	}
-	e, err = b.unsentLocked(tp, typ, subject, data, who)
-	return e, false, err
-}
-
-// unsentLocked is the event typ would be while nobody can be told, numbered in a run of its own, as Skipped starts one, so a stream that comes back after it gets the gapped event; the lock is held.
-func (b *broker) unsentLocked(tp, typ, subject string, data any, who actor.Actor) (Event, error) {
+// unsentLocked is the event typ from source would be while nobody can be told, numbered in a run of its own, as Skipped starts one, so a stream that comes back after it gets the gapped event; the lock is held.
+func (b *broker) unsentLocked(tp, ts, source, typ, subject string, data any, who actor.Actor) (Event, error) {
 	b.forgetLocked()
 	b.seq++
 	if subject == "" {
 		return Event{}, fmt.Errorf("events: %s: its subject is empty", typ)
 	}
-	e, _, err := b.event(tp, "", b.source, b.run+"-"+strconv.FormatUint(b.seq, 10), typ, subject, data, who)
+	e, _, err := b.event(tp, ts, source, b.run+"-"+strconv.FormatUint(b.seq, 10), typ, subject, data, who)
 	if err != nil {
 		return Event{}, fmt.Errorf("events: %s: its data is not JSON: %w", typ, err)
 	}
@@ -254,7 +230,7 @@ func newRun() string {
 	return hex.EncodeToString(run)
 }
 
-// Mount refuses a cause whose route is not a change of the thing its type names, and adds the stream.
+// Mount refuses a cause whose route is not a change of the thing its type names, and adds the stream and the history page.
 func (b *broker) Mount(routes []serve.Route) ([]serve.Route, error) {
 	for pattern, c := range b.cfg.Causes {
 		i := slices.IndexFunc(routes, func(rt serve.Route) bool { return rt.Pattern == pattern })
@@ -265,7 +241,7 @@ func (b *broker) Mount(routes []serve.Route) ([]serve.Route, error) {
 			return nil, fmt.Errorf("events: route %q causes %s, so it must say it changes %s", pattern, c.Type, thing)
 		}
 	}
-	return []serve.Route{b.route()}, nil
+	return []serve.Route{b.route(), b.historyRoute()}, nil
 }
 
 // Changed sends the event the change's route causes. One that cannot be built is said on stderr, without its data,
@@ -285,10 +261,125 @@ func (b *broker) Changed(a serve.Answered) {
 	if a.Request != nil {
 		who = actor.Of(a.Request.Context())
 	}
-	tp, ts := traceOf(a.Request)
+	tp, ts := serve.Trace(a.Request)
 	if _, err := b.publish(tp, ts, source, c.Type, a.Route.Changes.ID(a.Data), data, who); err != nil {
 		fmt.Fprintf(b.log, "events: %s from %s was not sent: %v\n", c.Type, a.Route.Pattern, err)
 	}
+}
+
+// Tell sends the catalog event f while answering r, for a handler whose change is more than one route's one event (Config.Causes), such as one event per step, of any type in the catalog.
+// It goes through the broker as a change's event does: numbered, kept, sent to every open stream, its data redacted, and a gapped event in its place when it cannot be built, which Tell answers as an error.
+// It is traced by r as a change's event is: r's traceparent and tracestate, or when r has none valid, the one new trace serve made for r on its first use (serve.Trace),
+// so every Tell in one request and the change's own event share one trace. The actor is r's (actor.Of) unless f.Actor names one; the source is f.Thing's, else ThingFor(r)'s, else Thing's.
+// It refuses a type not in the catalog (ErrNotInCatalog), a thing events does not take (ErrNotAThing), and a list events was not attached to (ErrNotAttached).
+// While the feature is off or broken it sends nothing and answers nil, as a change is Skipped: every stream that comes back gets the gapped event.
+// A told event is sent when Tell is called, whatever the handler answers after: a handler that then fails leaves its told events sent, and only its change's own event unsent.
+// A nil r is work without a request: its event has a trace of its own, Config.Actor's actor unless f.Actor names one, and f.Thing's source, else Thing's.
+// Tell is TellContext on r's context with r's trace (serve.WithTrace), and f.Thing filled by ThingFor(r) when it is empty; ThingFor runs only for an event the checks let through.
+func Tell(list *features.List, r *http.Request, f Found) error {
+	b := brokerOf(list)
+	if b == nil {
+		return ErrNotAttached
+	}
+	ctx, thing := context.Context(nil), func() string { return "" }
+	if r != nil {
+		tp, ts := serve.Trace(r)
+		ctx, thing = serve.WithTrace(r.Context(), tp, ts), func() string { return b.thingOf(r) }
+	}
+	_, _, err := tell(ctx, b, f, thing, false)
+	return err
+}
+
+// TellContext sends the catalog event f for work with no request, such as a start that shows a waiting upgrade report, as Tell does for a request: checked, numbered, kept, sent to every open stream and redacted, with the same errors.
+// It is traced by ctx: serve.TraceOf(ctx) when it answers one, else one new trace for this call alone. A caller that sends several events for one piece of work gives ctx a trace first with serve.WithTrace, so they share it.
+// The actor is f.Actor when it names one, else ctx's (actor.Of: who runs the server when ctx names nobody). The source is f.Thing's; an empty f.Thing is Config.Thing's, as a Source's is, since there is no request for ThingFor to read.
+// While the feature is off or broken it sends nothing and answers nil, as Tell; a nil ctx is work with no context, with a trace of its own and Config.Actor's actor, as a nil r's Tell, and never panics.
+func TellContext(ctx context.Context, list *features.List, f Found) error {
+	b := brokerOf(list)
+	if b == nil {
+		return ErrNotAttached
+	}
+	_, _, err := tell(ctx, b, f, func() string { return "" }, false)
+	return err
+}
+
+// TellEvent tells the catalog event f as TellContext does, traced by ctx, and answers the event built as a sent one is, and whether it was sent,
+// for a caller that keeps the event it told, such as notice's log line. While the feature is off or broken nobody is told, yet the event is answered all the same, with sent false and no error,
+// so the caller keeps one shape. A nil list, or one events was not attached to, tells nobody and builds the event too: f.Type needs only the event names' form, <product>.<thing>.<verb>,
+// the source is /<product>/<product> unless f.Thing names one, and the event names ctx's actor unless f.Actor names one, as a zero Config says.
+func TellEvent(ctx context.Context, list *features.List, f Found) (e Event, sent bool, err error) {
+	b := brokerOf(list)
+	if b == nil {
+		if !typePattern.MatchString(f.Type) {
+			return Event{}, false, fmt.Errorf("events: type %q is not <product>.<thing>.<verb>", f.Type)
+		}
+		product, _, _ := strings.Cut(f.Type, ".")
+		b = newBroker(Config{Product: product, Thing: product, Catalog: []string{f.Type}})
+	}
+	return tell(ctx, b, f, func() string { return "" }, true)
+}
+
+// tell is Tell, TellContext and TellEvent, the one home of a told event: it checks f, then, while the feature is on, sends it traced by ctx and answers it with sent true.
+// While the feature is off or broken it sends nothing and forgets, so every stream that comes back gets the gapped event; with build it still answers the event f would be, numbered in a run of its own (TellEvent), else none and nil (Tell, TellContext).
+// Whether it is served is asked under the lock, so a stream that opens after a switch-on is never forgotten by an event told while it was off.
+// thing names the source of an empty f.Thing, and runs only once the checks let f through and it is sent or built.
+// The actor is one rule, a change's: f.Actor when it names one, else ctx's (actor.Of), else with no ctx at all Config.Actor's, the broker's actor.
+// The trace is ctx's (serve.TraceOf), else one new trace for this call alone.
+func tell(ctx context.Context, b *broker, f Found, thing func() string, build bool) (Event, bool, error) {
+	if !slices.Contains(b.cfg.Catalog, f.Type) {
+		return Event{}, false, fmt.Errorf("events: %s: %w", f.Type, ErrNotInCatalog)
+	}
+	if f.Thing != "" && !validThing(f.Thing) {
+		return Event{}, false, fmt.Errorf("events: %s is about %q: %w", f.Type, f.Thing, ErrNotAThing)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	on := b.list != nil && b.served()
+	if !on && !build {
+		b.forgetLocked()
+		return Event{}, false, nil
+	}
+	if f.Thing == "" {
+		f.Thing = thing()
+	}
+	source := b.source
+	if f.Thing != "" {
+		source = "/" + b.cfg.Product + "/" + f.Thing
+	}
+	who := f.Actor
+	if who.Name == "" {
+		who = b.actor
+		if ctx != nil {
+			who = actor.Of(ctx)
+		}
+	}
+	tp, ts, ok := serve.TraceOf(ctx)
+	if !ok {
+		tp, ts = serve.Trace(nil)
+	}
+	if !on {
+		e, err := b.unsentLocked(tp, ts, source, f.Type, f.Subject, f.Data, who)
+		return e, false, err
+	}
+	e, err := b.publishLocked(tp, ts, source, f.Type, f.Subject, f.Data, who)
+	if err != nil {
+		return Event{}, false, fmt.Errorf("events: %s was not sent: %w", f.Type, err)
+	}
+	return e, true, nil
+}
+
+// brokerOf is the broker attached to list, nil when events is not.
+func brokerOf(list *features.List) *broker {
+	if list == nil {
+		return nil
+	}
+	for _, p := range list.Parts() {
+		if p.ID == Feature.ID {
+			b, _ := p.Part.(*broker)
+			return b
+		}
+	}
+	return nil
 }
 
 // Skipped forgets everything: a change went by while the feature was off, so every stream that comes back gets the gapped event.
@@ -303,7 +394,7 @@ func (b *broker) served() bool {
 	return err == nil && on
 }
 
-// publish builds the event typ about subject with data, traced by tp and ts, the trace context of what caused it, sends it to every open stream and answers it.
+// publish builds the event typ about subject with data, traced by tp and ts, the trace of the work that caused it, sends it to every open stream and answers it.
 // An event that cannot be built takes its place as a gapped event.
 func (b *broker) publish(tp, ts, source, typ, subject string, data any, who actor.Actor) (Event, error) {
 	b.mu.Lock()
@@ -319,7 +410,7 @@ func (b *broker) publishLocked(tp, ts, source, typ, subject string, data any, wh
 	if subject != "" {
 		e, text, err := b.event(tp, ts, source, id, typ, subject, data, who)
 		if err == nil {
-			b.keep(frame{id: id, text: text})
+			b.keep(frame{id: id, text: text, seq: b.seq})
 			return e, nil
 		}
 		why = "its data is not JSON"
@@ -332,12 +423,15 @@ func (b *broker) publishLocked(tp, ts, source, typ, subject string, data any, wh
 	if err != nil {
 		return Event{}, err
 	}
-	b.keep(frame{id: id, text: text})
+	b.keep(frame{id: id, text: text, seq: b.seq})
 	return Event{}, fmt.Errorf("%s; streams got %s", why, Gapped)
 }
 
-// keep adds f to the kept events and sends it to every open stream.
+// keep adds f to the kept events, and to the history while a server records it, and sends it to every open stream.
 func (b *broker) keep(f frame) {
+	if b.hist != nil {
+		b.hist.pend(f)
+	}
 	b.kept = append(b.kept, f)
 	if len(b.kept) > b.cfg.Keep {
 		b.kept = slices.Delete(b.kept, 0, len(b.kept)-b.cfg.Keep)
@@ -353,7 +447,7 @@ func (b *broker) keep(f frame) {
 	}
 }
 
-// event is one event from source as a stream frame, traced by tp and ts, its data without a secret (redact.JSON), a secret key's value hidden whole, naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
+// event is one event from source as a stream frame, traced by tp and ts (every event carries traceparent, ADR-E6), its data without a secret (redact.JSON), a secret key's value hidden whole, naming who made it with Config.Actor; an empty who leaves actor and actorsource out, as event/v2 allows the pair left out.
 func (b *broker) event(tp, ts, source, id, typ, subject string, data any, who actor.Actor) (Event, []byte, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -378,25 +472,30 @@ func (b *broker) event(tp, ts, source, id, typ, subject string, data any, who ac
 
 // sourceOf is the event's source: /<product>/<thing>, the thing the change is about when ThingFor names one that keeps the event names whole, else Thing.
 // A ThingFor that panics or answers a name events does not take keeps Thing, and is said once per answer.
-func (b *broker) sourceOf(r *http.Request) (source string) {
+func (b *broker) sourceOf(r *http.Request) string {
+	if thing := b.thingOf(r); thing != "" {
+		return "/" + b.cfg.Product + "/" + thing
+	}
+	return b.source
+}
+
+// thingOf is the thing ThingFor names for r when it keeps the event names whole, else empty, which is Thing.
+func (b *broker) thingOf(r *http.Request) (thing string) {
 	if b.cfg.ThingFor == nil || r == nil {
-		return b.source
+		return ""
 	}
 	defer func() {
 		if p := recover(); p != nil {
 			b.say(fmt.Sprint(p), "panicked with")
-			source = b.source
+			thing = ""
 		}
 	}()
-	thing := b.cfg.ThingFor(r)
-	if thing == "" {
-		return b.source
-	}
-	if !validThing(thing) {
+	thing = b.cfg.ThingFor(r)
+	if thing != "" && !validThing(thing) {
 		b.say(thing, "answered a thing events does not take (at most 64 letters, digits, '.', '_' and '-', not only dots):")
-		return b.source
+		return ""
 	}
-	return "/" + b.cfg.Product + "/" + thing
+	return thing
 }
 
 // maxThing is the longest thing ThingFor or a Source may name, so a source stays a short path segment.
@@ -441,11 +540,23 @@ func (b *broker) sayOnce(what string) {
 
 var errTooManyStreams = errors.New("too many streams")
 
-// subscribe opens a stream: the kept events after last, then every new one. When last is not followed by what is kept,
-// the stream gets the gapped event first, then every kept event; its id stands just before the oldest kept, so coming back with it is no gap.
+// subscribe opens a stream: the kept events after last, then every new one. A last older than the ring is looked up in the history while a server records it,
+// through this server's runs since last's, so a stream that comes back after a restart or a drop gets what it missed with no gap, as long as it is still kept and no hole lies between.
+// When last is not followed by what is kept, the stream gets the gapped event first, then every kept event; its id stands just before the oldest kept, so coming back with it is no gap.
 // Without last, it gets the newest recent kept events first, so a page or a watcher that opens late sees what just happened.
 func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, chan []byte, error) {
 	source := b.sourceOf(r)
+	var older *recorded
+	if h, cur, prev := b.historyFor(r, last); h != nil {
+		// Held until the stream is open, so no written event leaves pending between the disk read and the events still held.
+		h.mu.RLock()
+		defer h.mu.RUnlock()
+		var err error
+		older, err = b.fromHistory(h, last, cur, prev)
+		if err != nil && !errors.Is(err, errNotKept) && h.readSaid.CompareAndSwap(false, true) {
+			h.rec.Log.Warn("the event history cannot be read; a resume from it gets the gapped event", "problem", problem.Fail(problem.TypeFailed, serve.ReasonRetentionFailed, err.Error()))
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.subs) >= b.cfg.Streams {
@@ -462,6 +573,7 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 		for _, f := range b.kept[seq+1-oldest:] {
 			replay = append(replay, f.text)
 		}
+	case older != nil && b.spliced(older, &replay):
 	default:
 		gap := Gap{}
 		if ours && len(last) <= 128 {
@@ -472,7 +584,7 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 		}
 		mark := make([]byte, 4)
 		_, _ = rand.Read(mark)
-		tp, ts := traceOf(r)
+		tp, ts := serve.Trace(r)
 		_, text, err := b.event(tp, ts, source, fmt.Sprintf("%s-%d-gap-%s", b.run, oldest-1, hex.EncodeToString(mark)), b.cfg.Product+"."+Gapped, "stream", gap, b.actor)
 		if err != nil {
 			return nil, nil, err
@@ -486,6 +598,46 @@ func (b *broker) subscribe(r *http.Request, last string, recent int) ([][]byte, 
 	b.subs[ch] = struct{}{}
 	b.startSource()
 	return replay, ch, nil
+}
+
+// historyFor is the history to look last up in, the current run and the run before it on this server, when a server records and last is not in the ring; nil otherwise.
+// It waits until the history knows the run before, as it does once it has listed the disk.
+func (b *broker) historyFor(r *http.Request, last string) (*history, string, string) {
+	if last == "" {
+		return nil, "", ""
+	}
+	b.mu.Lock()
+	h := b.hist
+	b.mu.Unlock()
+	if h == nil {
+		return nil, "", ""
+	}
+	select {
+	case <-h.ready:
+	case <-r.Context().Done():
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hist != h {
+		return nil, "", ""
+	}
+	if seq, ours := b.position(last); ours && seq+1 >= b.seq+1-uint64(len(b.kept)) && seq <= b.seq {
+		return nil, "", ""
+	}
+	prev := b.hist.prev
+	if b.run != b.hist.run {
+		prev = b.hist.run
+	}
+	return b.hist, b.run, prev
+}
+
+// spliced puts the resume found on disk, ended with what the broker holds, in replay, and says whether nothing was missing; called under the lock.
+func (b *broker) spliced(o *recorded, replay *[][]byte) bool {
+	texts, ok := b.splice(o)
+	if ok {
+		*replay = texts
+	}
+	return ok
 }
 
 // startSource runs the Source once the first stream opens, after the run before it has returned; called under the lock.
@@ -528,6 +680,9 @@ func (b *broker) endSource() {
 		b.stopSource = nil
 		b.kept = nil
 		b.run, b.seq = newRun(), 0
+		if b.hist != nil {
+			b.hist.hole(b.run)
+		}
 	}
 }
 
@@ -550,7 +705,8 @@ func (b *broker) found(run uint64, f Found) {
 	if run != b.sourceRun || b.stopSource == nil {
 		return
 	}
-	tp, ts := traceOf(nil)
+	// An event a Source found has no request, so it starts a trace of its own.
+	tp, ts := serve.Trace(nil)
 	if _, err := b.publishLocked(tp, ts, source, f.Type, f.Subject, f.Data, f.Actor); err != nil {
 		fmt.Fprintf(b.log, "events: %s from the source was not sent: %v\n", f.Type, err)
 	}
@@ -593,16 +749,7 @@ func (b *broker) forgetLocked() {
 	b.endSource()
 	b.kept = nil
 	b.run, b.seq = newRun(), 0
-}
-
-// traceOf is the W3C trace context of the request, or a new one when it has none or it is not valid: every event carries traceparent (ADR-E6).
-func traceOf(r *http.Request) (string, string) {
-	// An event a Source found has no request, so it starts a trace of its own.
-	if r == nil {
-		r = &http.Request{Header: http.Header{}}
+	if b.hist != nil {
+		b.hist.hole(b.run)
 	}
-	if tp := r.Header.Get("traceparent"); trace.Valid(tp) {
-		return tp, r.Header.Get("tracestate")
-	}
-	return trace.New(), ""
 }

@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
+	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/mankit/v5/internal/mankitset"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -97,9 +100,10 @@ type List struct {
 }
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list),
-// the sets before it as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
+// in mankit/v6 and v7 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list),
+// the sets before v5 as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
 func (l List) ForMankit(set string) any {
-	if set != "v5" {
+	if !mankitset.HasV5(set) {
 		out := List{File: l.File, Rows: slices.Clone(l.Rows)}
 		for i, r := range out.Rows {
 			if r.Redacted && r.Value != "" {
@@ -115,6 +119,23 @@ func (l List) ForMankit(set string) any {
 			out.Rows[i].Value = &l.Rows[i].Value
 		}
 	}
+	if !mankitset.HasV6(set) {
+		return out
+	}
+	names := make([]string, len(l.Rows))
+	for i, r := range l.Rows {
+		names[i] = r.Key
+	}
+	groups, members := settings.Grouped(names)
+	grouped := make([]rowV5, 0, len(out.Rows))
+	for g, group := range groups {
+		for _, i := range members[g] {
+			r := out.Rows[i]
+			r.Group = group
+			grouped = append(grouped, r)
+		}
+	}
+	out.Rows = grouped
 	return out
 }
 
@@ -124,9 +145,10 @@ type listV5 struct {
 	Rows []rowV5 `json:"rows" yaml:"rows"`
 }
 
-// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it.
+// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it; mankit/v6 adds its Group.
 type rowV5 struct {
 	Key      string   `json:"key" yaml:"key"`
+	Group    string   `json:"group,omitempty" yaml:"group,omitempty"`
 	Value    *string  `json:"value,omitempty" yaml:"value,omitempty"`
 	Redacted bool     `json:"redacted" yaml:"redacted"`
 	Set      bool     `json:"set" yaml:"set"`
@@ -188,17 +210,40 @@ func setConfig(a serve.App, keys []settings.Key, d settings.Door, short string) 
 	return c
 }
 
-// printList prints rows as ListKind, or as an aligned table under the file's path.
+// printList prints rows as ListKind, or as an aligned table under the file's path, a heading line over each group of keys (settings.Group).
 func printList(w io.Writer, out serve.Printer, path string, rows []settings.Row) error {
 	return out.Print(w, "", ListKind, List{File: path, Rows: rows}, func(tw io.Writer) {
 		fmt.Fprintf(w, "file: %s\n", path)
-		fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tHELP")
-		for _, r := range rows {
+		cells := [][4]string{{"KEY", "VALUE", "SOURCE", "HELP"}}
+		names := make([]string, len(rows))
+		for i, r := range rows {
 			value := r.Value
 			if r.Redacted && value != "" {
 				value = settings.Hidden // a key named like a secret, as the v5 answer and the diagnostics report leave it out
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Key, value, r.Source, r.Help)
+			cells = append(cells, [4]string{"  " + r.Key, value, r.Source, r.Help})
+			names[i] = r.Key
+		}
+		var width [3]int
+		for _, c := range cells {
+			for i := range width {
+				width[i] = max(width[i], runewidth.StringWidth(c[i]))
+			}
+		}
+		line := func(c [4]string) {
+			s := ""
+			for i := range width {
+				s += runewidth.FillRight(c[i], width[i]) + "  "
+			}
+			fmt.Fprintln(tw, strings.TrimRight(s+c[3], " "))
+		}
+		line(cells[0])
+		groups, members := settings.Grouped(names)
+		for g, name := range groups {
+			fmt.Fprintln(tw, name)
+			for _, i := range members[g] {
+				line(cells[i+1])
+			}
 		}
 	})
 }

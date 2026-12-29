@@ -307,12 +307,15 @@ func write(w io.Writer, root, c *cobra.Command, info Info) {
 const actorHelp = "who runs a command, such as an agent's name; otherwise the git user, otherwise the system user; a name for the record, not a login"
 
 // writeEnvironment prints the variables every command of the app reads: NW_ACTOR, then the own variable (settings.Variable) of each writable setting the app reads through settings.Load (Key.Loaded), from the keys it gave diagnose.Use; only names and what they do, never a value.
+// They are grouped as config list groups their keys (settings.Group), a heading line over each group, NW_ACTOR under General.
 func writeEnvironment(w io.Writer, root *cobra.Command) {
 	a := diagnose.Used()
 	rows := [][2]string{{actor.Variable, actorHelp}}
+	names := []string{""}
 	for _, k := range a.Keys {
 		if !k.ReadOnly && k.Loaded {
 			rows = append(rows, [2]string{settings.Variable(a.IDOf(root), k.Name), k.Help})
+			names = append(names, k.Name)
 		}
 	}
 	width := 0
@@ -320,8 +323,12 @@ func writeEnvironment(w io.Writer, root *cobra.Command) {
 		width = max(width, runewidth.StringWidth(r[0]))
 	}
 	fmt.Fprint(w, "\nEnvironment:\n")
-	for _, r := range rows {
-		fmt.Fprintln(w, strings.TrimRight("  "+runewidth.FillRight(r[0], width)+"   "+r[1], " "))
+	groups, members := settings.Grouped(names)
+	for g, name := range groups {
+		fmt.Fprintln(w, "  "+name)
+		for _, i := range members[g] {
+			fmt.Fprintln(w, strings.TrimRight("    "+runewidth.FillRight(rows[i][0], width)+"   "+rows[i][1], " "))
+		}
 	}
 }
 

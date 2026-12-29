@@ -40,20 +40,20 @@ var (
 	places   = []string{"center", "top-center", "top-right", "bottom-right", "bottom-left"}
 )
 
-// Keys are the notify settings every app adds to its own, the one home of their defaults (contracts mankit/v5 app-config); notify.as.<word>.show for a new word is read by its name alone, as no list can hold every word.
-// The Undo after Arrange's place and time default to its kind's place and to notify.toast.time, which Undo resolves.
+// Keys are the notify settings every app adds to its own, their defaults read from the mankit/v7 schema (configdoc.MankitSchema), their one home; notify.as.<word>.show for a new word is read by its name alone, as no list can hold every word.
+// The Undo after Arrange's place and time default to its kind's place and to notify.toast.time, which Undo resolves: the schema names those x-defaults (notify-undo-place-by-kind, notify-undo-time-from-toast) and gives no value.
 var Keys = []settings.Key{
-	showKey(Question, KindQuestion),
-	showKey(Success, KindToast),
-	showKey(Info, KindToast),
-	showKey(Warning, KindStandard),
-	showKey(Error, KindStandard),
-	{Name: FallbackKey, Default: Warning, Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
-	placeKey(KindQuestion, "center"),
-	placeKey(KindToast, "bottom-right"),
-	{Name: TimeKey, Default: "10s", Help: "how long a toast stays before it leaves", Loaded: true, Check: checkTime},
-	placeKey(KindStandard, "bottom-right"),
-	{Name: UndoKindKey, Default: KindToast, Values: kinds, Help: "how the Undo after Arrange is shown", Loaded: true},
+	showKey(Question),
+	showKey(Success),
+	showKey(Info),
+	showKey(Warning),
+	showKey(Error),
+	{Name: FallbackKey, Default: configdoc.Default(FallbackKey), Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
+	placeKey(KindQuestion),
+	placeKey(KindToast),
+	{Name: TimeKey, Default: configdoc.Default(TimeKey), Help: "how long a toast stays before it leaves", Loaded: true, Check: checkTime},
+	placeKey(KindStandard),
+	{Name: UndoKindKey, Default: configdoc.Default(UndoKindKey), Values: kinds, Help: "how the Undo after Arrange is shown", Loaded: true},
 	{Name: UndoPlaceKey, Values: places, Help: "where the Undo after Arrange is shown; empty is the place of its kind, notify.<kind>.place", Loaded: true},
 	{Name: UndoTimeKey, Help: "how long the Undo after Arrange stays when it is a toast; empty is notify.toast.time", Loaded: true, Check: checkTime},
 }
@@ -77,12 +77,12 @@ func ShowKey(meaning string) string { return "notify.as." + meaning + ".show" }
 // PlaceKey is the key of where a kind shows, notify.<kind>.place.
 func PlaceKey(kind string) string { return "notify." + kind + ".place" }
 
-func showKey(meaning, kind string) settings.Key {
-	return settings.Key{Name: ShowKey(meaning), Default: kind, Values: kinds, Help: "how a message meant as " + meaning + " is shown", Loaded: true}
+func showKey(meaning string) settings.Key {
+	return settings.Key{Name: ShowKey(meaning), Default: configdoc.Default(ShowKey(meaning)), Values: kinds, Help: "how a message meant as " + meaning + " is shown", Loaded: true}
 }
 
-func placeKey(kind, place string) settings.Key {
-	return settings.Key{Name: PlaceKey(kind), Default: place, Values: places, Help: "where a " + kind + " is shown on the page", Loaded: true}
+func placeKey(kind string) settings.Key {
+	return settings.Key{Name: PlaceKey(kind), Default: configdoc.Default(PlaceKey(kind)), Values: places, Help: "where a " + kind + " is shown on the page", Loaded: true}
 }
 
 // checkTime is a duration key's Check: settings.Duration, the contracts' form above zero, refused with ADR-S21's reasons as the queue's keys are.
@@ -166,7 +166,7 @@ type Notices struct {
 	// Settings is the value in effect of a notify key (Keys, or notify.as.<word>.show), as the app reads them in G-STACK-19's order; "" or nil takes the default.
 	Settings func(key string) string
 	Log      *slog.Logger   // the app's logger (logs.New): every message shown is one line in it
-	Events   *features.List // the app's feature list, whose live events tell the page (events.Tell); nil tells none, and the event is built as events builds it all the same
+	Events   *features.List // the app's feature list, whose live events tell the page (events.TellEvent); nil tells none, and the event is built as events builds it all the same
 }
 
 // Show shows the person note from sender, such as a rule's name: the settings map its meaning to a display kind, and a meaning they do not map,
@@ -192,7 +192,7 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 	if trace.Of(ctx) == "" {
 		ctx = trace.With(ctx, trace.New())
 	}
-	e, _, err := events.Tell(ctx, n.Events, n.Product+"."+typ, "notice", data)
+	e, _, err := events.TellEvent(ctx, n.Events, events.Found{Type: n.Product + "." + typ, Subject: "notice", Data: data})
 	if err != nil {
 		return events.Event{}, err
 	}
