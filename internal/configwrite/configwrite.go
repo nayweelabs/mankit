@@ -326,7 +326,7 @@ func Verify(old, out []byte, key, value string) error {
 }
 
 // Full is out, the config edit made of old at path, written in full (G-CODE-9 bullet 3, D480): each key of spec root, the app's own app-config schema, gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old or holds in the nested form (queue: {wait: 30s}), so a key is never written twice.
-// root "" names no schema of the app's: only the edit is written, as mankit/v7 app-config is the part every app shares and each app closes spec with its own keys, so without the app's schema no key is known to be one it takes (designer refuses theme).
+// root "" names no schema of the app's: only the edit is written, as mankit/config/v1 is the part every app shares and each app closes spec with its own keys, so without the app's schema no key is known to be one it takes (designer refuses theme).
 // A text that is no config is given back as it is, for the writer's own check to refuse. So is a config that cannot hold a key added at its end, its keys in {braces} or its spec not its last part, or one that cannot take a default as written, such as after a "..." end or in an indented top mapping: only the edit is written, and the defaults come with the next write that can hold them (D480).
 func Full(root, path string, old, out []byte) ([]byte, error) {
 	var doc, was yaml.Node

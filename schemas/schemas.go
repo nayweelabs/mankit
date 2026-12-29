@@ -137,7 +137,7 @@ type set struct {
 	commands Commands
 }
 
-// load closes over every document's schema, the config's from door when it names one as naywee/<id>/config/v1 Config, refusing a document not in contracts' form, the kind Config in docs, a kind without exactly one Default, or a path contracts cannot close over, so a wrong one stops the app at start (G-CODE-8).
+// load closes over every document's schema, the config's from door when it names one as naywee/<id>/config/v1 Config, refusing a document not in contracts' form, a config/vN schema that does not build on mankit/config/v1 (configdoc.SharesMankit), the kind Config in docs, a kind without exactly one Default, or a path contracts cannot close over, so a wrong one stops the app at start (G-CODE-8).
 func load(id string, door settings.Door, docs Documents, commands Commands) (set, error) {
 	s := set{docs: map[Document]file{}, defaults: map[string]string{}, commands: commands}
 	add := func(d Document, e Entry, check func(string) ([]Problem, error)) error {
@@ -166,6 +166,9 @@ func load(id string, door settings.Door, docs Documents, commands Commands) (set
 		}
 	}
 	if door.Schema != "" {
+		if err := configdoc.SharesMankit(door.Schema); err != nil {
+			return set{}, fmt.Errorf("schemas: %w", err)
+		}
 		if err := add(Document{configdoc.APIVersion(id), configdoc.Kind}, Entry{Schema: door.Schema, Default: true}, door.Problems); err != nil {
 			return set{}, err
 		}

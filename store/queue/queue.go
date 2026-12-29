@@ -24,7 +24,7 @@ const (
 	ReasonTooLong            = engine.ReasonTooLong            // the app's own write held the turn past its limit
 )
 
-// The waits an app got when it set none, kept as v5 gave them; the queue reads queue.wait and queue.limit from contracts mankit/v7 app-config instead.
+// The waits an app got when it set none, kept as v5 gave them; the queue reads queue.wait and queue.limit from contracts mankit/config/v1 instead.
 const (
 	// DefaultWait was queue.wait's default.
 	//
