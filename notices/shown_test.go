@@ -691,6 +691,7 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 	for _, c := range []struct {
 		name, text, meaning, refused string // refused is the bracket the refusal names, "" when the note passes
 		undo                         bool
+		set                          map[string]string // the settings, set when nil
 	}{
 		{name: "a meaning", text: "[warning] Card is blocked", meaning: notices.Warning, refused: "[warning]"},
 		{name: "another meaning, after a space, in capitals", text: " [Error] Card is blocked", meaning: notices.Info, refused: "[Error]"},
@@ -700,8 +701,18 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		{name: "brackets later in the text", text: "Card [x] moved", meaning: notices.Info},
 		{name: "a bracket that is no known meaning", text: "[draft-7] Card moved", meaning: notices.Info},
 		{name: "a word no setting maps", text: "[later] Card moved", meaning: notices.Info},
+		{name: "the note's own meaning, unmapped", text: "[deploy] x", meaning: "deploy", refused: "[deploy]"},
+		{name: "only the bracket", text: "[warning]", meaning: notices.Info, refused: "[warning]"},
+		{name: "spaces in the bracket", text: "[ warning ] x", meaning: notices.Info, refused: "[ warning ]"},
+		{name: "after a zero width space", text: "\u200b[warning] x", meaning: notices.Info, refused: "[warning]"},
+		{name: "the fallback in effect, standard when nothing maps the fallback", text: "[standard] x", meaning: notices.Info, set: map[string]string{notices.ShowKey(notices.Warning): "nowhere"}, refused: "[standard]"},
+		{name: "an empty bracket", text: "[]", meaning: notices.Info},
+		{name: "an unclosed bracket", text: "[warning x", meaning: notices.Info},
 	} {
-		n, out := shop(set)
+		if c.set == nil {
+			c.set = set
+		}
+		n, out := shop(c.set)
 		var err error
 		if c.undo {
 			_, err = n.ShowUndo(context.Background(), sender, c.text)

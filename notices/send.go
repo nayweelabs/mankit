@@ -110,7 +110,7 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 		}
 		seen[c.Value] = true
 	}
-	if err := n.meaningInText(q.Text); err != nil {
+	if err := n.meaningInText(q.Text, q.Meaning); err != nil {
 		return "", events.Event{}, err
 	}
 	q.Kind = KindQuestion

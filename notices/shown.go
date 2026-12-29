@@ -207,7 +207,7 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 	case (note.Meaning == Question) != (len(note.Question) > 0):
 		return events.Event{}, problem.Fail(problem.TypeRefused, "out_of_range", "a notice carries a question exactly when its meaning is question")
 	}
-	if err := n.meaningInText(note.Text); err != nil {
+	if err := n.meaningInText(note.Text, note.Meaning); err != nil {
 		return events.Event{}, err
 	}
 	shown, fell := n.display(note)
@@ -222,12 +222,13 @@ func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Even
 	return n.Show(ctx, sender, Note{Text: text, Meaning: MeaningUndo})
 }
 
-// meaningInText refuses text that starts, after any space, with a meaning the module knows in brackets, in any case, such as "[warning] Card 12 is blocked" (ADR-N5):
+// meaningInText refuses text that starts, after any space or invisible format character (zero width, BOM, bidi marks), with a meaning the module knows in brackets,
+// in any case, such as "[warning] Card 12 is blocked" (ADR-N5):
 // a meaning written into the text hides a code in what a person reads, so a sender gives it as the meaning. The one home of the rule: Show checks it, so ShowUndo and Send's notices do, and Send's page question.
-// Known is the five meanings, undo, a word a notify.as.<word>.show sets and the fallback meaning in effect: meanings are open words (ADR-N5),
+// Known is the five meanings, undo, a word a notify.as.<word>.show sets, the fallback meaning in effect and the message's own meaning: meanings are open words (ADR-N5),
 // so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in the text.
-func (n Notices) meaningInText(text string) error {
-	rest, ok := strings.CutPrefix(strings.TrimLeftFunc(text, unicode.IsSpace), "[")
+func (n Notices) meaningInText(text, meaning string) error {
+	rest, ok := strings.CutPrefix(strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }), "[")
 	if !ok {
 		return nil
 	}
@@ -237,7 +238,7 @@ func (n Notices) meaningInText(text string) error {
 		return nil
 	}
 	fallback, _, _ := n.fallback()
-	if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && n.setting(ShowKey(word)) == "" {
+	if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
 		return nil
 	}
 	return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("a notice's text starts with %q: give the meaning as its meaning, not in the text", "["+inner+"]"))
