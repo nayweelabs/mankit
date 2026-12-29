@@ -169,12 +169,26 @@ type history struct {
 	entries []entry
 }
 
-// historyOf is the x-nw-default-history of each key of spec, at any depth, by its dotted name, as the schema at root gives it, read from files, each schema file's text by its address (contracts.Closure); the reader takes the notes as data, so mankit reads them here (contracts reader, x-nw- notes).
-// A schema before its $ref and its allOf, depth first, the first that names a key's history wins, as the reader reads defaults.
-func historyOf(root string, files map[string]json.RawMessage) (map[string]history, error) {
+// notes is what the schema at root notes about each key of spec, at any depth, by its dotted name: its x-nw-default-history and its x-nw-replaced, and the root's x-nw-removed map; the reader takes the notes as data, so mankit reads them here (contracts reader, x-nw- notes).
+type notes struct {
+	history  map[string]history
+	replaced map[string]replaced
+	removed  map[string]Removed
+}
+
+// replaced is a key's path in spec and the key its x-nw-replaced note names in its place ({ by }).
+type replaced struct {
+	path []string
+	by   string
+}
+
+// notesOf is the notes of the schema at root, read from files, each schema file's text by its address (contracts.Closure).
+// A schema before its $ref and its allOf, depth first, the first that names a key's note wins, as the reader reads defaults.
+// x-nw-removed is read from the top of the root's file and of each file it reaches, as an app's config builds on mankit/config/vN, whose map notes the shared keys it drops (D887); the root's note on a key wins. Each note is { by, in }, as contracts' check keeps it.
+func notesOf(root string, files map[string]json.RawMessage) (notes, error) {
 	w, top, err := walk(root, files)
 	if err != nil {
-		return nil, err
+		return notes{}, err
 	}
 	var specs []place
 	if err := w.each(top, func(p place) {
@@ -184,19 +198,78 @@ func historyOf(root string, files map[string]json.RawMessage) (map[string]histor
 			}
 		}
 	}); err != nil {
-		return nil, err
+		return notes{}, err
 	}
-	out := map[string]history{}
-	for _, s := range specs {
-		if err := w.keys(s, nil, map[uintptr]bool{}, out); err != nil {
-			return nil, err
+	out := notes{history: map[string]history{}, replaced: map[string]replaced{}, removed: map[string]Removed{}}
+	visit := func(file string, full []string, prop map[string]any) error {
+		name := strings.Join(full, ".")
+		if list, ok := prop["x-nw-default-history"].([]any); ok {
+			if _, done := out.history[name]; !done {
+				entries, err := entriesOf(list)
+				if err != nil {
+					return fmt.Errorf("%s: %s x-nw-default-history: %w", file, name, err)
+				}
+				out.history[name] = history{full, entries}
+			}
 		}
+		if note, ok := prop["x-nw-replaced"]; ok {
+			if _, done := out.replaced[name]; !done {
+				m, _ := note.(map[string]any)
+				by, _ := m["by"].(string)
+				if by == "" {
+					return fmt.Errorf("%s: %s x-nw-replaced: %v is not { by } with a key", file, name, note)
+				}
+				out.replaced[name] = replaced{full, by}
+			}
+		}
+		return nil
+	}
+	for _, s := range specs {
+		if err := w.keys(s, nil, map[uintptr]bool{}, visit); err != nil {
+			return notes{}, err
+		}
+	}
+	w.seen = map[uintptr]bool{}
+	var bad error
+	if err := w.each(top, func(p place) {
+		v, ok := p.node["x-nw-removed"]
+		if !ok || bad != nil || !isRoot(w.docs[p.file], p.node) {
+			return
+		}
+		m, ok := v.(map[string]any)
+		if !ok {
+			bad = fmt.Errorf("%s: x-nw-removed: %v is not a map of dropped keys", p.file, v)
+			return
+		}
+		for key, v := range m {
+			note, _ := v.(map[string]any)
+			by, _ := note["by"].(string)
+			in, _ := note["in"].(string)
+			if by == "" || in == "" {
+				bad = fmt.Errorf("%s: x-nw-removed %s: %v is not { by, in }", p.file, key, v)
+				return
+			}
+			if _, done := out.removed[key]; !done {
+				out.removed[key] = Removed{Key: key, By: by, In: in}
+			}
+		}
+	}); err != nil {
+		return notes{}, err
+	}
+	if bad != nil {
+		return notes{}, bad
 	}
 	return out, nil
 }
 
-// keys adds to out the history of each key of the object schema p, whose path in spec is path, and of the keys under each; above is the objects on the way to p, so a schema that names itself ends.
-func (w walker) keys(p place, path []string, above map[uintptr]bool, out map[string]history) error {
+// isRoot reports whether node is doc, a schema file's top object.
+func isRoot(doc any, node map[string]any) bool {
+	m, ok := doc.(map[string]any)
+	return ok && reflect.ValueOf(m).Pointer() == reflect.ValueOf(node).Pointer()
+}
+
+// keys calls visit on each key of the object schema p, whose path in spec is path, and on the keys under each, with the file it is in, its path and its schema; above is the objects on the way to p, so a schema that names itself ends.
+func (w walker) keys(p place, path []string, above map[uintptr]bool, visit func(file string, full []string, prop map[string]any) error) error {
 	id := reflect.ValueOf(p.node).Pointer()
 	if above[id] {
 		return nil
@@ -215,15 +288,8 @@ func (w walker) keys(p place, path []string, above map[uintptr]bool, out map[str
 				continue
 			}
 			full := append(slices.Clip(path), key)
-			name := strings.Join(full, ".")
-			if list, ok := prop["x-nw-default-history"].([]any); ok {
-				if _, done := out[name]; !done {
-					entries, err := entriesOf(list)
-					if err != nil && bad == nil {
-						bad = fmt.Errorf("%s: %s x-nw-default-history: %w", q.file, name, err)
-					}
-					out[name] = history{full, entries}
-				}
+			if err := visit(q.file, full, prop); err != nil && bad == nil {
+				bad = err
 			}
 			subs, names = append(subs, place{q.file, prop}), append(names, full)
 		}
@@ -234,7 +300,7 @@ func (w walker) keys(p place, path []string, above map[uintptr]bool, out map[str
 		return bad
 	}
 	for i, sub := range subs {
-		if err := w.keys(sub, names[i], above, out); err != nil {
+		if err := w.keys(sub, names[i], above, visit); err != nil {
 			return err
 		}
 	}

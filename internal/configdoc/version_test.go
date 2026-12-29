@@ -13,13 +13,32 @@ import (
 // acme is the invented schema of testdata/acme-config.schema.json, read as schemaOf reads a contracts one.
 func acme(t *testing.T) string {
 	t.Helper()
-	const root = "test/acme/config/v1"
-	text, err := os.ReadFile("testdata/acme-config.schema.json")
-	if err != nil {
-		t.Fatal(err)
+	return testSchema(t, "v1", "testdata/acme-config.schema.json")
+}
+
+// testSchema is the invented acme/config/<major> schema in file, with the files it reaches, read as schemaOf reads a contracts one, by its root; each file's address is its $id.
+func testSchema(t *testing.T, major, file string, reached ...string) string {
+	t.Helper()
+	root := "test/acme/config/" + major
+	files := map[string]json.RawMessage{}
+	var address string
+	for _, f := range append([]string{file}, reached...) {
+		text, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id struct {
+			ID string `json:"$id"`
+		}
+		if err := json.Unmarshal(text, &id); err != nil {
+			t.Fatal(err)
+		}
+		if address == "" {
+			address = id.ID
+		}
+		files[id.ID] = text
 	}
-	const address = "https://schemas.example.test/acme/config/v1/config.schema.json"
-	s, err := newSchema(address, map[string]json.RawMessage{address: text})
+	s, err := newSchema(address, files)
 	if err != nil {
 		t.Fatal(err)
 	}
