@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -159,7 +160,7 @@ func (a App) mcpRunner(site Site, chosen string, given, names []string) (runner,
 	if err != nil {
 		return runner{}, fmt.Errorf("cannot find this binary to run its commands: %w", err)
 	}
-	return runner{app: a, site: site, exe: exe, contract: chosen, given: given, givenNames: names}, nil
+	return runner{app: a, site: site, exe: exe, contract: chosen, given: given, givenNames: names, tree: &sync.Mutex{}}, nil
 }
 
 // mcpServer is the MCP server of the commands the routes in all name, each a tool of the command root has, saying changes of a tool that changes data.
@@ -238,7 +239,9 @@ func (a App) mcpHTTP(root *cobra.Command, all []mounted, r runner) http.Handler 
 			WriteError(w, req, StatusOf(err), err)
 			return
 		}
+		r.tree.Lock()
 		server, err := a.mcpServer(root, all, r, takesTheToken)
+		r.tree.Unlock()
 		if err != nil {
 			WriteError(w, req, http.StatusInternalServerError, err)
 			return
@@ -498,6 +501,7 @@ type runner struct {
 	givenNames []string      // their names, which a tool cannot set
 	remote     bool          // over /mcp: no command of the machine, and only the flags the HTTP route takes too (RemoteFlag)
 	slots      chan struct{} // over /mcp: one for each call that runs now
+	tree       *sync.Mutex   // held while the command tree is read: cobra writes as it finds a command and lists its flags, and calls and /mcp requests run at once
 }
 
 func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
@@ -519,14 +523,17 @@ func (r runner) handler(sc servedCommand, c *cobra.Command) mcp.ToolHandler {
 				return r.failed(problem.Fail(problem.TypeFailed, ReasonBusy, "too many tool calls are running; try again in a moment")), nil
 			}
 		}
+		r.tree.Lock()
 		flags, args, stdin, err := wordsOf(c, req.Params.Arguments, r.givenNames, r.remote)
+		changes := err == nil && changesOf(sc, c, r.givenNames, r.remote)
+		r.tree.Unlock()
 		if err != nil {
 			return r.failed(err), nil
 		}
 		// Every flag before --, so no word of args is read as one, and none after it as a word.
 		argv := append(strings.Fields(sc.name), r.given...)
 		argv = append(argv, "--"+outputFlag+"=json", "--"+contractFlag+"="+r.contract)
-		if changesOf(sc, c, r.givenNames, r.remote) && takesYes {
+		if changes && takesYes {
 			argv = append(argv, "--yes")
 		}
 		argv = append(argv, flags...)

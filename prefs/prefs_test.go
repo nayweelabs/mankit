@@ -16,7 +16,6 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/internal/configdoc/configdoctest"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
@@ -119,7 +118,7 @@ func TestRememberSavesNeverInTheAppsConfig(t *testing.T) {
 	if asked != ask.YesNo {
 		t.Fatalf("asked in %q, want the default yes-no", asked)
 	}
-	if got := readFile(t, config); got != configdoctest.InFull(inForm(t, "confirm:\n  delete: never\n")) {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: never\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 }
@@ -151,7 +150,7 @@ func TestAskDoneKeepsNeverAskAgainOnlyOnceTheChangeWorks(t *testing.T) {
 		t.Fatalf("asked in %q after the failed change, want the question still on (yes-no)", asked)
 	}
 	done(nil)
-	if got := readFile(t, config); got != configdoctest.InFull(inForm(t, "confirm:\n  edit: never\n")) {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  edit: never\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 }
@@ -312,7 +311,7 @@ func TestSetConfigWritesTheAppsConfig(t *testing.T) {
 	if out, err := cli(t, config, "config", "set", "confirm.delete", "name", "--yes"); err != nil || !strings.Contains(out, "confirm.delete") && strings.Contains(out, "name") {
 		t.Fatalf("set: %v\n%s", err, out)
 	}
-	if got := readFile(t, config); got != configdoctest.InFull(inForm(t, "confirm:\n  delete: name\n")) {
+	if got := readFile(t, config); got != inForm(t, "confirm:\n  delete: name\n") {
 		t.Fatalf("app config:\n%s", got)
 	}
 	if _, err := cli(t, config, "config", "set", "confirm.delete", UseDefault, "-y"); err != nil {
@@ -423,7 +422,7 @@ func TestAskerRememberWritesThroughTheDoor(t *testing.T) {
 	if err := k.Remember(ask.Delete); err != nil {
 		t.Fatal(err)
 	}
-	want := configdoctest.InFull(inForm(t, "confirm:\n  delete: never\n"))
+	want := inForm(t, "confirm:\n  delete: never\n")
 	if got := readFile(t, config); got != want {
 		t.Fatalf("app config:\n%s", got)
 	}
@@ -432,7 +431,7 @@ func TestAskerRememberWritesThroughTheDoor(t *testing.T) {
 	}
 }
 
-// Remember through the door leaves the same file as ask.Remember, which writes without it: both write the config in full (G-CODE-9).
+// Remember through the door leaves the same file as ask.Remember, which writes without it.
 func TestAskerRememberLeavesWhatAskRememberLeaves(t *testing.T) {
 	config := sandbox(t)
 	start := inForm(t, "confirm:\n  create: name\n")
@@ -448,9 +447,6 @@ func TestAskerRememberLeavesWhatAskRememberLeaves(t *testing.T) {
 	}
 	if got, want := readFile(t, config), readFile(t, plain); got != want {
 		t.Fatalf("Asker.Remember left:\n%s\nask.Remember left:\n%s", got, want)
-	}
-	if got := readFile(t, plain); got != configdoctest.InFull(got) {
-		t.Fatalf("ask.Remember did not write the config in full:\n%s", got)
 	}
 }
 

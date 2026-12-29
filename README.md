@@ -45,27 +45,33 @@ three, instead of being made three times.
 
 ## Settings
 
-`config.yaml` is the one file of each app a person edits: a Resource,
-contracts mankit/v3 app-config; a bare one is moved into `spec` once
-(`configdoc.Wrap`). `settings` lists its
-keys, with the value in the file or the default, and changes one key at a
-time: a value the key does not allow is refused, naming the allowed ones, and
-an empty value puts the key back to its default. The file is read through
-contracts' shared reader (`reader`, contracts v2.43.1), so a key it does not
-set reads as contracts mankit/v7 app-config's default, the one home of
+`config.yaml` is the one file of each app a person edits: a Resource, contracts
+mankit/v3 app-config; a bare one is moved into `spec` once (`configdoc.Wrap`).
+`settings` lists its keys, with the value in the file or the default, and
+changes one key at a time: a value the key does not allow is refused, naming the
+allowed ones, and an empty value puts the key back to its default. The file is
+read through contracts' shared reader (`reader`, contracts v2.43.1), so a key it
+does not set reads as contracts mankit/v7 app-config's default, the one home of
 mankit's defaults (`internal/configdoc`). A set (`settings.Set`, `ask.Set`,
-`ask.Remember`, and through `Door.Edit` the features store and the prefs
-confirm set) changes that key's line and writes the file in full
-(`internal/configwrite`): each of mankit's keys the file does not hold is added
-at its end with its default (G-CODE-9); every other byte stays as it was. On a
-file whose keys are in `{braces}`, whose `spec` is not last, that ends in
-`...`, or whose top mapping is indented, or any file where a default cannot be
-written, a set changes only its key, and the defaults come with a later write
-that can hold them (D480). A set to what the key already reads as writes
-nothing. A whole-file write (`config apply`, the editor's `PUT`) keeps the
-user's text as written; only a set writes in full. A value a set cannot change
-in place (a block, a list, an anchor, a key written twice, a second document)
-is refused, to be changed by hand.
+`ask.Remember`, and through `Door.Edit` the features store and the prefs confirm
+set) changes that key's line; through a door that names the app's own app-config
+`Schema`, it writes the file in full (`internal/configwrite`): each key that
+schema takes and the file does not hold is added at its end with its default,
+once, never beside the same key in the nested form, such as `queue: {wait: 30s}`
+(G-CODE-9); every other byte stays as it was. A set that names no schema of the
+app's (`settings.Set`, `ask.Set`, `ask.Remember`, a door with no `Schema`)
+writes its key alone: each app closes `spec` with its own keys, so a key of
+mankit's is not known to be one it takes (Designer refuses `theme`). A key
+written twice reads as its first. On a file whose keys are in `{braces}`, whose
+`spec` is not last, that ends in `...`, or whose top mapping is indented, or any
+file where a default cannot be written, a set changes only its key, and the
+defaults come with a later write that can hold them (D480). A set to what the
+key already reads as writes nothing, save, with no `Schema`, a set to a default
+the file does not write, which writes the key. A whole-file write
+(`config apply`, the editor's `PUT`) keeps the user's text as written; only a
+set writes in full. A value a set cannot change in place (a block, a list, an
+anchor, a key written twice or nested, a second document) is refused, to be
+changed by hand.
 
 Every write of mankit's own goes through the store (ADR-S22), like every app's:
 `config.yaml` (`settings.Set`, `ask.Set`, `usercmd`), the split's width, the
@@ -319,8 +325,8 @@ The style lives in the app's own config only, as `confirm: {delete: name, move: 
 `ask.Load(path)` reads it, `ask.Set(path, type, style)` writes one type (`""`
 puts it back to its default) and `ask.Remember(path, type)` saves `never` after
 "Remember my answer" (`prefs.Asker.Remember` saves it through the app's config
-door instead); each keeps the rest of the file and writes it in full, as a
-set does. `<app> config set
+door instead); each keeps the rest of the file and writes the style alone, as a
+set that names no schema does. `<app> config set
 confirm.delete never` does the same from the command line and refuses a style
 that is not one of the three.
 

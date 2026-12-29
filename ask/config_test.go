@@ -104,3 +104,21 @@ func TestLoadTextReadsTheStylesAndNamesTheLine(t *testing.T) {
 		}
 	}
 }
+
+// Set, with no door and so no schema of the app's, writes the style alone: it never adds a key the app may refuse, as Designer refuses theme.
+func TestSetAddsNoKeyTheAppMayRefuse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "designer", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const text = "apiVersion: naywee/designer/config/v1\nkind: Config\nmetadata:\n  id: designer\nspec:\n  queue.wait: 30s\n"
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask.Set(path, ask.Edit, ask.Never); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != text+"  confirm:\n    edit: never\n" {
+		t.Fatalf("wrote more than the style:\n%s", b)
+	}
+}
