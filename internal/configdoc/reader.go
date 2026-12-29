@@ -17,11 +17,11 @@ import (
 // MankitSchema is the schema of mankit's own keys, contracts mankit/config/v1: the one place its defaults are read from, through the shared contracts reader (G-CODE-9), so mankit keeps none of its own.
 const MankitSchema = "mankit/config/v1/config.schema.json"
 
-// schema is the reader of one schema and each spec key's x-nw-default-history (historyOf); mu keeps its calls one at a time, as a reader.Schema fills its caches as it reads, so the readers of other schemas never wait on it.
+// schema is the reader of one schema and its notes on each spec key (notesOf); mu keeps its calls one at a time, as a reader.Schema fills its caches as it reads, so the readers of other schemas never wait on it.
 type schema struct {
-	mu      sync.Mutex
-	r       *reader.Schema
-	history map[string]history
+	mu    sync.Mutex
+	r     *reader.Schema
+	notes notes
 }
 
 // newSchema is the schema at root, read from files, each schema file's text by its address, as contracts.Closure gives them.
@@ -30,11 +30,11 @@ func newSchema(root string, files map[string]json.RawMessage) (*schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	h, err := historyOf(root, files)
+	n, err := notesOf(root, files)
 	if err != nil {
 		return nil, err
 	}
-	return &schema{r: r, history: h}, nil
+	return &schema{r: r, notes: n}, nil
 }
 
 // schemas is each schema the reader has read, by its contracts path; loading keeps their loads one at a time.
@@ -93,7 +93,7 @@ func (s *schema) olden(r reading) map[string]old {
 	if !r.file {
 		return out
 	}
-	for name, h := range s.history {
+	for name, h := range s.notes.history {
 		if setIn(r.spec, h.path) || under(r.spec, h.path) == nil {
 			continue // set, or under no object the file holds, where the reader gives no default either
 		}
@@ -112,19 +112,27 @@ type old struct {
 
 // setIn reports whether m, keys as written, sets the key of parts with a value, its first parts joined as one key and the rest under it, in any form: flat (serve.port: 1), nested (serve: {port: 1}) or mixed; a key written empty (null) is not set.
 func setIn(m map[string]any, parts []string) bool {
+	_, ok := valueIn(m, parts)
+	return ok
+}
+
+// valueIn is the value m, keys as written, sets the key of parts to, in any form, as setIn finds it; ok is false when it is not set.
+func valueIn(m map[string]any, parts []string) (any, bool) {
 	for i := 1; i <= len(parts); i++ {
 		v, ok := m[strings.Join(parts[:i], ".")]
 		switch {
 		case !ok || v == nil:
 		case i == len(parts):
-			return true
+			return v, true
 		default:
-			if sub, isMap := v.(map[string]any); isMap && setIn(sub, parts[i:]) {
-				return true
+			if sub, isMap := v.(map[string]any); isMap {
+				if v, ok := valueIn(sub, parts[i:]); ok {
+					return v, true
+				}
 			}
 		}
 	}
-	return false
+	return nil, false
 }
 
 // under is the object of spec that holds the key of path, nil when one above it is missing or no object, such as one written null: the reader fills no default inside an object the file leaves out, and one written null is left out or, where null has a meaning, no object (contracts reader, Value and Empty keys).
@@ -334,6 +342,18 @@ func Filled(root, id string, doc *yaml.Node) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	spec, err := s.today(r)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range s.olden(r) {
+		put(spec, o.path, o.value)
+	}
+	return spec, nil
+}
+
+// today is the spec of r as the reader fills it: each missing key given today's default, before olden gives a never-set key its version's.
+func (s *schema) today(r reading) (map[string]any, error) {
 	b, err := s.r.Fill(r.thing, nil, reader.Around{})
 	if err != nil {
 		return nil, err
@@ -348,9 +368,6 @@ func Filled(root, id string, doc *yaml.Node) (map[string]any, error) {
 	}
 	if out.Spec == nil {
 		out.Spec = map[string]any{}
-	}
-	for _, o := range s.olden(r) {
-		put(out.Spec, o.path, o.value)
 	}
 	return out.Spec, nil
 }
