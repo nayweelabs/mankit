@@ -51,6 +51,25 @@ func resource(contracts, spec string) string {
 	return "apiVersion: naywee/acme/config/v1\nkind: Config\n" + meta + "spec:\n" + spec
 }
 
+// Register takes only a root under test/, so a test never replaces a contracts schema; any other root is refused in one line.
+func TestRegisterTakesOnlyATestRoot(t *testing.T) {
+	text, err := os.ReadFile("testdata/acme-config.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{MankitSchema, "acme/config/v1", "", "tests/acme/config/v1"} {
+		if err := Register(root, text); err == nil || !strings.Contains(err.Error(), "only a test schema, under test/") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%q: %v", root, err)
+		}
+	}
+	if _, err := schemaOf(MankitSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := Register("test/register/config/v1", text); err != nil {
+		t.Errorf("a test root: %v", err)
+	}
+}
+
 // mankit's own keys are read from contracts mankit/config/v1, the schema every app's config/v1 shares.
 func TestMankitKeysAreReadFromConfigV1(t *testing.T) {
 	if MankitSchema != "mankit/config/v1/config.schema.json" {

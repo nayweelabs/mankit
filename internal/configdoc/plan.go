@@ -2,6 +2,7 @@ package configdoc
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -19,6 +20,8 @@ type Moves struct {
 	Newer bool
 	// Defaults is each key the file never sets whose default changed since From: migrate asks whether to keep the old one (D884, D890).
 	Defaults []Changed
+	// Kept is each key the file sets whose default changed since From: migrate never touches it, and its report lists it as "Kept, you set them" (D901).
+	Kept []Kept
 	// Asked is each key the file sets whose value a new major's upgrade step would change: migrate asks, the step's suggestion preselected (D904).
 	Asked []Ask
 	// Renames is each key the file sets that its schema marks x-nw-replaced: it moves to By, its value kept, with no question (D904), unless By is set to another value too (Conflict).
@@ -32,6 +35,13 @@ type Changed struct {
 	Key      string
 	Path     []string
 	Old, New any
+}
+
+// Kept is a key the file sets, at Path, whose default changed since the file's version: Value is the file's, New today's default.
+type Kept struct {
+	Key        string
+	Path       []string
+	Value, New any
 }
 
 // Ask is a key the file sets, at Path, whose value a new major's upgrade step would change: Value is the file's, Suggested the step's.
@@ -57,7 +67,7 @@ type Removed struct {
 	Value       any
 }
 
-// UpToDate reports whether m holds nothing to do: config check says "settings up to date", and migrate changes nothing, not even metadata.contracts.
+// UpToDate reports whether m holds nothing to do: config check says "settings up to date", and migrate changes nothing, not even metadata.contracts. Kept is no work: migrate never touches it.
 func (m Moves) UpToDate() bool {
 	return !m.Newer && len(m.Defaults) == 0 && len(m.Asked) == 0 && len(m.Renames) == 0 && len(m.Removals) == 0
 }
@@ -99,6 +109,23 @@ func Plan(root, id string, doc *yaml.Node) (Moves, error) {
 			m.Defaults = append(m.Defaults, Changed{Key: name, Path: o.path, Old: o.value, New: now})
 		}
 	}
+	for name, h := range s.notes.history {
+		v, set := valueIn(r.spec, h.path)
+		if !set {
+			continue
+		}
+		then, changed := was(h.entries, r.at, r.has)
+		if !changed {
+			continue
+		}
+		now, err := s.defaultOf(id, h.path)
+		if err != nil {
+			return Moves{}, err
+		}
+		if !sameValue(then, now) {
+			m.Kept = append(m.Kept, Kept{Key: name, Path: h.path, Value: v, New: now})
+		}
+	}
 	// Asked: filled by a new major's upgrade step (CT-RULE-3); config/v1 has none.
 	for name, n := range s.notes.replaced {
 		v, ok := valueIn(r.spec, n.path)
@@ -118,7 +145,34 @@ func Plan(root, id string, doc *yaml.Node) (Moves, error) {
 		}
 	}
 	slices.SortFunc(m.Defaults, func(a, b Changed) int { return cmp.Compare(a.Key, b.Key) })
+	slices.SortFunc(m.Kept, func(a, b Kept) int { return cmp.Compare(a.Key, b.Key) })
 	slices.SortFunc(m.Renames, func(a, b Rename) int { return cmp.Compare(a.Key, b.Key) })
 	slices.SortFunc(m.Removals, func(a, b Removed) int { return cmp.Compare(a.Key, b.Key) })
 	return m, nil
+}
+
+// defaultOf is today's default of the key at path in the config doc of the app id, as the reader gives it to a file that holds only the objects above the key; nil when it has none.
+func (s *schema) defaultOf(id string, path []string) (any, error) {
+	spec := map[string]any{}
+	holder := spec
+	for _, p := range path[:len(path)-1] {
+		sub := map[string]any{}
+		holder[p], holder = sub, sub
+	}
+	doc := map[string]any{"kind": Kind, "spec": spec}
+	if id != "" {
+		doc["apiVersion"], doc["metadata"] = APIVersion(id), map[string]any{"id": id}
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	today, err := s.today(reading{thing: b})
+	if err != nil {
+		return nil, err
+	}
+	if holder := under(today, path); holder != nil {
+		return holder[path[len(path)-1]], nil
+	}
+	return nil, nil
 }

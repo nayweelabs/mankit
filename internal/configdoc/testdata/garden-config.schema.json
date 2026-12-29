@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.test/garden/config/v1/config.schema.json",
+  "description": "An invented app's config/v1 for the contracts mankit/config/v1 sample's app, garden: theme's default changed once (2.44.0 dawn, now nord), so the sample without its theme has one default to ask about.",
+  "type": "object",
+  "properties": {
+    "apiVersion": { "const": "naywee/garden/config/v1" },
+    "kind": { "const": "Config" },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "contracts": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": "string",
+          "default": "nord",
+          "x-nw-default-history": [{ "version": "2.44.0", "value": "dawn" }]
+        }
+      }
+    }
+  }
+}
