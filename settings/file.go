@@ -55,7 +55,7 @@ type Put struct {
 type Door struct {
 	Path func() string // the app's config.yaml, as AddTo takes it; "" is no config folder
 	Keys []Key         // the app's keys (Keys); a Secret one is shown Hidden
-	// Schema is the contracts path of the config's schema, such as mankit/v3/app-config.schema.json: a write it refuses is refused at every problem's line (Problems), and the schemas routes check the config against it, and a set writes the config in full by it, adding only the keys it takes (configwrite.Full); "" checks against none and a set writes its key alone.
+	// Schema is the contracts path of the config's schema, such as designer/config/v1/config.schema.json: an app names its <app>/config/vN schema, and mankit's shared keys come from mankit/config/v1, which that schema must build on or the app does not start (configdoc.SharesMankit). A write it refuses is refused at every problem's line (Problems), and the schemas routes check the config against it, and a set writes the config in full by it, adding only the keys it takes (configwrite.Full); "" checks against none and a set writes its key alone.
 	Schema string
 	// Check is the app's own reading of a whole config, text as it would be written; nil checks it is YAML with keys at the top, which mankit checks first anyway.
 	// A *problem.Problem it gives keeps its type and reason; any other error is refused, pointing at the file and at the line its message names ("line 3: …"). Either way no secret value shows in it.
@@ -183,6 +183,14 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if err != nil {
 			return nil, err
 		}
+		if err := configdoc.Unchanged(path, body, full); err != nil {
+			return nil, err
+		}
+		if !there {
+			if full, err = d.created(path, full); err != nil {
+				return nil, err
+			}
+		}
 		return append([]byte{}, full...), nil
 	})
 }
@@ -206,8 +214,28 @@ func (d Door) Edit(edit func(old []byte, there bool) ([]byte, error)) error {
 				return nil, refusedAt(path, err, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
 			}
 		}
+		if !there {
+			if out, err = d.created(path, out); err != nil {
+				return nil, err
+			}
+		}
+		if err := configdoc.Unchanged(path, old, out); err != nil {
+			return nil, err
+		}
 		return d.checkWhole(path, out, false, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
 	})
+}
+
+// created is out, a config.yaml the door creates at path where no file was, named at this build's version when the door's Schema takes metadata.contracts (configdoc.Created), so it reads today's defaults; a Schema that cannot be read is refused in one line (G-CODE-8).
+func (d Door) created(path string, out []byte) ([]byte, error) {
+	takes, err := configdoc.TakesContracts(d.Schema)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if !takes {
+		return out, nil
+	}
+	return configdoc.Created(out), nil
 }
 
 // checkWhole is text, a whole config about to be written at path, as it is written, or its refusal: the one check of every write of the door.

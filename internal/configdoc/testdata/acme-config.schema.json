@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.test/acme/config/v1/config.schema.json",
+  "description": "An invented app's config/v1: size's default changed twice (2.40.0 small, 2.44.0 medium, now large), shape's never, serve.port's once (2.42.0 7070, now 8080).",
+  "type": "object",
+  "properties": {
+    "apiVersion": { "const": "naywee/acme/config/v1" },
+    "kind": { "const": "Config" },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "contracts": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+      }
+    },
+    "spec": { "$ref": "#/$defs/spec" }
+  },
+  "$defs": {
+    "spec": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "enum": ["small", "medium", "large"],
+          "default": "large",
+          "x-nw-default-history": [
+            { "version": "2.44.0", "value": "medium" },
+            { "version": "2.40.0", "value": "small" }
+          ]
+        },
+        "shape": { "type": "string", "default": "round" },
+        "serve": {
+          "type": "object",
+          "properties": {
+            "port": {
+              "type": "integer",
+              "default": 8080,
+              "x-nw-default-history": [{ "version": "2.42.0", "value": 7070 }]
+            }
+          }
+        }
+      }
+    }
+  }
+}
