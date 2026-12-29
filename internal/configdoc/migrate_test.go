@@ -71,6 +71,24 @@ func TestMigratedWritesTheAnswersSoFar(t *testing.T) {
 	}
 }
 
+// A plan with an upgrade step's question (Asked) is never done, as Answers holds no answer to it: the answers are written and nothing is stamped.
+func TestMigratedNeverStampsWithAnAskedQuestion(t *testing.T) {
+	release2440(t)
+	text := resource("", "  serve:\n    browser: firefox\n")
+	m, err := Plan(acme(t), "acme", docOf(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Asked = []Ask{{Path: []string{"shape"}, Value: "round", Suggested: "square"}}
+	out, err := Migrated(acmePath, []byte(text), m, Answers{Keep: map[string]bool{"size": true, "serve.port": true}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := resource("", "  serve:\n    browser: firefox\n    port: 7070\n  size: small\n"); string(out) != want {
+		t.Errorf("%s\nwant:\n%s", out, want)
+	}
+}
+
 // A key the file sets is never asked about and never touched, even when Keep names it (D901).
 func TestMigratedNeverTouchesASetKey(t *testing.T) {
 	release2440(t)

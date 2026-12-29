@@ -39,9 +39,6 @@ const (
 // byYes is why a value --yes chose is in the report's "Changed for you, check" (D905, M4).
 const byYes = "--yes took the suggested option"
 
-// upToDate is what migrate says when it has nothing to do, and writes nothing.
-const upToDate = "settings up to date"
-
 // migrateConfig is `config migrate`, through d: it moves config.yaml to this build's contracts release, as configdoc.Plan plans it for d's Schema, asking about each changed default (ask.Choose), and keeps a report (settings/report); short is unused, as it prints only words.
 func migrateConfig(a serve.App, _ []settings.Key, d settings.Door, _ string) *cobra.Command {
 	c := &cobra.Command{
@@ -83,7 +80,7 @@ func migrate(cmd *cobra.Command, a serve.App, d settings.Door, stamp bool, plan 
 		return err
 	}
 	if len(bytes.TrimSpace(before)) == 0 {
-		fmt.Fprintln(out, upToDate) // no file, or an empty one, reads today's defaults
+		fmt.Fprintln(out, UpToDate) // no file, or an empty one, reads today's defaults
 		return nil
 	}
 	var doc yaml.Node
@@ -98,7 +95,7 @@ func migrate(cmd *cobra.Command, a serve.App, d settings.Door, stamp bool, plan 
 		return err // before UpToDate: a build with no release cannot tell whether the file is up to date
 	}
 	if m.UpToDate() {
-		fmt.Fprintln(out, upToDate)
+		fmt.Fprintln(out, UpToDate)
 		return nil
 	}
 	answers, r, next := answer(cmd, a, d.Keys, m)
@@ -121,7 +118,7 @@ func migrate(cmd *cobra.Command, a serve.App, d settings.Door, stamp bool, plan 
 	}
 	folder, err := report.Write(cmd.Context(), store.App{ID: a.ID, Command: a.Command, Version: a.Version}, r, before)
 	if err != nil {
-		return fmt.Errorf("%s was migrated, but its report was not kept: %w", path, err)
+		return errors.Join(fmt.Errorf("%s was migrated, but its report was not kept: %w", path, err), next) // next, a partial run's question, is kept
 	}
 	fmt.Fprint(out, r.Text())
 	if folder != "" {

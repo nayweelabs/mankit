@@ -45,7 +45,8 @@ func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte,
 		return nil, err
 	}
 	done := !slices.ContainsFunc(m.Defaults, func(c Changed) bool { _, ok := a.Keep[c.Key]; return !ok }) &&
-		!slices.ContainsFunc(m.Renames, func(r Rename) bool { _, ok := a.OldKey[r.Key]; return r.Conflict && !ok })
+		!slices.ContainsFunc(m.Renames, func(r Rename) bool { _, ok := a.OldKey[r.Key]; return r.Conflict && !ok }) &&
+		len(m.Asked) == 0 // Answers holds no answer to an upgrade step's question yet, so a plan with one is never done
 	stamp = stamp && done
 	if stamp {
 		var err error
