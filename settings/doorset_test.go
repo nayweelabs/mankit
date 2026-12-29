@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.naywee.com/mankit/v5/internal/configdoc/configdoctest"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 )
@@ -55,7 +54,7 @@ func TestTheDoorsSetAsksTheAppsCheck(t *testing.T) {
 	if !errors.As(err, &p) || p.Type != problem.TypeRefused || len(p.At) != 1 || p.At[0].Line != 2 {
 		t.Fatalf("set = %v (%+v), want refused at line 2", err, p)
 	}
-	if seen != configdoctest.InFull("theme: nord\nbackground: dark\n") {
+	if seen != "theme: nord\nbackground: dark\n" {
 		t.Errorf("check saw:\n%s", seen)
 	}
 	if got := text(t, path); got != "theme: nord\n" {
@@ -63,7 +62,7 @@ func TestTheDoorsSetAsksTheAppsCheck(t *testing.T) {
 	}
 }
 
-// Without a Schema or Check nothing is checked: settings.Set and a bare door's Set write on a file a schema would refuse too, in full by mankit's own keys (mankit/v7 app-config, read through the shared reader).
+// Without a Schema or Check nothing changes: settings.Set and a bare door's Set write as before, on a file a schema would refuse too.
 func TestASetWithoutASchemaWritesAsBefore(t *testing.T) {
 	for name, set := range map[string]func(path string) error{
 		"settings.Set": func(path string) error { return settings.Set(path, settings.Keys("example"), "background", "dark") },
@@ -75,7 +74,7 @@ func TestASetWithoutASchemaWritesAsBefore(t *testing.T) {
 		if err := set(path); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got := text(t, path); !strings.HasPrefix(got, "theme: Nord Bad\nbackground: dark\n") || !strings.Contains(got, "\nqueue.wait: 30s\n") {
+		if got := text(t, path); got != "theme: Nord Bad\nbackground: dark\n" {
 			t.Errorf("%s wrote:\n%s", name, got)
 		}
 	}

@@ -1,4 +1,4 @@
-// Package configwrite changes keys of an app's config.yaml in place, in either form of the file (configdoc), keeping every other byte, and writes a changed config in full (G-CODE-9 bullet 3, D480): settings and ask both write through it, so a set writes the same whatever package makes it.
+// Package configwrite changes keys of an app's config.yaml in place, in either form of the file (configdoc), keeping every other byte, and writes a changed config in full by the app's own schema (G-CODE-9 bullet 3, D480): settings and ask both write through it, so a set writes the same whatever package makes it.
 package configwrite
 
 import (
@@ -38,6 +38,9 @@ func Patch(b []byte, key, value string, bare bool) ([]byte, error) {
 		return nil, err
 	}
 	root := configdoc.Keys(top)
+	if Nested(root, key) {
+		return nil, fmt.Errorf("%s is written nested; %s", key, errByHand) // a flat key beside it would write it twice
+	}
 	if configdoc.IsResource(top) && (root == nil || len(root.Content) == 0) {
 		if value == "" {
 			return b, nil
@@ -322,11 +325,12 @@ func Verify(old, out []byte, key, value string) error {
 	return nil
 }
 
-// Full is out, the config edit made of old at path, written in full (G-CODE-9 bullet 3, D480): each key of spec the schema at root ("" is configdoc.MankitSchema) gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old.
+// Full is out, the config edit made of old at path, written in full (G-CODE-9 bullet 3, D480): each key of spec root, the app's own app-config schema, gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old or holds in the nested form (queue: {wait: 30s}), so a key is never written twice.
+// root "" names no schema of the app's: only the edit is written, as mankit/v7 app-config is the part every app shares and each app closes spec with its own keys, so without the app's schema no key is known to be one it takes (designer refuses theme).
 // A text that is no config is given back as it is, for the writer's own check to refuse. So is a config that cannot hold a key added at its end, its keys in {braces} or its spec not its last part, or one that cannot take a default as written, such as after a "..." end or in an indented top mapping: only the edit is written, and the defaults come with the next write that can hold them (D480).
 func Full(root, path string, old, out []byte) ([]byte, error) {
 	var doc, was yaml.Node
-	if yaml.Unmarshal(out, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode || !holds(doc.Content[0]) {
+	if root == "" || yaml.Unmarshal(out, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode || !holds(doc.Content[0]) {
 		return out, nil
 	}
 	var before *yaml.Node // old's keys
@@ -337,8 +341,11 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	edited := out
+	edited, keys := out, configdoc.Keys(doc.Content[0])
 	for _, f := range fields {
+		if Nested(keys, f.Key) {
+			continue // held in the other form, so it is never written twice
+		}
 		if before != nil {
 			// A flat lookup is enough: configdoc.Full gives only top-level spec keys.
 			if v := configdoc.Lookup(before, f.Key); v != nil && !(v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")) {
@@ -355,6 +362,38 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 		out = next
 	}
 	return out, nil
+}
+
+// Nested reports whether keys, a config's keys, hold key, dots and all, in the nested form, split at any of its dots, such as queue: {wait: 30s} for queue.wait or notify.toast: {place: center} and notify: {toast.place: center} for notify.toast.place: the same key in another form, which a full write does not add again and a patch does not change.
+func Nested(keys *yaml.Node, key string) bool {
+	return heldAt(keys, strings.Split(key, "."), false) != nil
+}
+
+// At is the value keys, a config's keys, hold for key, dots and all, in any form: flat (queue.wait: 30s), nested (queue: {wait: 30s}) or mixed; nil when they hold none.
+func At(keys *yaml.Node, key string) *yaml.Node {
+	return heldAt(keys, strings.Split(key, "."), true)
+}
+
+// heldAt is the value keys hold for the key of parts, its first parts joined as one key and the rest under it, split again the same way, or nil; the whole key at the top, the flat form, counts only when flat is set, as a full write finds that form itself.
+func heldAt(keys *yaml.Node, parts []string, flat bool) *yaml.Node {
+	if keys == nil || keys.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 1; i <= len(parts); i++ {
+		v := configdoc.Lookup(keys, strings.Join(parts[:i], "."))
+		switch {
+		case v == nil:
+		case i == len(parts):
+			if flat {
+				return v
+			}
+		default:
+			if n := heldAt(v, parts[i:], true); n != nil {
+				return n
+			}
+		}
+	}
+	return nil
 }
 
 // holds reports whether a key can be added at the end of the config whose top mapping is top, as Patch adds one: not when its keys are in {braces}, nor in a Resource whose spec is not its last part.

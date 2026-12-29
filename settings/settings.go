@@ -281,11 +281,18 @@ func (d Door) Set(keys []Key, key, value string) error {
 }
 
 // unlessSame is edit, unless setting key to value ("" takes it out) changes nothing of what the file reads as, by the door's Schema through the shared reader (G-CODE-9): a set to the value the key already reads as, written or by its default, gives the file back as it is, so it is not written and keeps its time.
+// A door with no Schema writes its key alone (configwrite.Full), so a set to a key's default that the file does not write is written: it is the only write that puts the key in the file. A key of mankit's held nested is always given to edit, which refuses it (configwrite.Patch); confirm.<type> is written nested by design (ask).
 func (d Door) unlessSame(path, key, value string, number bool, edit func([]byte, bool) ([]byte, error)) func([]byte, bool) ([]byte, error) {
 	return func(b []byte, there bool) ([]byte, error) {
 		var doc yaml.Node
 		if yaml.Unmarshal(b, &doc) != nil || len(doc.Content) > 0 && doc.Content[0].Kind != yaml.MappingNode {
 			return edit(b, there) // the edit says what is wrong with the file
+		}
+		if len(keyPath(key)) == 1 && len(doc.Content) > 0 && configwrite.Nested(configdoc.Keys(doc.Content[0]), key) {
+			return edit(b, there) // held nested, so the edit refuses it rather than write it twice
+		}
+		if d.Schema == "" && value != "" && !written(&doc, key) {
+			return edit(b, there)
 		}
 		var to any = value
 		switch {
@@ -306,6 +313,15 @@ func (d Door) unlessSame(path, key, value string, number bool, edit func([]byte,
 		}
 		return b, nil
 	}
+}
+
+// written reports whether doc, a config document, writes key with a value among its keys (configdoc.Keys), in any form (configwrite.At); a key written empty or null is not written, so a set fills it.
+func written(doc *yaml.Node, key string) bool {
+	if len(doc.Content) == 0 {
+		return false
+	}
+	v := configwrite.At(configdoc.Keys(doc.Content[0]), key)
+	return v != nil && !(v.Kind == yaml.ScalarNode && (v.Value == "" || v.Tag == "!!null"))
 }
 
 // atoi is value as a whole number, -1 when it is none.

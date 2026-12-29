@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.naywee.com/contracts/v2"
+	"gopkg.in/yaml.v3"
 )
 
 // The shortest file of each kind mankit reads besides its config, as contracts mankit/v7 says: none has a default yet, so each reads through the shared reader as it is written, the same as before.
@@ -40,5 +41,21 @@ func TestAFileTheReaderCannotReadIsGivenAsItIs(t *testing.T) {
 		if got := string(Fill("mankit/v7/server.schema.json", []byte(data))); got != data {
 			t.Errorf("%q: given as %q", data, got)
 		}
+	}
+}
+
+// A config that holds a key twice reads, each such key as its first, as every reader of a key finds it, so an app still starts on a file its door refuses.
+func TestAKeyWrittenTwiceReadsAsItsFirst(t *testing.T) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("queue.wait: 45s\nqueue.wait: 40s\nfeatures:\n  off: &kept\n    - history\n  off: []\nlater: *kept\n"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Filled("", "acme", &doc)
+	if err != nil {
+		t.Fatalf("the file does not read: %v", err)
+	}
+	features, _ := got["features"].(map[string]any)
+	if got["queue.wait"] != "45s" || !reflect.DeepEqual(features["off"], []any{"history"}) || !reflect.DeepEqual(got["later"], []any{"history"}) || got["queue.limit"] != "2m0s" {
+		t.Fatalf("reads as %v", got)
 	}
 }
