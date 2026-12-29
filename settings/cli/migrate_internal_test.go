@@ -287,8 +287,9 @@ func TestMigrateRefusesInOneLine(t *testing.T) {
 		m    configdoc.Moves
 		says string
 	}{
-		"newer":      {configdoc.Moves{From: "9.0.0", To: "2.44.0", Newer: true}, "update the app first"},
-		"no release": {configdoc.Moves{Defaults: []configdoc.Changed{toastTime}}, "this build names no contracts release, so it cannot migrate; use a released build"},
+		"newer":                 {configdoc.Moves{From: "9.0.0", To: "2.44.0", Newer: true}, "update the app first"},
+		"no release":            {configdoc.Moves{Defaults: []configdoc.Changed{toastTime}}, "this build names no contracts release, so it cannot migrate; use a released build"},
+		"no release, unstamped": {configdoc.Moves{Unstamped: true}, "this build names no contracts release, so it cannot migrate; use a released build"},
 	} {
 		path := configAt(t, text)
 		out, err := migrateRun(t, path, c.m, "--yes")

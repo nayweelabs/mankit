@@ -137,12 +137,17 @@ func TestConfigCheckListsARemoval(t *testing.T) {
 	}
 }
 
-// A build that is no release still lists the plan, and says it cannot migrate instead of the hint.
+// A build that is no release still lists the plan, and says it cannot migrate instead of the hint; for an unstamped file too, whose only move is the stamp.
 func TestConfigCheckOnABuildThatIsNoRelease(t *testing.T) {
 	cli.PlanAs(t, configdoc.Moves{From: "2.43.1", Renames: []configdoc.Rename{{Key: "serve.open", By: "serve.browser", Value: true}}})
 	out, err := run(t, app(configFile(t, appConfig("2.43.1", "  theme: nord\n"))), "config", "check")
 	if err != nil || !strings.Contains(out, "→ this build, which is not a release\n") || !strings.Contains(out, "This build cannot migrate: it is not a release.") || strings.Contains(out, "to move them") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	cli.PlanAs(t, configdoc.Moves{Unstamped: true})
+	out, err = run(t, app(configFile(t, appConfig("", "  theme: nord\n"))), "config", "check")
+	if err != nil || !strings.Contains(out, "Your settings: no metadata.contracts, read as the oldest → this build, which is not a release\n") || !strings.Contains(out, "This build cannot migrate: it is not a release.") || strings.Contains(out, "to move them") || strings.Contains(out, "stamps") {
+		t.Fatalf("unstamped: %v\n%s", err, out)
 	}
 }
 

@@ -209,7 +209,7 @@ func TestPlanOfAnUnstampedFileIsBehind(t *testing.T) {
 	}
 }
 
-// A schema that takes no metadata.contracts (TakesContracts), an app-config one or "", plans only To, so check says up to date as migrate turns its door away: even for an unstamped file that sets an old key, which on mankit/config/v1 is behind (mankit/config/v1 has no default history, so the stamp is its only move).
+// A schema that takes no metadata.contracts (TakesContracts), an app-config one or "", plans only To, so check says up to date as migrate turns its door away: even for an unstamped file that sets an old key, which on mankit/config/v1 is behind (mankit/config/v1 has no default history, so the stamp is its only move). A file a newer release wrote is still Newer, as every writer refuses it.
 func TestPlanOfASchemaThatTakesNoContractsIsOnlyTo(t *testing.T) {
 	release2440(t)
 	text := resource("", "  theme: nord\n  queue.wait: 10s\n")
@@ -219,6 +219,10 @@ func TestPlanOfASchemaThatTakesNoContractsIsOnlyTo(t *testing.T) {
 	for _, root := range []string{"mankit/v5/app-config.schema.json", ""} {
 		if m, err := Plan(root, "garden", docOf(t, text)); err != nil || !reflect.DeepEqual(m, Moves{To: "2.44.0"}) || !m.UpToDate() {
 			t.Errorf("%q: %+v, %v; want only To", root, m, err)
+		}
+		newer := resource("99.0.0", "  theme: nord\n")
+		if m, err := Plan(root, "garden", docOf(t, newer)); err != nil || !reflect.DeepEqual(m, Moves{From: "99.0.0", To: "2.44.0", Newer: true}) || m.UpToDate() {
+			t.Errorf("%q, written by a newer release: %+v, %v; want Newer", root, m, err)
 		}
 	}
 }
