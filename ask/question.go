@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,15 @@ type Question struct {
 	System bool   `json:"system"`
 	Style  string `json:"style"` // the page asks for the name or a yes; the server checks only the id
 	Detail string `json:"detail"`
+}
+
+// ChoiceQuestion is a Question of style choose (QuestionChoose): beside the Question, the settings key its options decide, the options and the one Enter and --yes take.
+// It is its own type, so Question stays comparable.
+type ChoiceQuestion struct {
+	Question
+	Key       string   `json:"key"`
+	Options   []Option `json:"options"`
+	Suggested string   `json:"suggested"`
 }
 
 // The styles a Question names, in question/v2's words.
@@ -56,6 +66,7 @@ type Questions struct {
 type pending struct {
 	binding string
 	action  Action
+	choice  *Choice // a choose question's, nil for a yes
 	until   time.Time
 }
 
@@ -64,9 +75,29 @@ func NewQuestions() *Questions { return &Questions{waiting: map[string]pending{}
 
 // Ask is the question a asks in style for req, kept for its yes; expired questions go as it asks.
 func (q *Questions) Ask(a Action, style Style, req Request) Question {
+	word := QuestionYesNo
+	if style == Name && a.Name != "" {
+		word = QuestionTypeName
+	}
+	return a.asQuestion(q.keep(pending{binding: req.binding(), action: a}), word)
+}
+
+// Choose is the choose question c asks for req, kept for its answer (TakeChoice); expired questions go as it asks. A c that Choice.Check refuses is the app's error, and nothing is kept.
+func (q *Questions) Choose(c Choice, req Request) (ChoiceQuestion, error) {
+	if err := c.Check(); err != nil {
+		return ChoiceQuestion{}, err
+	}
+	kept := c
+	kept.Options = slices.Clone(c.Options)
+	return c.question(q.keep(pending{binding: req.binding(), action: c.Action, choice: &kept})), nil
+}
+
+// keep keeps p under a new id until keepFor has passed, making room past atMost, and gives the id.
+func (q *Questions) keep(p pending) string {
 	id := newID()
 	now := time.Now()
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	for k, p := range q.waiting {
 		if now.After(p.until) {
 			delete(q.waiting, k)
@@ -81,12 +112,13 @@ func (q *Questions) Ask(a Action, style Style, req Request) Question {
 		}
 		delete(q.waiting, oldest)
 	}
-	q.waiting[id] = pending{binding: req.binding(), action: a, until: now.Add(keepFor)}
-	q.mu.Unlock()
-	word := QuestionYesNo
-	if style == Name && a.Name != "" {
-		word = QuestionTypeName
-	}
+	p.until = now.Add(keepFor)
+	q.waiting[id] = p
+	return id
+}
+
+// asQuestion is a as the Question with id in style word, the one form the CLI and serve give it.
+func (a Action) asQuestion(id, word string) Question {
 	detail := a.What
 	if detail == "" {
 		detail = string(a.Type)
@@ -95,18 +127,37 @@ func (q *Questions) Ask(a Action, style Style, req Request) Question {
 }
 
 // Take is the change the question id asked about, when it waits and req is the request it was asked for; it is taken once, so a second yes with the same id finds nothing.
+// A choose question is never taken as a yes: only TakeChoice takes it.
 func (q *Questions) Take(id string, req Request) (Action, bool) {
+	p, ok := q.take(id, req)
+	if !ok || p.choice != nil {
+		return Action{}, false
+	}
+	return p.action, true
+}
+
+// TakeChoice is the choose question id asked, when it waits, req is the request it was asked for and option is one of its options; it is taken once, whatever the option, so a wrong one asks again.
+func (q *Questions) TakeChoice(id, option string, req Request) (Choice, bool) {
+	p, ok := q.take(id, req)
+	if !ok || p.choice == nil || !p.choice.has(option) {
+		return Choice{}, false
+	}
+	return *p.choice, true
+}
+
+// take removes the question id and gives it, when it has not expired and req is the request it was asked for.
+func (q *Questions) take(id string, req Request) (pending, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	p, ok := q.waiting[id]
 	if !ok {
-		return Action{}, false
+		return pending{}, false
 	}
 	delete(q.waiting, id)
 	if time.Now().After(p.until) || p.binding != req.binding() {
-		return Action{}, false
+		return pending{}, false
 	}
-	return p.action, true
+	return p, true
 }
 
 // newID is a question's id: 16 random bytes in URL-safe base64, 22 characters, no trace id.

@@ -391,6 +391,59 @@ app archive 7 < /dev/null; echo $?   # refused: archive card 7; pass --yes to ma
                                      # 3
 ```
 
+### Choose one option
+
+Some changes ask the person to pick one of several answers rather than say
+yes, such as `config migrate` asking per key "keep the old default or take the
+new one". `ask.Choice` is that question: the change (`Action`), the settings
+`Key` the options decide, the `Options` (`ask.Option{ID, Label}`) and the
+`Suggested` option. `ask.ChooseFlags` adds `--yes`, `--confirm` and
+`--choice`, and `ask.Choose(cmd, choice)` gives the option picked:
+
+- with `--yes` it takes the suggested option without a question;
+- in a terminal it lists the options by number, and Enter takes the suggested
+  one; a number or an option's id picks one, anything else says no
+  (`refused: <what>`);
+- with no terminal it is an `*ask.Asked`, a refusal (exit 3) carrying the
+  Question (contracts question/v2, style `choose`, with `key`, `options` and
+  `suggested`): `refused: <what>; answer with --confirm <id> --choice
+  <keep|take>, or pass --yes for take`. `serve.Printer.Asked(w, err)` prints
+  that Question with `-o json` or `yaml`, the same answer serve's 428 carries;
+- `--confirm <id> --choice <option>` answers it. A command keeps nothing
+  between runs, so the id is a sum of the command, its arguments and flags
+  (not `-o` and `--contract`, which say only how it answers) and the question:
+  the same request asked the same question gets the same id.
+
+It asks whatever style the user picked for the type, since a remembered yes
+picks no option. A choice without a key or options, with an option twice or
+a suggested one not among them is the app's error, never a question
+(`Choice.Check`, the one check `ask.Choose`, `ask.Questions.Choose` and serve
+run). Only question/v2 has the style `choose`: in a contract before
+envelope/v3 it is refused `unsupported_contract`, naming the contract to ask
+with (406 on the web, the Problem from `Printer.Asked` on the CLI).
+
+```go
+choice := ask.Choice{
+	Action:    ask.Action{Type: ask.Settings, What: "serve.port: the default changed from 5173 to 5174"},
+	Key:       "serve.port",
+	Options:   []ask.Option{{ID: "keep", Label: "Keep 5173"}, {ID: "take", Label: "Take 5174"}},
+	Suggested: "take",
+}
+picked, err := ask.Choose(cmd, choice)
+if err != nil {
+	return printer.Asked(cmd.OutOrStdout(), err)
+}
+```
+
+```sh
+app config migrate                    # serve.port: the default changed from 5173 to 5174
+                                      #   1) Keep 5173
+                                      #   2) Take 5174
+                                      # Choose 1-2 [Enter = 2]:
+app config migrate < /dev/null        # refused: ...; answer with --confirm <id> --choice <keep|take>, or pass --yes for take (exit 3)
+app config migrate --confirm <id> --choice keep
+```
+
 ### prefs: the same asking in every app
 
 `prefs.Asker` is the example above, done once: it resolves the style from the
@@ -547,6 +600,14 @@ What serve does for every app:
   fails is logged and answered 500 `failed`. A change to the system itself
   always asks. The question is for the person, never a guard:
   the token is the guard.
+- asks a choose question on a route with `Route.ChoiceFor` instead of
+  ActionFor (see [Choose one option](#choose-one-option)): 428 with a Question
+  of style `choose` whatever style the user picked, answered with
+  `confirm=<id>&choice=<option>`, once; a wrong option or a used id asks again,
+  a program's yes in one call takes the suggested option, and `remember=yes`
+  remembers nothing. The handler reads the option with `serve.Chosen(r)`. A
+  ChoiceFor whose question `ask.Choice.Check` refuses is logged and answered
+  500 `failed`, as a failing ActionFor is, before any answer is taken.
 - reaches a switchable module only through `Site.Features`: the `serve.Part`
   attached to a feature adds its routes, answered 404 `not_found` while the
   feature is off and 503 `failed`, reason `feature_needs_values`, while it is on but misses a
