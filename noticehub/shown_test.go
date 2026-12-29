@@ -669,7 +669,7 @@ func TestAnUndoWithNoTextIsShownNowhere(t *testing.T) {
 }
 
 func TestAnUndoFallbackIsReadAsWarning(t *testing.T) {
-	const line = "notify.as.fallback is 'undo', which is the offer to undo and never a fallback; shown as warning"
+	const why = "; notify.as.fallback is 'undo', which is the offer to undo and never a fallback"
 	k, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
 	if err := k.Check(k, noticehub.MeaningUndo); err != nil {
 		t.Fatalf("notify.as.fallback: undo refused: %v", err)
@@ -691,9 +691,10 @@ func TestAnUndoFallbackIsReadAsWarning(t *testing.T) {
 	if s := show(t, n, noticehub.Note{Text: "Card 16 is blocked"}); s.Meaning != noticehub.Warning || s.ShownAs != "" {
 		t.Fatalf("no meaning: shown as %+v, want warning as its own", s)
 	}
-	// Each note has the undo line under its trace, at warn, then its own line: two per note, with no state between notes.
+	// Each note is one line under its trace, at warn, that carries the why, with no state between notes.
 	recs := lines(t, out)
-	want := []string{line, "no mapping for 'blabla' from rule tell-when-blocked, shown as warning", line, "no mapping for 'blabla' from rule tell-when-blocked, shown as warning", line, "Card 16 is blocked"}
+	unmapped := "no mapping for 'blabla' from rule tell-when-blocked, shown as warning" + why
+	want := []string{unmapped, unmapped, "Card 16 is blocked" + why}
 	if len(recs) != len(want) {
 		t.Fatalf("log %+v, want %d lines", recs, len(want))
 	}
@@ -701,6 +702,16 @@ func TestAnUndoFallbackIsReadAsWarning(t *testing.T) {
 		if r.Body != want[i] || r.SeverityText != "WARN" || r.Attributes[logs.TraceParentKey] != tp {
 			t.Errorf("line %d %s %q (trace %v), want WARN %q under %s", i, r.SeverityText, r.Body, r.Attributes[logs.TraceParentKey], want[i], tp)
 		}
+	}
+	// With warning mapped to no kind as well, the one line says both whys.
+	set[noticehub.ShowKey(noticehub.Warning)] = "popup"
+	n, out = shop(set)
+	if s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.ShownAs != noticehub.Warning || s.Kind != noticehub.KindStandard {
+		t.Fatalf("shown as %+v, want shownAs warning with the standard display", s)
+	}
+	both := "no mapping for 'blabla' from rule tell-when-blocked, shown as standard" + why + "; notify.as.warning.show is 'popup', which is no display kind"
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != both || recs[0].SeverityText != "WARN" {
+		t.Fatalf("log %+v, want one WARN line %q", recs, both)
 	}
 }
 
