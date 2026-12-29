@@ -144,6 +144,30 @@ func TestASetOnABracesFileChangesOnlyThatKey(t *testing.T) {
 	}
 }
 
+// A set on a file that ends in "...", or starts with "---", changes only that key: a default cannot be added after the end marker, so the full write waits for a write that can hold it (D480).
+func TestASetOnAFileEndingInDotsChangesOnlyThatKey(t *testing.T) {
+	for _, text := range []string{"theme: dark\n...\n", "---\ntheme: dark\n...\n"} {
+		path := acmeConfig(t, text)
+		if err := settings.Set(path, settings.Keys("acme"), "theme", "nord"); err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != strings.Replace(text, "dark", "nord", 1) {
+			t.Fatalf("%q: %q", text, b)
+		}
+	}
+}
+
+// A set on a file whose top mapping is indented changes only that key: a default cannot be added at the right indent, so the full write waits for a write that can hold it (D480).
+func TestASetOnAnIndentedTopMappingChangesOnlyThatKey(t *testing.T) {
+	path := acmeConfig(t, "  theme: dark\n")
+	if err := settings.Set(path, settings.Keys("acme"), "theme", "nord"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "  theme: nord\n" {
+		t.Fatalf("%q", b)
+	}
+}
+
 // A set on a Resource whose spec is not its last part changes only that key: no key can be added at spec's end, so the full write waits for a write that can hold it (D480).
 func TestASetWhereSpecIsNotLastChangesOnlyThatKey(t *testing.T) {
 	const text = "apiVersion: naywee/acme/config/v1\nkind: Config\nspec:\n  theme: nord\nmetadata:\n  id: acme\n"

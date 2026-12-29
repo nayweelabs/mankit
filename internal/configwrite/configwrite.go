@@ -323,7 +323,7 @@ func Verify(old, out []byte, key, value string) error {
 }
 
 // Full is out, the config edit made of old at path, written in full (G-CODE-9 bullet 3, D480): each key of spec the schema at root ("" is configdoc.MankitSchema) gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old.
-// A text that is no config is given back as it is, for the writer's own check to refuse. So is a config that cannot hold a key added at its end, its keys in {braces} or its spec not its last part: only the edit is written, and the defaults come with the next write that can hold them (D480).
+// A text that is no config is given back as it is, for the writer's own check to refuse. So is a config that cannot hold a key added at its end, its keys in {braces} or its spec not its last part, or one that cannot take a default as written, such as after a "..." end or in an indented top mapping: only the edit is written, and the defaults come with the next write that can hold them (D480).
 func Full(root, path string, old, out []byte) ([]byte, error) {
 	var doc, was yaml.Node
 	if yaml.Unmarshal(out, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode || !holds(doc.Content[0]) {
@@ -337,6 +337,7 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	edited := out
 	for _, f := range fields {
 		if before != nil {
 			// A flat lookup is enough: configdoc.Full gives only top-level spec keys.
@@ -349,7 +350,7 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 			err = Verify(out, next, f.Key, f.Value)
 		}
 		if err != nil {
-			return nil, err
+			return edited, nil // a default the file cannot take as written, such as after a "..." end or in an indented top mapping: the edit alone, as when it cannot hold one (D480)
 		}
 		out = next
 	}
