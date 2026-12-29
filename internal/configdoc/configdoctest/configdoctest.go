@@ -4,6 +4,7 @@ package configdoctest
 import "strings"
 
 // MankitFull is every key of mankit's that contracts mankit/v7 app-config gives a value when it is missing, as a set writes them into a config that holds none (G-CODE-9 bullet 3), in the order the reader gives them.
+// It repeats the schema's defaults on purpose, as a canary: a default contracts changes breaks the tests that use it, so the change is seen, not taken in unnoticed.
 var MankitFull = []string{
 	"background: auto", "notify.arrange.undo.kind: toast", "notify.as.error.show: standard", "notify.as.fallback: warning", "notify.as.info.show: toast",
 	"notify.as.question.show: question", "notify.as.success.show: toast", "notify.as.warning.show: standard", "notify.question.place: center",

@@ -50,15 +50,19 @@ contracts mankit/v3 app-config; a bare one is moved into `spec` once
 keys, with the value in the file or the default, and changes one key at a
 time: a value the key does not allow is refused, naming the allowed ones, and
 an empty value puts the key back to its default. The file is read through
-contracts' shared reader (`reader`, contracts v2.43.0), so a key it does not
+contracts' shared reader (`reader`, contracts v2.43.1), so a key it does not
 set reads as contracts mankit/v7 app-config's default, the one home of
-mankit's defaults (`internal/configdoc`). A set changes that key's line and
-writes the file in full: each of mankit's keys the file does not hold is added
-at its end with its default (G-CODE-9); every other byte stays as it was. A set
-to what the key already reads as writes nothing. A value it cannot change in
-place (a block, a list, an anchor, a key written twice, a second document), and
-a set on a file whose keys are in `{braces}` or whose `spec` is not last,
-where no key can be added, is refused, to be changed by hand.
+mankit's defaults (`internal/configdoc`). A set (`settings.Set`, `ask.Set`,
+`ask.Remember`) changes that key's line and writes the file in full
+(`internal/configwrite`): each of mankit's keys the file does not hold is added
+at its end with its default (G-CODE-9); every other byte stays as it was. On a
+file whose keys are in `{braces}` or whose `spec` is not last, where no key can
+be added, a set changes only its key, and the defaults come with a later write
+that can hold them (D480). A set to what the key already reads as writes
+nothing. A whole-file write (`config apply`, the editor's `PUT`) keeps the
+user's text as written; only a set writes in full. A value a set cannot change
+in place (a block, a list, an anchor, a key written twice, a second document)
+is refused, to be changed by hand.
 
 Every write of mankit's own goes through the store (ADR-S22), like every app's:
 `config.yaml` (`settings.Set`, `ask.Set`, `usercmd`), the split's width, the
@@ -312,7 +316,8 @@ The style lives in the app's own config only, as `confirm: {delete: name, move: 
 `ask.Load(path)` reads it, `ask.Set(path, type, style)` writes one type (`""`
 puts it back to its default) and `ask.Remember(path, type)` saves `never` after
 "Remember my answer" (`prefs.Asker.Remember` saves it through the app's config
-door instead); each keeps the rest of the file. `<app> config set
+door instead); each keeps the rest of the file and writes it in full, as a
+set does. `<app> config set
 confirm.delete never` does the same from the command line and refuses a style
 that is not one of the three.
 

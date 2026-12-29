@@ -24,9 +24,11 @@ const (
 	ReasonTooLong            = engine.ReasonTooLong            // the app's own write held the turn past its limit
 )
 
-// The waits an app gets when it sets none, as contracts mankit/v7 app-config gives them (the engine reads them once).
+// The waits an app gets when it sets none, as contracts mankit/v7 app-config gives them: the engine's own values, which the engine reads once, set before this package's vars as Go sets an imported package's first.
 var (
-	DefaultWait  = engine.DefaultWait
+	// DefaultWait is queue.wait's default: read from the mankit/v7 schema; do not assign.
+	DefaultWait = engine.DefaultWait
+	// DefaultLimit is queue.limit's default: read from the mankit/v7 schema; do not assign.
 	DefaultLimit = engine.DefaultLimit
 )
 
