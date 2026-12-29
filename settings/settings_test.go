@@ -10,7 +10,6 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/internal/configdoc/configdoctest"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/store"
@@ -120,7 +119,7 @@ func TestSetEmptyRemovesTheKey(t *testing.T) {
 	if err := settings.Set(path, keys, "theme", ""); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(path); string(b) != configdoctest.InFull("background: dark\n", "theme") {
+	if b, _ := os.ReadFile(path); string(b) != "background: dark\n" {
 		t.Fatalf("%q", b)
 	}
 	if r := row(t, path, "theme"); r.Value != "default" || r.Set {
@@ -133,7 +132,7 @@ func TestSetMakesTheFileAndFolder(t *testing.T) {
 	if err := settings.Set(path, keys, "background", "light"); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(path); string(b) != inFormOf(t, configdoctest.InFull("background: light\n")) {
+	if b, _ := os.ReadFile(path); string(b) != inFormOf(t, "background: light\n") {
 		t.Fatalf("%q", b)
 	}
 }
@@ -144,7 +143,7 @@ func TestSetKeepsAFileOfOnlyComments(t *testing.T) {
 	if err := settings.Set(path, keys, "theme", "mono"); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(path); string(b) != configdoctest.InFull("# theme: default\ntheme: mono\n") {
+	if b, _ := os.ReadFile(path); string(b) != "# theme: default\ntheme: mono\n" {
 		t.Fatalf("%q", b)
 	}
 }
@@ -226,33 +225,33 @@ func set(t *testing.T, path, key, value, want string) {
 
 func TestRemovingACommentedFirstKeyKeepsItsComments(t *testing.T) {
 	path := write(t, "# yaml-language-server: $schema=x\n# the colours\ntheme: nord # mine\nbackground: dark\n")
-	set(t, path, "theme", "", configdoctest.InFull("# yaml-language-server: $schema=x\n# the colours\nbackground: dark\n", "theme"))
+	set(t, path, "theme", "", "# yaml-language-server: $schema=x\n# the colours\nbackground: dark\n")
 }
 
 func TestSetChangesOnlyTheKeysLine(t *testing.T) {
 	body := "# top\n\ncommands:\n    - id: a\n      label: A\n\n      run: echo a   # spaced\n\nbackground:   dark    # wide\n\n\nother:    [1,   2]\n"
 	path := write(t, body)
-	set(t, path, "background", "light", configdoctest.InFull(strings.Replace(body, "background:   dark", "background:   light", 1)))
+	set(t, path, "background", "light", strings.Replace(body, "background:   dark", "background:   light", 1))
 }
 
 func TestSetKeepsTheQuotingStyle(t *testing.T) {
 	path := write(t, "theme: \"nord\" # dq\nprefix: 'my repos'\n")
-	set(t, path, "theme", "gruvbox", configdoctest.InFull("theme: \"gruvbox\" # dq\nprefix: 'my repos'\n"))
-	set(t, path, "prefix", "it's", configdoctest.InFull("theme: \"gruvbox\" # dq\nprefix: 'it''s'\n"))
-	set(t, path, "github", "ssh", configdoctest.InFull("theme: \"gruvbox\" # dq\nprefix: 'it''s'\n")+"github: ssh\n")
-	set(t, path, "github", "", configdoctest.InFull("theme: \"gruvbox\" # dq\nprefix: 'it''s'\n"))
+	set(t, path, "theme", "gruvbox", "theme: \"gruvbox\" # dq\nprefix: 'my repos'\n")
+	set(t, path, "prefix", "it's", "theme: \"gruvbox\" # dq\nprefix: 'it''s'\n")
+	set(t, path, "github", "ssh", "theme: \"gruvbox\" # dq\nprefix: 'it''s'\ngithub: ssh\n")
+	set(t, path, "github", "", "theme: \"gruvbox\" # dq\nprefix: 'it''s'\n")
 }
 
 func TestSetFillsAnEmptyValueAndKeepsAMissingNewline(t *testing.T) {
 	path := write(t, "theme:   # pick one\nother: 1")
-	set(t, path, "theme", "nord", configdoctest.InFull("theme: nord   # pick one\nother: 1"))
-	set(t, path, "prefix", "true", configdoctest.InFull("theme: nord   # pick one\nother: 1")+"\nprefix: 'true'")
+	set(t, path, "theme", "nord", "theme: nord   # pick one\nother: 1")
+	set(t, path, "prefix", "true", "theme: nord   # pick one\nother: 1\nprefix: 'true'")
 }
 
 func TestSetKeepsPermissions(t *testing.T) {
 	path := write(t, "theme: nord\n")
 	os.Chmod(path, 0o600)
-	set(t, path, "theme", "mono", configdoctest.InFull("theme: mono\n"))
+	set(t, path, "theme", "mono", "theme: mono\n")
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Fatal(fi.Mode())
 	}
@@ -360,19 +359,19 @@ func TestSetRefusesInvisibleCharacters(t *testing.T) {
 			t.Errorf("%q accepted", v)
 		}
 	}
-	set(t, path, "prefix", "my repos", configdoctest.InFull("prefix: my repos\n"))
+	set(t, path, "prefix", "my repos", "prefix: my repos\n")
 }
 
 func TestSetKeepsCRLF(t *testing.T) {
 	path := write(t, "theme: nord\r\n")
-	set(t, path, "background", "dark", configdoctest.InFull("theme: nord\r\nbackground: dark\r\n"))
-	set(t, path, "theme", "mono", configdoctest.InFull("theme: mono\r\nbackground: dark\r\n"))
+	set(t, path, "background", "dark", "theme: nord\r\nbackground: dark\r\n")
+	set(t, path, "theme", "mono", "theme: mono\r\nbackground: dark\r\n")
 }
 
 func TestSetKeepsAByteOrderMark(t *testing.T) {
 	path := write(t, "\ufefftheme: nord # c\n")
-	set(t, path, "theme", "mono", configdoctest.InFull("\ufefftheme: mono # c\n"))
-	set(t, path, "theme", "", "\ufeff"+strings.TrimPrefix(configdoctest.InFull("\ufefftheme: mono # c\n"), "\ufefftheme: mono # c\n"))
+	set(t, path, "theme", "mono", "\ufefftheme: mono # c\n")
+	set(t, path, "theme", "", "\ufeff")
 }
 
 func TestSetRefusesABrokenLink(t *testing.T) {
