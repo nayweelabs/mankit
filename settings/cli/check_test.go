@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
@@ -246,8 +247,21 @@ func TestConfigCheckReadsTheDoorsSchema(t *testing.T) {
 	root := &cobra.Command{Use: "acme"}
 	acme := serve.App{ID: "acme", Version: "1.0.0", Contracts: testApp.Contracts}
 	cli.AddDoorTo(root, acme, settings.Keys("acme"), settings.Door{Path: func() string { return path }, Schema: schema})
+	// The target is the real plan's, this build's contracts release, so a new pin does not break the test.
+	doc, err := settings.Doc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := configdoc.Plan(schema, "acme", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := m.To
+	if to == "" {
+		to = "this build, which is not a release"
+	}
 	out, err := run(t, root, "config", "check")
-	if want := "  serve.open  renamed → serve.browser: migrate moves it, value kept (true)\n"; err != nil || !strings.Contains(out, "Your settings: contracts 2.44.0 → 2.44.0\n") || !strings.Contains(out, want) {
+	if want := "  serve.open  renamed → serve.browser: migrate moves it, value kept (true)\n"; err != nil || !strings.Contains(out, "Your settings: contracts 2.44.0 → "+to+"\n") || !strings.Contains(out, want) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
@@ -273,5 +287,72 @@ func TestConfigCheckListsAnAskedKey(t *testing.T) {
 	}
 	if strings.Contains(out, "x5") || strings.Contains(out, "x6") {
 		t.Errorf("a secret shows:\n%s", out)
+	}
+}
+
+// config check -o json meets the ConfigCheck schema of the mankit its contract is on: mankit/v5 on envelope/v3, mankit/v7 on envelope/v4.
+// One answer has something in every list, a rename with byValue and one without, a secret shown as settings.Hidden; an up-to-date file has every list empty.
+func TestConfigCheckMeetsItsSchema(t *testing.T) {
+	for _, on := range []struct{ mankit, envelope string }{{"v5", "v3"}, {"v7", "v4"}} {
+		t.Run(on.mankit, func(t *testing.T) {
+			schema := "mankit/" + on.mankit + "/config-check.schema.json"
+			acme := serve.App{ID: "app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: on.envelope, Mankit: on.mankit}}}
+			check := func(path string) (string, cli.Check) {
+				t.Helper()
+				root := &cobra.Command{Use: "app"}
+				cli.AddTo(root, acme, settings.Keys("app"), func() string { return path })
+				out, err := run(t, root, "config", "check", "-o", "json")
+				if err != nil {
+					t.Fatalf("%s: %v\n%s", schema, err, out)
+				}
+				if err := contracts.Validate(schema, []byte(out)); err != nil {
+					t.Fatalf("not a %s ConfigCheck: %v\n%s", schema, err, out)
+				}
+				var answer struct {
+					Kind string
+					Data cli.Check
+				}
+				if err := json.Unmarshal([]byte(out), &answer); err != nil || answer.Kind != cli.CheckKind {
+					t.Fatalf("%s: %q, %v", schema, out, err)
+				}
+				return out, answer.Data
+			}
+
+			var path string
+
+			// The real plan of a file at a release with nothing to move: up to date, every list empty.
+			path = configFile(t, appConfig("2.44.0", "  theme: nord\n"))
+			if _, c := check(path); !c.UpToDate || c.File != path || c.From != "2.44.0" || len(c.Defaults)+len(c.Asked)+len(c.Renames)+len(c.Removals) != 0 {
+				t.Errorf("%s: up-to-date data %+v", schema, c)
+			}
+
+			// A plan with something in every list (PlanAs, until this subtest ends).
+			cli.PlanAs(t, configdoc.Moves{From: "2.43.1", To: "2.45.0",
+				Defaults: []configdoc.Changed{{Key: "serve.port", Old: json.Number("5173"), New: json.Number("5174")}},
+				Asked:    []configdoc.Ask{{Path: []string{"serve", "view"}, Value: "grid", Suggested: "board"}},
+				Renames: []configdoc.Rename{
+					{Key: "serve.open", By: "serve.browser", Value: true},
+					{Key: "hook.password", By: "hook.secret", Value: "pw-invented-x7", ByValue: "pw-invented-x8", Conflict: true},
+				},
+				Removals: []configdoc.Removed{{Key: "queue.depth", By: "queue.wait", In: "config/v2", Value: 4}},
+			})
+			path = configFile(t, appConfig("2.43.1", "  theme: nord\n"))
+			out, c := check(path)
+			if strings.Contains(out, "x7") || strings.Contains(out, "x8") {
+				t.Errorf("%s: a secret shows:\n%s", schema, out)
+			}
+			if c.File != path || c.UpToDate || c.From != "2.43.1" || c.To != "2.45.0" ||
+				c.Defaults[0] != (cli.CheckDefault{Key: "serve.port", Old: "5173", New: "5174"}) ||
+				c.Asked[0] != (cli.CheckAsked{Key: "serve.view", Value: "grid", Suggested: "board"}) ||
+				c.Renames[0] != (cli.CheckRename{Key: "serve.open", By: "serve.browser", Value: "true"}) ||
+				c.Renames[1] != (cli.CheckRename{Key: "hook.password", By: "hook.secret", Value: settings.Hidden, ByValue: settings.Hidden, Conflict: true}) ||
+				c.Removals[0] != (cli.CheckRemoval{Key: "queue.depth", By: "queue.wait", In: "config/v2", Value: "4"}) {
+				t.Errorf("%s: data %+v", schema, c)
+			}
+			if strings.Count(out, `"byValue"`) != 1 {
+				t.Errorf("%s: byValue not left out of the rename the file does not set twice:\n%s", schema, out)
+			}
+
+		})
 	}
 }
