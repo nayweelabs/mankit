@@ -1,0 +1,217 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
+	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
+)
+
+// migrateApp is the invented app the migrate tests answer as.
+var migrateApp = serve.App{ID: "app", Command: "app", Version: "1.0.0"}
+
+// The invented changed defaults the tests plan: what the file reads as at its version, and today's.
+var (
+	toastTime = configdoc.Changed{Key: "notify.toast.time", Path: []string{"notify.toast.time"}, Old: "5s", New: "10s"}
+	queueWait = configdoc.Changed{Key: "queue.wait", Path: []string{"queue.wait"}, Old: "10s", New: "30s"}
+)
+
+// migrateRun is config migrate of the config.yaml at path, which d's Path names, with m as its plan and no terminal, run with args.
+func migrateRun(t *testing.T, path string, m configdoc.Moves, args ...string) (string, error) {
+	t.Helper()
+	c := &cobra.Command{Use: "migrate", Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true}
+	ask.ChooseFlags(c)
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		return migrate(cmd, migrateApp, d, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+	}
+	var out bytes.Buffer
+	c.SetOut(&out)
+	c.SetErr(&out)
+	c.SetIn(strings.NewReader(""))
+	c.SetArgs(args)
+	err := c.Execute()
+	return out.String(), err
+}
+
+// configAt is a config.yaml holding text in a folder of its own.
+func configAt(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), migrateApp.ID, "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// file is the config.yaml at path.
+func file(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// answered is config migrate of path with m, asked once with no terminal, which refuses with the first question and writes nothing, then run again answering it with choice.
+func answered(t *testing.T, path string, m configdoc.Moves, choice string) string {
+	t.Helper()
+	before := file(t, path)
+	_, err := migrateRun(t, path, m)
+	var asked *ask.Asked
+	if !errors.As(err, &asked) || !errors.Is(err, ask.ErrRefused) || file(t, path) != before {
+		t.Fatalf("with no terminal: %v, the file:\n%s", err, file(t, path))
+	}
+	out, err := migrateRun(t, path, m, "--confirm", asked.Question.ID, "--choice", choice)
+	if err != nil {
+		t.Fatalf("%s: %v", choice, err)
+	}
+	return out
+}
+
+// Each of the four answers about a changed default (M1): keep old writes the old value as a set value, take new writes nothing, and "for all" answers the rest without asking; a person's answer is in the report's Defaults (M4).
+func TestMigrateAsksAboutEachDefault(t *testing.T) {
+	text := "theme: nord\n"
+	for _, c := range []struct {
+		choice   string
+		defaults []configdoc.Changed
+		want     string
+		says     []string
+	}{
+		{keepOld, []configdoc.Changed{toastTime}, "theme: nord\nnotify.toast.time: 5s\n", []string{"notify.toast.time: old default kept, 5s (new is 10s)"}},
+		{takeNew, []configdoc.Changed{toastTime}, text, []string{"notify.toast.time: new default taken, 10s (was 5s)"}},
+		{keepOldAll, []configdoc.Changed{toastTime, queueWait}, "theme: nord\nnotify.toast.time: 5s\nqueue.wait: 10s\n", []string{"notify.toast.time: old default kept", "queue.wait: old default kept, 10s (new is 30s)"}},
+		{takeNewAll, []configdoc.Changed{toastTime, queueWait}, text, []string{"notify.toast.time: new default taken", "queue.wait: new default taken, 30s (was 10s)"}},
+	} {
+		path := configAt(t, text)
+		out := answered(t, path, configdoc.Moves{To: "2.44.0", Defaults: c.defaults}, c.choice)
+		if got := file(t, path); got != c.want {
+			t.Errorf("%s: the file:\n%s\nwant:\n%s", c.choice, got, c.want)
+		}
+		for _, s := range append(c.says, "Defaults", "report: ") {
+			if !strings.Contains(out, s) {
+				t.Errorf("%s: %q not in:\n%s", c.choice, s, out)
+			}
+		}
+		if strings.Contains(out, byYes) {
+			t.Errorf("%s: a person's answer is reported as --yes's:\n%s", c.choice, out)
+		}
+	}
+}
+
+// --yes takes the suggested option, the new default, for every question, and the report lists each in "Changed for you, check" and not in Defaults (M4).
+func TestMigrateYesTakesTheSuggestedOption(t *testing.T) {
+	text := "theme: nord\n"
+	path := configAt(t, text)
+	out, err := migrateRun(t, path, configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime, queueWait}}, "--yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file(t, path); got != text {
+		t.Errorf("the file:\n%s", got)
+	}
+	for _, s := range []string{"Changed for you, check", "notify.toast.time: 5s → 10s (" + byYes + ")", "queue.wait: 10s → 30s (" + byYes + ")"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("%q not in:\n%s", s, out)
+		}
+	}
+	if strings.Contains(out, "\nDefaults\n") {
+		t.Errorf("a --yes pick is in Defaults:\n%s", out)
+	}
+}
+
+// A silent rename and a removal write without a question, and the report lists both: the key moved with its value, and the key removed, by what and in which major (M5).
+func TestMigrateMovesAndDropsWithoutAsking(t *testing.T) {
+	path := configAt(t, "theme: nord\nold.name: a\ngone: x\n")
+	m := configdoc.Moves{
+		To:       "2.44.0",
+		Renames:  []configdoc.Rename{{Key: "old.name", Path: []string{"old.name"}, By: "new.name", Value: "a"}},
+		Removals: []configdoc.Removed{{Key: "gone", By: "theme", In: "config/v2", Value: "x"}},
+	}
+	out, err := migrateRun(t, path, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := file(t, path), "theme: nord\nnew.name: a\n"; got != want {
+		t.Errorf("the file:\n%s\nwant:\n%s", got, want)
+	}
+	for _, s := range []string{"old.name → new.name, value kept (a)", "gone: x → removed (in config/v2, theme takes its place)"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("%q not in:\n%s", s, out)
+		}
+	}
+}
+
+// A rename Conflict asks which value to keep under the key in its place, with two options and no "for all" (M2); either way the old key is dropped.
+func TestMigrateAsksAboutARenameConflict(t *testing.T) {
+	m := configdoc.Moves{To: "2.44.0", Renames: []configdoc.Rename{{Key: "old.name", Path: []string{"old.name"}, By: "new.name", Value: "a", ByValue: "b", Conflict: true}}}
+	for choice, want := range map[string]string{oldKey: "new.name: a\n", newKey: "new.name: b\n"} {
+		path := configAt(t, "old.name: a\nnew.name: b\n")
+		out := answered(t, path, m, choice)
+		if got := file(t, path); got != want {
+			t.Errorf("%s: the file:\n%s", choice, got)
+		}
+		if !strings.Contains(out, "old.name → new.name, value kept ("+strings.TrimPrefix(strings.TrimSpace(want), "new.name: ")+")") {
+			t.Errorf("%s:\n%s", choice, out)
+		}
+	}
+	path := configAt(t, "old.name: a\nnew.name: b\n")
+	_, err := migrateRun(t, path, m)
+	var asked *ask.Asked
+	if !errors.As(err, &asked) || len(asked.Question.Options) != 2 || asked.Question.Suggested != newKey || asked.Question.Key != "new.name" {
+		t.Errorf("the question: %v", err)
+	}
+}
+
+// The report is kept in the app's data folder, with the file as it was before.
+func TestMigrateKeepsTheReport(t *testing.T) {
+	text := "theme: nord\n"
+	path := configAt(t, text)
+	out, err := migrateRun(t, path, configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, "--yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, folder, ok := strings.Cut(out, "report: ")
+	if !ok {
+		t.Fatalf("no report folder in:\n%s", out)
+	}
+	folder = strings.TrimSpace(folder)
+	if got := file(t, filepath.Join(folder, "config.yaml.before")); got != text {
+		t.Errorf("config.yaml.before:\n%s", got)
+	}
+	if got := file(t, filepath.Join(folder, "report.txt")); !strings.Contains(got, "notify.toast.time: 5s → 10s") {
+		t.Errorf("report.txt:\n%s", got)
+	}
+}
+
+// A refusal writes nothing and keeps no report: a file newer than the app, and a build that names no contracts release.
+func TestMigrateRefusesInOneLine(t *testing.T) {
+	text := "theme: nord\n"
+	for name, c := range map[string]struct {
+		m    configdoc.Moves
+		says string
+	}{
+		"newer":      {configdoc.Moves{From: "9.0.0", To: "2.44.0", Newer: true}, "update the app first"},
+		"no release": {configdoc.Moves{Defaults: []configdoc.Changed{toastTime}}, "this build names no contracts release, so it cannot migrate; use a released build"},
+	} {
+		path := configAt(t, text)
+		out, err := migrateRun(t, path, c.m, "--yes")
+		if err == nil || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), "\n") || out != "" || file(t, path) != text {
+			t.Errorf("%s: %q, %v", name, out, err)
+		}
+	}
+}

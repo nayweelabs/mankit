@@ -103,8 +103,8 @@ func TestAddToEWithAnExistingConfigCommandFails(t *testing.T) {
 		t.Fatal("a second config list was added")
 	}
 	cli.AddTo(root, testApp, settings.Keys("app"), func() string { return "" })
-	if n := len(config.Commands()); n != 2 {
-		t.Fatalf("config has %d commands, want the app's list and mankit's set", n)
+	if n := len(config.Commands()); n != 3 {
+		t.Fatalf("config has %d commands, want the app's list and mankit's set and migrate", n)
 	}
 }
 

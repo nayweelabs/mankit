@@ -1,4 +1,4 @@
-// Package cli is `<app> config list` and `<app> config set <key> <value>`, to see and change an app's config.yaml.
+// Package cli is `<app> config list`, `<app> config set <key> <value>` and `<app> config migrate`, to see, change and migrate an app's config.yaml.
 package cli
 
 import (
@@ -25,7 +25,7 @@ func AddDoorTo(root *cobra.Command, a serve.App, keys []settings.Key, d settings
 	_ = add(root, a, keys, d, false)
 }
 
-// AddToE adds `config list` and `config set` under root's config (made when missing), after the app's flags, each answering ListKind through a's Printer; a clash adds nothing.
+// AddToE adds `config list`, `config set` and `config migrate` under root's config (made when missing), after the app's flags, each answering ListKind through a's Printer; a clash adds nothing.
 func AddToE(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) error {
 	return add(root, a, keys, settings.Door{Path: path}, true)
 }
@@ -38,7 +38,7 @@ func add(root *cobra.Command, a serve.App, keys []settings.Key, d settings.Door,
 	verbs := []struct {
 		name  string
 		build func(serve.App, []settings.Key, settings.Door, string) *cobra.Command
-	}{{"list", listConfig}, {"set", setConfig}}
+	}{{"list", listConfig}, {"set", setConfig}, {"migrate", migrateConfig}}
 	config := child(root, "config")
 	parent := config
 	if parent == nil {

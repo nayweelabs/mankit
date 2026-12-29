@@ -14,7 +14,6 @@ import (
 	"sync"
 
 	"go.naywee.com/contracts/v2"
-	"go.naywee.com/mankit/v5/problem"
 	"gopkg.in/yaml.v3"
 )
 
@@ -112,7 +111,7 @@ func Unchanged(path string, old, out []byte) error {
 	if !ok {
 		return nil // a build with no known contracts release cannot tell a newer file, so it writes as before; config migrate refuses on such a build (174e)
 	}
-	return problem.FailAt(problem.TypeRefused, "", path, fmt.Sprintf("%s was written by a newer release of the app (contracts %s; this one has %s), so nothing is written to it: update the app first", path, file, app))
+	return newerFile(path, file.String(), app.String())
 }
 
 // Created is out, the text of a config.yaml mankit creates where no file was, for a schema that takes the field (TakesContracts), with metadata.contracts set to this build's contracts release, so it reads today's defaults; a build with no known release writes none and invents nothing.
