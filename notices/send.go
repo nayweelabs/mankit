@@ -52,9 +52,7 @@ type Asked struct {
 // a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's traceparent.
 // It answers the event told; a body the contract refuses, or a question naming one choice value twice, is refused and shown nowhere.
 // It asks nothing (Reads): a message changes nothing a person would be asked about.
-// log is read on each request, as Route reads its log path, because serve hands the app its logger only once it has bound, after the routes are built:
-// serve.Site.Logged hands both over, as in `var log *slog.Logger; var logPath string; site.Logged = func(l *slog.Logger, p string) { log, logPath = l, p }`,
-// then `site.Routes = append(site.Routes, n.Send(func() *slog.Logger { return log }), n.Route(func() string { return logPath }))`. A nil log, or a nil logger from it, takes n.Log.
+// log is read on each request, because serve hands the app its logger only after the routes are built; nil, or a nil logger, means n.Log; see serve.Site.Logged.
 // Only the logger is read so: Events and Settings are the app's before it builds its routes, a pointer and a function read at each message.
 func (n Notices) Send(log func() *slog.Logger) serve.Route {
 	return serve.Route{Pattern: http.MethodPost + " " + Path, Reads: true, Handler: func(w http.ResponseWriter, r *http.Request) {
