@@ -249,3 +249,59 @@ func TestACreatedFileNamesTheBuildsRelease(t *testing.T) {
 		t.Errorf("a build with no release wrote %q", got)
 	}
 }
+
+// A missing or empty file has no version, so it reads today's defaults, as Filled(nil) does: a set to a key's oldest history default changes it, so the set writes (R7).
+func TestAMissingFileReadsTodaysDefaults(t *testing.T) {
+	root := acme(t)
+	for name, doc := range map[string]*yaml.Node{"no file": nil, "empty node": {}, "empty file": docOf(t, ""), "blank file": docOf(t, "\n\n")} {
+		spec, err := Filled(root, "acme", doc)
+		if err != nil || spec["size"] != "large" || Text(spec["serve"].(map[string]any)["port"]) != "8080" {
+			t.Errorf("%s reads %v, %v", name, spec, err)
+		}
+		if doc == nil {
+			continue
+		}
+		if changes, err := Changes(root, "acme", doc, []string{"size"}, "small"); err != nil || !changes {
+			t.Errorf("%s: a set to the oldest default changes %v, %v", name, changes, err)
+		}
+		if changes, err := Changes(root, "acme", doc, []string{"serve", "port"}, json.Number("7070")); err != nil || !changes {
+			t.Errorf("%s: a set of serve.port to its old default changes %v, %v", name, changes, err)
+		}
+	}
+}
+
+// History entries are read newest first whatever the order the schema writes them in, so a key reads its version's default either way (R1).
+func TestHistoryInAnyOrderReadsTheSame(t *testing.T) {
+	newestFirst, err := entriesOf([]any{map[string]any{"version": "2.44.0", "value": "medium"}, map[string]any{"version": "2.40.0", "value": "small"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldestFirst, err := entriesOf([]any{map[string]any{"version": "2.40.0", "value": "small"}, map[string]any{"version": "2.44.0", "value": "medium"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		at   release
+		has  bool
+		want any
+	}{{release{}, false, "small"}, {release{2, 40, 0}, true, "small"}, {release{2, 41, 0}, true, "medium"}, {release{2, 44, 0}, true, "medium"}, {release{2, 44, 1}, true, nil}} {
+		a, _ := was(newestFirst, c.at, c.has)
+		b, _ := was(oldestFirst, c.at, c.has)
+		if a != c.want || b != c.want {
+			t.Errorf("at %v (has %v): newest first %v, oldest first %v, want %v", c.at, c.has, a, b, c.want)
+		}
+	}
+}
+
+// TakesContracts gives the error of a schema that cannot be read, for the writer to report it.
+func TestTakesContractsGivesTheSchemasError(t *testing.T) {
+	if ok, err := TakesContracts(""); !ok || err != nil {
+		t.Errorf("mankit's own: %v, %v", ok, err)
+	}
+	if ok, err := TakesContracts("mankit/v3/app-config.schema.json"); ok || err != nil {
+		t.Errorf("an old app-config schema: %v, %v", ok, err)
+	}
+	if ok, err := TakesContracts("nosuch/config/v1/config.schema.json"); ok || err == nil || strings.Contains(err.Error(), "\n") {
+		t.Errorf("a schema that cannot be read: %v, %v", ok, err)
+	}
+}

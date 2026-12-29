@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -529,4 +530,65 @@ func inForm(t *testing.T, bare string) string {
 func created(t *testing.T, bare string) string {
 	t.Helper()
 	return string(configdoc.Created([]byte(inForm(t, bare))))
+}
+
+// release is the contracts release this test build carries, as a created file names it.
+func release(t *testing.T) string {
+	t.Helper()
+	info, ok := debug.ReadBuildInfo()
+	if ok {
+		for _, m := range info.Deps {
+			if m.Path == "go.naywee.com/contracts/v2" {
+				return strings.TrimPrefix(m.Version, "v")
+			}
+		}
+	}
+	t.Fatal("the test build names no contracts release")
+	return ""
+}
+
+// A file the door creates names this build's contracts release, so it reads today's defaults (R4); a file already there is never given one.
+func TestACreatedFileNamesItsContracts(t *testing.T) {
+	path := configAt(t, "")
+	if err := door(path).Write(context.Background(), []byte("theme: nord\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	want := "apiVersion: naywee/app/config/v1\nkind: Config\nmetadata:\n  id: app\n  contracts: " + release(t) + "\nspec:\n  theme: nord\n"
+	if got := content(t, path); got != want {
+		t.Fatalf("file %q, want %q", got, want)
+	}
+	there := configAt(t, "theme: nord\n")
+	if err := door(there).Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, there); strings.Contains(got, "contracts:") {
+		t.Fatalf("a file already there got a version: %q", got)
+	}
+}
+
+// A file created for a schema that does not take metadata.contracts, such as an old app-config one, names none (R4a).
+func TestACreatedFileForAnOldSchemaNamesNoContracts(t *testing.T) {
+	path := configAt(t, "")
+	d := settings.Door{Path: func() string { return path }, Schema: "mankit/v3/app-config.schema.json"}
+	if err := d.Write(context.Background(), []byte("theme: nord\n"), settings.AnyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, path); got != inForm(t, "theme: nord\n") {
+		t.Fatalf("file %q", got)
+	}
+}
+
+// newerFile is a config.yaml a newer release of the app wrote: its metadata.contracts is newer than this build's.
+const newerFile = "apiVersion: naywee/app/config/v1\nkind: Config\nmetadata:\n  id: app\n  contracts: 99.0.0\nspec:\n  theme: nord\n"
+
+// A whole write, as the page's PUT and `config apply` make, writes nothing to a newer file.
+func TestAWholeWriteWritesNothingToANewerFile(t *testing.T) {
+	path := configAt(t, newerFile)
+	err := door(path).Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion)
+	if !problem.Is(err, problem.TypeRefused) || !strings.Contains(err.Error(), "newer release") {
+		t.Fatalf("write = %v, want refused as newer", err)
+	}
+	if got := content(t, path); got != newerFile {
+		t.Fatalf("written: %q", got)
+	}
 }

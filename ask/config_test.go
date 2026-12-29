@@ -122,3 +122,21 @@ func TestSetAddsNoKeyTheAppMayRefuse(t *testing.T) {
 		t.Fatalf("wrote more than the style:\n%s", b)
 	}
 }
+
+// SetAll writes nothing to a config.yaml a newer release of the app wrote, its metadata.contracts newer than this build's.
+func TestSetAllWritesNothingToANewerFile(t *testing.T) {
+	const newer = "apiVersion: naywee/app/config/v1\nkind: Config\nmetadata:\n  id: app\n  contracts: 99.0.0\nspec:\n  theme: nord\n"
+	path := filepath.Join(t.TempDir(), "app", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask.SetAll(path, []ask.Pick{{Type: ask.Delete, Style: ask.Never}}); err == nil || !strings.Contains(err.Error(), "newer release") {
+		t.Fatalf("SetAll = %v, want refused as newer", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != newer {
+		t.Fatalf("written: %q", b)
+	}
+}

@@ -74,6 +74,7 @@ type reading struct {
 }
 
 // read is reading of the config doc of the app id; a metadata.contracts that is no release is refused (fileContracts).
+// A document with no node, as a missing or empty file reads, is no file: it has no version, so it reads today's defaults, as Filled(nil) does.
 func read(id string, doc *yaml.Node) (reading, error) {
 	at, has, err := fileContracts(doc)
 	if err != nil {
@@ -83,7 +84,7 @@ func read(id string, doc *yaml.Node) (reading, error) {
 	if err != nil {
 		return reading{}, err
 	}
-	return reading{thing: t, spec: spec, file: doc != nil, at: at, has: has}, nil
+	return reading{thing: t, spec: spec, file: doc != nil && len(doc.Content) > 0, at: at, has: has}, nil
 }
 
 // olden is each key of spec, at any depth and by its dotted name, the file never sets that reads, in its version, as an older default than the schema's (D895), with that default; a missing file sets nothing yet takes today's defaults, as it has no version.

@@ -183,11 +183,13 @@ func (d Door) replace(path string, text []byte, version string) error {
 		if err != nil {
 			return nil, err
 		}
-		if !there && configdoc.TakesContracts(d.Schema) {
-			full = configdoc.Created(full) // a new file is written at this build's version, so it reads today's defaults
-		}
 		if err := configdoc.Unchanged(path, body, full); err != nil {
 			return nil, err
+		}
+		if !there {
+			if full, err = d.created(path, full); err != nil {
+				return nil, err
+			}
 		}
 		return append([]byte{}, full...), nil
 	})
@@ -212,14 +214,28 @@ func (d Door) Edit(edit func(old []byte, there bool) ([]byte, error)) error {
 				return nil, refusedAt(path, err, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
 			}
 		}
-		if !there && configdoc.TakesContracts(d.Schema) {
-			out = configdoc.Created(out) // a new file is written at this build's version, so it reads today's defaults
+		if !there {
+			if out, err = d.created(path, out); err != nil {
+				return nil, err
+			}
 		}
 		if err := configdoc.Unchanged(path, old, out); err != nil {
 			return nil, err
 		}
 		return d.checkWhole(path, out, false, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
 	})
+}
+
+// created is out, a config.yaml the door creates at path where no file was, named at this build's version when the door's Schema takes metadata.contracts (configdoc.Created), so it reads today's defaults; a Schema that cannot be read is refused in one line (G-CODE-8).
+func (d Door) created(path string, out []byte) ([]byte, error) {
+	takes, err := configdoc.TakesContracts(d.Schema)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if !takes {
+		return out, nil
+	}
+	return configdoc.Created(out), nil
 }
 
 // checkWhole is text, a whole config about to be written at path, as it is written, or its refusal: the one check of every write of the door.

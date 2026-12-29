@@ -241,7 +241,7 @@ func (w walker) keys(p place, path []string, above map[uintptr]bool, out map[str
 	return nil
 }
 
-// entriesOf is list, an x-nw-default-history, as entries; an entry that is not { version, value } with a release refuses the whole list, as the schema is built into contracts.
+// entriesOf is list, an x-nw-default-history, as entries, newest first whatever the order the schema writes them in (was reads them so); an entry that is not { version, value } with a release refuses the whole list, as the schema is built into contracts.
 func entriesOf(list []any) ([]entry, error) {
 	out := make([]entry, 0, len(list))
 	for _, e := range list {
@@ -254,6 +254,15 @@ func entriesOf(list []any) ([]entry, error) {
 		}
 		out = append(out, entry{r, value})
 	}
+	slices.SortStableFunc(out, func(a, b entry) int {
+		switch {
+		case b.version.less(a.version):
+			return -1
+		case a.version.less(b.version):
+			return 1
+		}
+		return 0
+	})
 	return out, nil
 }
 
@@ -285,8 +294,32 @@ func SharesMankit(schema string) error {
 	return nil
 }
 
-// buildsOnMankit reports whether schema, a contracts path, reaches mankit/config/v1 through its $ref and allOf.
+// built is buildsOnMankit's answer for each schema it was asked of, so a writer reads each schema's closure once; building keeps the asks one at a time.
+var (
+	building sync.Mutex
+	built    = map[string]builds{}
+)
+
+// builds is one answer of buildsOnMankit.
+type builds struct {
+	ok  bool
+	err error
+}
+
+// buildsOnMankit reports whether schema, a contracts path, reaches mankit/config/v1 through its $ref and allOf; the schemas are built into contracts, so each answer is kept (built).
 func buildsOnMankit(schema string) (bool, error) {
+	building.Lock()
+	defer building.Unlock()
+	b, ok := built[schema]
+	if !ok {
+		b.ok, b.err = reachesMankit(schema)
+		built[schema] = b
+	}
+	return b.ok, b.err
+}
+
+// reachesMankit is buildsOnMankit, read from the schemas' closures.
+func reachesMankit(schema string) (bool, error) {
 	mankit, _, err := contracts.Closure(MankitSchema)
 	if err != nil {
 		return false, err
@@ -299,12 +332,16 @@ func buildsOnMankit(schema string) (bool, error) {
 }
 
 // TakesContracts reports whether schema, a config door's Schema, takes metadata.contracts, so a file created for it may name its version (Created): "" is mankit's own, mankit/config/v1, and any other must build on it; an older app-config schema does not take the field.
-func TakesContracts(schema string) bool {
+// A schema that cannot be read is its error, for the writer to report rather than write a file with no version.
+func TakesContracts(schema string) (bool, error) {
 	if schema == "" {
-		return true
+		return true, nil
 	}
 	ok, err := buildsOnMankit(schema)
-	return err == nil && ok
+	if err != nil {
+		return false, fmt.Errorf("the schema %s cannot be read: %w", schema, err)
+	}
+	return ok, nil
 }
 
 // reaches reports whether the schema at root, read from files (contracts.Closure), reaches the schema file at address through its $ref and allOf.
