@@ -604,3 +604,82 @@ func TestTheHistoryReadsAMessageAfterRedaction(t *testing.T) {
 		t.Fatalf("read back as %+v", s)
 	}
 }
+
+func TestAnUndoTakesTheUndoDisplayAndNeverFallsBack(t *testing.T) {
+	for _, c := range []struct {
+		set               map[string]string
+		kind, place, time string
+	}{
+		{nil, notices.KindToast, "bottom-right", "10s"},
+		{map[string]string{notices.PlaceKey(notices.KindToast): "top-right", notices.TimeKey: "5s"}, notices.KindToast, "top-right", "5s"},
+		{map[string]string{notices.UndoKindKey: notices.KindStandard}, notices.KindStandard, "bottom-right", ""},
+		// notify.as.undo.show is not read for an undo
+		{map[string]string{notices.ShowKey(notices.MeaningUndo): notices.KindQuestion, notices.UndoPlaceKey: "top-center"}, notices.KindToast, "top-center", "10s"},
+	} {
+		n, out := shop(c.set)
+		e, err := n.ShowUndo(trace.With(context.Background(), tp), sender, "Tidied 4 boxes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := shownOf(t, e)
+		if s.Text != "Tidied 4 boxes" || s.Meaning != notices.MeaningUndo || s.Kind != c.kind || s.Place != c.place || s.Time != c.time {
+			t.Errorf("%v: shown as %+v, want %s %s %s", c.set, s, c.kind, c.place, c.time)
+		}
+		recs := lines(t, out)
+		if len(recs) != 1 || recs[0].SeverityText != "INFO" || recs[0].Body != "Tidied 4 boxes" || recs[0].Attributes[logs.TraceParentKey] != tp {
+			t.Errorf("%v: log %+v, want one info line, no fallback", c.set, recs)
+		}
+	}
+}
+
+func TestAnUndoIsTheContractsUndoSample(t *testing.T) {
+	// The data of contracts testdata/good/mankit/v5/notice.shown/an-undo-toast.json, which contracts does not embed.
+	want := `{"text":"Arranged 6 boxes","meaning":"undo","kind":"toast","place":"top-center","time":"15s"}`
+	n, _ := shop(map[string]string{notices.UndoPlaceKey: "top-center", notices.UndoTimeKey: "15s"})
+	e, err := n.ShowUndo(context.Background(), sender, "Arranged 6 boxes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shownOf(t, e)
+	if string(e.Data) != want {
+		t.Fatalf("data %s, want %s", e.Data, want)
+	}
+}
+
+func TestAnUndoWithNoTextIsShownNowhere(t *testing.T) {
+	n, out := shop(nil)
+	if _, err := n.ShowUndo(context.Background(), sender, ""); err == nil {
+		t.Fatal("an undo with no text taken")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("logged %s", out)
+	}
+}
+
+func TestUndoIsNeverTheFallback(t *testing.T) {
+	k, _ := settings.Find(notices.Keys, notices.FallbackKey)
+	if err := k.Check(k, notices.MeaningUndo); err == nil {
+		t.Fatal("notify.as.fallback: undo taken")
+	}
+	// Were it in effect all the same, a note with no meaning or an unmapped one takes the default fallback, never the Undo's display.
+	set := map[string]string{notices.FallbackKey: notices.MeaningUndo, notices.ShowKey(notices.MeaningUndo): notices.KindToast, notices.UndoPlaceKey: "top-center"}
+	for _, meaning := range []string{"", "blabla"} {
+		n, out := shop(set)
+		s := show(t, n, notices.Note{Text: "Card 12 is blocked", Meaning: meaning})
+		if s.Meaning == notices.MeaningUndo || s.Kind != notices.KindStandard || s.Place != "bottom-right" {
+			t.Errorf("%q: shown as %+v, want warning's display", meaning, s)
+		}
+		if meaning == "" {
+			if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 is blocked" {
+				t.Errorf("no meaning: logged %+v, want the one line and no fallback warn", recs)
+			}
+			continue
+		}
+		if r := lines(t, out)[0]; r.Body != "notify.as.fallback is 'undo', which is no fallback; shown as warning" {
+			t.Errorf("%q: first line %q", meaning, r.Body)
+		}
+	}
+	if err := notices.Check("config.yaml", []byte("notify.as.fallback: undo\nnotify.as.undo.show: toast\n")); err == nil {
+		t.Fatal("a config.yaml with notify.as.fallback: undo taken")
+	}
+}

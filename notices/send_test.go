@@ -211,3 +211,18 @@ func TestABodyOverServesCapIsRefusedTooLarge(t *testing.T) {
 		t.Fatalf("a refused body was logged: %s", out)
 	}
 }
+
+func TestAPagesUndoNoticeTakesTheUndoDisplay(t *testing.T) {
+	url, out := sending(t, "notify.arrange.undo.place: top-center\nnotify.arrange.undo.time: 15s\nnotify.as.undo.show: standard\n")
+	status, a := post(t, url, `{"text": "Arranged 6 boxes", "meaning": "undo"}`)
+	if status != http.StatusOK || a.Kind != notices.ShownKind {
+		t.Fatalf("%d %+v", status, a)
+	}
+	e, s := told[notices.Shown](t, a, "mankit/v5/notice.shown.schema.json")
+	if e.Type != "shop."+notices.ShownType || e.TraceParent != tp || s.Meaning != notices.MeaningUndo || s.Kind != notices.KindToast || s.Place != "top-center" || s.Time != "15s" {
+		t.Fatalf("told %+v %+v, want the Undo's toast under the page's trace", e, s)
+	}
+	if recs := lines(t, out); len(recs) != 1 || recs[0].SeverityText != "INFO" || recs[0].Attributes[notices.SenderKey] != notices.SenderPage {
+		t.Fatalf("log %+v, want one info line from the page", recs)
+	}
+}

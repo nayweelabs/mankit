@@ -15,7 +15,7 @@ require (
 	github.com/rivo/uniseg v0.4.7
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.9
-	go.naywee.com/contracts/v2 v2.43.2-0.20261229140043-1f9cc4a8b638
+	go.naywee.com/contracts/v2 v2.44.1-0.20261229182306-e5d21ed85acc
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.23.0
