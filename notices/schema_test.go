@@ -1,4 +1,4 @@
-package notice_test
+package notices_test
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 
-	"go.naywee.com/mankit/v5/notice"
+	"go.naywee.com/mankit/v5/notices"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -55,7 +55,7 @@ func sortedStrings(t *testing.T, v any, what string) []string {
 func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 	spec, defs := appConfigSpec(t)
 	var keys []string
-	for _, k := range notice.Keys {
+	for _, k := range notices.Keys {
 		keys = append(keys, k.Name)
 	}
 	slices.Sort(keys)
@@ -69,7 +69,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 	}
 	slices.Sort(named)
 	if !slices.Equal(keys, named) {
-		t.Errorf("notice.Keys %v, the schema's properties %v", keys, named)
+		t.Errorf("notices.Keys %v, the schema's properties %v", keys, named)
 	}
 
 	names, _ := spec["propertyNames"].(map[string]any)
@@ -86,7 +86,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 		}
 	}
 	if !slices.Equal(keys, enum) {
-		t.Errorf("notice.Keys %v, the schema's propertyNames enum %v", keys, enum)
+		t.Errorf("notices.Keys %v, the schema's propertyNames enum %v", keys, enum)
 	}
 
 	patterns, _ := spec["patternProperties"].(map[string]any)
@@ -94,17 +94,17 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 		t.Fatalf("the schema's patternProperties %v, want only its propertyNames pattern %q", patterns, keyForm)
 	}
 	form := regexp.MustCompile(keyForm)
-	for _, m := range []string{notice.Question, notice.Success, notice.Info, notice.Warning, notice.Error, "harvest"} {
-		if !form.MatchString(notice.ShowKey(m)) {
-			t.Errorf("ShowKey(%q) is %q, which the schema's %s does not take", m, notice.ShowKey(m), keyForm)
+	for _, m := range []string{notices.Question, notices.Success, notices.Info, notices.Warning, notices.Error, "harvest"} {
+		if !form.MatchString(notices.ShowKey(m)) {
+			t.Errorf("ShowKey(%q) is %q, which the schema's %s does not take", m, notices.ShowKey(m), keyForm)
 		}
 	}
-	if form.MatchString(notice.ShowKey("Not A Word")) {
+	if form.MatchString(notices.ShowKey("Not A Word")) {
 		t.Errorf("the schema's %s takes a key that is no notify.as.<word>.show", keyForm)
 	}
 	// notify.as.fallback.show has the pattern's form; the schema refuses it by its propertyNames not const alone.
-	if err := validateSpec(map[string]any{notice.ShowKey("fallback"): notice.KindToast}); err == nil {
-		t.Errorf("the schema takes %s, but fallback is no meaning word", notice.ShowKey("fallback"))
+	if err := validateSpec(map[string]any{notices.ShowKey("fallback"): notices.KindToast}); err == nil {
+		t.Errorf("the schema takes %s, but fallback is no meaning word", notices.ShowKey("fallback"))
 	}
 
 	// Each notify key's form in the schema is the one Keys gives it: a display kind its Values, a place word Values of that word's form, a duration or the fallback word a Check.
@@ -117,7 +117,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 		if !strings.HasPrefix(name, "notify.") {
 			continue
 		}
-		k, ok := settings.Find(notice.Keys, name)
+		k, ok := settings.Find(notices.Keys, name)
 		if !ok {
 			continue
 		}
@@ -147,7 +147,7 @@ func TestKeysAreTheAppConfigNotifyKeys(t *testing.T) {
 			if len(k.Values) != 0 || k.Check == nil || k.Check(k, "1.5s") != nil || k.Check(k, "500ms") == nil {
 				t.Errorf("%s is no duration check; the schema gives it a duration", name)
 			}
-		case name == notice.FallbackKey && ref == "" && m["pattern"] != nil:
+		case name == notices.FallbackKey && ref == "" && m["pattern"] != nil:
 			if len(k.Values) != 0 || k.Check == nil || k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
 				t.Errorf("%s is no word check; the schema gives it the meaning word", name)
 			}
@@ -181,7 +181,7 @@ func validateSpec(spec map[string]any) error {
 // Every default of Keys is a value the schema takes.
 func TestKeysDefaultsMeetTheAppConfig(t *testing.T) {
 	spec := map[string]any{}
-	for _, k := range notice.Keys {
+	for _, k := range notices.Keys {
 		if k.Default != "" {
 			spec[k.Name] = k.Default
 		}

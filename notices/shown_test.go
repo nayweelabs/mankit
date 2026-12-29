@@ -1,4 +1,4 @@
-package notice_test
+package notices_test
 
 import (
 	"bufio"
@@ -21,7 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/logs"
-	"go.naywee.com/mankit/v5/notice"
+	"go.naywee.com/mankit/v5/notices"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/trace"
@@ -43,13 +43,13 @@ type record struct {
 }
 
 // shop is the module of a shop whose settings are set, logging to the buffer it answers.
-func shop(set map[string]string) (notice.Notices, *bytes.Buffer) {
+func shop(set map[string]string) (notices.Notices, *bytes.Buffer) {
 	var out bytes.Buffer
-	return notice.Notices{Product: "shop", Settings: func(key string) string { return set[key] }, Log: logs.New(&out, "shop", "1.0.0")}, &out
+	return notices.Notices{Product: "shop", Settings: func(key string) string { return set[key] }, Log: logs.New(&out, "shop", "1.0.0")}, &out
 }
 
 // show shows note under the trace tp and answers the event's data, checked against the contract.
-func show(t *testing.T, n notice.Notices, note notice.Note) notice.Shown {
+func show(t *testing.T, n notices.Notices, note notices.Note) notices.Shown {
 	t.Helper()
 	e, err := n.Show(trace.With(context.Background(), tp), sender, note)
 	if err != nil {
@@ -58,7 +58,7 @@ func show(t *testing.T, n notice.Notices, note notice.Note) notice.Shown {
 	return shownOf(t, e)
 }
 
-func shownOf(t *testing.T, e events.Event) notice.Shown {
+func shownOf(t *testing.T, e events.Event) notices.Shown {
 	t.Helper()
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -67,7 +67,7 @@ func shownOf(t *testing.T, e events.Event) notice.Shown {
 	if err := contracts.Validate("mankit/v5/notice.shown.schema.json", b); err != nil {
 		t.Fatalf("%v\n%s", err, b)
 	}
-	var s notice.Shown
+	var s notices.Shown
 	if err := json.Unmarshal(e.Data, &s); err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +89,8 @@ func lines(t *testing.T, out *bytes.Buffer) []record {
 
 func TestAnUnknownMeaningFallsBackToWarning(t *testing.T) {
 	n, out := shop(nil)
-	s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
-	if s.Meaning != "blabla" || s.Kind != notice.KindStandard || s.Place != "bottom-right" || s.Time != "" {
+	s := show(t, n, notices.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
+	if s.Meaning != "blabla" || s.Kind != notices.KindStandard || s.Place != "bottom-right" || s.Time != "" {
 		t.Fatalf("shown as %+v, want the sender's meaning with warning's display", s)
 	}
 	r := lines(t, out)[0]
@@ -100,9 +100,9 @@ func TestAnUnknownMeaningFallsBackToWarning(t *testing.T) {
 }
 
 func TestAMeaningMappedToNoKindFallsBackAsAnUnknownOne(t *testing.T) {
-	n, out := shop(map[string]string{notice.ShowKey(notice.Success): "popup", notice.FallbackKey: notice.Info})
-	s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success})
-	if s.Kind != notice.KindToast || s.Time != "10s" {
+	n, out := shop(map[string]string{notices.ShowKey(notices.Success): "popup", notices.FallbackKey: notices.Info})
+	s := show(t, n, notices.Note{Text: "Card 12 moved", Meaning: notices.Success})
+	if s.Kind != notices.KindToast || s.Time != "10s" {
 		t.Fatalf("shown as %+v, want info's display, the fallback's", s)
 	}
 	if r := lines(t, out)[0]; r.Body != "no mapping for 'success' from rule tell-when-blocked, shown as info" {
@@ -112,20 +112,20 @@ func TestAMeaningMappedToNoKindFallsBackAsAnUnknownOne(t *testing.T) {
 
 func TestAToastLeavesAfterItsTime(t *testing.T) {
 	n, _ := shop(nil)
-	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success}); s.Kind != notice.KindToast || s.Time != "10s" {
+	if s := show(t, n, notices.Note{Text: "Card 12 moved", Meaning: notices.Success}); s.Kind != notices.KindToast || s.Time != "10s" {
 		t.Fatalf("shown as %+v, want a toast of 10s", s)
 	}
-	n, _ = shop(map[string]string{notice.TimeKey: "1.5s"})
-	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Info}); s.Time != "1.5s" {
+	n, _ = shop(map[string]string{notices.TimeKey: "1.5s"})
+	if s := show(t, n, notices.Note{Text: "Card 12 moved", Meaning: notices.Info}); s.Time != "1.5s" {
 		t.Fatalf("time %q, want notify.toast.time's 1.5s", s.Time)
 	}
-	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: notice.Warning}); s.Time != "" {
+	if s := show(t, n, notices.Note{Text: "Card 12 is blocked", Meaning: notices.Warning}); s.Time != "" {
 		t.Fatalf("a standard has time %q, want none", s.Time)
 	}
 }
 
 func TestTheToastTimeTakesAQueueWaitDuration(t *testing.T) {
-	k, ok := settings.Find(notice.Keys, notice.TimeKey)
+	k, ok := settings.Find(notices.Keys, notices.TimeKey)
 	if !ok || k.Default != "10s" {
 		t.Fatalf("key %+v", k)
 	}
@@ -143,22 +143,22 @@ func TestTheToastTimeTakesAQueueWaitDuration(t *testing.T) {
 
 func TestEachKindShowsAtItsPlace(t *testing.T) {
 	n, _ := shop(nil)
-	q := show(t, n, notice.Note{Text: "Remove card 12?", Meaning: notice.Question, Question: json.RawMessage(`{"id":"q1a2b3c4d5e6f7g8h9","action":"delete","system":false,"style":"yes_no","detail":"Card 12 is removed."}`)})
-	if q.Kind != notice.KindQuestion || q.Place != "center" {
+	q := show(t, n, notices.Note{Text: "Remove card 12?", Meaning: notices.Question, Question: json.RawMessage(`{"id":"q1a2b3c4d5e6f7g8h9","action":"delete","system":false,"style":"yes_no","detail":"Card 12 is removed."}`)})
+	if q.Kind != notices.KindQuestion || q.Place != "center" {
 		t.Fatalf("question shown as %+v, want at the centre", q)
 	}
-	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success}); s.Place != "bottom-right" {
+	if s := show(t, n, notices.Note{Text: "Card 12 moved", Meaning: notices.Success}); s.Place != "bottom-right" {
 		t.Fatalf("toast at %q, want bottom right", s.Place)
 	}
-	n, _ = shop(map[string]string{notice.PlaceKey(notice.KindToast): "top-right"})
-	if s := show(t, n, notice.Note{Text: "Card 12 moved", Meaning: notice.Success}); s.Place != "top-right" {
+	n, _ = shop(map[string]string{notices.PlaceKey(notices.KindToast): "top-right"})
+	if s := show(t, n, notices.Note{Text: "Card 12 moved", Meaning: notices.Success}); s.Place != "top-right" {
 		t.Fatalf("toast at %q, want notify.toast.place's top-right", s.Place)
 	}
 }
 
 func TestEachMessageIsOneLogLineWithItsTrace(t *testing.T) {
 	n, out := shop(nil)
-	e, err := n.Show(trace.With(context.Background(), tp), sender, notice.Note{Text: "Card 12 is blocked", Meaning: notice.Error, Details: &notice.Details{Reason: "blocked"}})
+	e, err := n.Show(trace.With(context.Background(), tp), sender, notices.Note{Text: "Card 12 is blocked", Meaning: notices.Error, Details: &notices.Details{Reason: "blocked"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,12 +167,12 @@ func TestEachMessageIsOneLogLineWithItsTrace(t *testing.T) {
 		t.Fatalf("%d lines, want one", len(recs))
 	}
 	r := recs[0]
-	if r.SeverityText != "ERROR" || r.Body != "Card 12 is blocked" || r.Attributes[logs.TraceParentKey] != tp || r.Attributes[notice.SenderKey] != sender || e.TraceParent != tp {
+	if r.SeverityText != "ERROR" || r.Body != "Card 12 is blocked" || r.Attributes[logs.TraceParentKey] != tp || r.Attributes[notices.SenderKey] != sender || e.TraceParent != tp {
 		t.Fatalf("line %+v, event trace %q", r, e.TraceParent)
 	}
 	// With no trace in the context the message starts one, the same in its event and its line.
 	n, out = shop(nil)
-	e, err = n.Show(context.Background(), sender, notice.Note{Text: "Card 12 moved", Meaning: notice.Info})
+	e, err = n.Show(context.Background(), sender, notices.Note{Text: "Card 12 moved", Meaning: notices.Info})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,11 +183,11 @@ func TestEachMessageIsOneLogLineWithItsTrace(t *testing.T) {
 
 func TestANoteTheContractRefusesIsShownNowhere(t *testing.T) {
 	n, out := shop(nil)
-	for _, note := range []notice.Note{
-		{Meaning: notice.Info},
+	for _, note := range []notices.Note{
+		{Meaning: notices.Info},
 		{Text: "Card 12", Meaning: "Not A Word"},
-		{Text: "Remove card 12?", Meaning: notice.Question},
-		{Text: "Card 12", Meaning: notice.Info, Question: json.RawMessage(`{}`)},
+		{Text: "Remove card 12?", Meaning: notices.Question},
+		{Text: "Card 12", Meaning: notices.Info, Question: json.RawMessage(`{}`)},
 	} {
 		if _, err := n.Show(context.Background(), sender, note); err == nil {
 			t.Errorf("%+v taken", note)
@@ -199,7 +199,7 @@ func TestANoteTheContractRefusesIsShownNowhere(t *testing.T) {
 }
 
 // serving is a shop with live events on and its history route, behind serve's guard, logging to the file it answers.
-func serving(t *testing.T) (notice.Notices, string, string) {
+func serving(t *testing.T) (notices.Notices, string, string) {
 	t.Helper()
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
@@ -211,7 +211,7 @@ func serving(t *testing.T) (notice.Notices, string, string) {
 		t.Fatal(err)
 	}
 	list := features.New([]features.Feature{events.Feature}, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return nil, nil }})
-	if err := events.Attach(list, events.Config{Product: "shop", Thing: "main", Catalog: []string{"shop." + notice.ShownType}, Heartbeat: 20 * time.Millisecond}); err != nil {
+	if err := events.Attach(list, events.Config{Product: "shop", Thing: "main", Catalog: []string{"shop." + notices.ShownType}, Heartbeat: 20 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	if err := list.Set(events.Feature.ID, true); err != nil {
@@ -223,7 +223,7 @@ func serving(t *testing.T) (notice.Notices, string, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
-	n := notice.Notices{Product: "shop", Log: logs.New(f, "shop", "1.0.0"), Events: list}
+	n := notices.Notices{Product: "shop", Log: logs.New(f, "shop", "1.0.0"), Events: list}
 	h, err := app.Handler(serve.Site{Routes: []serve.Route{n.Route(path)}, Features: list}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func TestEachMessageIsSentAsNoticeShown(t *testing.T) {
 	defer cancel()
 	resp := get(t, ctx, url+events.Path)
 	defer resp.Body.Close()
-	sent, err := n.Show(trace.With(ctx, tp), sender, notice.Note{Text: "Card 12 moved", Meaning: notice.Success})
+	sent, err := n.Show(trace.With(ctx, tp), sender, notices.Note{Text: "Card 12 moved", Meaning: notices.Success})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,26 +282,26 @@ func TestEachMessageIsSentAsNoticeShown(t *testing.T) {
 func TestTheHistoryIsReadFromTheLog(t *testing.T) {
 	n, url, path := serving(t)
 	ctx := trace.With(context.Background(), tp)
-	first, err := n.Show(ctx, sender, notice.Note{Text: "Card 12 moved", Meaning: notice.Success})
+	first, err := n.Show(ctx, sender, notices.Note{Text: "Card 12 moved", Meaning: notices.Success})
 	if err != nil {
 		t.Fatal(err)
 	}
 	n.Log.Info("an app's own line, no message")
-	second, err := n.Show(ctx, sender, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
+	second, err := n.Show(ctx, sender, notices.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := notice.History(path, "shop")
+	list, err := notices.History(path, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(list) != 2 || list[0].ID != second.ID || list[1].ID != first.ID {
 		t.Fatalf("history %+v, want the two messages newest first", list)
 	}
-	if s := shownOf(t, list[0]); s.Meaning != "blabla" || s.Kind != notice.KindStandard || list[0].TraceParent != tp {
+	if s := shownOf(t, list[0]); s.Meaning != "blabla" || s.Kind != notices.KindStandard || list[0].TraceParent != tp {
 		t.Fatalf("read back as %+v", s)
 	}
-	resp := get(t, context.Background(), url+notice.Path)
+	resp := get(t, context.Background(), url+notices.Path)
 	defer resp.Body.Close()
 	var body bytes.Buffer
 	if _, err := body.ReadFrom(resp.Body); err != nil {
@@ -314,34 +314,34 @@ func TestTheHistoryIsReadFromTheLog(t *testing.T) {
 		Kind string
 		Data []events.Event
 	}
-	if err := json.Unmarshal(body.Bytes(), &answer); err != nil || answer.Kind != notice.Kind || len(answer.Data) != 2 || answer.Data[0].ID != second.ID {
+	if err := json.Unmarshal(body.Bytes(), &answer); err != nil || answer.Kind != notices.Kind || len(answer.Data) != 2 || answer.Data[0].ID != second.ID {
 		t.Fatalf("answer %s (%v)", body.Bytes(), err)
 	}
 }
 
 func TestNoLogYetIsAnEmptyHistory(t *testing.T) {
-	list, err := notice.History(filepath.Join(t.TempDir(), "shop.log"), "shop")
+	list, err := notices.History(filepath.Join(t.TempDir(), "shop.log"), "shop")
 	if err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("history %v (%v), want empty", list, err)
 	}
 }
 
 func TestAFallbackANewWordMapsIsTakenAndABadOneIsSaid(t *testing.T) {
-	k, _ := settings.Find(notice.Keys, notice.FallbackKey)
+	k, _ := settings.Find(notices.Keys, notices.FallbackKey)
 	if k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
 		t.Fatal("the fallback takes a lowercase word, and only one")
 	}
-	n, out := shop(map[string]string{notice.FallbackKey: "harvest", notice.ShowKey("harvest"): notice.KindToast})
-	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindToast {
+	n, out := shop(map[string]string{notices.FallbackKey: "harvest", notices.ShowKey("harvest"): notices.KindToast})
+	if s := show(t, n, notices.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notices.KindToast {
 		t.Fatalf("shown as %+v, want harvest's toast", s)
 	}
 	r := lines(t, out)[0]
-	if r.Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as harvest" || r.Attributes[notice.TextKey] != "Card 12 is blocked" {
-		t.Fatalf("line %q %v, want the note's text in %s", r.Body, r.Attributes, notice.TextKey)
+	if r.Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as harvest" || r.Attributes[notices.TextKey] != "Card 12 is blocked" {
+		t.Fatalf("line %q %v, want the note's text in %s", r.Body, r.Attributes, notices.TextKey)
 	}
 	// A fallback no notify.as.<word>.show maps is said on a line of its own, and warning's display is taken.
-	n, out = shop(map[string]string{notice.FallbackKey: "harvest"})
-	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindStandard {
+	n, out = shop(map[string]string{notices.FallbackKey: "harvest"})
+	if s := show(t, n, notices.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notices.KindStandard {
 		t.Fatalf("shown as %+v, want warning's standard", s)
 	}
 	recs := lines(t, out)
@@ -350,8 +350,8 @@ func TestAFallbackANewWordMapsIsTakenAndABadOneIsSaid(t *testing.T) {
 		t.Fatalf("lines %+v", recs)
 	}
 	// With the fallback unset and warning's own mapping to no kind, the line names notify.as.warning.show and says standard, what it is shown as.
-	n, out = shop(map[string]string{notice.ShowKey(notice.Warning): "popup"})
-	if s := show(t, n, notice.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notice.KindStandard {
+	n, out = shop(map[string]string{notices.ShowKey(notices.Warning): "popup"})
+	if s := show(t, n, notices.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.Kind != notices.KindStandard {
 		t.Fatalf("shown as %+v, want standard", s)
 	}
 	recs = lines(t, out)
@@ -370,16 +370,16 @@ func TestAFallbackNoShowKeyMapsIsRefusedAndTheLastGoodKept(t *testing.T) {
 		"notify.as.fallback: harvest\nnotify.as.harvest.show: popup\n": "line 1: notify.as.fallback",
 		"notify.as.info.show: popup\n":                                 "line 1: notify.as.info.show: \"popup\" is not one of",
 	} {
-		err := notice.Check(path, []byte(text))
+		err := notices.Check(path, []byte(text))
 		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", text, err, want)
 		}
 	}
-	door := settings.Door{Path: func() string { return path }, Check: notice.Check}
-	if err := door.Set(notice.Keys, notice.FallbackKey, notice.Info); err != nil {
+	door := settings.Door{Path: func() string { return path }, Check: notices.Check}
+	if err := door.Set(notices.Keys, notices.FallbackKey, notices.Info); err != nil {
 		t.Fatal(err)
 	}
-	if err := door.Set(notice.Keys, notice.FallbackKey, "harvest"); err == nil {
+	if err := door.Set(notices.Keys, notices.FallbackKey, "harvest"); err == nil {
 		t.Fatal("a fallback no notify.as.<word>.show maps was taken")
 	}
 	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "notify.as.fallback: info") {
@@ -388,8 +388,8 @@ func TestAFallbackNoShowKeyMapsIsRefusedAndTheLastGoodKept(t *testing.T) {
 }
 
 func TestTheUndoAfterArrangeTakesItsKindsPlaceAndTheToastTime(t *testing.T) {
-	for _, name := range []string{notice.UndoKindKey, notice.UndoPlaceKey, notice.UndoTimeKey} {
-		if _, ok := settings.Find(notice.Keys, name); !ok {
+	for _, name := range []string{notices.UndoKindKey, notices.UndoPlaceKey, notices.UndoTimeKey} {
+		if _, ok := settings.Find(notices.Keys, name); !ok {
 			t.Fatalf("no key %s", name)
 		}
 	}
@@ -397,12 +397,12 @@ func TestTheUndoAfterArrangeTakesItsKindsPlaceAndTheToastTime(t *testing.T) {
 		set               map[string]string
 		kind, place, time string
 	}{
-		{nil, notice.KindToast, "bottom-right", "10s"},
-		{map[string]string{notice.PlaceKey(notice.KindToast): "top-right", notice.TimeKey: "5s"}, notice.KindToast, "top-right", "5s"},
-		{map[string]string{notice.UndoPlaceKey: "top-center", notice.UndoTimeKey: "15s"}, notice.KindToast, "top-center", "15s"},
-		{map[string]string{notice.UndoKindKey: notice.KindStandard}, notice.KindStandard, "bottom-right", ""},
-		{map[string]string{notice.UndoKindKey: notice.KindQuestion, notice.UndoTimeKey: "15s"}, notice.KindQuestion, "center", ""},
-		{map[string]string{notice.UndoPlaceKey: "nowhere", notice.UndoTimeKey: "500ms"}, notice.KindToast, "bottom-right", "10s"},
+		{nil, notices.KindToast, "bottom-right", "10s"},
+		{map[string]string{notices.PlaceKey(notices.KindToast): "top-right", notices.TimeKey: "5s"}, notices.KindToast, "top-right", "5s"},
+		{map[string]string{notices.UndoPlaceKey: "top-center", notices.UndoTimeKey: "15s"}, notices.KindToast, "top-center", "15s"},
+		{map[string]string{notices.UndoKindKey: notices.KindStandard}, notices.KindStandard, "bottom-right", ""},
+		{map[string]string{notices.UndoKindKey: notices.KindQuestion, notices.UndoTimeKey: "15s"}, notices.KindQuestion, "center", ""},
+		{map[string]string{notices.UndoPlaceKey: "nowhere", notices.UndoTimeKey: "500ms"}, notices.KindToast, "bottom-right", "10s"},
 	} {
 		n, _ := shop(c.set)
 		if kind, place, time := n.Undo(); kind != c.kind || place != c.place || time != c.time {
@@ -421,7 +421,7 @@ func eventShape(e events.Event) events.Event {
 func TestAMessageWithLiveEventsOffIsTheEventALiveOneIs(t *testing.T) {
 	n, _, _ := serving(t)
 	ctx := trace.With(context.Background(), tp)
-	note := notice.Note{Text: "Card 12 moved", Meaning: notice.Success}
+	note := notices.Note{Text: "Card 12 moved", Meaning: notices.Success}
 	live, err := n.Show(ctx, sender, note)
 	if err != nil {
 		t.Fatal(err)
@@ -464,12 +464,12 @@ func writeLog(t *testing.T, path string) *os.File {
 // The history reads the files rotated from the log, oldest first, and keeps a message read twice once, as a rotation while it reads can give.
 func TestTheHistoryReadsTheRotatedFiles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shop.log")
-	n := notice.Notices{Product: "shop"}
+	n := notices.Notices{Product: "shop"}
 	var shown []events.Event
 	for i, p := range []string{path + ".2", path + ".1", path} {
 		f := writeLog(t, p)
 		n.Log = logs.New(f, "shop", "1.0.0")
-		e, err := n.Show(context.Background(), sender, notice.Note{Text: fmt.Sprintf("Card %d moved", i), Meaning: notice.Info})
+		e, err := n.Show(context.Background(), sender, notices.Note{Text: fmt.Sprintf("Card %d moved", i), Meaning: notices.Info})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -488,7 +488,7 @@ func TestTheHistoryReadsTheRotatedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	list, err := notice.History(path, "shop")
+	list, err := notices.History(path, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,9 +500,9 @@ func TestTheHistoryReadsTheRotatedFiles(t *testing.T) {
 // A message whose text quotes a secret is kept without it, and History still reads it back as the event answered.
 func TestTheHistoryReadsAMessageAfterRedaction(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shop.log")
-	n := notice.Notices{Product: "shop", Log: logs.New(writeLog(t, path), "shop", "1.0.0")}
-	e, err := n.Show(context.Background(), sender, notice.Note{Text: "Card 12 failed: Authorization: Bearer tok-invented-notice-0070", Meaning: notice.Error,
-		Details: &notice.Details{Detail: "https://ann:pw-invented-0071@shop.example/cards/12"}})
+	n := notices.Notices{Product: "shop", Log: logs.New(writeLog(t, path), "shop", "1.0.0")}
+	e, err := n.Show(context.Background(), sender, notices.Note{Text: "Card 12 failed: Authorization: Bearer tok-invented-notice-0070", Meaning: notices.Error,
+		Details: &notices.Details{Detail: "https://ann:pw-invented-0071@shop.example/cards/12"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestTheHistoryReadsAMessageAfterRedaction(t *testing.T) {
 			t.Fatalf("%s kept: %s", secret, b)
 		}
 	}
-	list, err := notice.History(path, "shop")
+	list, err := notices.History(path, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}

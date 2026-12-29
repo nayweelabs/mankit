@@ -1,7 +1,7 @@
 // Package events is an app's live events: CloudEvents 1.0 in structured JSON, checked against the app's catalog,
 // sent on GET /api/events as Server-Sent Events through serve. It is a feature of its own: attached to the app's feature list,
 // it hears of each change through serve (Config.Causes), so a handler calls it only to tell more than its change's one event (Tell),
-// work with no request tells its events by its context (TellContext), a caller that keeps the event it told, such as notice, takes TellEvent, and a Source finds changes no request made;
+// work with no request tells its events by its context (TellContext), a caller that keeps the event it told, such as notices, takes TellEvent, and a Source finds changes no request made;
 // a told event shares the trace of its request, or of the work its context carries (serve.TraceOf, serve.WithTrace).
 // Removing it touches only the list and the code that tells.
 package events
@@ -304,7 +304,7 @@ func TellContext(ctx context.Context, list *features.List, f Found) error {
 }
 
 // TellEvent tells the catalog event f as TellContext does, traced by ctx, and answers the event built as a sent one is, and whether it was sent,
-// for a caller that keeps the event it told, such as notice's log line. While the feature is off or broken nobody is told, yet the event is answered all the same, with sent false and no error,
+// for a caller that keeps the event it told, such as notices' log line. While the feature is off or broken nobody is told, yet the event is answered all the same, with sent false and no error,
 // so the caller keeps one shape. A nil list, or one events was not attached to, tells nobody and builds the event too: f.Type needs only the event names' form, <product>.<thing>.<verb>,
 // the source is /<product>/<product> unless f.Thing names one, and the event names ctx's actor unless f.Actor names one, as a zero Config says.
 func TellEvent(ctx context.Context, list *features.List, f Found) (e Event, sent bool, err error) {
