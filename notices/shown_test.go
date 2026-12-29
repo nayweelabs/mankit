@@ -670,6 +670,9 @@ func TestUndoIsNeverTheFallback(t *testing.T) {
 			t.Errorf("%q: shown as %+v, want warning's display", meaning, s)
 		}
 		if meaning == "" {
+			if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 is blocked" {
+				t.Errorf("no meaning: logged %+v, want the one line and no fallback warn", recs)
+			}
 			continue
 		}
 		if r := lines(t, out)[0]; r.Body != "notify.as.fallback is 'undo', which is no fallback; shown as warning" {

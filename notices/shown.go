@@ -55,7 +55,7 @@ var Keys = []settings.Key{
 	showKey(Info),
 	showKey(Warning),
 	showKey(Error),
-	{Name: FallbackKey, Default: configdoc.Default(FallbackKey), Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
+	{Name: FallbackKey, Default: configdoc.Default(FallbackKey), Help: "the meaning a message takes when no notify.as.<word>.show maps its own: question, success, info, warning, error, or a word a notify.as.<word>.show maps, never undo; another is refused (Check) and the last good value kept", Loaded: true, Check: checkWord},
 	placeKey(KindQuestion),
 	placeKey(KindToast),
 	{Name: TimeKey, Default: configdoc.Default(TimeKey), Help: "how long a toast stays before it leaves", Loaded: true, Check: checkTime},
