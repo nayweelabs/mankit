@@ -42,3 +42,11 @@ func TestAFileTheReaderCannotReadIsGivenAsItIs(t *testing.T) {
 		}
 	}
 }
+
+// A log record reads as written, byte for byte: its schema gives no default, so Fill gives it as it is, without the reader.
+func TestALogRecordReadsAsWritten(t *testing.T) {
+	const record = `{"timestamp":"2026-12-29T10:00:00Z", "severityText":"INFO","severityNumber":9,"body":"started","resource":{"service.name":"acme","service.version":"1.0.0"},"attributes":{"note":null}}`
+	if got := string(Fill("mankit/v7/log-record.schema.json", []byte(record))); got != record {
+		t.Fatalf("reads as %s", got)
+	}
+}

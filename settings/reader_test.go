@@ -132,3 +132,34 @@ func TestAKeyWrittenEmptyReadsAsItsDefault(t *testing.T) {
 		}
 	}
 }
+
+// A set on a file whose keys are in {braces} changes only that key: no key can be added there, so the full write waits for a write that can hold it (D480).
+func TestASetOnABracesFileChangesOnlyThatKey(t *testing.T) {
+	path := acmeConfig(t, "{theme: nord, background: dark}\n")
+	if err := settings.Set(path, settings.Keys("acme"), "theme", "mono"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{theme: mono, background: dark}\n" {
+		t.Fatalf("%q", b)
+	}
+}
+
+// A set on a Resource whose spec is not its last part changes only that key: no key can be added at spec's end, so the full write waits for a write that can hold it (D480).
+func TestASetWhereSpecIsNotLastChangesOnlyThatKey(t *testing.T) {
+	const text = "apiVersion: naywee/acme/config/v1\nkind: Config\nspec:\n  theme: nord\nmetadata:\n  id: acme\n"
+	path := acmeConfig(t, text)
+	if err := settings.Set(path, settings.Keys("acme"), "theme", "mono"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != strings.Replace(text, "theme: nord", "theme: mono", 1) {
+		t.Fatalf("%q", b)
+	}
+}
+
+// A value YAML reads as a float JSON cannot hold, .inf or .nan, does not stop the config from loading.
+func TestANonFiniteValueLoads(t *testing.T) {
+	path := acmeConfig(t, "theme: nord\nratio: .inf\nlow: -.inf\nodd: .nan\n")
+	if _, err := settings.Load(path, settings.Keys("acme")); err != nil {
+		t.Fatal(err)
+	}
+}
