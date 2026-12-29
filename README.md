@@ -167,8 +167,14 @@ and `config.yaml.before`, in one change of the store. A Report lists the keys
 moved, the changed defaults kept or taken, the keys kept because you set them,
 the values changed for you to check, and what was refused with what to do
 next. A Report with none of these but keys you set writes nothing. Two in the
-same instant never share a folder. `report.List(id)` and
-`report.Read(id, name)` read them back. contracts has no form for the report,
+same instant never share a folder. `config.yaml.before` holds the file exactly
+as it was, secrets included: it stays in the app's private data folder and is
+never served by `report.Read`, `report.List` or the web. In the Report itself
+the caller (`config migrate`) gives a `Secret` key's value as
+`settings.Hidden`; `Write` does not check it. `report.List(id)` and
+`report.Read(id, name)` read the reports back; a name is one folder, and a
+report whose `report.json` cannot be read is listed with its `Problem`, the
+others as usual. contracts has no form for the report,
 so `report.json` is the Report's own small shape.
 
 ## Where the files are

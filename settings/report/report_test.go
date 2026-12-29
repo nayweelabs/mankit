@@ -167,8 +167,42 @@ func TestReadGivesBackWhatWriteWrote(t *testing.T) {
 	if len(list) != 1 || !reflect.DeepEqual(list[0], rec) {
 		t.Fatalf("List gave %+v, want [%+v]", list, rec)
 	}
-	if _, err := report.Read(app.ID, "../elsewhere"); err == nil {
-		t.Error("Read of ../elsewhere gave no error")
+	for _, name := range []string{"../elsewhere", filepath.Base(dir) + "/inside", "a/b"} {
+		if _, err := report.Read(app.ID, name); err == nil {
+			t.Errorf("Read of %s gave no error", name)
+		}
+	}
+}
+
+func TestListKeepsTheOthersWhenOneIsBroken(t *testing.T) {
+	app := store.App{ID: "report-broken"}
+	r := sample(app.ID)
+	first, err := report.Write(context.Background(), app, r, []byte("first\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := report.Write(context.Background(), app, r, []byte("second\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(first, "report.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := report.List(app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("List gave %+v, want two records", list)
+	}
+	if list[0].Name != filepath.Base(first) || list[0].Problem == "" || !reflect.DeepEqual(list[0].Report, report.Report{}) {
+		t.Errorf("the broken report is %+v, want its name, a Problem and no Report", list[0])
+	}
+	if list[1].Name != filepath.Base(second) || list[1].Problem != "" || list[1].Report.To != "2.44.0" {
+		t.Errorf("the good report is %+v, want it read as usual", list[1])
+	}
+	if _, err := report.Read(app.ID, filepath.Base(first)); err == nil {
+		t.Error("Read of the broken report gave no error")
 	}
 }
 

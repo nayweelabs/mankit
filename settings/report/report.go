@@ -1,6 +1,7 @@
 // Package report keeps what each config migrate did, the one record that `<app> config migrate` and the Settings page both show.
 // Each report is a folder in the app's data folder, migrate/<time>-<from>-<to>/, holding report.json (the Report), report.txt (the same Report in plain words, Text)
-// and config.yaml.before (the file as it was before the migrate). A migrate with nothing to say writes none.
+// and config.yaml.before (the file exactly as it was before the migrate, secrets included). A migrate with nothing to say writes none.
+// config.yaml.before stays in the app's data folder, this user's alone; Read, List and the web never serve it.
 // contracts has no form for the report, so report.json is the Report's own small shape, with no apiVersion or kind.
 package report
 
@@ -36,7 +37,7 @@ const NoVersion = "none"
 // timeLayout is a report's time in its folder name: UTC, fixed width, so names sort oldest first, and safe in a file name on Linux and macOS.
 const timeLayout = "20060102-150405.000000000"
 
-// Report is what one migrate did to an app's config.yaml. A value is as config.yaml writes it; a Secret key's value is given as settings.Hidden, never as itself.
+// Report is what one migrate did to an app's config.yaml. A value is as config.yaml writes it. The caller, config migrate, gives a Secret key's value as settings.Hidden, never as itself; Write does not check it.
 type Report struct {
 	App  string    `json:"app"`            // the app's product ID
 	From string    `json:"from,omitempty"` // the file's metadata.contracts before; empty when it had none
@@ -146,6 +147,8 @@ func (r Report) Text() string {
 type Record struct {
 	Name   string
 	Report Report
+	// Problem is why List could not read this report's report.json, such as a broken file; Report is then empty. Empty when it was read.
+	Problem string
 }
 
 // safeVersion is what a version in a folder name may hold.
@@ -250,6 +253,9 @@ func Read(id, name string) (Record, error) {
 }
 
 func read(scope *store.Scope, name string) (Record, error) {
+	if strings.ContainsRune(name, '/') {
+		return Record{}, problem.FailAt(problem.TypeRefused, store.ReasonOutside, name, fmt.Sprintf("%q is no migrate report's name: a name is one folder", name))
+	}
 	key, err := store.ParseKey(Folder + "/" + name + "/" + JSONFile)
 	if err != nil {
 		return Record{}, err
@@ -271,7 +277,7 @@ func read(scope *store.Scope, name string) (Record, error) {
 	return Record{Name: name, Report: r}, nil
 }
 
-// List is every migrate report of app id, oldest first; none is an empty list.
+// List is every migrate report of app id, oldest first; none is an empty list. A report that cannot be read is listed with its Problem, and the others as usual.
 func List(id string) ([]Record, error) {
 	scope, err := store.Data(store.App{ID: id})
 	if err != nil {
@@ -294,7 +300,7 @@ func List(id string) ([]Record, error) {
 	for _, name := range names {
 		rec, err := read(scope, name)
 		if err != nil {
-			return nil, err
+			rec = Record{Name: name, Problem: err.Error()}
 		}
 		out = append(out, rec)
 	}
