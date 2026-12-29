@@ -442,3 +442,15 @@ func TestTellRunsThingForOutsideTheLock(t *testing.T) {
 		t.Fatal("ThingFor ran under the broker's lock: the event it told waited for Tell")
 	}
 }
+
+func TestAThingSetWinsOverTheContextsThing(t *testing.T) {
+	ctx := events.WithThing(context.Background(), "garden")
+	e, _, err := events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Thing: "yard", Subject: "1"})
+	if err != nil || e.Source != "/shop/yard" {
+		t.Fatalf("%q %v", e.Source, err)
+	}
+	e, _, err = events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Subject: "1"})
+	if err != nil || e.Source != "/shop/garden" {
+		t.Fatalf("%q %v", e.Source, err)
+	}
+}

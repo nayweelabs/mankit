@@ -110,7 +110,7 @@ type Source func(ctx context.Context, send func(Found))
 // Found is one event a Source found.
 type Found struct {
 	Type    string // in the catalog
-	Thing   string // the thing it is about, the source's second part, such as a project; empty is Config.Thing
+	Thing   string // the thing it is about, the source's second part, such as a project; empty is the context's thing (WithThing) where one is told, else Config.Thing
 	Subject string // the id of the thing that changed
 	Data    any    // the event's data
 	// Actor is who made the change, such as store.Scope.WhoLeft's for the key and what the Source found there; empty names nobody, and the event has no actor.
@@ -270,7 +270,7 @@ func (b *broker) Changed(a serve.Answered) {
 // Tell sends the catalog event f while answering r, for a handler whose change is more than one route's one event (Config.Causes), such as one event per step, of any type in the catalog.
 // It goes through the broker as a change's event does: numbered, kept, sent to every open stream, its data redacted, and a gapped event in its place when it cannot be built, which Tell answers as an error.
 // It is traced by r as a change's event is: r's traceparent and tracestate, or when r has none valid, the one new trace serve made for r on its first use (serve.Trace),
-// so every Tell in one request and the change's own event share one trace. The actor is r's (actor.Of) unless f.Actor names one; the source is f.Thing's, else ThingFor(r)'s, else Thing's.
+// so every Tell in one request and the change's own event share one trace. The actor is r's (actor.Of) unless f.Actor names one; the source is f.Thing's, else that of r's context (WithThing), else ThingFor(r)'s, else Thing's.
 // It refuses a type not in the catalog (ErrNotInCatalog), a thing events does not take (ErrNotAThing), and a list events was not attached to (ErrNotAttached).
 // While the feature is off or broken it sends nothing and answers nil, as a change is Skipped: every stream that comes back gets the gapped event.
 // A told event is sent when Tell is called, whatever the handler answers after: a handler that then fails leaves its told events sent, and only its change's own event unsent.
@@ -292,7 +292,7 @@ func Tell(list *features.List, r *http.Request, f Found) error {
 
 // TellContext sends the catalog event f for work with no request, such as a start that shows a waiting upgrade report, as Tell does for a request: checked, numbered, kept, sent to every open stream and redacted, with the same errors.
 // It is traced by ctx: serve.TraceOf(ctx) when it answers one, else one new trace for this call alone. A caller that sends several events for one piece of work gives ctx a trace first with serve.WithTrace, so they share it.
-// The actor is f.Actor when it names one, else ctx's (actor.Of: who runs the server when ctx names nobody). The source is f.Thing's; an empty f.Thing is Config.Thing's, as a Source's is, since there is no request for ThingFor to read.
+// The actor is f.Actor when it names one, else ctx's (actor.Of: who runs the server when ctx names nobody). The source is f.Thing's, else ctx's thing (WithThing); with neither it is Config.Thing's, as a Source's is, since there is no request for ThingFor to read.
 // While the feature is off or broken it sends nothing and answers nil, as Tell; a nil ctx is work with no context, with a trace of its own and Config.Actor's actor, as a nil r's Tell, and never panics.
 func TellContext(ctx context.Context, list *features.List, f Found) error {
 	b := brokerOf(list)
@@ -306,7 +306,7 @@ func TellContext(ctx context.Context, list *features.List, f Found) error {
 // TellEvent tells the catalog event f as TellContext does, traced by ctx, and answers the event built as a sent one is, and whether it was sent,
 // for a caller that keeps the event it told, such as notices' log line. While the feature is off or broken nobody is told, yet the event is answered all the same, with sent false and no error,
 // so the caller keeps one shape. A nil list, or one events was not attached to, tells nobody and builds the event too: f.Type needs only the event names' form, <product>.<thing>.<verb>,
-// the source is /<product>/<product> unless f.Thing names one, and the event names ctx's actor unless f.Actor names one, as a zero Config says.
+// the source is /<product>/<product> unless f.Thing or ctx's thing (WithThing) names one, and the event names ctx's actor unless f.Actor names one, as a zero Config says.
 func TellEvent(ctx context.Context, list *features.List, f Found) (e Event, sent bool, err error) {
 	b := brokerOf(list)
 	if b == nil {
@@ -322,12 +322,15 @@ func TellEvent(ctx context.Context, list *features.List, f Found) (e Event, sent
 // tell is Tell, TellContext and TellEvent, the one home of a told event: it checks f, then, while the feature is on, sends it traced by ctx and answers it with sent true.
 // While the feature is off or broken it sends nothing and forgets, so every stream that comes back gets the gapped event; with build it still answers the event f would be, numbered in a run of its own (TellEvent), else none and nil (Tell, TellContext).
 // Whether it is served is asked under the lock, so a stream that opens after a switch-on is never forgotten by an event told while it was off.
-// thing names the source of an empty f.Thing, and runs only once the checks let f through and it can be sent or built, before the lock is taken.
+// An empty f.Thing takes ctx's (WithThing), checked as f.Thing is; thing names the source of one still empty, and runs only once the checks let f through and it can be sent or built, before the lock is taken.
 // The actor is one rule, a change's: f.Actor when it names one, else ctx's (actor.Of), else with no ctx at all Config.Actor's, the broker's actor.
 // The trace is ctx's (serve.TraceOf), else one new trace for this call alone.
 func tell(ctx context.Context, b *broker, f Found, thing func() string, build bool) (Event, bool, error) {
 	if !slices.Contains(b.cfg.Catalog, f.Type) {
 		return Event{}, false, fmt.Errorf("events: %s: %w", f.Type, ErrNotInCatalog)
+	}
+	if f.Thing == "" {
+		f.Thing = thingIn(ctx)
 	}
 	if f.Thing != "" && !validThing(f.Thing) {
 		return Event{}, false, fmt.Errorf("events: %s is about %q: %w", f.Type, f.Thing, ErrNotAThing)
@@ -372,6 +375,35 @@ func tell(ctx context.Context, b *broker, f Found, thing func() string, build bo
 		return Event{}, false, fmt.Errorf("events: %s was not sent: %w", f.Type, err)
 	}
 	return e, true, nil
+}
+
+// thingKey is the context key of the thing WithThing names.
+type thingKey struct{}
+
+// WithThing is ctx naming thing, such as a project, as the thing its told events are about: Tell, TellContext and TellEvent take it for an f.Thing left empty,
+// so a caller that tells through another package, such as notices, names the thing without a field of its own. A set f.Thing wins; an empty thing names none, which keeps Config.Thing (or Tell's ThingFor(r)).
+// It is checked as f.Thing is: one events does not take is refused (ErrNotAThing).
+func WithThing(ctx context.Context, thing string) context.Context {
+	return context.WithValue(ctx, thingKey{}, thing)
+}
+
+// thingIn is the thing WithThing put on ctx, empty when none.
+func thingIn(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	thing, _ := ctx.Value(thingKey{}).(string)
+	return thing
+}
+
+// ThingOf is the thing the events attached to list name for r through Config.ThingFor, as a change of r is about (ADR-S08), empty when none or when events is not attached;
+// a ThingFor that panics or answers a thing events does not take names none, and is said once per answer, as for a change. A handler that tells through another package hands it on with WithThing.
+func ThingOf(list *features.List, r *http.Request) string {
+	b := brokerOf(list)
+	if b == nil {
+		return ""
+	}
+	return b.thingOf(r)
 }
 
 // brokerOf is the broker attached to list, nil when events is not.

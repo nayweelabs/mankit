@@ -50,6 +50,7 @@ type Asked struct {
 
 // Send is POST Path, the page telling its own message through the module (contracts mankit/v5 notice-send), so the page holds no map or defaults:
 // a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's traceparent.
+// Its event names the thing the request is about as a change of it does: the source is /<product>/<thing> with the thing Events' Config.ThingFor reads from the request (events.ThingOf, ADR-S08), else Config.Thing.
 // It answers the event told; a body the contract refuses, or a question naming one choice value twice, is refused and shown nowhere.
 // It asks nothing (Reads): a message changes nothing a person would be asked about.
 // log is read on each request, because serve hands the app its logger only after the routes are built; nil, or a nil logger, means n.Log; see serve.Site.Logged.
@@ -67,7 +68,8 @@ func (n Notices) Send(log func() *slog.Logger) serve.Route {
 				m.Log = l
 			}
 		}
-		kind, e, err := m.send(trace.With(r.Context(), r.Header.Get("traceparent")), raw)
+		ctx := events.WithThing(trace.With(r.Context(), r.Header.Get("traceparent")), events.ThingOf(m.Events, r))
+		kind, e, err := m.send(ctx, raw)
 		if err != nil {
 			serve.WriteError(w, r, serve.StatusOf(err), err)
 			return
