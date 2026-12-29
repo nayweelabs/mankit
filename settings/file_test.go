@@ -565,7 +565,7 @@ func TestACreatedFileNamesItsContracts(t *testing.T) {
 	}
 }
 
-// A file created for an old app-config schema, or by a door or settings.Set that names no schema, names no version (R4a, R4b).
+// A file created for an old app-config schema, or by a door or settings.Set that names no schema, names no version (R4b).
 func TestACreatedFileWithoutAConfigV1SchemaNamesNoContracts(t *testing.T) {
 	for name, schema := range map[string]string{"old app-config": "mankit/v3/app-config.schema.json", "no schema": ""} {
 		path := configAt(t, "")

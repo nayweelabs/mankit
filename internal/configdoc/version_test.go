@@ -133,6 +133,7 @@ func TestANestedKeyReadsAsItsVersionsDefault(t *testing.T) {
 		{"the entry's version", resource("2.42.0", "  serve: {}\n"), "7070"},
 		{"newer than the entry", resource("2.43.0", "  serve: {}\n"), "8080"},
 		{"no object holds it, as the reader fills none", resource("", "  shape: square\n"), ""},
+		{"an object written null holds nothing", resource("", "  serve:\n"), ""},
 		{"set nested", resource("", "  serve:\n    port: 9090\n"), "9090"},
 	} {
 		spec, err := Filled(root, "acme", docOf(t, c.text))
@@ -142,6 +143,11 @@ func TestANestedKeyReadsAsItsVersionsDefault(t *testing.T) {
 		got := port(spec)
 		if Text(got) != c.want {
 			t.Errorf("%s: serve.port %v, want %s", c.name, got, c.want)
+		}
+	}
+	for name, text := range map[string]string{"no serve object": resource("", "  shape: square\n"), "serve written null": resource("", "  serve:\n")} {
+		if changes, err := Changes(root, "acme", docOf(t, text), []string{"serve", "port"}, json.Number("7070")); err != nil || !changes {
+			t.Errorf("%s: a set of serve.port to 7070 changes %v, %v, want a change", name, changes, err)
 		}
 	}
 	doc := docOf(t, resource("2.41.0", "  serve: {}\n"))

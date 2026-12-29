@@ -94,8 +94,8 @@ func (s *schema) olden(r reading) map[string]old {
 		return out
 	}
 	for name, h := range s.history {
-		if setIn(r.spec, h.path) {
-			continue
+		if setIn(r.spec, h.path) || under(r.spec, h.path) == nil {
+			continue // set, or under no object the file holds, where the reader gives no default either
 		}
 		if v, ok := was(h.entries, r.at, r.has); ok {
 			out[name] = old{h.path, v}
@@ -127,17 +127,24 @@ func setIn(m map[string]any, parts []string) bool {
 	return false
 }
 
-// put sets the key of path in spec, as the reader gives spec, to value, where the reader would give the key today's default: under an object the file holds, as the reader fills no object the file leaves out.
-func put(spec map[string]any, path []string, value any) {
+// under is the object of spec that holds the key of path, nil when one above it is missing or no object, such as one written null: the reader fills no default inside an object the file leaves out, and one written null is left out or, where null has a meaning, no object (contracts reader, Value and Empty keys).
+func under(spec map[string]any, path []string) map[string]any {
 	m := spec
 	for _, p := range path[:len(path)-1] {
 		sub, ok := m[p].(map[string]any)
 		if !ok {
-			return
+			return nil
 		}
 		m = sub
 	}
-	m[path[len(path)-1]] = value
+	return m
+}
+
+// put sets the key of path in spec, as the reader gives spec, to value, where the reader would give the key today's default: under an object the file holds (under).
+func put(spec map[string]any, path []string, value any) {
+	if m := under(spec, path); m != nil {
+		m[path[len(path)-1]] = value
+	}
 }
 
 // thing is the config doc, a document node (nil for no file), as the reader takes it: the Resource of the app id, JSON, with the keys of either form under spec.
