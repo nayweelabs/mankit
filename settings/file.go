@@ -21,6 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/internal/configcheck"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/internal/configwrite"
 	"go.naywee.com/mankit/v5/internal/encode"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/store"
@@ -200,6 +201,11 @@ func (d Door) Edit(edit func(old []byte, there bool) ([]byte, error)) error {
 		if err != nil || out == nil {
 			return out, err
 		}
+		if !there || !bytes.Equal(out, old) {
+			if out, err = configwrite.Full(d.Schema, path, old, out); err != nil {
+				return nil, refusedAt(path, err, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
+			}
+		}
 		return d.checkWhole(path, out, false, append(secretsIn(old, d.Keys), secretsIn(out, d.Keys)...))
 	})
 }
@@ -352,7 +358,7 @@ func scrub(s string, secrets []string) string {
 		}
 		// The value as a file may write it, and each of those as %q quotes it again.
 		written := []string{v}
-		for _, q := range []string{quote(v, yaml.DoubleQuotedStyle), quote(v, yaml.SingleQuotedStyle), doubleQuoted(v)} {
+		for _, q := range []string{configwrite.Quote(v, yaml.DoubleQuotedStyle), configwrite.Quote(v, yaml.SingleQuotedStyle), doubleQuoted(v)} {
 			written = append(written, q[1:len(q)-1])
 		}
 		for _, w := range written {
@@ -477,7 +483,7 @@ func splice(b []byte, spans []span) []byte {
 	sort.Slice(spans, func(i, j int) bool { return spans[i].from > spans[j].from })
 	out := append([]byte{}, b...)
 	for _, s := range spans {
-		out = join(out[:s.from], []byte(s.text), out[s.to:])
+		out = bytes.Join([][]byte{out[:s.from], []byte(s.text), out[s.to:]}, nil)
 	}
 	return out
 }
@@ -487,8 +493,8 @@ func spanOf(b []byte, k, v *yaml.Node) (from, to int, ok bool) {
 	if v.Kind != yaml.ScalarNode || v.Style&(yaml.LiteralStyle|yaml.FoldedStyle|yaml.TaggedStyle) != 0 {
 		return 0, 0, false
 	}
-	start, end, _ := lineBounds(b, k.Line)
-	from, to, err := valueSpan(b[start:end], k, v)
+	start, end, _ := configwrite.LineBounds(b, k.Line)
+	from, to, err := configwrite.ValueSpan(b[start:end], k, v)
 	if err != nil {
 		return 0, 0, false
 	}
@@ -515,7 +521,7 @@ func hide(b []byte, keys []Key) ([]byte, error) {
 		if !ok {
 			whole = true
 		}
-		spans = append(spans, span{from, to, quote(Hidden, v.Style)})
+		spans = append(spans, span{from, to, configwrite.Quote(Hidden, v.Style)})
 		*v = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: Hidden, Line: v.Line, Column: v.Column}
 	}
 	if whole {
@@ -585,7 +591,7 @@ func kept(old *yaml.Node) string {
 	if style == 0 && strings.ContainsAny(old.Value, ",[]{}") {
 		style = yaml.SingleQuotedStyle
 	}
-	return quote(old.Value, style)
+	return configwrite.Quote(old.Value, style)
 }
 
 // doubleQuoted is s as a YAML double-quoted scalar, every control character escaped.

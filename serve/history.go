@@ -16,11 +16,15 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/internal/historypage"
 	"go.naywee.com/mankit/v5/logs"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
 )
+
+// logRecordSchema is a log record's schema, each line of a log read through the shared reader (G-CODE-9).
+const logRecordSchema = "mankit/v7/log-record.schema.json"
 
 // EventsHistoryPath is where an app's kept events are read a page at a time (contracts mankit/v5 event-history), gated as EventsPath is; events serves it, server events reads it.
 const EventsHistoryPath = EventsPath + "/history"
@@ -94,7 +98,7 @@ func (a App) logHistory(path string) http.HandlerFunc {
 				return
 			}
 			var rec logs.Record
-			if json.Unmarshal(line, &rec) != nil || rec.Timestamp == "" {
+			if json.Unmarshal(configdoc.Fill(logRecordSchema, line), &rec) != nil || rec.Timestamp == "" {
 				return
 			}
 			stamp, err := time.Parse(time.RFC3339Nano, rec.Timestamp)

@@ -12,6 +12,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/internal/configdoc/configdoctest"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/theme"
@@ -61,7 +62,8 @@ func TestTheKeysOfAResourceAreSpecs(t *testing.T) {
 	if err := settings.Set(path, keys, "background", "dark"); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Replace(resource, "theme: nord # mine", "theme: gruvbox # mine", 1) + "  background: dark\n"
+	// The first set writes the config in full; the second changes background's line alone.
+	want := strings.Replace(configdoctest.InFull(strings.Replace(resource, "theme: nord # mine", "theme: gruvbox # mine", 1)), "  background: auto\n", "  background: dark\n", 1)
 	if got := text(t, path); got != want {
 		t.Fatalf("after set:\n%s\nwant:\n%s", got, want)
 	}
@@ -80,7 +82,7 @@ func TestAnEmptySpecTakesItsFirstKey(t *testing.T) {
 		if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
 			t.Fatalf("%q: %v", spec, err)
 		}
-		if got := text(t, path); !strings.HasSuffix(got, "spec:\n  theme: nord\n") {
+		if got := text(t, path); !strings.HasSuffix(got, configdoctest.InFull("\nspec:\n  theme: nord\n")) {
 			t.Fatalf("%q:\n%s", spec, got)
 		}
 		if r := row(t, path, "theme"); r.Value != "nord" {
@@ -164,7 +166,7 @@ func TestTheFirstKeyKeepsACommentOnlyFilesComments(t *testing.T) {
 	if err := settings.Set(path, settings.Keys("example"), "theme", "nord"); err != nil {
 		t.Fatal(err)
 	}
-	if got := text(t, path); got != "# my settings\ntheme: nord\n" {
+	if got := text(t, path); got != configdoctest.InFull("# my settings\ntheme: nord\n") {
 		t.Fatalf("file:\n%s", got)
 	}
 }

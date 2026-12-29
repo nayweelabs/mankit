@@ -24,10 +24,16 @@ const (
 	ReasonTooLong            = engine.ReasonTooLong            // the app's own write held the turn past its limit
 )
 
-// The waits an app gets when it sets none.
+// The waits an app got when it set none, kept as v5 gave them; the queue reads queue.wait and queue.limit from contracts mankit/v7 app-config instead.
 const (
-	DefaultWait  = engine.DefaultWait
-	DefaultLimit = engine.DefaultLimit
+	// DefaultWait was queue.wait's default.
+	//
+	// Deprecated: the default comes from the mankit/v7 schema; mankit does not read this.
+	DefaultWait = 30 * time.Second
+	// DefaultLimit was queue.limit's default.
+	//
+	// Deprecated: the default comes from the mankit/v7 schema; mankit does not read this.
+	DefaultLimit = 2 * time.Minute
 )
 
 // Kind is the kind of a ticket, ListKind the kind of the answer <app> queue gives, and BackendKind the kind of .queue/backend (contracts mankit/v1).
@@ -66,8 +72,8 @@ const minSetting = time.Second
 
 // WaitKey and LimitKey are the rows every app adds to its settings, so users set the queue's waits the same way in each; they are Loaded: Waits reads them through settings.Load, so NW_<APP>_QUEUE_WAIT and NW_<APP>_QUEUE_LIMIT beat config.yaml.
 var (
-	WaitKey  = settings.Key{Name: "queue.wait", Default: DefaultWait.String(), Help: "how long a change waits for its turn before it gives up", Loaded: true, Check: checkDuration}
-	LimitKey = settings.Key{Name: "queue.limit", Default: DefaultLimit.String(), Help: "how long a change may hold its turn before it is stopped", Loaded: true, Check: checkDuration}
+	WaitKey  = settings.Key{Name: "queue.wait", Default: engine.DefaultWait.String(), Help: "how long a change waits for its turn before it gives up", Loaded: true, Check: checkDuration}
+	LimitKey = settings.Key{Name: "queue.limit", Default: engine.DefaultLimit.String(), Help: "how long a change may hold its turn before it is stopped", Loaded: true, Check: checkDuration}
 )
 
 // checkDuration is the keys' Check: Duration's refusal of value.

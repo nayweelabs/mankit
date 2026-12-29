@@ -42,7 +42,7 @@ type Contract struct {
 	Version  string
 	Org      string
 	Envelope string
-	// Mankit is the mankit set the contract's mankit answers (FeatureList, LicenseShow) meet, "v4", "v5" or "v6" on envelope/v3 and "v6" on envelope/v4, the contract's to say as a released one keeps its shape (CT-RULE-1); empty is its envelope's released set (mankitSets).
+	// Mankit is the mankit set the contract's mankit answers (FeatureList, LicenseShow) meet, "v4", "v5" or "v6" on envelope/v3 and "v6" or "v7" on envelope/v4, the contract's to say as a released one keeps its shape (CT-RULE-1); empty is its envelope's released set (mankitSets).
 	Mankit string
 }
 
@@ -83,8 +83,8 @@ var envelopes = []string{"v1", "v2", "v3", "v4"}
 
 // mankitSets are the mankit sets serve answers in on each envelope, the released set first, which an empty Contract.Mankit answers:
 // mankit/v1 on envelope/v1, mankit/v3 (or mankit/v2 where v3 has none) on envelope/v2, mankit/v4, mankit/v5 (or mankit/v4 where v5 has none) or mankit/v6 (its ConfigList, mankit/v5's other answers: mankitset.HasV5) on envelope/v3,
-// and mankit/v6 on envelope/v4, its answers still on envelope/v3 (ownEnvelope).
-var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v5", "v6"}, "v4": {"v6"}}
+// and mankit/v6 on envelope/v4, its answers still on envelope/v3 (ownEnvelope), or mankit/v7, whose answers are on envelope/v4.
+var mankitSets = map[string][]string{"v1": {"v1"}, "v2": {"v3"}, "v3": {"v4", "v5", "v6"}, "v4": {"v6", "v7"}}
 
 // ownSchemaForms are the forms of the answers every app gives in contracts' own words, by kind: their schema names the envelope they come in (ownEnvelope).
 var ownSchemaForms = map[string]string{VersionKind: VersionAPIVersion, QuestionKind: QuestionAPIVersion}
@@ -112,12 +112,13 @@ func ownEnvelope(set, kind string) string {
 		parts := strings.Split(form, "/")
 		schemas = []string{parts[2] + "/" + parts[3] + "/" + parts[2] + ".schema.json"}
 	}
-	if file, ok := mankitFiles[kind]; ok {
-		schemas = append(schemas, file)
-	}
 	n, _ := strconv.Atoi(strings.TrimPrefix(set, "v"))
 	for ; n >= 4; n-- {
 		schemas = append(schemas, contracts.MankitSchema("v"+strconv.Itoa(n), kind))
+	}
+	// After the sets, so a newer set that names the kind's file, such as mankit/v7 command-list, wins over mankit/v4's commands.
+	if file, ok := mankitFiles[kind]; ok {
+		schemas = append(schemas, file)
 	}
 	e := ""
 	for _, schema := range schemas {

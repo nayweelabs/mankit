@@ -1,4 +1,5 @@
-package settings
+// Package configwrite changes keys of an app's config.yaml in place, in either form of the file (configdoc), keeping every other byte, and writes a changed config in full (G-CODE-9 bullet 3, D480): settings and ask both write through it, so a set writes the same whatever package makes it.
+package configwrite
 
 import (
 	"bytes"
@@ -23,10 +24,10 @@ const errByHand = "change it in the file by hand"
 // bom is the UTF-8 byte order mark, kept but left out of the column math.
 var bom = []byte("\xef\xbb\xbf")
 
-// patch is b with key set to value ("" removes its line), among the keys of either form of the file (spec's in the Resource form); every other byte stays. bare writes value as it is, a whole number such as 90 (Key.Number).
-func patch(b []byte, key, value string, bare bool) ([]byte, error) {
+// Patch is b with key set to value ("" removes its line), among the keys of either form of the file (spec's in the Resource form); every other byte stays. bare writes value as it is, a whole number such as 90 (Key.Number).
+func Patch(b []byte, key, value string, bare bool) ([]byte, error) {
 	if bytes.HasPrefix(b, bom) {
-		out, err := patch(b[len(bom):], key, value, bare)
+		out, err := Patch(b[len(bom):], key, value, bare)
 		if err != nil {
 			return nil, err
 		}
@@ -76,8 +77,8 @@ func patch(b []byte, key, value string, bare bool) ([]byte, error) {
 	case v.Style&(yaml.LiteralStyle|yaml.FoldedStyle|yaml.TaggedStyle) != 0:
 		return nil, fmt.Errorf("%s is a block or tagged value; %s", key, errByHand)
 	}
-	start, end, next := lineBounds(b, k.Line)
-	from, to, err := valueSpan(b[start:end], k, v)
+	start, end, next := LineBounds(b, k.Line)
+	from, to, err := ValueSpan(b[start:end], k, v)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +107,7 @@ func fillSpec(b []byte, top *yaml.Node, key, text string) ([]byte, error) {
 			spec = top.Content[i]
 		}
 	}
-	start, end, _ := lineBounds(b, spec.Line)
+	start, end, _ := LineBounds(b, spec.Line)
 	nl := "\n"
 	if end < len(b) && b[end] == '\r' {
 		nl = "\r\n"
@@ -161,8 +162,8 @@ func appendKey(b []byte, key, text string) []byte {
 	return join(b, []byte(nl+line))
 }
 
-// lineBounds is where line n (from 1) starts, ends before its line break, and where the next one starts.
-func lineBounds(b []byte, n int) (start, end, next int) {
+// LineBounds is where line n (from 1) starts, ends before its line break, and where the next one starts.
+func LineBounds(b []byte, n int) (start, end, next int) {
 	for i := 1; i < n; i++ {
 		start += bytes.IndexByte(b[start:], '\n') + 1
 	}
@@ -180,8 +181,8 @@ func lineBounds(b []byte, n int) (start, end, next int) {
 	return start, end, next
 }
 
-// valueSpan is where v's text sits on k's line; an empty value is the point after the colon.
-func valueSpan(line []byte, k, v *yaml.Node) (from, to int, err error) {
+// ValueSpan is where v's text sits on k's line; an empty value is the point after the colon.
+func ValueSpan(line []byte, k, v *yaml.Node) (from, to int, err error) {
 	refuse := fmt.Errorf("%s does not sit on one line; %s", k.Value, errByHand)
 	if v.Tag == "!!null" && v.Value == "" {
 		ks := column(line, k.Column)
@@ -265,11 +266,11 @@ func valueText(value string, style yaml.Style, bare bool) string {
 	if bare && value != "" && strings.Trim(value, "0123456789") == "" {
 		return value
 	}
-	return quote(value, style)
+	return Quote(value, style)
 }
 
-// quote writes value in style when it can, else plain when that reads back as the same string, else single-quoted.
-func quote(value string, style yaml.Style) string {
+// Quote writes value in style when it can, else plain when that reads back as the same string, else single-quoted.
+func Quote(value string, style yaml.Style) string {
 	switch {
 	case style&yaml.DoubleQuotedStyle != 0:
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
@@ -289,8 +290,8 @@ func plain(value string) bool {
 	return n.Kind == yaml.ScalarNode && n.Tag == "!!str" && n.Style == 0 && n.Value == value
 }
 
-// verify parses old and out the way the apps do: key reads back as value and every other key is unchanged.
-func verify(old, out []byte, key, value string) error {
+// Verify parses old and out the way the apps do: key reads back as value and every other key is unchanged.
+func Verify(old, out []byte, key, value string) error {
 	var before, m map[string]any
 	if err := yaml.Unmarshal(old, &before); err != nil {
 		return err
@@ -319,6 +320,53 @@ func verify(old, out []byte, key, value string) error {
 		return fmt.Errorf("%s would not read back as %q; %s", key, value, errByHand)
 	}
 	return nil
+}
+
+// Full is out, the config edit made of old at path, written in full (G-CODE-9 bullet 3, D480): each key of spec the schema at root ("" is configdoc.MankitSchema) gives a value and out leaves out added at its end, as the shared reader gives them (configdoc.Full), save a key the edit took out of old.
+// A text that is no config is given back as it is, for the writer's own check to refuse. So is a config that cannot hold a key added at its end, its keys in {braces} or its spec not its last part, or one that cannot take a default as written, such as after a "..." end or in an indented top mapping: only the edit is written, and the defaults come with the next write that can hold them (D480).
+func Full(root, path string, old, out []byte) ([]byte, error) {
+	var doc, was yaml.Node
+	if yaml.Unmarshal(out, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode || !holds(doc.Content[0]) {
+		return out, nil
+	}
+	var before *yaml.Node // old's keys
+	if yaml.Unmarshal(old, &was) == nil && len(was.Content) > 0 && was.Content[0].Kind == yaml.MappingNode {
+		before = configdoc.Keys(was.Content[0])
+	}
+	fields, err := configdoc.Full(root, configdoc.IDOf(path), &doc)
+	if err != nil {
+		return nil, err
+	}
+	edited := out
+	for _, f := range fields {
+		if before != nil {
+			// A flat lookup is enough: configdoc.Full gives only top-level spec keys.
+			if v := configdoc.Lookup(before, f.Key); v != nil && !(v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")) {
+				continue // taken out by the edit
+			}
+		}
+		next, err := Patch(out, f.Key, f.Value, f.Number)
+		if err == nil {
+			err = Verify(out, next, f.Key, f.Value)
+		}
+		if err != nil {
+			return edited, nil // a default the file cannot take as written, such as after a "..." end or in an indented top mapping: the edit alone, as when it cannot hold one (D480)
+		}
+		out = next
+	}
+	return out, nil
+}
+
+// holds reports whether a key can be added at the end of the config whose top mapping is top, as Patch adds one: not when its keys are in {braces}, nor in a Resource whose spec is not its last part.
+func holds(top *yaml.Node) bool {
+	keys := configdoc.Keys(top)
+	if configdoc.IsResource(top) {
+		if top.Content[len(top.Content)-2].Value != "spec" {
+			return false
+		}
+		return keys == nil || len(keys.Content) == 0 || keys.Style&yaml.FlowStyle == 0 // an empty spec is filled in place
+	}
+	return keys.Style&yaml.FlowStyle == 0
 }
 
 // join joins parts into a new slice.

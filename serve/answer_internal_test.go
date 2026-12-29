@@ -41,3 +41,19 @@ func TestEnvelopeV4ChoosesEnvelopeV3ForMankitsOwnAnswers(t *testing.T) {
 		}
 	}
 }
+
+// On a contract in mankit/v7, mankit's own answers are v7's, on envelope/v4, CommandList too: a newer set wins over mankitFiles' mankit/v4 file.
+func TestMankitV7AnswersOnEnvelopeV4(t *testing.T) {
+	a := App{ID: "designer", Version: "12.0.0", Contracts: []Contract{{Version: "v8", Org: "naywee", Envelope: "v4", Mankit: "v7"}}}
+	if err := a.check(); err != nil {
+		t.Fatalf("a contract in mankit/v7 on envelope/v4 is refused: %v", err)
+	}
+	for kind, want := range map[string]string{
+		"ConfigList": "v4", "FeatureList": "v4", "LicenseShow": "v4", "LocationList": "v4", "Help": "v4", ServerListKind: "v4", CommandsKind: "v4",
+		VersionKind: "v3", QuestionKind: "v3", "Greeting": "v4",
+	} {
+		if got := a.Answer("shop", "v8", kind, map[string]string{}).form; got != want {
+			t.Errorf("%s on mankit/v7: written on envelope/%s, want envelope/%s", kind, got, want)
+		}
+	}
+}

@@ -205,8 +205,8 @@ type App struct {
 	Command  string // the CLI's name, such as e-designer, which the unfinished_change refusal and store unfinished name; empty is ID
 	Version  string
 	Features *features.List // nil has no feature: files
-	Wait     time.Duration  // how long a change waits for its turn; zero is queue.DefaultWait
-	Limit    time.Duration  // how long a change may hold its turn; zero is queue.DefaultLimit
+	Wait     time.Duration  // how long a change waits for its turn; zero is contracts mankit/v7's queue.wait default
+	Limit    time.Duration  // how long a change may hold its turn; zero is contracts mankit/v7's queue.limit default
 	Log      io.Writer      // where the store and its queue say what they did, such as a ticket set aside; nil is stderr, as log records (G-STACK-8)
 	// Unlogged keeps the scope's changes out of the change log (.changes.json), so WhoLeft never names their writer: for a writer as frequent as a server's event history, whose changes would push the folder's other changes out of the log.
 	Unlogged bool
