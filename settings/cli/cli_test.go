@@ -279,6 +279,21 @@ func TestConfigListOnMankitV6NamesEachRowsGroup(t *testing.T) {
 	}
 }
 
+// On a contract on mankit/v7, on envelope/v4, config list -o json keeps each row's group and meets contracts mankit/v7 config-list.
+func TestConfigListOnMankitV7MeetsIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acme-app", "config.yaml")
+	acme := serve.App{ID: "acme-app", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v4", Mankit: "v7"}}}
+	root := &cobra.Command{Use: "nw-acme-app"}
+	cli.AddTo(root, acme, settings.Keys("acme-app"), func() string { return path })
+	out, err := run(t, root, "config", "list", "-o", "json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := contracts.Validate("mankit/v7/config-list.schema.json", []byte(out)); err != nil || !strings.Contains(out, `"group"`) {
+		t.Fatalf("not a mankit/v7 ConfigList with groups: %v\n%s", err, out)
+	}
+}
+
 // config set over the app's door is refused, type refused, where the door's check refuses the file it would write, and writes nothing.
 func TestSetConfigOverADoorIsCheckedByIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")

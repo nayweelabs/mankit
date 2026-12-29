@@ -100,7 +100,7 @@ type List struct {
 }
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list),
-// in mankit/v6 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list),
+// in mankit/v6 and v7 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list),
 // the sets before v5 as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
 func (l List) ForMankit(set string) any {
 	if !mankitset.HasV5(set) {
@@ -119,7 +119,7 @@ func (l List) ForMankit(set string) any {
 			out.Rows[i].Value = &l.Rows[i].Value
 		}
 	}
-	if set != "v6" {
+	if !mankitset.HasV6(set) {
 		return out
 	}
 	names := make([]string, len(l.Rows))
