@@ -322,7 +322,7 @@ func TellEvent(ctx context.Context, list *features.List, f Found) (e Event, sent
 // tell is Tell, TellContext and TellEvent, the one home of a told event: it checks f, then, while the feature is on, sends it traced by ctx and answers it with sent true.
 // While the feature is off or broken it sends nothing and forgets, so every stream that comes back gets the gapped event; with build it still answers the event f would be, numbered in a run of its own (TellEvent), else none and nil (Tell, TellContext).
 // Whether it is served is asked under the lock, so a stream that opens after a switch-on is never forgotten by an event told while it was off.
-// thing names the source of an empty f.Thing, and runs only once the checks let f through and it is sent or built.
+// thing names the source of an empty f.Thing, and runs only once the checks let f through and it can be sent or built, before the lock is taken.
 // The actor is one rule, a change's: f.Actor when it names one, else ctx's (actor.Of), else with no ctx at all Config.Actor's, the broker's actor.
 // The trace is ctx's (serve.TraceOf), else one new trace for this call alone.
 func tell(ctx context.Context, b *broker, f Found, thing func() string, build bool) (Event, bool, error) {
@@ -332,15 +332,21 @@ func tell(ctx context.Context, b *broker, f Found, thing func() string, build bo
 	if f.Thing != "" && !validThing(f.Thing) {
 		return Event{}, false, fmt.Errorf("events: %s is about %q: %w", f.Type, f.Thing, ErrNotAThing)
 	}
+	// Before the lock, so a slow or failing ThingFor never runs under it, and only when the event can be sent or built.
+	asked := build || (b.list != nil && b.served())
+	if asked && f.Thing == "" {
+		f.Thing = thing()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	on := b.list != nil && b.served()
-	if !on && !build {
+	switch {
+	case !on && !build:
 		b.forgetLocked()
 		return Event{}, false, nil
-	}
-	if f.Thing == "" {
-		f.Thing = thing()
+	case !asked:
+		// Told while off, switched on since: it is not sent, and the streams opened since are kept.
+		return Event{}, false, nil
 	}
 	source := b.source
 	if f.Thing != "" {
