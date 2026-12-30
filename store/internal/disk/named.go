@@ -27,14 +27,20 @@ func Named(at string) string {
 	return filepath.ToSlash(rel)
 }
 
-// Says is err as a store failure says it: the places of a path or link error are Named, so what the system says names no data folder path either.
+// Says is err as a store failure says it: the places of a path or link error are Named, so what the system says names no data folder path either; a nil one, typed or not, says <nil>.
 func Says(err error) string {
 	switch e := err.(type) {
 	case nil:
 		return fmt.Sprint(err)
 	case *fs.PathError:
+		if e == nil {
+			return "<nil>"
+		}
 		return e.Op + " " + Named(e.Path) + ": " + fmt.Sprint(e.Err)
 	case *os.LinkError:
+		if e == nil {
+			return "<nil>"
+		}
 		return e.Op + " " + Named(e.Old) + " " + Named(e.New) + ": " + fmt.Sprint(e.Err)
 	}
 	return err.Error()
