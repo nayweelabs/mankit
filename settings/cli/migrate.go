@@ -119,7 +119,9 @@ func migrating(ctx context.Context, out io.Writer, choose func(ask.Choice) (stri
 
 // planned is d's config.yaml as migrate finds it, the text before and plan's Moves of it; done is set when there is nothing to ask or write: no file, an empty one, or a file up to date. A file the plan refuses is refused (Moves.Refusal).
 func planned(d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) (path string, before []byte, m configdoc.Moves, done bool, err error) {
-	path = d.Path()
+	if d.Path != nil {
+		path = d.Path()
+	}
 	if path == "" {
 		return "", nil, m, false, settings.ErrNoConfigDir
 	}

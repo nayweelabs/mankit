@@ -23,6 +23,7 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/cli"
+	"go.naywee.com/mankit/v5/settings/report"
 	"go.naywee.com/mankit/v5/store"
 )
 
@@ -663,10 +664,138 @@ func TestGetCheckAnswersTheConfigCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := onV2(t, call(t, s.server(nil), http.MethodGet, cli.CheckPath, ""), http.StatusBadRequest)
-	if p.Type != problem.TypeRefused || !strings.HasPrefix(p.Detail, "your settings were moved by a newer app (contracts 99.0.0;") || !strings.HasSuffix(p.Detail, "update the app first; nothing was changed") {
+	if p.Type != problem.TypeRefused || !strings.HasPrefix(p.Detail, "your settings were moved by a newer app (contracts 99.0.0;") || !strings.HasSuffix(p.Detail, "update the app first; nothing was changed") ||
+		len(p.At) != 1 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, s.path) {
 		t.Fatalf("problem %#v", p)
 	}
 	if s.file() != newer {
 		t.Fatalf("check wrote %q", s.file())
+	}
+}
+
+// onV7 is s's server on the mankit/v7 set, whose MigrateReport and MigrateReportList the report routes answer.
+func onV7(s *site) http.Handler {
+	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v4", Mankit: "v7"}}
+	return s.server(nil)
+}
+
+// saved is a report migrate kept for the app "app", its name, with a secret's value shown Hidden as migrate keeps it.
+func saved(t *testing.T, to string) string {
+	t.Helper()
+	r := report.Report{App: "app", To: to,
+		Moved:    []report.Moved{{From: "token", To: "sync.token", Value: settings.Hidden}},
+		Defaults: []report.Default{{Key: "serve.port", Old: "5173", New: "5174", Taken: true}},
+		SetByYou: []report.Kept{{Key: "theme", Value: "nord"}},
+	}
+	dir, err := report.Write(context.Background(), store.App{ID: "app"}, r, []byte("token: tok-invented-before\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Base(dir)
+}
+
+// GET /api/config/reports lists every saved report oldest first and GET /api/config/reports/{name} reads one, each in the contract's flat shape (contracts mankit/v7 migrate-report-list and migrate-report);
+// a secret shows only Hidden, and the file before the migrate is never served.
+func TestReportsAreListedAndRead(t *testing.T) {
+	s := newSite(t)
+	h := onV7(s)
+	rec := call(t, h, http.MethodGet, cli.ReportsPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v7/migrate-report-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a MigrateReportList: %v\n%s", err, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("no report is not an empty list:\n%s", rec.Body)
+	}
+
+	first, second := saved(t, "2.46.0"), saved(t, "2.47.0")
+	rec = call(t, h, http.MethodGet, cli.ReportsPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v7/migrate-report-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a MigrateReportList: %v\n%s", err, rec.Body)
+	}
+	var list struct {
+		Kind string
+		Data struct{ Items []map[string]any }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || list.Kind != cli.MigrateReportListKind || len(list.Data.Items) != 2 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	if list.Data.Items[0]["name"] != first || list.Data.Items[1]["name"] != second || list.Data.Items[1]["to"] != "2.47.0" {
+		t.Fatalf("not oldest first by name:\n%s", rec.Body)
+	}
+	if body := rec.Body.String(); strings.Contains(body, "invented") || !strings.Contains(body, settings.Hidden) {
+		t.Fatalf("a secret shows, or the file before is served:\n%s", body)
+	}
+
+	rec = call(t, h, http.MethodGet, cli.ReportsPath+"/"+second, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v7/migrate-report.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a MigrateReport: %v\n%s", err, rec.Body)
+	}
+	var one struct {
+		Kind string
+		Data map[string]any
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &one); err != nil || one.Kind != cli.MigrateReportKind || one.Data["name"] != second || one.Data["app"] != "app" {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "invented") {
+		t.Fatalf("the file before is served:\n%s", rec.Body)
+	}
+}
+
+// A report whose report.json cannot be read is listed by its name and its problem, the others as usual, and reading it fails, type failed.
+func TestAnUnreadableReportIsListedWithItsProblem(t *testing.T) {
+	s := newSite(t)
+	h := onV7(s)
+	broken, fine := saved(t, "2.46.0"), saved(t, "2.47.0")
+	dir, err := home.ProductData("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, report.Folder, broken, report.JSONFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := call(t, h, http.MethodGet, cli.ReportsPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v7/migrate-report-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a MigrateReportList: %v\n%s", err, rec.Body)
+	}
+	var list struct {
+		Data struct{ Items []map[string]any }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list.Data.Items) != 2 {
+		t.Fatalf("%v\n%s", err, rec.Body)
+	}
+	if b := list.Data.Items[0]; b["name"] != broken || b["problem"] == nil || len(b) != 2 {
+		t.Fatalf("the broken report is %v, want its name and problem only", b)
+	}
+	if list.Data.Items[1]["name"] != fine || list.Data.Items[1]["problem"] != nil {
+		t.Fatalf("the readable report is %v", list.Data.Items[1])
+	}
+	if p := refusal(t, call(t, h, http.MethodGet, cli.ReportsPath+"/"+broken, ""), http.StatusInternalServerError); p.Type != problem.TypeFailed {
+		t.Fatalf("problem %#v", p)
+	}
+}
+
+// A report that is not there is not_found, 404, and a name that is not one folder is refused, 400, as report.Read gives them.
+func TestAReportNameIsOneFolder(t *testing.T) {
+	s := newSite(t)
+	h := onV7(s)
+	saved(t, "2.47.0")
+	if p := refusal(t, call(t, h, http.MethodGet, cli.ReportsPath+"/20261230-101500.000000000-none-2.47.0", ""), http.StatusNotFound); p.Type != problem.TypeNotFound {
+		t.Fatalf("problem %#v", p)
+	}
+	if p := refusal(t, call(t, h, http.MethodGet, cli.ReportsPath+"/x%2F..%2F..%2Fsecret", ""), http.StatusBadRequest); p.Type != problem.TypeRefused {
+		t.Fatalf("problem %#v", p)
 	}
 }

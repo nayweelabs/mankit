@@ -91,15 +91,19 @@ func checkConfig(a serve.App, keys []settings.Key, d settings.Door, short string
 	return c
 }
 
-// checked is the Check of d's config.yaml, the one answer `config check` prints and GET CheckPath gives: the migrate plan for the app with product ID id, each value secret names shown settings.Hidden; it writes nothing.
+// checked is the Check of d's config.yaml, the one answer `config check` prints and GET CheckPath gives: the migrate plan for the app the config's folder names (configdoc.IDOf), else the product ID fallback, so the CLI and HTTP plan alike; each value secret names shown settings.Hidden; it writes nothing.
 // A file a newer release moved is refused as every writer refuses it (configdoc.NewerFile).
-func checked(d settings.Door, id string, secret func(string) bool) (Check, error) {
+func checked(d settings.Door, fallback string, secret func(string) bool) (Check, error) {
 	p := ""
 	if d.Path != nil {
 		p = d.Path()
 	}
 	if p == "" {
 		return Check{}, settings.ErrNoConfigDir
+	}
+	id := configdoc.IDOf(p)
+	if id == "" {
+		id = fallback
 	}
 	doc, err := settings.Doc(p)
 	if err != nil {

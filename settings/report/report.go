@@ -242,7 +242,7 @@ func (r Report) filled() Report {
 	return r
 }
 
-// Read is the report saved in the folder name of app id's migrate reports.
+// Read is the report saved in the folder name of app id's migrate reports, every group a list, as Write writes it, so a report.json that leaves one out is read the same.
 func Read(id, name string) (Record, error) {
 	scope, err := store.Data(store.App{ID: id})
 	if err != nil {
@@ -274,7 +274,7 @@ func read(scope *store.Scope, name string) (Record, error) {
 	if err := json.Unmarshal(item.Body, &r); err != nil {
 		return Record{}, problem.FailAt(problem.TypeFailed, "", name, fmt.Sprintf("the migrate report %s cannot be read: %v", name, err))
 	}
-	return Record{Name: name, Report: r}, nil
+	return Record{Name: name, Report: r.filled()}, nil
 }
 
 // List is every migrate report of app id, oldest first; none is an empty list. A report that cannot be read is listed with its Problem, and the others as usual.
