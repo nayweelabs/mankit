@@ -984,6 +984,7 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 	set := map[string]string{noticehub.ShowKey("blocked"): noticehub.KindToast}
 	for _, c := range []struct {
 		name, text, meaning, refused string // refused is the bracket the refusal names, "" when the note passes
+		where                        string // what the refusal says starts with it, when the row checks it
 		undo                         bool
 		set                          map[string]string // the settings, set when nil
 	}{
@@ -1007,7 +1008,8 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		{name: "a full-width bracket closed by an ASCII one", text: "［warning] x", meaning: noticehub.Info, refused: "［warning]"},
 		{name: "a format character in the word", text: "[war\u200bning] x", meaning: noticehub.Info, refused: `[war\u200bning]`}, // %q writes a format character escaped
 		{name: "a bidi mark before the word", text: "[\u200ewarning] x", meaning: noticehub.Info, refused: `[\u200ewarning]`},
-		{name: "a later line", text: "Card 12 moved\n[warning] it is blocked", meaning: noticehub.Info, refused: "[warning]"},
+		{name: "a later line", text: "Card 12 moved\n[warning] it is blocked", meaning: noticehub.Info, refused: "[warning]", where: "a line of a notice's text"},
+		{name: "the first line after a line break", text: "\n[warning] Card 12 is blocked", meaning: noticehub.Info, refused: "[warning]", where: "a notice's text"},
 		{name: "a later line after CRLF and a space", text: "Card 12 moved\r\n [error] x", meaning: noticehub.Info, refused: "[error]"},
 		{name: "a line after a line separator", text: "Card 12 moved\u2028[warning] x", meaning: noticehub.Info, refused: "[warning]"},
 		{name: "brackets later in a later line", text: "Card 12 moved\nit is [warning] x", meaning: noticehub.Info},
@@ -1031,6 +1033,9 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		var p *problem.Problem
 		if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != "out_of_range" || !strings.Contains(p.Detail, `starts with "`+c.refused+`"`) {
 			t.Errorf("%s: %v, want refused out_of_range naming %s", c.name, err, c.refused)
+		}
+		if c.where != "" && p != nil && !strings.HasPrefix(p.Detail, c.where+" starts with") {
+			t.Errorf("%s: %q, want it to name %s", c.name, p.Detail, c.where)
 		}
 		if out.Len() != 0 {
 			t.Errorf("%s: logged %s", c.name, out)

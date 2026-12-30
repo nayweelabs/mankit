@@ -245,7 +245,7 @@ func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Even
 // so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in a line.
 // Known asks only whether a word is set, not whether it maps to a kind: it is not the maps-to-kind rule (mapsToKind).
 func (n Notices) meaningInText(text, meaning string) error {
-	for _, line := range strings.FieldsFunc(text, lineBreak) {
+	for i, line := range strings.FieldsFunc(text, lineBreak) {
 		bracket, word, ok := bracketAtStart(line)
 		if !ok || !settings.Word(word) {
 			continue
@@ -254,8 +254,8 @@ func (n Notices) meaningInText(text, meaning string) error {
 		if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
 			continue
 		}
-		where := "a notice's text"
-		if !strings.HasPrefix(text, line) {
+		where := "a notice's text" // its first line, line breaks before it or not
+		if i > 0 {
 			where = "a line of a notice's text"
 		}
 		return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("%s starts with %q: give the meaning as its meaning, not in the text", where, bracket))
