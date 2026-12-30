@@ -187,7 +187,7 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 	}
 	written, err := os.ReadFile(path) // as the door wrote it, which may be more than text (a full write, G-CODE-9)
 	if err != nil {
-		written = text
+		return migrated{}, err
 	}
 	r.Open, r.Run, r.After = next != nil, p.run, sum(written)
 	if r.Run == "" {
@@ -229,8 +229,7 @@ func noProductID(id, path string) error {
 	return problem.FailAt(problem.TypeFailed, "", name, fmt.Sprintf("nothing was written: %s is in a folder that names no app, so migrate has no product ID to keep its report under", name))
 }
 
-// filePlan is d's config.yaml as planned read it once: its path, the text before, plan's Moves of it, and done when there is nothing to ask or write;
-// run is the open run plannedFor goes on with (report.Report.Run), "" for a run that starts fresh.
+// filePlan is d's config.yaml as planned read it once: path, text before, plan's Moves, done when nothing is left, and the open run ("" for a fresh one).
 type filePlan struct {
 	path   string
 	before []byte
@@ -239,8 +238,7 @@ type filePlan struct {
 	run    string
 }
 
-// plannedFor is planned for the app with product ID id, going on with its open run (openRun): the keys that run answered are not in the Moves, so none is asked twice (D890, D905, D1119).
-// A key a POST kept at its old default reads as held at that default, not set by you (D1113): without this the next POST would ask it again.
+// plannedFor is planned for app id going on with its open run (openRun), without the keys that run answered, so none is asked twice (D1113, D1119).
 func plannedFor(d settings.Door, id string, plan func(*yaml.Node) (configdoc.Moves, error)) (filePlan, error) {
 	p, err := planned(d, plan)
 	if err != nil || p.done {
@@ -255,8 +253,7 @@ func plannedFor(d settings.Door, id string, plan func(*yaml.Node) (configdoc.Mov
 	return p, nil
 }
 
-// openRun is the migrate run of app id that the file, whose text is before, is in the middle of, and each key it answered: the newest Open report from m.From to m.To whose After is before's sum gives the run (report.Report.Run), and every Open report of that run its answered keys.
-// With none, as for a run whose last answer stamped the file, a file changed since, or an app with no product ID (noProductID refuses it), the run starts fresh: "" and no keys.
+// openRun is app id's open run whose last report's After is before's sum, from m.From to m.To, and the keys its reports answered; "" and none when there is no such run.
 func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bool, error) {
 	if id == "" {
 		return "", nil, nil
