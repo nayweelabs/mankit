@@ -796,3 +796,47 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestAQuestionWithNoQuestionShowsStandard(t *testing.T) {
+	const why = "; shown as standard: the question kind needs a question"
+	const undoWhy = "; notify.as.fallback is 'undo', which is the offer to undo and never a fallback"
+	for _, c := range []struct {
+		name, given, meaning, shownAs, body string
+		set                                 map[string]string
+	}{
+		{"fallback", "reminder", "reminder", noticehub.Question, "no mapping for 'reminder' from rule tell-when-blocked, shown as question" + why,
+			map[string]string{noticehub.FallbackKey: noticehub.Question}},
+		{"per word", "deploy", "deploy", "", "Version 2 is out" + why,
+			map[string]string{noticehub.ShowKey("deploy"): noticehub.KindQuestion}},
+		{"undo", noticehub.MeaningUndo, noticehub.MeaningUndo, "", "Version 2 is out" + why,
+			map[string]string{noticehub.UndoKindKey: noticehub.KindQuestion}},
+		// No meaning under fallback undo takes warning, read from undo, which shows as question: the one line carries both whys.
+		{"undo fallback", "", noticehub.Warning, "", "Version 2 is out" + undoWhy + why,
+			map[string]string{noticehub.FallbackKey: noticehub.MeaningUndo, noticehub.ShowKey(noticehub.Warning): noticehub.KindQuestion}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n, out := shop(c.set)
+			e, err := n.Show(trace.With(context.Background(), tp), sender, noticehub.Note{Text: "Version 2 is out", Meaning: c.given})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := shownOf(t, e)
+			if s.Meaning != c.meaning || s.ShownAs != c.shownAs || s.Kind != noticehub.KindStandard || s.Place != "bottom-right" {
+				t.Fatalf("shown as %+v, want %s standard with shownAs %q", s, c.meaning, c.shownAs)
+			}
+			var data map[string]any
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := data["question"]; ok {
+				t.Fatalf("data %s carries a question", e.Data)
+			}
+			if _, ok := data["shownAs"]; ok != (c.shownAs != "") {
+				t.Fatalf("data %s, want shownAs %q", e.Data, c.shownAs)
+			}
+			if recs := lines(t, out); len(recs) != 1 || recs[0].Body != c.body || recs[0].SeverityText != "WARN" {
+				t.Fatalf("log %+v, want one WARN line %q", recs, c.body)
+			}
+		})
+	}
+}

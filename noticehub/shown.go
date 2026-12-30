@@ -211,14 +211,17 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 		return events.Event{}, err
 	}
 	shown, fell := n.display(note)
-	if fell == nil && undo {
-		fell = &fallen{undo: true}
+	if undo {
+		if fell == nil {
+			fell = &fallen{}
+		}
+		fell.undo = true
 	}
 	return n.tell(ctx, sender, note.Text, note.Meaning, fell, ShownType, shown)
 }
 
 // ShowUndo shows the person text from sender with meaning undo, the offer to undo what they just did: Show with MeaningUndo, so it takes the Undo after Arrange's
-// kind, place and time (Undo), never falls back, and goes to the page as <product>.notice.shown, about ctx's thing as Show's is, and to the log as one line under ctx's trace.
+// kind, place and time (Undo), standard when that kind is question as it carries no question (noQuestion), never falls back, and goes to the page as <product>.notice.shown, about ctx's thing as Show's is, and to the log as one line under ctx's trace.
 // It serves the page's undo notice, which the page posts through Send under its own traceparent after Arrange, Tidy or a group, holding the Undo button by that trace;
 // the server and the CLI send none. An empty text, or one starting with a known meaning in brackets (meaningInText), is refused and shown nowhere.
 func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Event, error) {
@@ -279,9 +282,13 @@ func (n Notices) fallbackSetting() (string, bool) {
 // undoWhy is what a note's log line says when notify.as.fallback is undo, read as warning (fallbackSetting).
 const undoWhy = "notify.as.fallback is 'undo', which is the offer to undo and never a fallback"
 
+// noQuestionWhy is what a note's log line says when its display would be a question but it carries none, so it is drawn as standard (display, D1045).
+const noQuestionWhy = "shown as standard: the question kind needs a question"
+
 // tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after a warn line saying why when the fallback maps to no kind,
 // both under ctx's trace, or a new one: the one home of a message's event and log lines, a notice's and a page question's alike.
 // When the fallback is undo read as warning, the note's own line says so at warn, with the why of a fallback mapped to no kind when there is one: one line per note.
+// So does a note drawn as standard because its display would be a question it does not carry (fallen.noQuestion).
 func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *fallen, typ string, data any) (events.Event, error) {
 	if trace.Of(ctx) == "" {
 		ctx = trace.With(ctx, trace.New())
@@ -314,13 +321,18 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 	case meaning == Error:
 		level = slog.LevelError
 	}
-	if fell != nil && fell.undo {
+	if fell != nil && (fell.undo || fell.noQuestion) {
 		if fell.meaning == "" {
 			attrs = append(attrs, slog.String(TextKey, text))
 		}
-		body += "; " + undoWhy
-		if why != "" {
-			body += "; " + why
+		if fell.undo {
+			body += "; " + undoWhy
+			if why != "" {
+				body += "; " + why
+			}
+		}
+		if fell.noQuestion {
+			body += "; " + noQuestionWhy
 		}
 		level = max(level, slog.LevelWarn)
 	}
@@ -331,22 +343,28 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 // fallen is how a message's display was read from the fallback: meaning, the fallback meaning a note the settings do not map takes (ShownAs), "" for a note
 // with no meaning, which takes it as its own; shown, what the log says it is shown as, that meaning, or standard when it maps to no kind; the key whose value the
 // why names when the fallback maps to no kind: notify.as.fallback, a word no notify.as.<word>.show maps, or that word's notify.as.<word>.show, set to no kind;
-// and undo, whether notify.as.fallback is undo read as warning.
+// undo, whether notify.as.fallback is undo read as warning; and noQuestion, whether the display would be a question the note does not carry, so it is standard.
 type fallen struct {
-	meaning string
-	shown   string
-	key     string
-	value   string
-	undo    bool
+	meaning    string
+	shown      string
+	key        string
+	value      string
+	undo       bool
+	noQuestion bool
 }
 
 // display is note shown as the settings say, and, when they do not map its meaning, how it fell back: to the fallback meaning's kind,
 // else, when the fallback maps to no kind, to its default's, else standard, the fallback meaning named in ShownAs either way. A note of meaning undo takes Undo's display and never falls back.
+// A display of kind question for a note that carries no question, through the fallback, a notify.as.<word>.show or Undo's kind, is standard, at standard's place, ShownAs kept (noQuestion, D1045, D1047).
 func (n Notices) display(note Note) (Shown, *fallen) {
 	if note.Meaning == MeaningUndo {
 		shown := Shown{Note: note}
 		shown.Kind, shown.Place, shown.Time = n.Undo()
-		return shown, nil
+		var fell *fallen
+		if shown.Kind, fell = noQuestion(note, shown.Kind, nil); fell != nil {
+			shown.Place, shown.Time = n.look(shown.Kind, PlaceKey(shown.Kind), TimeKey)
+		}
+		return shown, fell
 	}
 	kind, mapped := n.kind(note.Meaning)
 	var fell *fallen
@@ -365,12 +383,26 @@ func (n Notices) display(note Note) (Shown, *fallen) {
 			}
 		}
 	}
+	kind, fell = noQuestion(note, kind, fell)
 	shown := Shown{Note: note, Kind: kind}
 	if fell != nil {
 		shown.ShownAs = fell.meaning
 	}
 	shown.Place, shown.Time = n.look(kind, PlaceKey(kind), TimeKey)
 	return shown, fell
+}
+
+// noQuestion is the one home of the rule that a question kind needs a question (D1045, D1047): kind question for a note that carries none is standard,
+// and fell, made when nil, says so (fallen.noQuestion); any other kind, or a note with its question, keeps kind and fell.
+func noQuestion(note Note, kind string, fell *fallen) (string, *fallen) {
+	if kind != KindQuestion || len(note.Question) > 0 {
+		return kind, fell
+	}
+	if fell == nil {
+		fell = &fallen{}
+	}
+	fell.noQuestion = true
+	return KindStandard, fell
 }
 
 // Undo is how the Undo after Arrange shows as the settings say, the one home of its derived defaults: its kind (notify.arrange.undo.kind), its place, the kind's place when
