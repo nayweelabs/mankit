@@ -114,23 +114,75 @@ func TestWatchTellsNothingWhileTheFileStaysAsItIs(t *testing.T) {
 	}
 }
 
-func TestWatchThatCannotStartSaysSoOnceAndReturns(t *testing.T) {
+// A watch with no config folder at start says so once, then keeps looking quietly until its context ends.
+func TestWatchThatCannotStartSaysSoOnceAndKeepsLooking(t *testing.T) {
 	var out bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&out, nil))
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		Door{}.Watch(func() { t.Error("told a change of no file") })(ctx, log)
 	}()
+	time.Sleep(4 * watchEvery)
+	select {
+	case <-done:
+		t.Fatal("the watch of no config folder returned before its context ended")
+	default:
+	}
+	cancel()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the watch of no config folder did not return")
+		t.Fatal("the watch did not stop when its context ended")
 	}
 	if lines := strings.Count(out.String(), "\n"); lines != 1 || !strings.Contains(out.String(), `"level":"WARN"`) {
 		t.Fatalf("logged %q, want one warning", out.String())
+	}
+}
+
+func TestWatchTellsAConfigFolderThatAppearsLate(t *testing.T) {
+	path, calls := "", 0
+	w, err := Door{Path: func() string { return path }}.watcher(func() { calls++ }, WatchQuiet, WatchLongest)
+	if err == nil {
+		t.Fatal("a watch with no config folder gave no reason")
+	}
+	w.look(at(0))
+	path = filepath.Join(t.TempDir(), "config.yaml")
+	w.look(at(500))
+	w.look(at(750))
+	if calls != 1 {
+		t.Fatalf("a config folder that appeared told %d times, want once", calls)
+	}
+	write(t, path, "a: 1\n")
+	w.look(at(1000))
+	w.look(at(1250))
+	if calls != 2 {
+		t.Fatalf("a file created in it told %d times in all, want twice", calls)
+	}
+}
+
+func TestWatchTellsAPathThatMovesOnce(t *testing.T) {
+	dir := t.TempDir()
+	path, calls := filepath.Join(dir, "a.yaml"), 0
+	write(t, path, "a: 1\n")
+	write(t, filepath.Join(dir, "b.yaml"), "a: 1\n")
+	w, err := Door{Path: func() string { return path }}.watcher(func() { calls++ }, WatchQuiet, WatchLongest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(dir, "b.yaml")
+	w.look(at(0))
+	w.look(at(250))
+	w.look(at(1000))
+	if calls != 1 {
+		t.Fatalf("a moved path told %d times, want once", calls)
+	}
+	write(t, path, "a: 2\n")
+	w.look(at(1100))
+	w.look(at(1350))
+	if calls != 2 {
+		t.Fatalf("a write to the new path told %d times in all, want twice", calls)
 	}
 }
 

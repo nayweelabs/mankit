@@ -176,8 +176,10 @@ calls `changed` once per change of the config.yaml: a `config set` or
 removed. A burst of writes is told once, 250 ms after its last write
 (`settings.WatchQuiet`) or 2 s after its first (`settings.WatchLongest`),
 whichever comes sooner. mankit names no event: the app picks the one
-`changed` sends. A watch that cannot start says so once in the server's log,
-and the server runs on.
+`changed` sends. The path is read on each look, so a moved file, or a config
+folder that appears late, is followed and told as a change. A watch that
+cannot start says so once in the server's log and keeps looking quietly; the
+server runs on.
 
 ```go
 site.Running = door.Watch(sendConfigChanged) // the app's own, which sends hubman.config.changed
