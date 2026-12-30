@@ -17,11 +17,13 @@ import (
 // MankitSchema is the schema of mankit's own keys, contracts mankit/config/v1: the one place its defaults are read from, through the shared contracts reader (G-CODE-9), so mankit keeps none of its own.
 const MankitSchema = "mankit/config/v1/config.schema.json"
 
-// schema is the reader of one schema and its notes on each spec key (notesOf); mu keeps its calls one at a time, as a reader.Schema fills its caches as it reads, so the readers of other schemas never wait on it.
+// schema is the reader of one schema and its notes on each spec key (notesOf), with the files it was read from and its root file's address, which Validate checks a registered one against; mu keeps the reader's calls one at a time, as a reader.Schema fills its caches as it reads, so the readers of other schemas never wait on it.
 type schema struct {
-	mu    sync.Mutex
-	r     *reader.Schema
-	notes notes
+	mu      sync.Mutex
+	r       *reader.Schema
+	notes   notes
+	address string
+	files   map[string]json.RawMessage
 }
 
 // newSchema is the schema at root, read from files, each schema file's text by its address, as contracts.Closure gives them.
@@ -34,7 +36,7 @@ func newSchema(root string, files map[string]json.RawMessage) (*schema, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &schema{r: r, notes: n}, nil
+	return &schema{r: r, notes: n, address: root, files: files}, nil
 }
 
 // schemas is each schema the reader has read, by its contracts path; loading keeps their loads one at a time.
@@ -91,6 +93,25 @@ func Register(root string, texts ...[]byte) error {
 	schemas[root] = s
 	loading.Unlock()
 	return nil
+}
+
+// Validate checks data against the schema at root, a contracts path with an optional #<JSON pointer> fragment, as contracts.Validate does, a refused one giving its *contracts.Invalid: a root under test/ against the files Register got for it (contracts.ValidateIn), and every other root against contracts' own, whatever is registered, so a test schema never shadows a contracts one.
+func Validate(root string, data []byte) error {
+	path, fragment, _ := strings.Cut(root, "#")
+	if !strings.HasPrefix(path, "test/") {
+		return contracts.Validate(root, data)
+	}
+	loading.Lock()
+	s, ok := schemas[path]
+	loading.Unlock()
+	if !ok {
+		return fmt.Errorf("the schema %s is not registered", path)
+	}
+	at := s.address
+	if fragment != "" {
+		at += "#" + fragment
+	}
+	return contracts.ValidateIn(at, s.files, data)
 }
 
 // reading is the config doc of the app id (nil for no file) as the reader takes it (thing), with what D895 needs: its spec as written and its metadata.contracts (has false: none, the oldest).

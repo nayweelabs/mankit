@@ -1,4 +1,4 @@
-// Package configcheck checks a text against its schema in contracts, each problem at its line of the text as typed: the one check of a file kept by hand, which the schemas routes and commands and the config door's write both run.
+// Package configcheck checks a text against its schema in contracts, or a test schema configdoc.Register took (configdoc.Validate), each problem at its line of the text as typed: the one check of a file kept by hand, which the schemas routes and commands and the config door's write both run.
 package configcheck
 
 import (
@@ -37,7 +37,7 @@ type Config struct {
 
 // Check is every problem of text against schema, a contracts path with an optional #<JSON pointer> fragment, in the order of their lines: a YAML syntax error is one problem at its line; else each failure at the line of the node it is about.
 // With config, the text is a config.yaml: the first anchor, alias, merge key or key written twice is its one problem (Plain), as the door's write refuses it, and it is checked as config says.
-// An empty text has no problems; an error is a schema contracts cannot check against.
+// An empty text has no problems; an error is a schema configdoc.Validate cannot check against.
 func Check(schema, text string, config *Config) ([]Problem, error) {
 	out := []Problem{}
 	root, bad := parse(text)
@@ -62,7 +62,7 @@ func Check(schema, text string, config *Config) ([]Problem, error) {
 		return []Problem{{Line: nonJSON(root), Detail: "a value JSON cannot hold: " + err.Error()}}, nil
 	}
 	var invalid *contracts.Invalid
-	if err := contracts.Validate(schema, data); !errors.As(err, &invalid) {
+	if err := configdoc.Validate(schema, data); !errors.As(err, &invalid) {
 		return out, err
 	}
 	seen := map[Problem]bool{}
