@@ -123,7 +123,8 @@ func Check(path string, text []byte) error {
 		return nil
 	}
 	v := configdoc.Lookup(m, FallbackKey)
-	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || v.Value == MeaningUndo {
+	// A null fallback (~, null) is unset, as "" is, and takes its default, as settings.CheckText and Load read it (settings/check.go, settings/settings.go).
+	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || v.Tag == "!!null" || v.Value == MeaningUndo {
 		return nil
 	}
 	// A null show (~, null) is unset and takes its default, as settings.CheckText and Load read it (settings/check.go, settings/settings.go).

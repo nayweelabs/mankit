@@ -478,6 +478,7 @@ func TestAFallbackNoShowKeyMapsIsRefusedAndTheLastGoodKept(t *testing.T) {
 }
 
 func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
+	fallback, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
 	// Each config: Check's verdict on the file, and the fallback Show takes from the same settings; a word Check takes is the fallback, read as takes, with no line saying it maps to no kind.
 	for _, c := range []struct {
 		set   map[string]string
@@ -495,6 +496,7 @@ func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "~"}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): `""`}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): "~"}, "harvest", false},
+		{map[string]string{noticehub.FallbackKey: "~"}, fallback.Default, true},
 	} {
 		// The file as written, and the settings an app reads from it, where a null or empty value is unset.
 		var text strings.Builder
