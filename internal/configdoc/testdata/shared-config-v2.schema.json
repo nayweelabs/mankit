@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.test/shared/config/v2/config.schema.json",
+  "description": "Invented shared keys' config/v2, as an app's config builds on mankit/config/vN: it drops queue.depth, which queue.wait takes the place of, and notes colour too, which the app's own note wins over.",
+  "type": "object",
+  "properties": {
+    "spec": {
+      "type": "object",
+      "properties": {
+        "queue.wait": { "type": "string", "default": "30s" }
+      }
+    }
+  },
+  "x-nw-removed": {
+    "queue.depth": { "by": "queue.wait", "in": "config/v2" },
+    "colour": { "by": "tint", "in": "config/v2" }
+  }
+}

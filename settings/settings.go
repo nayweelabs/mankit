@@ -76,7 +76,7 @@ func Path(app, dir string) string {
 	return path
 }
 
-// Theme and Background are read-only templates of the colour keys; Keys hands out copies. Each default of mankit's own keys is contracts mankit/v7 app-config's, read through the shared reader (configdoc.Default).
+// Theme and Background are read-only templates of the colour keys; Keys hands out copies. Each default of mankit's own keys is contracts mankit/config/v1's, read through the shared reader (configdoc.Default).
 var (
 	Theme      = Key{Name: "theme", Default: configdoc.Default("theme"), Values: themenames.All(), Help: "the colours (--theme wins)", Loaded: true}
 	Background = Key{Name: "background", Default: configdoc.Default("background"), Values: []string{"auto", "dark", "light"}, Help: "which variant of the theme", Loaded: true}
@@ -374,6 +374,9 @@ func names(keys []Key) []string {
 	}
 	return out
 }
+
+// Doc is the config.yaml at path as every reader of it reads it (read): a node tree, nil for a missing file or one without keys, such as config check gives the migrate plan.
+func Doc(path string) (*yaml.Node, error) { return read(path) }
 
 // read is config.yaml as a node tree, nil for a missing file or one without keys.
 func read(path string) (*yaml.Node, error) {
