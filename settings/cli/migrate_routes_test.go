@@ -475,7 +475,7 @@ func TestPostMigrateFailureNamesTheFileOnly(t *testing.T) {
 // A POST migrate whose report is not kept, as acme's data folder is a link the store refuses, says on the page that config.yaml was migrated and its report was not kept (R22), without the data folder's path: the store names the folder relative to it (R21).
 func TestPostMigrateWhoseReportIsNotKeptNamesNoDataPath(t *testing.T) {
 	s := acmeSite(t, silentOnly)
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	h := s.server(nil) // first: it gives the test a data folder of its own, where the link then goes
 	root, err := home.Data()
 	if err != nil {
 		t.Fatal(err)
@@ -486,7 +486,7 @@ func TestPostMigrateWhoseReportIsNotKeptNamesNoDataPath(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(root, home.Folder("acme"))); err != nil {
 		t.Fatal(err)
 	}
-	p := onV4(t, fromPage(t, s.server(nil), http.MethodPost, cli.MigratePath, ""), http.StatusInternalServerError)
+	p := onV4(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""), http.StatusInternalServerError)
 	if p.Type != problem.TypeFailed || !strings.HasPrefix(p.Detail, "config.yaml was migrated, but its report was not kept: ") || strings.Contains(p.Title, root) || strings.Contains(p.Detail, root) || !strings.Contains(p.Detail, home.Folder("acme")) {
 		t.Fatalf("problem %#v", p)
 	}

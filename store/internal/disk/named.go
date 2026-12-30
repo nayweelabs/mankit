@@ -11,6 +11,7 @@ import (
 )
 
 // Named is the place at as every store failure names it, the one home of that rule (R21): a place inside the data folder relative to it, as "<id>/…", the data folder itself as "the data folder", and any other place as it is given. So a failure never shows where this user's data is; location list does.
+// It works on the path as it is spelled, cleaned: it resolves no link, so a place reached through one is named by the path given.
 func Named(at string) string {
 	root, err := home.Data()
 	if err != nil || root == "" || !filepath.IsAbs(at) {
@@ -32,9 +33,9 @@ func Says(err error) string {
 	case nil:
 		return fmt.Sprint(err)
 	case *fs.PathError:
-		return e.Op + " " + Named(e.Path) + ": " + e.Err.Error()
+		return e.Op + " " + Named(e.Path) + ": " + fmt.Sprint(e.Err)
 	case *os.LinkError:
-		return e.Op + " " + Named(e.Old) + " " + Named(e.New) + ": " + e.Err.Error()
+		return e.Op + " " + Named(e.Old) + " " + Named(e.New) + ": " + fmt.Sprint(e.Err)
 	}
 	return err.Error()
 }
