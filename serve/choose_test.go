@@ -306,3 +306,49 @@ func TestAChoiceThatChangedSinceItWasAskedIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// AskedChoice is the choose question an answer answered, for the handler to check again against its own plan; it is unset for a request serve asked nothing of: one ChoiceFor gives no question for, and a program's yes in one call.
+func TestAskedChoiceIsTheQuestionAnswered(t *testing.T) {
+	for name, c := range map[string]struct {
+		asks, yes, set bool
+	}{
+		"an answered question": {asks: true, set: true},
+		"no question":          {},
+		"a yes in one call":    {asks: true, yes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []ask.Choice
+			var set []bool
+			site := serve.Site{Name: "shop", Log: io.Discard, Routes: []serve.Route{{Pattern: "POST /api/migrate", Action: ask.Action{Type: ask.Settings},
+				ChoiceFor: func(*http.Request) (ask.Choice, bool) { return keepOrTake, c.asks },
+				Handler: func(w http.ResponseWriter, r *http.Request) {
+					asked, ok := serve.AskedChoice(r)
+					got, set = append(got, asked), append(set, ok)
+					w.WriteHeader(http.StatusOK)
+				}}},
+				Remember: func(ask.Type) error { return nil }}
+			h, err := serveHandler(t, onV3, site, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v2 := map[string]string{serve.ContractHeader: "v2"}
+			var w *httptest.ResponseRecorder
+			switch {
+			case c.yes:
+				w = call(t, h, "POST", "/api/migrate?"+serve.ConfirmParam+"="+serve.ConfirmYes, "", v2)
+			case c.asks:
+				w = call(t, h, "POST", "/api/migrate", "", v2)
+				var q struct{ Data ask.ChoiceQuestion }
+				if w.Code != http.StatusPreconditionRequired || json.Unmarshal(w.Body.Bytes(), &q) != nil {
+					t.Fatalf("status %d: %s", w.Code, w.Body)
+				}
+				w = call(t, h, "POST", "/api/migrate?confirm="+q.Data.ID+"&choice=keep", "", v2)
+			default:
+				w = call(t, h, "POST", "/api/migrate", "", v2)
+			}
+			if w.Code != http.StatusOK || len(set) != 1 || set[0] != c.set || (c.set && !got[0].Same(keepOrTake)) {
+				t.Fatalf("status %d, AskedChoice %+v %v: %s", w.Code, got, set, w.Body)
+			}
+		})
+	}
+}

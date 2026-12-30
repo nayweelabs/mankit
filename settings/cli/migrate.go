@@ -157,8 +157,8 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 	if err != nil || done {
 		return migrated{}, err
 	}
-	if app.ID == "" {
-		return migrated{}, noProductID(path)
+	if err := noProductID(app.ID, path); err != nil {
+		return migrated{}, err
 	}
 	answers, r, next := answer(choose, yes, app.ID, secret, m)
 	var asked *ask.Asked
@@ -191,8 +191,12 @@ func changedWhileAsked(path string) error {
 	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, name, fmt.Sprintf("%s changed while migrate asked, so nothing was written; migrate again", name))
 }
 
-// noProductID is the refusal of a migrate of the config.yaml at path for an app with no product ID, such as one whose config folder names none: nothing was written, as no report can be kept without one.
-func noProductID(path string) error {
+// noProductID is the refusal of a migrate of the config.yaml at path for an app whose product ID id is empty, such as one whose config folder names none, else nil: nothing was written, as no report can be kept without one.
+// It is the one check migrating and migrateChoice make, so POST MigratePath asks no question it would refuse the answer to.
+func noProductID(id, path string) error {
+	if id != "" {
+		return nil
+	}
 	name := filepath.Base(path)
 	return problem.FailAt(problem.TypeFailed, "", name, fmt.Sprintf("nothing was written: %s is in a folder that names no app, so migrate has no product ID to keep its report under", name))
 }
@@ -226,11 +230,11 @@ func planned(d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) (p
 }
 
 // migrateChoice is the Route.ChoiceFor of a POST of config migrate on d's file, for the app with product ID id: the next question migrate asks of it, from the same plan and the same questions (answer), as the page answers one question a POST and each run answers one more (M7).
-// asks is false when there is none: no file, nothing to do, a file the plan refuses, or only moves that ask nothing (M5).
+// asks is false when there is none: no file, nothing to do, a file the plan refuses, an app with no product ID (noProductID), which the handler then refuses, or only moves that ask nothing (M5).
 func migrateChoice(d settings.Door, id string, secret func(string) bool, plan func(*yaml.Node) (configdoc.Moves, error)) func(*http.Request) (ask.Choice, bool) {
 	return func(*http.Request) (ask.Choice, bool) {
-		_, _, m, done, err := planned(d, plan)
-		if err != nil || done {
+		path, _, m, done, err := planned(d, plan)
+		if err != nil || done || noProductID(id, path) != nil {
 			return ask.Choice{}, false
 		}
 		var next ask.Choice

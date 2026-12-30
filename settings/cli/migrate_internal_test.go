@@ -571,13 +571,20 @@ func TestMigrateChoiceIsTheNextQuestion(t *testing.T) {
 	}
 }
 
-// The one migrate loop refuses an app with no product ID before anything is written, so the CLI and POST MigratePath alike never keep a report without one (R10).
+// The one migrate loop refuses an app with no product ID before anything is written, so the CLI and POST MigratePath alike never keep a report without one (R10),
+// and POST MigratePath's ChoiceFor asks no question for it, so its handler refuses at once (R15).
 func TestMigrateRefusesAnAppWithNoProductID(t *testing.T) {
 	text := "notify:\n  toast:\n    time: 5s\n"
 	path := configAt(t, text)
 	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
 	plan := func(*yaml.Node) (configdoc.Moves, error) {
 		return configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, nil
+	}
+	if _, asks := migrateChoice(d, "", secrets(d.Keys), plan)(nil); asks {
+		t.Fatal("a question is asked for an app with no product ID")
+	}
+	if _, asks := migrateChoice(d, migrateApp.ID, secrets(d.Keys), plan)(nil); !asks {
+		t.Fatal("no question is asked for the app")
 	}
 	choose := func(c ask.Choice) (string, error) { return c.Suggested, nil }
 	res, err := migrating(t.Context(), choose, true, store.App{}, d, secrets(migrateKeys, d.Keys), true, plan)

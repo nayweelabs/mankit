@@ -37,6 +37,11 @@ type Choice struct {
 	Suggested string
 }
 
+// Same is whether c is still the choose question o: the same Key, Action.What, options (each id and label, in order) and Suggested. It is the one check that an answer to o still answers c, for serve's gate and for a handler that checks again against its own plan.
+func (c Choice) Same(o Choice) bool {
+	return c.Key == o.Key && c.Action.What == o.Action.What && c.Suggested == o.Suggested && slices.Equal(c.Options, o.Options)
+}
+
 // Asked is the refusal of a choose question with no terminal to ask it on: it carries the Question, for the caller to answer with --confirm <id> --choice <option>; it wraps ErrRefused, so helpout.Execute exits 3.
 type Asked struct {
 	Question ChoiceQuestion

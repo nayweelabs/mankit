@@ -411,7 +411,7 @@ func TestPostMigrateOfAQuestionThatCameUpSinceWritesNothing(t *testing.T) {
 	}
 }
 
-// An answer whose question is no longer the first one when migrate runs, as the file changed after serve took the answer, is refused 409 changed as changedWhileAsked says it, the file named only by its name, and nothing is written or kept:
+// An answer whose question is no longer the first one when the handler plans again, as the file changed after serve's gate took the answer, is refused 409 changed (serve.Unasked), and nothing is written or kept:
 // the option picked, keep-old, is not one of the rename conflict's that is asked now.
 func TestPostMigrateOfAnOptionNoLongerAskedWritesNothing(t *testing.T) {
 	s := acmeSite(t, twoAsked)
@@ -423,11 +423,37 @@ func TestPostMigrateOfAnOptionNoLongerAskedWritesNothing(t *testing.T) {
 		}
 	}
 	p := onV4(t, fromPage(t, h, http.MethodPost, answering(q, "keep-old"), ""), http.StatusConflict)
-	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || p.Detail != "config.yaml changed while migrate asked, so nothing was written; migrate again" ||
-		len(p.At) != 1 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, s.path) {
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || !strings.Contains(p.Detail, "was not asked then") || strings.Contains(p.Detail, s.path) {
 		t.Fatalf("problem %#v", p)
 	}
 	if s.file() != conflict || len(savedReports(t)) != 0 {
+		t.Fatalf("written: %q", s.file())
+	}
+}
+
+// An answer whose question is no longer the first one when the handler plans again, as the file changed after serve's gate took it, is refused 409 changed (serve.Unasked) and nothing is written or kept,
+// even when the question asked now has the same options: another changed default, as the one answered is set since, which keep-old would otherwise answer.
+func TestPostMigrateOfAnotherQuestionWithTheSameOptionsWritesNothing(t *testing.T) {
+	s := acmeSite(t, twoAsked)
+	h := s.server(nil)
+	q := choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
+	since := map[string]string{
+		"size":       acmeText("2.41.0", "  size: small\n  serve:\n    open: true\n"),
+		"serve.port": acmeText("2.41.0", "  serve:\n    port: 7070\n    open: true\n"),
+	}[q.Key]
+	if since == "" {
+		t.Fatalf("the first question: %+v", q)
+	}
+	s.between = func() {
+		if err := os.WriteFile(s.path, []byte(since), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := onV4(t, fromPage(t, h, http.MethodPost, answering(q, "keep-old"), ""), http.StatusConflict)
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || !strings.Contains(p.Detail, "was not asked then") || strings.Contains(p.Detail, s.path) {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != since || len(savedReports(t)) != 0 {
 		t.Fatalf("written: %q", s.file())
 	}
 }

@@ -90,7 +90,8 @@ type Route struct {
 	// ChoiceFor, instead of ActionFor, is the choose question one request asks, and whether it asks: the person picks one of its options rather than saying yes.
 	// It answers 428 with a Question of style choose whatever style the user picked, since a remembered yes picks no option; the answer is confirm=<id>&choice=<option>, and a program's yes in one call takes the suggested option.
 	// The handler reads the option picked with Chosen. remember=yes on its answer remembers nothing. It may read the body: it gets a copy, as ActionFor does.
-	// An answer is taken only while ChoiceFor still gives the question it answers (the same Key, Action.What, options and Suggested): one that changed since writes nothing and is refused with reason changed, as Unasked answers, and sending the request again asks the question as it is now.
+	// An answer is taken only while ChoiceFor still gives the question it answers (ask.Choice.Same): one that changed since writes nothing and is refused with reason changed, as Unasked answers, and sending the request again asks the question as it is now.
+	// The handler reads the question answered with AskedChoice and checks it again against its own plan, since ChoiceFor and the handler run apart.
 	ChoiceFor func(*http.Request) (c ask.Choice, asks bool)
 	// Command is the thing-first command the route runs over HTTP, such as config apply, so a machine can make it CLI only (CLIOnlyVariable, ADR-S04); empty, with no Commands, is a route no command names, never CLI only.
 	// Two routes may name one command, such as license show with and without an id: one variable makes both CLI only.
@@ -815,6 +816,10 @@ func choose(w http.ResponseWriter, r *http.Request, c ask.Choice, questions *ask
 	picked := func(option string) *http.Request {
 		return r.WithContext(context.WithValue(r.Context(), chosenKey{}, option))
 	}
+	answered := func(option string, asked ask.Choice) *http.Request {
+		p := picked(option)
+		return p.WithContext(context.WithValue(p.Context(), askedChoiceKey{}, asked))
+	}
 	if YesInOneCall(r) {
 		run(w, picked(c.Suggested), c.Action, false)
 		return
@@ -827,12 +832,12 @@ func choose(w http.ResponseWriter, r *http.Request, c ask.Choice, questions *ask
 	if confirm := r.URL.Query().Get(ConfirmParam); confirm != "" {
 		option := r.URL.Query().Get(ChoiceParam)
 		if asked, ok := questions.TakeChoice(confirm, option, req); ok {
-			if !sameChoice(asked, c) {
+			if !asked.Same(c) {
 				// The question asked is no longer the one ChoiceFor gives: the option was picked for another, so nothing is run.
 				WriteError(w, r, http.StatusConflict, Unasked("the question", nil))
 				return
 			}
-			run(w, picked(option), asked.Action, false)
+			run(w, answered(option, asked), asked.Action, false)
 			return
 		}
 	}
@@ -848,11 +853,6 @@ func choose(w http.ResponseWriter, r *http.Request, c ask.Choice, questions *ask
 		return
 	}
 	writeEnvelope(w, http.StatusPreconditionRequired, s.app.question(s.name, s.contract, q))
-}
-
-// sameChoice is whether a, the choose question asked, is still b, the one ChoiceFor gives now: the same Key, Action.What, options (each id and label, in order) and Suggested.
-func sameChoice(a, b ask.Choice) bool {
-	return a.Key == b.Key && a.Action.What == b.Action.What && a.Suggested == b.Suggested && slices.Equal(a.Options, b.Options)
 }
 
 // choosable refuses contract when a choose question cannot be answered in it: question/v1, the Question before envelope/v3, has no style choose; the problem names the contracts that can.
@@ -880,6 +880,16 @@ type chosenKey struct{}
 func Chosen(r *http.Request) string {
 	option, _ := r.Context().Value(chosenKey{}).(string)
 	return option
+}
+
+// askedChoiceKey is the context key of the choose question an answer answered.
+type askedChoiceKey struct{}
+
+// AskedChoice is the choose question (Route.ChoiceFor) serve's gate asked and r answers, and true; false when serve asked none, a program's yes in one call included.
+// ChoiceFor and the handler run apart, so the handler checks it again against its own plan, as it does for ActionFor: when the question it would ask now is not the same one (ask.Choice.Same), it writes nothing and answers Unasked.
+func AskedChoice(r *http.Request) (ask.Choice, bool) {
+	c, ok := r.Context().Value(askedChoiceKey{}).(ask.Choice)
+	return c, ok
 }
 
 // question is the answer that carries q, a change waiting for a yes, about name in contract: in question/v2, or question/v1 for a contract on envelope/v1 or v2.

@@ -148,7 +148,15 @@ func Routes(d settings.Door) []serve.Route {
 				takes, err := configdoc.TakesContracts(d.Schema)
 				var res migrated
 				if err == nil && takes {
-					res, err = migrating(r.Context(), chosen(d, r), serve.Asked(r) && serve.YesInOneCall(r), store.App{ID: id}, d, secret, true, planOf(d, id))
+					// The gate and the handler run apart: the question answered must still be the first one migrate asks now, else nothing is written.
+					if asked, ok := serve.AskedChoice(r); ok {
+						if now, asks := migrateChoice(d, id, secret, planOf(d, id))(r); !asks || !now.Same(asked) {
+							err = serve.Unasked("the question", nil)
+						}
+					}
+					if err == nil {
+						res, err = migrating(r.Context(), chosen(d, r), serve.Asked(r) && serve.YesInOneCall(r), store.App{ID: id}, d, secret, true, planOf(d, id))
+					}
 				}
 				kind, data := "", any(nil)
 				if err == nil {
