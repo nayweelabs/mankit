@@ -27,7 +27,7 @@ import (
 type answer struct {
 	Kind   string
 	Data   json.RawMessage
-	Errors []struct{ Type, Reason string }
+	Errors []struct{ Type, Reason, Detail string }
 }
 
 // sending is a shop whose settings in effect are read from config, its file, and the environment, serving Send behind serve's guard and logging to the buffer it answers.
@@ -219,6 +219,18 @@ func TestABodyOverServesCapIsRefusedTooLarge(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatalf("a refused body was logged: %s", out)
+	}
+}
+
+// A text under serve's body cap whose log line, '<' escaped as six bytes, would be over the bell's line cap is refused before anything is logged.
+func TestANoticeWhoseLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	url, out := sending(t, "")
+	status, a := post(t, url, `{"text": "`+strings.Repeat("<", 700_000)+`", "meaning": "info"}`)
+	if status != http.StatusRequestEntityTooLarge || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != serve.ReasonTooLarge || !strings.Contains(a.Errors[0].Detail, "4194304 bytes") {
+		t.Fatalf("%d %+v, want 413 refused too_large naming the cap", status, a)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused message was logged: %s", out)
 	}
 }
 

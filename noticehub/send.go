@@ -53,7 +53,7 @@ type Asked struct {
 // It answers POST Path by default; the app names its own route as its contract does by setting the Pattern of the route Send answers, still a POST under /api/ as serve asks of a Reads route (Designer: POST /api/projects/{project}/notices), and its Config.ThingFor reads the thing from it.
 // Its event names the thing the request is about as a change of it does: the source is /<product>/<thing> with the thing Events' Config.ThingFor reads from the request (events.ThingOf, ADR-S08), else Config.Thing.
 // ThingFor runs once per POST, before the body is checked, so a refused body asks it too; that is accepted, as a bad answer is said once in the log.
-// It answers the event told; a body the contract refuses, a question naming one choice value twice, or a text starting with a known meaning in brackets (meaningInText) is refused and shown nowhere.
+// It answers the event told; a message whose log line would be over maxLine is refused too_large (413) before anything is logged or told (lineFits); a body the contract refuses, a question naming one choice value twice, or a text starting with a known meaning in brackets (meaningInText) is refused and shown nowhere.
 // It asks nothing (Reads): a message changes nothing a person would be asked about.
 // log is read on each request, because serve hands the app its logger only after the routes are built; nil, or a nil logger, means n.Log; see serve.Site.Logged.
 // Only the logger is read so: Events and Settings are the app's before it builds its routes, a pointer and a function read at each message.
@@ -100,6 +100,9 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 		if err := json.Unmarshal(raw, &note); err != nil {
 			return "", events.Event{}, err
 		}
+		if err := lineFits(note.Text, note); err != nil {
+			return "", events.Event{}, err
+		}
 		e, err := n.Show(ctx, SenderPage, note)
 		return ShownKind, e, err
 	}
@@ -115,6 +118,30 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 	}
 	q.Kind = KindQuestion
 	q.Place, _ = n.look(KindQuestion, PlaceKey(KindQuestion), TimeKey)
+	if err := lineFits(q.Text, q); err != nil {
+		return "", events.Event{}, err
+	}
 	e, err := n.tell(ctx, SenderPage, q.Text, q.Meaning, nil, AskedType, q)
 	return AskedKind, e, err
+}
+
+// lineSlack is what a message's log line holds besides its text and data: the record's time, severity and resource, and the event's id, source, type, trace and actor.
+const lineSlack = 4 * 1024
+
+// lineFits refuses a page's message whose log line would be over maxLine, which History could not read back.
+// The line is measured as logs writes it, JSON-encoded with its escaping (json.Marshal writes '<' as \u003c, six bytes): the text as the record's body and once more as
+// its text attribute, which a message that falls back carries, the data as the event's, and lineSlack for the rest.
+func lineFits(text string, data any) error {
+	d, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	t, err := json.Marshal(text)
+	if err != nil {
+		return err
+	}
+	if size := len(d) + 2*len(t) + lineSlack; size > maxLine {
+		return problem.Fail(problem.TypeRefused, serve.ReasonTooLarge, fmt.Sprintf("the message is not shown: its log line would be about %d bytes, over the %d bytes a log line of the bell may hold; send a shorter text", size, maxLine))
+	}
+	return nil
 }
