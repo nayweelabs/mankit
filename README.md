@@ -793,10 +793,11 @@ decides by its type and reason as a reader of an answer does.
       n.Send(logged),
       n.RouteLogged(func() string { return logPath }, logged))
   ```
-- An app that wired the bell's history as `n.Route(logPath)` beside
+- An app that wired the bell's history as `n.Route(func() string { return logPath })` beside
   `n.Send(logged)` logs the history's skip warning to `Notices.Log`, which
   serve's logger never reaches, so the warning is lost. Move it to
-  `n.RouteLogged(logPath, logged)`, with the same `logged` as `Send`.
+  `n.RouteLogged(func() string { return logPath }, logged)`, with the same
+  `logged` as `Send`.
 - A person at a terminal reads each record as one plain line,
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
   Problem's detail after it; JSON lines go to anything else: a pipe, a file,
