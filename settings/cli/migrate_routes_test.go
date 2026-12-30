@@ -448,7 +448,7 @@ func TestPostMigrateOfAnotherQuestionWithTheSameOptionsWritesNothing(t *testing.
 	q := choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
 	since := map[string]string{
 		"size":       acmeText("2.41.0", "  size: small\n  serve:\n    open: true\n"),
-		"serve.port": acmeText("2.41.0", "  serve:\n    port: 7070\n    open: true\n"),
+		"serve.port": acmeText("2.41.0", "  serve:\n    port: 7071\n    open: true\n"),
 	}[q.Key]
 	if since == "" {
 		t.Fatalf("the first question: %+v", q)
