@@ -181,7 +181,7 @@ func TestChooseIDLeavesOutHowTheCommandAnswers(t *testing.T) {
 	}
 }
 
-// Same is true only for the same Key, Action.What, options (ids and labels, in order) and Suggested; the Action's type and System are not compared, as serve's gate fills them in.
+// Same is true only for the same Key, Action.What, options (ids and labels, in order) and Suggested; the Action's type, Name and System are not compared.
 func TestChoiceSameComparesWhatIsAsked(t *testing.T) {
 	changed := func(f func(*Choice)) Choice {
 		c := keepOrTake
@@ -195,6 +195,7 @@ func TestChoiceSameComparesWhatIsAsked(t *testing.T) {
 	}{
 		"itself":            {keepOrTake, true},
 		"type and system":   {changed(func(c *Choice) { c.Action.Type, c.Action.System = Edit, true }), true},
+		"another name":      {changed(func(c *Choice) { c.Action.Name = "acme-invented" }), true},
 		"another key":       {changed(func(c *Choice) { c.Key = "serve.host" }), false},
 		"another what":      {changed(func(c *Choice) { c.Action.What = "serve.port: the default changed from 5173 to 5175" }), false},
 		"another label":     {changed(func(c *Choice) { c.Options[1].Label = "Take 5175" }), false},

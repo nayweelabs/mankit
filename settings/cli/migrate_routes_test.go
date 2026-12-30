@@ -438,6 +438,26 @@ func TestPostMigrateOfAnotherQuestionWithTheSameOptionsWritesNothing(t *testing.
 	}
 }
 
+// An answer whose file is up to date by the time the handler plans again, as it changed after serve's gate took the answer, finds no question to answer: the gate asked and the handler asks nothing, so it is refused 409 changed (serve.Unasked) and nothing is written or kept.
+func TestPostMigrateOfAFileUpToDateSinceItWasAskedWritesNothing(t *testing.T) {
+	s := acmeSite(t, twoAsked)
+	h := s.server(nil)
+	q := choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
+	done := acmeText(acmeRelease(t), "  size: small\n  serve:\n    port: 7070\n")
+	s.between = func() {
+		if err := os.WriteFile(s.path, []byte(done), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := onV4(t, fromPage(t, h, http.MethodPost, answering(q, q.Suggested), ""), http.StatusConflict)
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || !strings.Contains(p.Detail, "was not asked then") || strings.Contains(p.Detail, s.path) {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != done || len(savedReports(t)) != 0 {
+		t.Fatalf("written: %q", s.file())
+	}
+}
+
 // A failure a migrate route answers names the file only by its name, never by the path it is at: a config.yaml that is not YAML.
 func TestPostMigrateFailureNamesTheFileOnly(t *testing.T) {
 	text := "spec: [size\n"

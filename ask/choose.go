@@ -37,7 +37,7 @@ type Choice struct {
 	Suggested string
 }
 
-// Same is whether c is still the choose question o: the same Key, Action.What, options (each id and label, in order) and Suggested. It is the one check that an answer to o still answers c, for serve's gate and for a handler that checks again against its own plan.
+// Same is whether c is still the choose question o: the same Key, Action.What, options (each id and label, in order) and Suggested; Action.Type, Action.Name and Action.System are not compared. It is the one check that an answer to o still answers c, for serve's gate and for a handler that checks again against its own plan.
 func (c Choice) Same(o Choice) bool {
 	return c.Key == o.Key && c.Action.What == o.Action.What && c.Suggested == o.Suggested && slices.Equal(c.Options, o.Options)
 }
