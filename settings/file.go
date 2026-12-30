@@ -279,7 +279,7 @@ func (d Door) Problems(text string) ([]configcheck.Problem, error) {
 func (d Door) schemaCheck(path string, text []byte) error {
 	found, err := d.Problems(string(text))
 	if err != nil {
-		return problem.FailAt(problem.TypeFailed, "", path, fmt.Sprintf("%s cannot be checked against %s: %v", path, d.Schema, err))
+		return problem.FailAt(problem.TypeFailed, "", path, fmt.Sprintf("%s cannot be checked against %s: %v", fileOf(path), d.Schema, err))
 	}
 	if len(found) == 0 {
 		return nil
