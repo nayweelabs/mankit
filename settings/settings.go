@@ -390,7 +390,7 @@ func read(path string) (*yaml.Node, error) {
 	}
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
-		err = fmt.Errorf("%s %s: %w", pe.Op, fileOf(path), pe.Err)
+		err = &fs.PathError{Op: pe.Op, Path: fileOf(path), Err: pe.Err}
 	}
 	if err != nil {
 		return nil, err

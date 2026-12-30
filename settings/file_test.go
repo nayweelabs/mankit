@@ -161,7 +161,6 @@ func TestWriteRefusesBadYAMLAtItsLine(t *testing.T) {
 	}
 }
 
-// The app's Check sees the text as it would be written, secrets kept; its refusal is answered at the line its message names, or as its own Problem.
 // A value CheckText refuses, as the app's Check gives it, is refused at its line with the bare reason: CheckText names no path, so the page's detail holds no absolute one.
 func TestAWriteCheckTextRefusesNamesNoPath(t *testing.T) {
 	path := configAt(t, withSecret)
@@ -176,6 +175,7 @@ func TestAWriteCheckTextRefusesNamesNoPath(t *testing.T) {
 	}
 }
 
+// The app's Check sees the text as it would be written, secrets kept; its refusal is answered at the line its message names, or as its own Problem.
 func TestWriteAsksTheAppsCheck(t *testing.T) {
 	path := configAt(t, withSecret)
 	d := door(path)
@@ -204,6 +204,19 @@ func TestWriteAsksTheAppsCheck(t *testing.T) {
 	}
 }
 
+// A config.yaml that cannot be read is failed, naming the file by its name in the detail as in the place, never its absolute path; its cause keeps its type.
+func TestAFileThatCannotBeReadNamesNoPath(t *testing.T) {
+	path := configAt(t, "")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := door(path).Read()
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeFailed || len(p.At) != 1 || p.At[0].File != "config.yaml" || !strings.HasPrefix(p.Detail, "config.yaml cannot be read: read config.yaml: ") || strings.Contains(p.Detail, filepath.Dir(path)) {
+		t.Fatalf("want failed naming config.yaml and no folder, got %#v (%v)", p, err)
+	}
+}
+
 // A file changed since it was read is refused with reason changed, before the app makes anything, and nothing is written.
 func TestWriteRefusesAFileChangedSinceRead(t *testing.T) {
 	path := configAt(t, withSecret)
@@ -218,8 +231,8 @@ func TestWriteRefusesAFileChangedSinceRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := d.Write(context.Background(), []byte("theme: mine\n"), f.Version)
-	if p := (*problem.Problem)(nil); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
-		t.Fatalf("want changed, got %v", err)
+	if p := (*problem.Problem)(nil); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || !strings.HasPrefix(p.Detail, "config.yaml changed") || strings.Contains(p.Detail, filepath.Dir(path)) {
+		t.Fatalf("want changed, naming config.yaml and no folder, got %v", err)
 	}
 	if applied || content(t, path) != "theme: other\n" {
 		t.Fatal("written over a change")

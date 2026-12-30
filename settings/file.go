@@ -308,7 +308,7 @@ func shownVersion(raw []byte, keys []Key) string {
 
 // changed is the refusal of a write to a file that moved on since it was read.
 func changed(path string) error {
-	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, fileOf(path), fmt.Sprintf("%s changed since it was read, so nothing was written; read it again and make the change on what it holds now", path))
+	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, fileOf(path), fmt.Sprintf("%s changed since it was read, so nothing was written; read it again and make the change on what it holds now", fileOf(path)))
 }
 
 // readFile is the file at path, nil when there is none and empty when it is empty; one that cannot be read is an error, never taken for absent.
@@ -317,8 +317,12 @@ func readFile(path string) ([]byte, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = &fs.PathError{Op: pe.Op, Path: fileOf(path), Err: pe.Err} // named as read names it, never by its absolute path
+	}
 	if err != nil {
-		return nil, problem.FailAt(problem.TypeFailed, "", fileOf(path), fmt.Sprintf("%s cannot be read: %v", path, err))
+		return nil, problem.FailAt(problem.TypeFailed, "", fileOf(path), fmt.Sprintf("%s cannot be read: %v", fileOf(path), err))
 	}
 	if raw == nil {
 		raw = []byte{}
