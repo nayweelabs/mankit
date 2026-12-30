@@ -42,79 +42,149 @@ const (
 // byYes is why a value --yes chose is in the report's "Changed for you, check" (D905, M4).
 const byYes = "--yes took the suggested option"
 
-// migrateConfig is `config migrate`, through d: it moves config.yaml to this build's contracts release, as configdoc.Plan plans it for d's Schema, asking about each changed default (ask.Choose), and keeps a report (settings/report), each secret's value, as keys and d.Keys mark it or by its name, shown settings.Hidden as config check shows it (secrets); short is unused, as it prints only words.
-func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, _ string) *cobra.Command {
+// migrateConfig is `config migrate`, through d: it moves config.yaml to this build's contracts release, as configdoc.Plan plans it for d's Schema, asking about each changed default (ask.Choose), and keeps a report (settings/report), each secret's value, as keys and d.Keys mark it or by its name, shown settings.Hidden as config check shows it (secrets); short is the -o shorthand, "" for none.
+// With -o json or yaml it answers what POST MigratePath answers (migrateAnswer): MigrateReportKind, the report it saved, else CheckKind, the file as config check sees it now; a question with no answer is the *ask.Asked refusal, exit 3, as every command gives it.
+func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, short string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "migrate",
 		Short: "Move config.yaml to this release: ask about each changed default, move renamed keys and drop removed ones",
 		Args:  cobra.NoArgs,
 	}
 	ask.ChooseFlags(c)
+	out := a.PrinterShort(c, short)
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		if err := out.Check(); err != nil {
+			return err
+		}
 		path := d.Path()
 		if path == "" {
 			return settings.ErrNoConfigDir
 		}
+		id, secret := idOf(d, a.ID), secrets(keys, d.Keys)
 		takes, err := configdoc.TakesContracts(d.Schema)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		if !takes {
 			// M9: without a stamp, the next read would not know the answers were given, so nothing is written.
-			fmt.Fprintf(cmd.OutOrStdout(), "%s: these settings are not on config/v1 yet, so there is nothing to migrate\n", path)
-			return nil
+			check, err := checked(d, a.ID, secret)
+			if err != nil {
+				return err
+			}
+			return out.Print(cmd.OutOrStdout(), "", CheckKind, check, func(io.Writer) {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s: these settings are not on config/v1 yet, so there is nothing to migrate\n", path)
+			})
 		}
-		return migrate(cmd, a, d, secrets(keys, d.Keys), true, func(doc *yaml.Node) (configdoc.Moves, error) { return configdoc.Plan(d.Schema, a.ID, doc) })
+		res, err := migrate(cmd, store.App{ID: id, Command: a.Command, Version: a.Version}, d, secret, true, planOf(d, id))
+		if err != nil {
+			return errors.Join(err, res.Next) // a partial run's question is kept when its report is not
+		}
+		kind, data, err := migrateAnswer(d, id, secret, res.Folder)
+		if err != nil {
+			return err
+		}
+		w := cmd.OutOrStdout()
+		if err := out.Print(w, "", kind, data, func(io.Writer) { printMigrated(w, res) }); err != nil {
+			return err
+		}
+		return res.Next
 	}
 	return c
 }
 
-// migrate is config migrate of d's file with plan, each value secret names shown settings.Hidden, configdoc.Plan for the file's schema, stamping metadata.contracts when stamp is set: "settings up to date" when there is no file or nothing to do, refused as the plan's Refusal says, else each question asked, the file written once through d (d.Edit, so every writer rule holds), and the report kept with the text before.
-// The questions are the asking (M5): silent renames and removals write without one, and the report lists them.
-// With no terminal, a run writes the answers it was given and then refuses with the next question (M7), so each run answers one more; a run given no answer writes nothing.
-func migrate(cmd *cobra.Command, a serve.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) error {
-	choose := func(c ask.Choice) (string, error) { return ask.Choose(cmd, c) }
-	yes := cmd.Flag("yes").Value.String() == "true" // as ask.Choose reads it, so a --yes the app has already counts
-	return migrating(cmd.Context(), cmd.OutOrStdout(), choose, yes, a, d, secret, stamp, plan)
+// idOf is the product ID the migrate plan and the reports of d's config.yaml take: the one its folder names (configdoc.IDOf), else fallback, so the CLI and HTTP plan and keep reports alike (R7).
+func idOf(d settings.Door, fallback string) string {
+	if d.Path != nil {
+		if id := configdoc.IDOf(d.Path()); id != "" {
+			return id
+		}
+	}
+	return fallback
 }
 
-// migrating is migrate on any door, the one loop the CLI and HTTP run: choose answers each question (ask.Choose, or the option a request picked), yes is a --yes or a program's yes in one call, and out takes what the run prints.
-func migrating(ctx context.Context, out io.Writer, choose func(ask.Choice) (string, error), yes bool, a serve.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) error {
-	path, before, m, done, err := planned(d, plan)
+// planOf is the migrate plan of d's config.yaml for the app id: plan, configdoc.Plan, for d's Schema; the one plan the CLI, the question of POST MigratePath and its handler make.
+func planOf(d settings.Door, id string) func(*yaml.Node) (configdoc.Moves, error) {
+	return func(doc *yaml.Node) (configdoc.Moves, error) { return plan(d.Schema, id, doc) }
+}
+
+// migrateAnswer is what config migrate -o json and POST MigratePath answer after a run that kept its report in folder: MigrateReportKind, that report as report.Read reads it back; with no folder, nothing to do or nothing saved, CheckKind, the file as config check sees it now (checked).
+func migrateAnswer(d settings.Door, id string, secret func(string) bool, folder string) (string, any, error) {
+	if folder == "" {
+		c, err := checked(d, id, secret)
+		return CheckKind, c, err
+	}
+	rec, err := report.Read(id, filepath.Base(folder))
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	if done {
-		fmt.Fprintln(out, UpToDate)
-		return nil
+	return MigrateReportKind, reportOf(rec), nil
+}
+
+// printMigrated is res in words: "settings up to date" when nothing was written, else the report and the folder it is kept in.
+func printMigrated(w io.Writer, res migrated) {
+	if !res.Wrote {
+		fmt.Fprintln(w, UpToDate)
+		return
 	}
-	answers, r, next := answer(choose, yes, a.ID, secret, m)
+	fmt.Fprint(w, res.Report.Text())
+	if res.Folder != "" {
+		fmt.Fprintf(w, "\nreport: %s\n", res.Folder)
+	}
+}
+
+// migrate is config migrate of d's file for app with plan, each value secret names shown settings.Hidden, stamping metadata.contracts when stamp is set; each question is asked through ask.Choose, --yes taking each suggested option (migrating).
+func migrate(cmd *cobra.Command, app store.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) (migrated, error) {
+	choose := func(c ask.Choice) (string, error) { return ask.Choose(cmd, c) }
+	yes := cmd.Flag("yes").Value.String() == "true" // as ask.Choose reads it, so a --yes the app has already counts
+	return migrating(cmd.Context(), choose, yes, app, d, secret, stamp, plan)
+}
+
+// migrated is what one run of migrating did: Wrote is set when it wrote the file, Report is what it wrote, and Folder where report.Write kept it, "" for none; Next is the question a run that answered only some asks next (*ask.Asked, M7), nil when none is left.
+type migrated struct {
+	Wrote  bool
+	Folder string
+	Report report.Report
+	Next   error
+}
+
+// migrating is config migrate of d's file, the one loop the CLI and POST MigratePath run, for app, whose ID the plan and the report take: "settings up to date", nothing written, when there is no file or nothing to do; refused as the plan's Refusal says;
+// else each question answered through choose (ask.Choose, or the option a request picked), yes set for a --yes or a program's yes in one call, the file written once through d (d.Edit, so every writer rule holds), and the report kept with the text before. It prints nothing: the caller says what it did.
+// The questions are the asking (M5): silent renames and removals write without one, and the report lists them.
+// A question choose cannot answer yet (*ask.Asked) ends the asking: the answers given so far are written and Next is that question (M7), so each run answers one more; a run given no answer writes nothing and fails with it, as with any other error of choose.
+// A report that cannot be kept after the write fails, with Wrote and Next still set.
+func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes bool, app store.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) (migrated, error) {
+	path, before, m, done, err := planned(d, plan)
+	if err != nil || done {
+		return migrated{}, err
+	}
+	answers, r, next := answer(choose, yes, app.ID, secret, m)
 	var asked *ask.Asked
 	if next != nil && (!errors.As(next, &asked) || len(answers.Keep)+len(answers.OldKey) == 0) {
-		return next
+		return migrated{}, next
 	}
 	text, err := configdoc.Migrated(path, before, m, answers, stamp)
 	if err != nil {
-		return err
+		return migrated{}, err
 	}
 	err = d.Edit(func(old []byte, there bool) ([]byte, error) {
 		if !there || !bytes.Equal(old, before) {
-			return nil, problem.FailAt(problem.TypeRefused, store.ReasonChanged, filepath.Base(path), fmt.Sprintf("%s changed while migrate asked, so nothing was written; run config migrate again", path))
+			return nil, changedWhileAsked(path)
 		}
 		return text, nil
 	})
 	if err != nil {
-		return err
+		return migrated{}, err
 	}
-	folder, err := report.Write(ctx, store.App{ID: a.ID, Command: a.Command, Version: a.Version}, r, before)
-	if err != nil {
-		return errors.Join(fmt.Errorf("%s was migrated, but its report was not kept: %w", path, err), next) // next, a partial run's question, is kept
+	res := migrated{Wrote: true, Report: r, Next: next}
+	if res.Folder, err = report.Write(ctx, app, r, before); err != nil {
+		return res, fmt.Errorf("%s was migrated, but its report was not kept: %w", path, err)
 	}
-	fmt.Fprint(out, r.Text())
-	if folder != "" {
-		fmt.Fprintf(out, "\nreport: %s\n", folder)
-	}
-	return next
+	return res, nil
+}
+
+// changedWhileAsked is the refusal of a migrate whose file, or whose question, changed while it asked: nothing was written.
+func changedWhileAsked(path string) error {
+	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, filepath.Base(path), fmt.Sprintf("%s changed while migrate asked, so nothing was written; run config migrate again", path))
 }
 
 // planned is d's config.yaml as migrate finds it, the text before and plan's Moves of it; done is set when there is nothing to ask or write: no file, an empty one, or a file up to date. A file the plan refuses is refused (Moves.Refusal).

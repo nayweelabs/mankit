@@ -903,7 +903,7 @@ func LogOf(r *http.Request) io.Writer {
 }
 
 // Asked reports whether serve's gate asked the request r, or resolved it by the user's style, before its handler ran; a request that came with its yes counts as asked, whether confirm=<id> or confirm=yes with Bearer; it is false for a request ActionFor said asks nothing, and for a read.
-// ActionFor and the handler run apart, so what ActionFor saw may have changed by then: a handler whose request was not asked never writes, and answers Unasked.
+// ActionFor or ChoiceFor and the handler run apart, so what they saw may have changed by then: a handler whose request was not asked writes only what nothing asks about: it checks again with the same check ActionFor or ChoiceFor made, and when a question has come up since, it writes nothing and answers Unasked.
 func Asked(r *http.Request) bool {
 	asked, _ := r.Context().Value(askedKey{}).(bool)
 	return asked

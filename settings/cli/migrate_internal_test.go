@@ -19,6 +19,7 @@ import (
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/report"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // migrateApp is the invented app the migrate tests answer as.
@@ -46,7 +47,12 @@ func migrateAs(t *testing.T, path string, stamp bool, m configdoc.Moves, args ..
 	ask.ChooseFlags(c)
 	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		return migrate(cmd, migrateApp, d, secrets(migrateKeys, d.Keys), stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+		res, err := migrate(cmd, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(migrateKeys, d.Keys), stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+		if err != nil {
+			return errors.Join(err, res.Next)
+		}
+		printMigrated(cmd.OutOrStdout(), res)
+		return res.Next
 	}
 	var out bytes.Buffer
 	c.SetOut(&out)
@@ -520,11 +526,12 @@ func TestMigrateOfNoFileWritesNothing(t *testing.T) {
 func TestMigrateChoiceIsTheNextQuestion(t *testing.T) {
 	text := "theme: nord\n"
 	d := func(path string) settings.Door {
-		return settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+		return settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID, migrateKeys...)} // the secret comes through the door's Keys, as the route takes it (L4)
 	}
 	choice := func(path string, m configdoc.Moves) (ask.Choice, bool) {
 		t.Helper()
-		return migrateChoice(d(path), migrateApp.ID, secrets(migrateKeys, nil), func(*yaml.Node) (configdoc.Moves, error) { return m, nil })(nil)
+		door := d(path)
+		return migrateChoice(door, migrateApp.ID, secrets(door.Keys), func(*yaml.Node) (configdoc.Moves, error) { return m, nil })(nil)
 	}
 	options := func(c ask.Choice) []string {
 		var ids []string

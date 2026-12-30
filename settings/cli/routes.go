@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/internal/configdoc"
@@ -25,6 +26,9 @@ const ValuesPath = ConfigPath + "/values"
 
 // CheckPath is what config migrate would do to the app's config.yaml over HTTP, the answer `config check -o json` gives.
 const CheckPath = ConfigPath + "/check"
+
+// MigratePath is config migrate of the app's config.yaml over HTTP: one question a POST, and the report it saved.
+const MigratePath = ConfigPath + "/migrate"
 
 // ReportsPath is the app's saved config migrate reports over HTTP, oldest first; ReportsPath/{name} is one of them.
 const ReportsPath = ConfigPath + "/reports"
@@ -66,10 +70,16 @@ func reportOf(rec report.Record) any {
 // Every other PUT asks, as a change to the system itself: serve asks it whatever the user's styles say, even never, and never remembers the answer, because the config holds those styles itself. It is Gated, so an app whose Styles say Never still has it asked.
 // A request answered without a question writes nothing, refused with reason changed when it would now go through.
 // GET CheckPath answers CheckKind, the Check `config check -o json` answers (contracts mankit/v5 and mankit/v7 config-check), for the app the config's folder names (configdoc.IDOf), each of the door's secret Keys and each secret-looking name Hidden; it writes nothing, and a file a newer release moved is refused as the CLI refuses it.
+// POST MigratePath runs config migrate, the one loop the CLI runs (migrating), for the app the config's folder names, a gated change of the config as config apply's PUT is, though not one to the system itself: each question is its own.
+// Each changed default or rename Conflict is asked as a 428 choose Question (migrateChoice), one a POST, answered with confirm=<id>&choice=<option>; a program's yes in one call takes every suggested option, as --yes does.
+// A POST that answered one question writes it and the moves that ask nothing, and answers MigrateReportKind, the report it saved (as config migrate -o json does, migrateAnswer); the page POSTs again for the next question (M7), and the last answer stamps the file.
+// A POST that asks nothing, only silent renames, removals or the stamp (M5), writes them all the same, unless a question has come up since it came: then nothing is written, refused with reason changed (serve.Unasked).
+// Nothing to do, a door not on config/v1, or a run that saved no report answers CheckKind, the file as config check sees it now; a refusal, such as a file a newer release moved or a build that names no release, is answered as the CLI refuses it.
 // GET ReportsPath answers MigrateReportListKind, the reports config migrate saved for the app the config's folder names (settings/report.List), and GET ReportsPath/{name} answers MigrateReportKind, one of them (report.Read): not_found for none of that name, refused for a name that is not one folder; each value is as migrate saved it, a secret's Hidden.
 // GET ValuesPath answers ListKind as `config list` does in the app's mankit set (contracts mankit/v5 config-list, mankit/v6 with each row's group): each of the door's Keys with its value, its source and its default, a secret's value left out; the variables read are those of the app the config's folder names (settings.Door.Values), and no flag shows, as the server's own flags are not the config's.
 func Routes(d settings.Door) []serve.Route {
 	fallback := ask.Action{Type: ask.Settings, What: "replace this app's config.yaml with the text sent", Name: "config.yaml"}
+	migration := ask.Action{Type: ask.Settings, What: "migrate this app's config.yaml to this release", Name: "config.yaml"}
 	return []serve.Route{
 		{Pattern: http.MethodGet + " " + ConfigPath, Handler: func(w http.ResponseWriter, r *http.Request) {
 			f, err := d.Read()
@@ -124,6 +134,34 @@ func Routes(d settings.Door) []serve.Route {
 			serve.Write(w, r, http.StatusOK, MigrateReportKind, reportOf(rec))
 		}},
 		{
+			Pattern: http.MethodPost + " " + MigratePath,
+			Command: "config migrate",
+			Machine: true,
+			Action:  migration,
+			Gated:   true,
+			ChoiceFor: func(r *http.Request) (ask.Choice, bool) {
+				id := idOf(d, "")
+				return migrateChoice(d, id, secrets(d.Keys), planOf(d, id))(r)
+			},
+			Handler: func(w http.ResponseWriter, r *http.Request) {
+				id, secret := idOf(d, ""), secrets(d.Keys)
+				takes, err := configdoc.TakesContracts(d.Schema)
+				var res migrated
+				if err == nil && takes {
+					res, err = migrating(r.Context(), chosen(d, r), serve.Asked(r) && serve.YesInOneCall(r), store.App{ID: id}, d, secret, true, planOf(d, id))
+				}
+				kind, data := "", any(nil)
+				if err == nil {
+					kind, data, err = migrateAnswer(d, id, secret, res.Folder)
+				}
+				if err != nil {
+					serve.WriteError(w, r, status(err), err)
+					return
+				}
+				serve.Write(w, r, http.StatusOK, kind, data)
+			},
+		},
+		{
 			Pattern: http.MethodPut + " " + ConfigPath,
 			Command: "config apply",
 			Machine: true,
@@ -174,7 +212,33 @@ func reportsOf(d settings.Door) (string, error) {
 	if path == "" {
 		return "", settings.ErrNoConfigDir
 	}
-	return configdoc.IDOf(path), nil
+	return idOf(d, ""), nil
+}
+
+// chosen answers migrate's questions for r, a POST MigratePath, as serve's gate asked it: a program's yes in one call takes each suggested option; an answered question takes the option picked, and the next question is asked again (*ask.Asked), so what came before it is written;
+// a POST serve did not ask answers none, so a question that came up since it came writes nothing (serve.Unasked). A picked option that is not one of the question's own is refused with reason changed, as the question changed after it was asked.
+func chosen(d settings.Door, r *http.Request) func(ask.Choice) (string, error) {
+	answered := false
+	return func(c ask.Choice) (string, error) {
+		switch {
+		case !serve.Asked(r):
+			return "", serve.Unasked("the config", nil)
+		case serve.YesInOneCall(r):
+			return c.Suggested, nil
+		case answered:
+			return "", &ask.Asked{Question: ask.ChoiceQuestion{Key: c.Key, Options: c.Options, Suggested: c.Suggested}}
+		}
+		answered = true
+		option := serve.Chosen(r)
+		if !slices.ContainsFunc(c.Options, func(o ask.Option) bool { return o.ID == option }) {
+			path := ""
+			if d.Path != nil {
+				path = d.Path()
+			}
+			return "", changedWhileAsked(path)
+		}
+		return option, nil
+	}
 }
 
 // asking is the question of a PUT the door takes: a change to the system itself, naming the file when it is known.

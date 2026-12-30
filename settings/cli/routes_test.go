@@ -49,7 +49,7 @@ type site struct {
 	path       string
 	door       settings.Door
 	remembered []ask.Type
-	between    func()           // runs after serve asks the PUT's ActionFor and before its handler
+	between    func()           // runs after serve asks a change's ActionFor or ChoiceFor and before its handler
 	contracts  []serve.Contract // the app's contracts; nil is one on envelope/v2, before the mankit sets
 }
 
@@ -91,6 +91,15 @@ func (s *site) server(styles func() (map[ask.Type]ask.Style, error)) http.Handle
 					s.between()
 				}
 				return a, asks
+			}
+		}
+		if rt.ChoiceFor != nil {
+			routes[i].ChoiceFor = func(r *http.Request) (ask.Choice, bool) {
+				c, asks := rt.ChoiceFor(r)
+				if s.between != nil {
+					s.between()
+				}
+				return c, asks
 			}
 		}
 	}
@@ -706,8 +715,11 @@ func TestReportsAreListedAndRead(t *testing.T) {
 	if err := contracts.Validate("mankit/v7/migrate-report-list.schema.json", rec.Body.Bytes()); err != nil {
 		t.Fatalf("not a MigrateReportList: %v\n%s", err, rec.Body)
 	}
-	if !strings.Contains(rec.Body.String(), `"items":[]`) {
-		t.Fatalf("no report is not an empty list:\n%s", rec.Body)
+	var none struct {
+		Data struct{ Items []map[string]any }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &none); err != nil || none.Data.Items == nil || len(none.Data.Items) != 0 {
+		t.Fatalf("no report is not an empty list: %v\n%s", err, rec.Body)
 	}
 
 	first, second := saved(t, "2.46.0"), saved(t, "2.47.0")

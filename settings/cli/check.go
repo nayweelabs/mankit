@@ -101,15 +101,11 @@ func checked(d settings.Door, fallback string, secret func(string) bool) (Check,
 	if p == "" {
 		return Check{}, settings.ErrNoConfigDir
 	}
-	id := configdoc.IDOf(p)
-	if id == "" {
-		id = fallback
-	}
 	doc, err := settings.Doc(p)
 	if err != nil {
 		return Check{}, err
 	}
-	m, err := plan(d.Schema, id, doc)
+	m, err := planOf(d, idOf(d, fallback))(doc)
 	if err != nil {
 		return Check{}, fmt.Errorf("%s: %w", p, err)
 	}
