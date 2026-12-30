@@ -861,6 +861,30 @@ func TestAnUndoWithNoTextIsShownNowhere(t *testing.T) {
 	}
 }
 
+// A message the server shows itself whose log line, '<' escaped as six bytes, would be over the bell's line cap is refused as a page's is, so it is never logged unread (ADR-N3).
+func TestAShowOrUndoWhoseLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	text := strings.Repeat("<", 700_000)
+	for name, send := range map[string]func(n noticehub.Notices) error{
+		"Show": func(n noticehub.Notices) error {
+			_, err := n.Show(context.Background(), sender, noticehub.Note{Text: text, Meaning: noticehub.Info})
+			return err
+		},
+		"ShowUndo": func(n noticehub.Notices) error {
+			_, err := n.ShowUndo(context.Background(), sender, text)
+			return err
+		},
+	} {
+		n, out := shop(nil)
+		var p *problem.Problem
+		if err := send(n); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != serve.ReasonTooLarge {
+			t.Fatalf("%s: %v, want refused too_large", name, err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("%s: a refused message was logged: %d bytes", name, out.Len())
+		}
+	}
+}
+
 func TestAnUndoFallbackIsReadAsWarning(t *testing.T) {
 	const why = "; notify.as.fallback is 'undo', which is the offer to undo and never a fallback"
 	k, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)

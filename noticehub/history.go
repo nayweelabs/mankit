@@ -30,8 +30,7 @@ const (
 var noticeAttr = []byte(`"` + NoticeKey + `":`)
 
 // maxLine is the most bytes of one log line History holds: a longer line is no message it can show, so it is skipped and reading goes on,
-// and Send refuses a page's message whose line would be longer (lineFits). Only a page's message is guarded so: a message the server shows itself (Show, ShowUndo) is logged
-// whatever its length, so a longer one is logged and never read back.
+// and a message whose line would be longer is refused (lineFits), a page's (Send) and one the server shows itself (Show, ShowUndo) alike, so the bell never logs a message it cannot read back.
 const maxLine = 4 * 1024 * 1024
 
 // History is every message the app's server showed, newest first, read back from the log at path and the files rotated from it (logs.Files):

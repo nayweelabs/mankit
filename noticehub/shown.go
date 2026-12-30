@@ -198,7 +198,7 @@ type Notices struct {
 // When the fallback in effect is question, such a note needs a question as every question does, and its refusal names the fallback.
 // The event's source is /<product>/<thing> with the thing ctx names (events.WithThing), such as the project the note is about, else Events' Config.Thing, /<product>/<product> by default; one events does not take is refused (events.ErrNotAThing).
 // It answers the event; a note the contract refuses (empty text, a meaning given that is not of its form, a question given or missing against its meaning)
-// or one whose text starts with a known meaning in brackets (meaningInText) is refused and shown nowhere.
+// or one whose text starts with a known meaning in brackets (meaningInText) is refused and shown nowhere, and so is one whose log line would be over maxLine, too_large (lineFits), as History could not read it back.
 func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Event, error) {
 	filled := note.Meaning == ""
 	var undo bool
@@ -231,7 +231,7 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 // ShowUndo shows the person text from sender with meaning undo, the offer to undo what they just did: Show with MeaningUndo, so it takes the Undo after Arrange's
 // kind, place and time (Undo), standard when that kind is question as it carries no question (noQuestion), never falls back, and goes to the page as <product>.notice.shown, about ctx's thing as Show's is, and to the log as one line under ctx's trace.
 // It serves the page's undo notice, which the page posts through Send under its own traceparent after Arrange, Tidy or a group, holding the Undo button by that trace;
-// the server and the CLI send none. An empty text, or one starting with a known meaning in brackets (meaningInText), is refused and shown nowhere.
+// the server and the CLI send none. An empty text, one starting with a known meaning in brackets (meaningInText), or one whose log line would be over maxLine (lineFits) is refused and shown nowhere.
 func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Event, error) {
 	return n.Show(ctx, sender, Note{Text: text, Meaning: MeaningUndo})
 }
@@ -298,7 +298,11 @@ const noQuestionWhy = "shown as standard: the question kind needs a question"
 // both under ctx's trace, or a new one: the one home of a message's event and log lines, a notice's and a page question's alike.
 // When the fallback is undo read as warning, the note's own line says so at warn, with the why of a fallback mapped to no kind when there is one: one line per note.
 // So does a note drawn as standard because its display would be a question it does not carry (fallen.noQuestion).
+// A message whose log line would be over maxLine is refused too_large (lineFits) and neither told nor logged.
 func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *fallen, typ string, data any) (events.Event, error) {
+	if err := lineFits(data); err != nil {
+		return events.Event{}, err
+	}
 	if trace.Of(ctx) == "" {
 		ctx = trace.With(ctx, trace.New())
 	}
