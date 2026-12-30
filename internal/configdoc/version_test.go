@@ -65,8 +65,18 @@ func TestRegisterTakesOnlyATestRoot(t *testing.T) {
 			t.Errorf("%q: %v", root, err)
 		}
 	}
+	// A test root is clean, so the name registered is the name read.
+	for _, root := range []string{"test/../mankit/config/v1", "test/a..b/config/v1", "test/acme/config/v1#/x", "test/acme//config/v1", "test/./acme/config/v1", "test/acme/config/v1/"} {
+		if err := Register(root, text); err == nil || !strings.Contains(err.Error(), "the schema "+root+" is not registered: a test root is a clean name") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%q: %v", root, err)
+		}
+	}
 	if _, err := schemaOf(MankitSchema); err != nil {
 		t.Fatal(err)
+	}
+	// A test root never registered reads as such, as Validate says it.
+	if _, err := schemaOf("test/never/config/v1"); err == nil || err.Error() != "the schema test/never/config/v1 is not registered" {
+		t.Errorf("an unregistered test root: %v", err)
 	}
 	if err := Register("test/register/config/v1", text); err != nil {
 		t.Errorf("a test root: %v", err)

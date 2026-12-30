@@ -402,7 +402,7 @@ func TakesContracts(schema string) (bool, error) {
 	if schema == "" {
 		return false, nil
 	}
-	if strings.HasPrefix(schema, "test/") {
+	if testRoot(schema) {
 		loading.Lock()
 		_, registered := schemas[schema]
 		loading.Unlock()

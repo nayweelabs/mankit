@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +56,9 @@ func schemaOf(root string) (*schema, error) {
 	if s, ok := schemas[root]; ok {
 		return s, nil
 	}
+	if testRoot(root) {
+		return nil, notRegistered(root)
+	}
 	address, files, err := contracts.Closure(root)
 	if err == nil {
 		var s *schema
@@ -66,10 +70,19 @@ func schemaOf(root string) (*schema, error) {
 	return nil, fmt.Errorf("the schema %s cannot be read: %w", root, err)
 }
 
+// testRoot reports whether root is a test schema's, under test/, which no contracts path takes: the one rule of which roots Register takes and Validate reads from the registry.
+func testRoot(root string) bool { return strings.HasPrefix(root, "test/") }
+
+// notRegistered is the failure of a test root that holds no registered schema, for every reader of the registry.
+func notRegistered(root string) error { return fmt.Errorf("the schema %s is not registered", root) }
+
 // Register makes root, a name under test/, which no contracts path takes, such as test/acme/config/v1, read the schema in texts, the first its root file and the rest the files it reaches, each by its $id, as schemaOf reads a contracts one: for a test of a reader outside this package, such as config check, on an invented schema.
 func Register(root string, texts ...[]byte) error {
-	if !strings.HasPrefix(root, "test/") {
-		return fmt.Errorf("the schema %s is not registered: only a test schema, under test/, is, so no contracts path is ever replaced", root)
+	if !testRoot(root) {
+		return fmt.Errorf("%w: only a test schema, under test/, is, so no contracts path is ever replaced", notRegistered(root))
+	}
+	if strings.Contains(root, "..") || strings.Contains(root, "#") || path.Clean(root) != root {
+		return fmt.Errorf("%w: a test root is a clean name, with no .. or #, so it is read as it is written", notRegistered(root))
 	}
 	files := map[string]json.RawMessage{}
 	var address string
@@ -97,15 +110,15 @@ func Register(root string, texts ...[]byte) error {
 
 // Validate checks data against the schema at root, a contracts path with an optional #<JSON pointer> fragment, as contracts.Validate does, a refused one giving its *contracts.Invalid: a root under test/ against the files Register got for it (contracts.ValidateIn), and every other root against contracts' own, whatever is registered, so a test schema never shadows a contracts one.
 func Validate(root string, data []byte) error {
-	path, fragment, _ := strings.Cut(root, "#")
-	if !strings.HasPrefix(path, "test/") {
+	name, fragment, _ := strings.Cut(root, "#")
+	if !testRoot(name) {
 		return contracts.Validate(root, data)
 	}
 	loading.Lock()
-	s, ok := schemas[path]
+	s, ok := schemas[name]
 	loading.Unlock()
 	if !ok {
-		return fmt.Errorf("the schema %s is not registered", path)
+		return notRegistered(name)
 	}
 	at := s.address
 	if fragment != "" {
