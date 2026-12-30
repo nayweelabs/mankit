@@ -99,7 +99,7 @@ func checkTime(k settings.Key, value string) error {
 	return err
 }
 
-// checkWord is FallbackKey's Check: a word of the meanings' form, undo among them, which fallback reads as warning; whether a notify.as.<word>.show maps it is Check's, which sees the whole file, as a key's Check sees no other key.
+// checkWord is FallbackKey's Check: a word of the meanings' form, undo among them, which fallback reads as warning; whether it maps to a kind (mapsToKind) is Check's, which sees the whole file, as a key's Check sees no other key.
 func checkWord(k settings.Key, value string) error {
 	if !settings.Word(value) {
 		return problem.Fail(problem.TypeRefused, "wrong_type", fmt.Sprintf("%s is %q, not a lowercase word such as %s", k.Name, value, k.Default))
@@ -108,7 +108,7 @@ func checkWord(k settings.Key, value string) error {
 }
 
 // Check refuses text, a whole config.yaml about to be written at path, in either form, where a notify key holds a value Set would refuse (settings.CheckText),
-// or notify.as.fallback is a meaning the app cannot show: not one of the five meanings nor undo, which fallback reads as warning, and no notify.as.<word>.show in text maps it to a display kind (contracts mankit/v5 app-config), naming the line.
+// or notify.as.fallback is a meaning the app cannot show: neither undo, which fallback reads as warning, nor a word that maps to a kind (mapsToKind) by text's notify.as.<word>.show or its default (contracts mankit/v5 app-config), naming the line.
 // An app's config door check (settings.Door.Check) calls it, as it does settings.CheckText, so a write it refuses writes nothing and the last good value stays in effect.
 func Check(path string, text []byte) error {
 	if err := settings.CheckText(path, text, Keys); err != nil {
@@ -123,10 +123,16 @@ func Check(path string, text []byte) error {
 		return nil
 	}
 	v := configdoc.Lookup(m, FallbackKey)
-	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || v.Value == MeaningUndo || slices.Contains(meanings, v.Value) {
+	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || v.Value == MeaningUndo {
 		return nil
 	}
-	if show := configdoc.Lookup(m, ShowKey(v.Value)); show != nil && show.Kind == yaml.ScalarNode && slices.Contains(kinds, show.Value) {
+	inText := Notices{Settings: func(key string) string {
+		if show := configdoc.Lookup(m, key); show != nil && show.Kind == yaml.ScalarNode {
+			return show.Value
+		}
+		return ""
+	}}
+	if _, ok := mapsToKind(v.Value, inText.setting); ok {
 		return nil
 	}
 	return fmt.Errorf("%s: line %d: %s is %q, which is not one of %s and which no %s maps to one of %s",
@@ -250,7 +256,7 @@ func (n Notices) meaningInText(text, meaning string) error {
 	return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("a notice's text starts with %q: give the meaning as its meaning, not in the text", "["+inner+"]"))
 }
 
-// fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting (fallbackSetting) when it is a word a notify.as.<word>.show maps to a kind,
+// fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting (fallbackSetting) when it is a word that maps to a kind (mapsToKind),
 // else the key's default when one maps it, else standard with the setting's word, or the default when it is none: the meaning is always a meaning; set says whether the setting was taken.
 // undo set there is read as warning, and undo says so (fallbackSetting): it offers to undo what the person did, which only a sender that asks for it means,
 // so a note with no meaning or an unmapped one never gets an Undo.
@@ -434,9 +440,14 @@ func (n Notices) look(kind, placeKey, timeKey string) (place, time string) {
 	return place, k.Default
 }
 
-// kind is the display kind meaning is mapped to, and whether it is one the module has.
-func (n Notices) kind(meaning string) (string, bool) {
-	kind := n.setting(ShowKey(meaning))
+// kind is the display kind meaning is mapped to in the settings in effect, and whether it is one the module has (mapsToKind).
+func (n Notices) kind(meaning string) (string, bool) { return mapsToKind(meaning, n.setting) }
+
+// mapsToKind is the one home of the rule that a word maps to a display kind: show, a key's value with its default when unset, gives the word's notify.as.<word>.show,
+// and ok says whether that is one of the kinds. Check asks it of the fallback in a config.yaml about to be written, fallback and display of the settings in effect;
+// undo as a fallback is outside it, read as warning (fallbackSetting).
+func mapsToKind(word string, show func(key string) string) (kind string, ok bool) {
+	kind = show(ShowKey(word))
 	return kind, slices.Contains(kinds, kind)
 }
 
