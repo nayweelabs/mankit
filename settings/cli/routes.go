@@ -242,7 +242,7 @@ func chosen(d settings.Door, r *http.Request) func(ask.Choice) (string, error) {
 		answered = true
 		option := serve.Chosen(r)
 		if !slices.ContainsFunc(c.Options, func(o ask.Option) bool { return o.ID == option }) {
-			path := ""
+			path := "config.yaml" // the file's name when the door gives no path, as everywhere else
 			if d.Path != nil {
 				path = d.Path()
 			}
