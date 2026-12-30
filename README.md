@@ -144,11 +144,11 @@ The same routes add `GET /api/config/values`, read only: the `config list`
 answer (contracts mankit/v5 config-list), each value with where it came from;
 on a mankit v6 contract each row names its group, in the grouped order
 (contracts mankit/v6 config-list).
-On a mankit v7 contract each row also says `setByYou`: true when the file
-holds the key at another value than the default of the file's version (the
-schema's, or the one its default history gives that version), false when the
-key is not in the file or holds that default, even after a full write put it
-there. `set` still says only that the file holds the key. `config migrate`
+On a mankit v7 contract each row also says `isDefault`: true when the key is
+not in the file or holds the default of the file's version (the schema's, or
+the one its default history gives that version), even after a full write put
+it there; false when the file holds another value, so the key is set by you.
+`set` still says only that the file holds the key. `config migrate`
 keeps the old value only of a key set by you; a key held at its old default is
 asked about like one never set. A run answered one question a POST asks each key
 once: its saved reports (report.json, mankit's own file) mark it open until the
@@ -161,7 +161,7 @@ answers with that key's row as `GET /api/config/values` gives it:
 
 ```sh
 curl -X DELETE "http://127.0.0.1:7480/api/config/values/theme?confirm=<id>"   # after the 428 question
-# {"kind":"ConfigList","data":{"file":".../app/config.yaml","rows":[{"key":"theme","value":"default","source":"default","set":false,"setByYou":false,...}]}}
+# {"kind":"ConfigList","data":{"file":".../app/config.yaml","rows":[{"key":"theme","value":"default","source":"default","set":false,"isDefault":true,...}]}}
 ```
 
 `config list` and the root help's Environment group keys by name
