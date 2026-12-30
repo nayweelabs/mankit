@@ -807,6 +807,8 @@ func TestAQuestionWithNoQuestionShowsStandard(t *testing.T) {
 			map[string]string{noticehub.FallbackKey: noticehub.Question}},
 		{"per word", "deploy", "", "Version 2 is out" + why,
 			map[string]string{noticehub.ShowKey("deploy"): noticehub.KindQuestion}},
+		{"undo", noticehub.MeaningUndo, "", "Version 2 is out" + why,
+			map[string]string{noticehub.UndoKindKey: noticehub.KindQuestion}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			n, out := shop(c.set)
