@@ -163,6 +163,8 @@ type Site struct {
 	// `site.Routes = append(site.Routes, n.Send(logged), n.RouteLogged(func() string { return logPath }, logged))`; Logged runs before serve serves, so a plain variable is safe for the routes,
 	// but a value that goroutines started before Logged also read needs an atomic, such as an atomic.Pointer[slog.Logger], whose Load fits Notices.Send.
 	Logged func(log *slog.Logger, path string)
+	// Running, when set, runs beside the server on its own goroutine, such as settings.Door.Watch: started just after Started, with the server's logger and a context that ends when the server stops; serve waits for it to return before it exits, so it leaks no goroutine: it must return quickly once the context ends, and a panic in it is logged.
+	Running func(ctx context.Context, log *slog.Logger)
 	// UserStyles is the user's real asking style per type, read on every Gated change; nil is every default, so a Gated change asks until the app hands the user's styles here.
 	// Styles is never read for a Gated change: an app whose own routes ask themselves may set Styles Never for those, and mankit's own routes still ask.
 	UserStyles func() (map[ask.Type]ask.Style, error)

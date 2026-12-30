@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -253,6 +254,7 @@ command a tool runs, and no tool can change them.`,
 		if site.Started != nil {
 			site.Started(log)
 		}
+		defer running(cmd.Context(), site.Running, log)()
 		// Every server leaves a record, in the foreground too (ADR-S12); a crash leaves it behind, which is why nothing believes one without asking its address.
 		rec := record{
 			APIVersion: recordAPIVersion(), Kind: recordKind,
@@ -356,6 +358,38 @@ func (a App) logger(cmd *cobra.Command, site Site, child bool, logPath, servers 
 			file.Close()
 		}
 	}, nil
+}
+
+// runningStopFor is how long serve waits at its stop for Site.Running to return, so one that never returns cannot hold the server open.
+const runningStopFor = 5 * time.Second
+
+// running starts fn beside the server, nil starting nothing, a panic in it logged so the rest serves; the stop it gives ends fn's context and waits up to runningStopFor for fn to return.
+func running(ctx context.Context, fn func(context.Context, *slog.Logger), log *slog.Logger) (stop func()) {
+	if fn == nil {
+		return func() {}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if p := recover(); p != nil {
+				log.Error("what runs beside the server stopped on a panic; the rest serves", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+			}
+		}()
+		fn(ctx, log)
+	}()
+	return func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(runningStopFor):
+			log.Warn("what runs beside the server did not return within " + runningStopFor.String() + " of the stop; the server stops without it")
+		}
+	}
 }
 
 // run serves on ln until ctx ends or a signal comes, then runs before and shuts down gracefully so no write is cut off.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // The serve command: in the foreground, or detached with --detach.
@@ -185,6 +187,98 @@ func TestServeWithoutStartedLogsServingOnFirst(t *testing.T) {
 	lines, calls := startedRecords(t, site(nil))
 	if calls != 0 || servingAt(lines[0]) == "" {
 		t.Fatalf("Started ran %d times; the first record %q, want serving on", calls, lines[0])
+	}
+}
+
+// A settings watch that cannot start, here with no config folder, says so once in the server's log, and the server serves on.
+func TestServeRunsOnWhenTheSettingsWatchCannotStart(t *testing.T) {
+	s := site(nil)
+	s.Running = settings.Door{}.Watch(func() { t.Error("told a change of no file") })
+	lines, _ := startedRecords(t, s)
+	warned, serving := 0, false
+	for _, line := range lines {
+		var r startedRecord
+		if json.Unmarshal([]byte(line), &r) == nil && r.SeverityText == "WARN" && strings.HasPrefix(r.Body, "the settings file cannot be watched") {
+			warned++
+		}
+		serving = serving || servingAt(line) != ""
+	}
+	if warned != 1 || !serving {
+		t.Fatalf("warned %d times, serving %v, want once and serving:\n%s", warned, serving, strings.Join(lines, "\n"))
+	}
+}
+
+// Running runs once beside the server, and serve waits for it to stop before it returns, so nothing is left running.
+func TestServeStopsRunningBeforeItReturns(t *testing.T) {
+	s := site(nil)
+	calls, stopped := 0, false
+	s.Running = func(ctx context.Context, _ *slog.Logger) {
+		calls++
+		<-ctx.Done()
+		stopped = true
+	}
+	startedRecords(t, s)
+	if calls != 1 || !stopped {
+		t.Fatalf("Running ran %d times, stopped %v, want once and stopped", calls, stopped)
+	}
+}
+
+// A panic beside the server is logged once as an error, and the server still serves and stops well.
+func TestServeServesOnWhenRunningPanics(t *testing.T) {
+	s := site(nil)
+	s.Running = func(context.Context, *slog.Logger) { panic("the watch broke") }
+	lines, _ := startedRecords(t, s)
+	failed, serving := 0, false
+	for _, line := range lines {
+		var r startedRecord
+		if json.Unmarshal([]byte(line), &r) == nil && r.SeverityText == "ERROR" && strings.Contains(r.Body, "panic") {
+			failed++
+		}
+		serving = serving || servingAt(line) != ""
+	}
+	if failed != 1 || !serving {
+		t.Fatalf("logged the panic %d times, serving %v, want once and serving:\n%s", failed, serving, strings.Join(lines, "\n"))
+	}
+}
+
+// The settings watch as Running tells one write from outside the server once.
+func TestServeTellsAWriteToTheSettingsFileOnce(t *testing.T) {
+	machine(t)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("a: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	told := make(chan struct{}, 8)
+	s := site(nil)
+	s.Running = settings.Door{Path: func() string { return path }}.Watch(func() { calls.Add(1); told <- struct{}{} })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out := &syncBuffer{}
+	r := root(func(*cobra.Command) (serve.Site, error) { return s, nil })
+	r.SetOut(out)
+	r.SetErr(out)
+	r.SetArgs([]string{"serve"})
+	done := make(chan error, 1)
+	go func() { done <- r.ExecuteContext(ctx) }()
+	for servingAt(out.String()) == "" && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := os.WriteFile(path, []byte("a: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-told:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the write was not told within 5 s")
+	}
+	time.Sleep(settings.WatchQuiet + 100*time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("told %d times, want once", n)
 	}
 }
 
