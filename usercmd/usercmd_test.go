@@ -272,7 +272,7 @@ func TestMigrateWritesNothingToANewerConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "commands.yaml"), []byte("commands:\n  - {id: a, label: A, run: echo}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if did, err := Migrate(cfg); err == nil || !strings.Contains(err.Error(), "newer release") {
+	if did, err := Migrate(cfg); err == nil || !strings.Contains(err.Error(), "your settings were moved by a newer") {
 		t.Fatalf("Migrate = %q, %v; want refused as newer", did, err)
 	}
 	if b, _ := os.ReadFile(cfg); string(b) != newerConfig {
@@ -289,7 +289,7 @@ func TestInitWithForceWritesNothingToANewerConfig(t *testing.T) {
 	if err := os.WriteFile(p, []byte(newerConfig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if wrote, _, err := Init(p, []byte("commands: []\n"), true); wrote || err == nil || !strings.Contains(err.Error(), "newer release") {
+	if wrote, _, err := Init(p, []byte("commands: []\n"), true); wrote || err == nil || !strings.Contains(err.Error(), "your settings were moved by a newer") {
 		t.Fatalf("Init = %v, %v; want refused as newer", wrote, err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != newerConfig {

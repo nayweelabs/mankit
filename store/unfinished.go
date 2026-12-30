@@ -89,12 +89,12 @@ func (u Unfinished) Doing() ([]string, error) {
 	}
 	r, err := os.OpenRoot(filepath.Dir(file))
 	if err != nil {
-		return nil, fmt.Errorf("cannot be read: %v", err)
+		return nil, fmt.Errorf("cannot be read: %s", disk.Says(err))
 	}
 	defer r.Close()
 	raw, _, err := disk.Read(r, filepath.Base(file))
 	if err != nil {
-		return nil, fmt.Errorf("cannot be read: %v", err)
+		return nil, fmt.Errorf("cannot be read: %s", disk.Says(err))
 	}
 	_, lines, err := parseJournal(raw)
 	if err != nil {

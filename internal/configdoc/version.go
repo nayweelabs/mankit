@@ -111,7 +111,7 @@ func Unchanged(path string, old, out []byte) error {
 	if !ok {
 		return nil // a build with no known contracts release cannot tell a newer file, so it writes as before; config migrate refuses on such a build (174e)
 	}
-	return newerFile(path, file.String(), app.String())
+	return NewerFile(path, file.String(), app.String())
 }
 
 // Created is out, the text of a config.yaml mankit creates where no file was, for a schema that takes the field (TakesContracts), with metadata.contracts set to this build's contracts release, so it reads today's defaults; a build with no known release writes none and invents nothing.
@@ -402,7 +402,7 @@ func TakesContracts(schema string) (bool, error) {
 	if schema == "" {
 		return false, nil
 	}
-	if strings.HasPrefix(schema, "test/") {
+	if testRoot(schema) {
 		loading.Lock()
 		_, registered := schemas[schema]
 		loading.Unlock()

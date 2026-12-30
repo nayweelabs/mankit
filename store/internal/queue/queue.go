@@ -204,10 +204,10 @@ func (q Queue) backend() (backend, error) {
 		return files{}, nil
 	}
 	refuse := func(why string) error {
-		return problem.Fail(problem.TypeFailed, ReasonBackendUnsupported, fmt.Sprintf("the change queue's marker %s %s; no change is made here until it names %q", path, why, BackendFiles))
+		return problem.Fail(problem.TypeFailed, ReasonBackendUnsupported, fmt.Sprintf("the change queue's marker %s %s; no change is made here until it names %q", disk.Named(path), why, BackendFiles))
 	}
 	if err != nil {
-		return nil, refuse(fmt.Sprintf("cannot be read: %v", err))
+		return nil, refuse("cannot be read: " + disk.Says(err))
 	}
 	var m backendMarker
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -241,7 +241,7 @@ func (files) change(ctx context.Context, q Queue, change string, write, readBack
 	defer stop()
 	if err := write(running); err != nil {
 		if errors.Is(running.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			return problem.Fail(problem.TypeFailed, ReasonTooLong, fmt.Sprintf("%s held the turn in %s past the limit of %s and stopped: %v", change, q.dir(), q.limit(), err))
+			return problem.Fail(problem.TypeFailed, ReasonTooLong, fmt.Sprintf("%s held the turn in %s past the limit of %s and stopped: %s", change, disk.Named(q.dir()), q.limit(), disk.Says(err)))
 		}
 		return err
 	}
@@ -318,7 +318,7 @@ func (q Queue) log() io.Writer {
 // gaveUp is the error of a wait that ended: the queue's timeout when its own deadline passed, else what the caller's context says.
 func (q Queue) gaveUp(ctx context.Context, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return problem.Fail(problem.TypeFailed, ReasonTimeout, fmt.Sprintf("the change waited %s for its turn in %s and did not run%s", q.wait(), q.dir(), q.holderSays()))
+		return problem.Fail(problem.TypeFailed, ReasonTimeout, fmt.Sprintf("the change waited %s for its turn in %s and did not run%s", q.wait(), disk.Named(q.dir()), q.holderSays()))
 	}
 	return err
 }
@@ -348,7 +348,16 @@ func (q Queue) holderSays() string {
 	return says
 }
 
+// unusable is unusable_queue, each place in args Named and each error said with disk.Says, as every store failure names them (R21).
 func unusable(format string, args ...any) error {
+	for i, a := range args {
+		switch v := a.(type) {
+		case string:
+			args[i] = disk.Named(v)
+		case error:
+			args[i] = disk.Says(v)
+		}
+	}
 	return problem.Fail(problem.TypeFailed, ReasonUnusable, "the change queue "+fmt.Sprintf(format, args...))
 }
 
@@ -563,7 +572,7 @@ func (t *ticket) try() (bool, int, error) {
 	}
 	at := slices.IndexFunc(tickets, func(o Ticket) bool { return o.Metadata.ID == t.id })
 	if at < 0 {
-		return false, 0, problem.Fail(problem.TypeFailed, ReasonLost, fmt.Sprintf("the ticket %s was taken for stale and moved to %s; the change did not run", t.path, filepath.Join(t.q.dir(), badName)))
+		return false, 0, problem.Fail(problem.TypeFailed, ReasonLost, fmt.Sprintf("the ticket %s was taken for stale and moved to %s; the change did not run", disk.Named(t.path), disk.Named(filepath.Join(t.q.dir(), badName))))
 	}
 	if at > 0 {
 		return false, at, nil
@@ -807,7 +816,7 @@ func (q Queue) dropOrphanLocks(names []string) {
 func stale(e os.DirEntry) string {
 	info, err := e.Info()
 	if err != nil {
-		return fmt.Sprintf("cannot be read: %v", err)
+		return "cannot be read: " + disk.Says(err)
 	}
 	if age := time.Since(info.ModTime()); age > staleAfter {
 		return fmt.Sprintf("is stale: no sign of life for %s", age.Round(time.Second))
@@ -823,7 +832,7 @@ func read(path string, e os.DirEntry) (Ticket, string) {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return t, fmt.Sprintf("cannot be read: %v", err)
+		return t, "cannot be read: " + disk.Says(err)
 	}
 	if err := json.Unmarshal(data, &t); err != nil {
 		return t, fmt.Sprintf("is not JSON: %v", err)

@@ -238,7 +238,7 @@ func TestMigratedRefusesANewerFileAndABuildWithNoRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := Migrated(acmePath, []byte(newer), m, Answers{}, true)
-	if out != nil || err == nil || !strings.Contains(err.Error(), "(contracts 2.45.0; this one has 2.44.0), so nothing is written to it: update the app first") || strings.Contains(err.Error(), "\n") {
+	if out != nil || err == nil || !strings.Contains(err.Error(), "your settings were moved by a newer acme (contracts 2.45.0; this one has 2.44.0): update the app first; nothing was changed") || strings.Contains(err.Error(), "\n") {
 		t.Errorf("a newer file: %s, %v", out, err)
 	}
 }

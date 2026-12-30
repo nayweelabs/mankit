@@ -316,6 +316,31 @@ func TestAnOwnFolderThatIsALinkIsNotUsed(t *testing.T) {
 	}
 }
 
+// A store failure names a place in the data folder relative to it, never by its path, which location list gives (R21): here the own folder that is a link.
+func TestAFailureNamesNoDataFolderPath(t *testing.T) {
+	dir := fresh(t)
+	root, err := home.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, home.Folder(app.ID))); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Data(app)
+	var p *problem.Problem
+	if !errors.As(err, &p) || strings.Contains(err.Error(), dir) || strings.Contains(p.Detail, dir) || !strings.Contains(p.Detail, home.Folder(app.ID)) {
+		t.Fatalf("Data over a link = %v", err)
+	}
+	for _, at := range p.At {
+		if strings.Contains(at.File, dir) {
+			t.Fatalf("place %+v", at)
+		}
+	}
+}
+
 // markOf writes a mark another user left on host into the queue folder of line, as their change cut short would.
 func markOf(t *testing.T, line, user, host string, folder bool, keys ...string) string {
 	t.Helper()

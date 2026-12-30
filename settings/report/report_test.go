@@ -3,6 +3,7 @@ package report_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/testhome"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings/report"
 	"go.naywee.com/mankit/v5/store"
 )
@@ -244,5 +246,37 @@ func TestWriteTwoInTheSameInstantDoNotCollide(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].Name != filepath.Base(first) || list[1].Name != filepath.Base(second) {
 		t.Fatalf("List gave %+v, want the first then the second", list)
+	}
+}
+
+// A report Write cannot keep says why without the data folder's path: here the app's data folder is a link, which the store refuses, and the failure names the folder relative to the data folder.
+func TestAFailedWriteShowsNoDataPath(t *testing.T) {
+	const id = "linked-invented"
+	dir, err := home.ProductData(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := home.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
+		t.Fatal(err)
+	}
+	_, err = report.Write(context.Background(), store.App{ID: id}, sample(id), []byte("size: small\n"))
+	if err == nil {
+		t.Fatal("a report was kept in a linked folder")
+	}
+	var p *problem.Problem
+	if !errors.As(err, &p) || strings.Contains(err.Error(), root) || strings.Contains(p.Detail, root) || !strings.Contains(p.Detail, home.Folder(id)) {
+		t.Fatalf("%T %v", err, err)
+	}
+	for _, at := range p.At {
+		if strings.Contains(at.File, root) {
+			t.Fatalf("place %+v", at)
+		}
 	}
 }

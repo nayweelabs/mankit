@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.test/acme/config/v1/config.schema.json",
-  "description": "An invented app's config/v1: size's default changed twice (2.40.0 small, 2.44.0 medium, now large), shape's never, serve.port's once (2.42.0 7070, now 8080); serve.open is replaced by serve.browser.",
+  "description": "An invented app's config/v1: size's default changed twice (2.40.0 small, 2.44.0 medium, now large), shape's never, serve.port's once (2.42.0 7070, now 8080); serve.open is replaced by serve.browser, which takes a browser's name or, as serve.open did, true or false, so the value migrate moves is valid there.",
   "type": "object",
   "properties": {
     "apiVersion": { "const": "naywee/acme/config/v1" },
@@ -42,7 +42,7 @@
               "x-nw-missing": "none",
               "x-nw-replaced": { "by": "serve.browser" }
             },
-            "browser": { "type": "string", "x-nw-missing": "none" }
+            "browser": { "type": ["string", "boolean"], "x-nw-missing": "none" }
           }
         }
       }

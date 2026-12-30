@@ -12,6 +12,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/store/internal/disk"
 )
 
 // init makes MoveOld run by itself, saying its moves on stderr, the first time an app's folders are asked for (home.MoveWith); an app never calls it.
@@ -70,7 +71,7 @@ func wrapConfig(w io.Writer, path, id string) error {
 		return out, err
 	})
 	if err != nil {
-		return fmt.Errorf("%s is not moved to the form %s: %w", path, configdoc.APIVersion(id), err)
+		return fmt.Errorf("%s is not moved to the form %s: %w", disk.Named(path), configdoc.APIVersion(id), err)
 	}
 	if wrapped {
 		fmt.Fprintf(w, "moved %s to the form %s, its keys under spec\n", path, configdoc.APIVersion(id))
@@ -90,7 +91,7 @@ func move(w io.Writer, from, to string) (bool, error) {
 		return false, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-		return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
+		return false, fmt.Errorf("%s is not moved to %s: %w", disk.Named(from), disk.Named(to), err)
 	}
 	err := errors.New("a cut-short copy is there")
 	if !exists(to) {
@@ -104,14 +105,14 @@ func move(w io.Writer, from, to string) (bool, error) {
 	}
 	copied, err := CopyOnce(from, to)
 	if err != nil {
-		return false, fmt.Errorf("%s is not moved to %s: %w", from, to, err)
+		return false, fmt.Errorf("%s is not moved to %s: %w", disk.Named(from), disk.Named(to), err)
 	}
 	if !copied {
 		fmt.Fprintf(w, "warning: %s and %s both hold files; %s is used, and %s is left as it was\n", from, to, to, from)
 		return false, nil // to was made meanwhile; from stays whole
 	}
 	if err := os.RemoveAll(from); err != nil {
-		return true, fmt.Errorf("%s is copied to %s, but the old folder stays: %w", from, to, err)
+		return true, fmt.Errorf("%s is copied to %s, but the old folder stays: %w", disk.Named(from), disk.Named(to), err)
 	}
 	return true, nil
 }
@@ -135,7 +136,7 @@ func copyBack(id, to, from string) error {
 	var errs []error
 	for _, name := range keepBack {
 		if _, err := copyOnce(filepath.Join(to, name), filepath.Join(from, name), id); err != nil {
-			errs = append(errs, fmt.Errorf("%s is not copied back to %s for an older build: %w", name, from, err))
+			errs = append(errs, fmt.Errorf("%s is not copied back to %s for an older build: %w", name, disk.Named(from), err))
 		}
 	}
 	return errors.Join(errs...)
@@ -159,7 +160,7 @@ func copyOrgLicenses(w io.Writer) error {
 		}
 		copied, err := CopyOnce(from, to)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("the org's licenses in %s are not copied to %s: %w", from, to, err))
+			errs = append(errs, fmt.Errorf("the org's licenses in %s are not copied to %s: %w", disk.Named(from), disk.Named(to), err))
 			continue
 		}
 		if copied {

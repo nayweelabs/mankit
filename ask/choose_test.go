@@ -180,3 +180,35 @@ func TestChooseIDLeavesOutHowTheCommandAnswers(t *testing.T) {
 		t.Errorf("picked %q, err %v", picked, err)
 	}
 }
+
+// Same is true only for the same Key, Action.What, options (ids and labels, in order) and Suggested; the Action's type, Name and System are not compared.
+func TestChoiceSameComparesWhatIsAsked(t *testing.T) {
+	changed := func(f func(*Choice)) Choice {
+		c := keepOrTake
+		c.Options = append([]Option{}, keepOrTake.Options...)
+		f(&c)
+		return c
+	}
+	for name, c := range map[string]struct {
+		other Choice
+		same  bool
+	}{
+		"itself":            {keepOrTake, true},
+		"type and system":   {changed(func(c *Choice) { c.Action.Type, c.Action.System = Edit, true }), true},
+		"another name":      {changed(func(c *Choice) { c.Action.Name = "acme-invented" }), true},
+		"another key":       {changed(func(c *Choice) { c.Key = "serve.host" }), false},
+		"another what":      {changed(func(c *Choice) { c.Action.What = "serve.port: the default changed from 5173 to 5175" }), false},
+		"another label":     {changed(func(c *Choice) { c.Options[1].Label = "Take 5175" }), false},
+		"another id":        {changed(func(c *Choice) { c.Options[0].ID = "old" }), false},
+		"options reordered": {changed(func(c *Choice) { c.Options[0], c.Options[1] = c.Options[1], c.Options[0] }), false},
+		"an option more":    {changed(func(c *Choice) { c.Options = append(c.Options, Option{ID: "drop", Label: "Drop it"}) }), false},
+		"another suggested": {changed(func(c *Choice) { c.Suggested = "keep" }), false},
+	} {
+		if got := keepOrTake.Same(c.other); got != c.same {
+			t.Errorf("%s: Same is %v", name, got)
+		}
+		if got := c.other.Same(keepOrTake); got != c.same {
+			t.Errorf("%s, the other way: Same is %v", name, got)
+		}
+	}
+}

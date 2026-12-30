@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,10 +17,13 @@ import (
 
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/report"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // migrateApp is the invented app the migrate tests answer as.
@@ -46,7 +51,12 @@ func migrateAs(t *testing.T, path string, stamp bool, m configdoc.Moves, args ..
 	ask.ChooseFlags(c)
 	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		return migrate(cmd, migrateApp, d, secrets(migrateKeys, d.Keys), stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+		res, err := migrate(cmd, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(migrateKeys, d.Keys), stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+		if err != nil {
+			return errors.Join(err, res.Next)
+		}
+		printMigrated(cmd.OutOrStdout(), res)
+		return res.Next
 	}
 	var out bytes.Buffer
 	c.SetOut(&out)
@@ -254,6 +264,31 @@ func TestMigrateKeepsTheReport(t *testing.T) {
 	}
 	if got := file(t, filepath.Join(folder, "report.txt")); !strings.Contains(got, "notify.toast.time: 5s → 10s") {
 		t.Errorf("report.txt:\n%s", got)
+	}
+}
+
+// A migrate that wrote config.yaml but kept no report is always failed, so no program reads it as "nothing was written" (R24): a refused cause gives failed with no reason, a failed cause keeps its reason, and an error that is no Problem gives failed with no reason; each names config.yaml as its place, and its detail says the file was migrated.
+func TestReportNotKeptIsAlwaysFailed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, c := range []struct {
+		name, reason string
+		cause        error
+	}{
+		{"a refused cause", "", problem.Fail(problem.TypeRefused, store.ReasonChanged, "acme/reports changed")},
+		{"a failed cause", "invented_reason", problem.Fail(problem.TypeFailed, "invented_reason", "acme/reports cannot be written")},
+		{"no Problem", "", errors.New("acme/reports cannot be written")},
+	} {
+		var p *problem.Problem
+		if !errors.As(reportNotKept(path, c.cause), &p) {
+			t.Fatalf("%s: no Problem", c.name)
+		}
+		if p.Type != problem.TypeFailed || p.Reason != c.reason || len(p.At) != 1 || p.At[0].File != "config.yaml" ||
+			!strings.HasPrefix(p.Detail, "config.yaml was migrated, but its report was not kept: ") || !strings.Contains(p.Detail, "acme/reports") {
+			t.Errorf("%s: %#v, want failed, reason %q, at config.yaml", c.name, p, c.reason)
+		}
+		if got := status(p); got != http.StatusInternalServerError {
+			t.Errorf("%s: status %d, want 500", c.name, got)
+		}
 	}
 }
 
@@ -512,5 +547,166 @@ func TestMigrateOfNoFileWritesNothing(t *testing.T) {
 	}
 	if list, err := report.List("garden-none"); err != nil || len(list) != 0 {
 		t.Errorf("reports %+v, %v; want none", list, err)
+	}
+}
+
+// migrateChoice gives the question config migrate asks next of the file, from its plan: a changed default's four options, then a rename Conflict's two, take-new and new-key suggested;
+// it asks nothing when there is no question: no file, a file up to date, only moves that ask nothing, a file newer than the app, a build that names no contracts release.
+func TestMigrateChoiceIsTheNextQuestion(t *testing.T) {
+	text := "theme: nord\n"
+	d := func(path string) settings.Door {
+		return settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID, migrateKeys...)} // the secret comes through the door's Keys, as the route takes it (L4)
+	}
+	choice := func(path string, m configdoc.Moves) (ask.Choice, bool) {
+		t.Helper()
+		door := d(path)
+		return migrateChoice(door, migrateApp.ID, secrets(door.Keys), func(*yaml.Node) (configdoc.Moves, error) { return m, nil })(nil)
+	}
+	options := func(c ask.Choice) []string {
+		var ids []string
+		for _, o := range c.Options {
+			ids = append(ids, o.ID)
+		}
+		return ids
+	}
+
+	conflict := configdoc.Rename{Key: "relay.code", By: "relay.key", Value: "code-invented-1", ByValue: "code-invented-2", Conflict: true}
+	path := configAt(t, text)
+	c, asks := choice(path, configdoc.Moves{From: "2.43.0", To: "2.44.0", Defaults: []configdoc.Changed{toastTime, queueWait}, Renames: []configdoc.Rename{conflict}})
+	if !asks || c.Key != toastTime.Key || c.Suggested != takeNew || strings.Join(options(c), " ") != "keep-old take-new keep-old-all take-new-all" || c.Action.Type != ask.Settings {
+		t.Fatalf("a changed default: %+v, %v", c, asks)
+	}
+	c, asks = choice(path, configdoc.Moves{From: "2.43.0", To: "2.44.0", Renames: []configdoc.Rename{conflict}})
+	if !asks || c.Key != conflict.By || c.Suggested != newKey || strings.Join(options(c), " ") != "old-key new-key" || strings.Contains(c.Options[0].Label+c.Options[1].Label, "invented") {
+		t.Fatalf("a rename Conflict, its secret values hidden: %+v, %v", c, asks)
+	}
+
+	for name, m := range map[string]configdoc.Moves{
+		"up to date":   {From: "2.44.0", To: "2.44.0"},
+		"silent moves": {From: "2.43.0", To: "2.44.0", Renames: []configdoc.Rename{{Key: "relay.host", By: "relay.addr", Value: "example.invalid"}}, Removals: []configdoc.Removed{{Key: "queue.depth", By: "queue.wait", In: "config/v2", Value: 4}}},
+		"newer":        {From: "9.0.0", To: "2.44.0", Newer: true},
+		"no release":   {Defaults: []configdoc.Changed{toastTime}},
+	} {
+		if c, asks := choice(path, m); asks {
+			t.Errorf("%s: asks %+v", name, c)
+		}
+	}
+	if c, asks := choice(filepath.Join(t.TempDir(), migrateApp.ID, "config.yaml"), configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}); asks {
+		t.Errorf("no file: asks %+v", c)
+	}
+	if file(t, path) != text {
+		t.Fatalf("migrateChoice wrote %q", file(t, path))
+	}
+}
+
+// The one migrate loop refuses an app with no product ID before anything is written, so the CLI and POST MigratePath alike never keep a report without one (R10),
+// and POST MigratePath's ChoiceFor asks no question for it, so its handler refuses at once (R15).
+func TestMigrateRefusesAnAppWithNoProductID(t *testing.T) {
+	text := "notify:\n  toast:\n    time: 5s\n"
+	path := configAt(t, text)
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	plan := func(*yaml.Node) (configdoc.Moves, error) {
+		return configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, nil
+	}
+	if _, asks := migrateChoice(d, "", secrets(d.Keys), plan)(nil); asks {
+		t.Fatal("a question is asked for an app with no product ID")
+	}
+	if _, asks := migrateChoice(d, migrateApp.ID, secrets(d.Keys), plan)(nil); !asks {
+		t.Fatal("no question is asked for the app")
+	}
+	choose := func(c ask.Choice) (string, error) { return c.Suggested, nil }
+	planOnce, err := planned(d, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := migrating(t.Context(), choose, true, store.App{}, d, secrets(migrateKeys, d.Keys), true, planOnce)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeFailed || !strings.Contains(p.Detail, "names no app") || len(p.At) != 1 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, path) {
+		t.Fatalf("err %#v", err)
+	}
+	if res.Wrote || res.Folder != "" || file(t, path) != text {
+		t.Fatalf("migrate wrote: %+v\n%s", res, file(t, path))
+	}
+}
+
+// A file changed after migrate planned it, at any time before the write, is never written over: migrating runs on the one plan it is given, and the write takes it only while the file still holds the text that plan read (R17).
+// It is refused as changedWhileAsked says it, the file named only by its name, and nothing is written or kept.
+func TestMigrateOfAFileChangedSincePlannedWritesNothing(t *testing.T) {
+	path := configAt(t, "notify:\n  toast:\n    time: 5s\n")
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	p, err := planned(d, func(*yaml.Node) (configdoc.Moves, error) {
+		return configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, nil
+	})
+	if err != nil || p.done {
+		t.Fatalf("plan %+v, %v", p, err)
+	}
+	since := "notify:\n  toast:\n    time: 7s\n"
+	if err := os.WriteFile(path, []byte(since), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	choose := func(c ask.Choice) (string, error) { return c.Suggested, nil }
+	res, err := migrating(t.Context(), choose, true, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(migrateKeys, d.Keys), false, p)
+	var refused *problem.Problem
+	if !errors.As(err, &refused) || refused.Type != problem.TypeRefused || refused.Reason != store.ReasonChanged ||
+		refused.Detail != "config.yaml changed while migrate asked, so nothing was written; migrate again" ||
+		len(refused.At) != 1 || refused.At[0].File != "config.yaml" || strings.Contains(refused.Detail, filepath.Dir(path)) {
+		t.Fatalf("err %#v", err)
+	}
+	if res.Wrote || res.Folder != "" || file(t, path) != since {
+		t.Fatalf("migrate wrote: %+v\n%s", res, file(t, path))
+	}
+}
+
+// chosen's option check is the backstop serve's gate leaves (R17): given a question that has not the option the request picked, as when the question migrate asks is not the one answered, it picks nothing and refuses as changedWhileAsked says it.
+// Its request comes through serve's gate, which alone marks one asked and answered: a choose question with keep-old answered, while chosen is given a rename conflict's question.
+func TestChosenRefusesAnOptionItsQuestionHasNot(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	d := settings.Door{Path: func() string { return path }}
+	asked := ask.Choice{Action: ask.Action{Type: ask.Settings, What: "queue.wait: its default changed from 10s to 30s"}, Key: queueWait.Key,
+		Options: []ask.Option{{ID: keepOld, Label: "Keep old"}, {ID: takeNew, Label: "Take new"}}, Suggested: takeNew}
+	now := ask.Choice{Action: ask.Action{Type: ask.Settings, What: "old.name moves to new.name"}, Key: "new.name",
+		Options: []ask.Option{{ID: oldKey, Label: "Keep old.name: a"}, {ID: newKey, Label: "Keep new.name: b"}}, Suggested: newKey}
+	const token = "token-invented-9560"
+	app := serve.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version, Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v4", Mankit: "v7"}}}
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
+	if err := os.MkdirAll(tokens, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var picked []string
+	var errs []error
+	h, err := app.Handler(serve.Site{Routes: []serve.Route{{Pattern: http.MethodPost + " " + MigratePath, Action: ask.Action{Type: ask.Settings},
+		ChoiceFor: func(*http.Request) (ask.Choice, bool) { return asked, true },
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			option, err := chosen(d, r)(now)
+			picked, errs = append(picked, option), append(errs, err)
+			w.WriteHeader(http.StatusOK)
+		}}}, Remember: func(ask.Type) error { return nil }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7480"+target, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := send(MigratePath)
+	var q struct{ Data ask.ChoiceQuestion }
+	if rec.Code != http.StatusPreconditionRequired || json.Unmarshal(rec.Body.Bytes(), &q) != nil || q.Data.ID == "" {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if rec := send(MigratePath + "?" + serve.ConfirmParam + "=" + q.Data.ID + "&" + serve.ChoiceParam + "=" + keepOld); rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var refused *problem.Problem
+	if len(errs) != 1 || picked[0] != "" || !errors.As(errs[0], &refused) || refused.Type != problem.TypeRefused || refused.Reason != store.ReasonChanged ||
+		refused.Detail != "config.yaml changed while migrate asked, so nothing was written; migrate again" || len(refused.At) != 1 || refused.At[0].File != "config.yaml" {
+		t.Fatalf("picked %q, errs %v", picked, errs)
 	}
 }

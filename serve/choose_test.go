@@ -19,6 +19,7 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // keepOrTake is a choose question as a migrate asks it.
@@ -255,5 +256,105 @@ func TestChosenIsEmptyWithoutAChoice(t *testing.T) {
 	}
 	if w := call(t, h, "POST", "/api/x?confirm=yes", "", nil); w.Code != http.StatusOK || chosen != "" {
 		t.Fatalf("status %d, chosen %q", w.Code, chosen)
+	}
+}
+
+// An answer to a choose question goes through only while ChoiceFor still gives the question it answers: one whose Key, Action.What, options or Suggested changed since writes nothing, records no choice and is refused 409 with reason changed, as serve.Unasked answers.
+func TestAChoiceThatChangedSinceItWasAskedIsRefused(t *testing.T) {
+	labelChanged := keepOrTake
+	labelChanged.Options = []ask.Option{{ID: "keep", Label: "Keep 5173"}, {ID: "take", Label: "Take 5175"}}
+	otherFirst := keepOrTake
+	otherFirst.Key, otherFirst.Action.What = "serve.host", "serve.host: the default changed from localhost to 127.0.0.1"
+	for name, c := range map[string]struct {
+		now   ask.Choice
+		taken bool
+	}{
+		"an option label that changed":             {now: labelChanged},
+		"another question first, the same options": {now: otherFirst},
+		"the same question":                        {now: keepOrTake, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ran []string
+			var remembered []ask.Type
+			now := keepOrTake
+			h, err := serveHandler(t, onV3, choiceSite(func(*http.Request) (ask.Choice, bool) { return now, true }, io.Discard, &ran, &remembered), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v2 := map[string]string{serve.ContractHeader: "v2"}
+			w := call(t, h, "POST", "/api/migrate", "", v2)
+			var q struct{ Data ask.ChoiceQuestion }
+			if w.Code != http.StatusPreconditionRequired || json.Unmarshal(w.Body.Bytes(), &q) != nil {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			now = c.now
+			w = call(t, h, "POST", "/api/migrate?confirm="+q.Data.ID+"&choice=keep", "", v2)
+			if c.taken {
+				if w.Code != http.StatusOK || len(ran) != 1 || ran[0] != "keep" {
+					t.Fatalf("status %d, ran %v: %s", w.Code, ran, w.Body)
+				}
+				return
+			}
+			problemOf(t, w, http.StatusConflict, problem.TypeRefused, "was not asked then")
+			var e serve.Envelope
+			if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Errors[0].Reason != store.ReasonChanged {
+				t.Fatalf("errors %+v (%v), want reason %s", e.Errors, err, store.ReasonChanged)
+			}
+			if len(ran) != 0 || len(remembered) != 0 {
+				t.Fatalf("ran %v, remembered %v, want nothing", ran, remembered)
+			}
+		})
+	}
+}
+
+// AskedChoice is the choose question an answer answered, for the handler to check again against its own plan; it is unset for a request serve asked nothing of (one ChoiceFor gives no question for, and a program's yes in one call) and for an answered ActionFor question, which is no choose question.
+func TestAskedChoiceIsTheQuestionAnswered(t *testing.T) {
+	for name, c := range map[string]struct {
+		action, asks, yes, set bool
+	}{
+		"an answered question":  {asks: true, set: true},
+		"no question":           {},
+		"a yes in one call":     {asks: true, yes: true},
+		"an ActionFor question": {action: true, asks: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []ask.Choice
+			var set []bool
+			rt := serve.Route{Pattern: "POST /api/migrate", Action: ask.Action{Type: ask.Settings},
+				ChoiceFor: func(*http.Request) (ask.Choice, bool) { return keepOrTake, c.asks },
+				Handler: func(w http.ResponseWriter, r *http.Request) {
+					asked, ok := serve.AskedChoice(r)
+					got, set = append(got, asked), append(set, ok)
+					w.WriteHeader(http.StatusOK)
+				}}
+			answer := "&choice=keep"
+			if c.action {
+				rt.ChoiceFor, answer = nil, ""
+				rt.ActionFor = func(*http.Request) (ask.Action, bool) { return ask.Action{Type: ask.Settings}, c.asks }
+			}
+			site := serve.Site{Name: "shop", Log: io.Discard, Routes: []serve.Route{rt}, Remember: func(ask.Type) error { return nil }}
+			h, err := serveHandler(t, onV3, site, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v2 := map[string]string{serve.ContractHeader: "v2"}
+			var w *httptest.ResponseRecorder
+			switch {
+			case c.yes:
+				w = call(t, h, "POST", "/api/migrate?"+serve.ConfirmParam+"="+serve.ConfirmYes, "", v2)
+			case c.asks:
+				w = call(t, h, "POST", "/api/migrate", "", v2)
+				var q struct{ Data ask.ChoiceQuestion }
+				if w.Code != http.StatusPreconditionRequired || json.Unmarshal(w.Body.Bytes(), &q) != nil {
+					t.Fatalf("status %d: %s", w.Code, w.Body)
+				}
+				w = call(t, h, "POST", "/api/migrate?confirm="+q.Data.ID+answer, "", v2)
+			default:
+				w = call(t, h, "POST", "/api/migrate", "", v2)
+			}
+			if w.Code != http.StatusOK || len(set) != 1 || set[0] != c.set || (c.set && !got[0].Same(keepOrTake)) {
+				t.Fatalf("status %d, AskedChoice %+v %v: %s", w.Code, got, set, w.Body)
+			}
+		})
 	}
 }

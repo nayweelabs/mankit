@@ -2,9 +2,12 @@ package configdoc
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+
+	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/problem"
 	"gopkg.in/yaml.v3"
@@ -57,16 +60,69 @@ func TestRegisterTakesOnlyATestRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, root := range []string{MankitSchema, "acme/config/v1", "", "tests/acme/config/v1"} {
+	for _, root := range []string{MankitSchema, "mankit/config/v1", "acme/config/v1", "", "tests/acme/config/v1"} {
 		if err := Register(root, text); err == nil || !strings.Contains(err.Error(), "only a test schema, under test/") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%q: %v", root, err)
+		}
+	}
+	// A test root is clean, so the name registered is the name read.
+	for _, root := range []string{"test/../mankit/config/v1", "test/a..b/config/v1", "test/acme/config/v1#/x", "test/acme//config/v1", "test/./acme/config/v1", "test/acme/config/v1/"} {
+		if err := Register(root, text); err == nil || !strings.Contains(err.Error(), "the schema "+root+" is not registered: a test root is a clean name") || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%q: %v", root, err)
 		}
 	}
 	if _, err := schemaOf(MankitSchema); err != nil {
 		t.Fatal(err)
 	}
+	// A test root never registered reads as such, as Validate says it.
+	if _, err := schemaOf("test/never/config/v1"); err == nil || err.Error() != "the schema test/never/config/v1 is not registered" {
+		t.Errorf("an unregistered test root: %v", err)
+	}
 	if err := Register("test/register/config/v1", text); err != nil {
 		t.Errorf("a test root: %v", err)
+	}
+}
+
+// Validate checks a test root against the files Register got and a contracts path against contracts' own, even with another schema held under that path: a file with no spec, which acme's schema takes and mankit/config/v1 refuses, is refused there as contracts.Validate refuses it.
+func TestValidateOfAContractsPathIgnoresTheRegistry(t *testing.T) {
+	root := acme(t)
+	noSpec := []byte(`{"apiVersion": "naywee/acme/config/v1", "kind": "Config", "metadata": {"id": "acme"}}`)
+	if err := Validate(root, noSpec); err != nil {
+		t.Fatalf("the test root: %v", err)
+	}
+	if err := Validate(root+"#/$defs/spec", []byte(`{"size": "huge"}`)); !errors.As(err, new(*contracts.Invalid)) {
+		t.Fatalf("a pointer into the test root: %v", err)
+	}
+	loading.Lock()
+	held, had := schemas[MankitSchema]
+	schemas[MankitSchema] = schemas[root]
+	loading.Unlock()
+	t.Cleanup(func() {
+		loading.Lock()
+		defer loading.Unlock()
+		if had {
+			schemas[MankitSchema] = held
+		} else {
+			delete(schemas, MankitSchema)
+		}
+	})
+	want := contracts.Validate(MankitSchema, noSpec)
+	var invalid *contracts.Invalid
+	if !errors.As(want, &invalid) {
+		t.Fatalf("contracts.Validate takes a file with no spec: %v", want)
+	}
+	err := Validate(MankitSchema, noSpec)
+	var got *contracts.Invalid
+	if !errors.As(err, &got) || len(got.Failures) != len(invalid.Failures) {
+		t.Fatalf("Validate %v, contracts.Validate %v", err, want)
+	}
+	for i, f := range got.Failures {
+		if f.Location != invalid.Failures[i].Location || f.Message != invalid.Failures[i].Message {
+			t.Errorf("failure %d: %+v, contracts.Validate %+v", i, f, invalid.Failures[i])
+		}
+	}
+	if err := Validate("test/never/config/v1", noSpec); err == nil || errors.As(err, new(*contracts.Invalid)) {
+		t.Errorf("a test root not registered: %v", err)
 	}
 }
 
