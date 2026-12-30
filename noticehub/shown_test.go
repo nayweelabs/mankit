@@ -766,7 +766,8 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		{name: "only the bracket", text: "[warning]", meaning: noticehub.Info, refused: "[warning]"},
 		{name: "spaces in the bracket", text: "[ warning ] x", meaning: noticehub.Info, refused: "[ warning ]"},
 		{name: "after a zero width space", text: "\u200b[warning] x", meaning: noticehub.Info, refused: "[warning]"},
-		{name: "the fallback in effect, standard when nothing maps the fallback", text: "[standard] x", meaning: noticehub.Info, set: map[string]string{noticehub.ShowKey(noticehub.Warning): "nowhere"}, refused: "[standard]"},
+		{name: "the fallback in effect, the setting's word when nothing maps it", text: "[deploy] x", meaning: noticehub.Info, set: map[string]string{noticehub.ShowKey(noticehub.Warning): "nowhere", noticehub.FallbackKey: "deploy"}, refused: "[deploy]"},
+		{name: "a display kind is no meaning", text: "[standard] x", meaning: noticehub.Info},
 		{name: "an empty bracket", text: "[]", meaning: noticehub.Info},
 		{name: "an unclosed bracket", text: "[warning x", meaning: noticehub.Info},
 	} {
