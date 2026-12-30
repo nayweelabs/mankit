@@ -1,7 +1,7 @@
-// Package notices is the bell's server parts: Notices shows a page the messages senders hand it, as the notify settings say (Show),
+// Package noticehub is the bell's server parts: Notices shows a page the messages senders hand it, as the notify settings say (Show),
 // takes the page's own (Send) and reads them back from the log (History). The terminal status line's Notice is package notice;
 // this package links no terminal library, so a server using the bell does not carry one.
-package notices
+package noticehub
 
 import (
 	"context"

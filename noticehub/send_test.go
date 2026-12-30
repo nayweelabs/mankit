@@ -1,4 +1,4 @@
-package notices_test
+package noticehub_test
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 	"go.naywee.com/mankit/v5/features"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/logs"
-	"go.naywee.com/mankit/v5/notices"
+	"go.naywee.com/mankit/v5/noticehub"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/trace"
@@ -33,14 +33,14 @@ type answer struct {
 // sending is a shop whose settings in effect are read from config, its file, and the environment, serving Send behind serve's guard and logging to the buffer it answers.
 func sending(t *testing.T, config string) (string, *bytes.Buffer) {
 	t.Helper()
-	return sendingThrough(t, config, func(n notices.Notices, out *bytes.Buffer) serve.Route {
+	return sendingThrough(t, config, func(n noticehub.Notices, out *bytes.Buffer) serve.Route {
 		n.Log = logs.New(out, "shop", "1.0.0")
 		return n.Send(nil)
 	})
 }
 
 // sendingThrough is sending with the route route builds from the shop's module, whose Log is unset, and the buffer its log should write to.
-func sendingThrough(t *testing.T, config string, route func(n notices.Notices, out *bytes.Buffer) serve.Route) (string, *bytes.Buffer) {
+func sendingThrough(t *testing.T, config string, route func(n noticehub.Notices, out *bytes.Buffer) serve.Route) (string, *bytes.Buffer) {
 	t.Helper()
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
@@ -58,7 +58,7 @@ func sendingThrough(t *testing.T, config string, route func(n notices.Notices, o
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := settings.LoadFor("shop", path, notices.Keys)
+	rows, err := settings.LoadFor("shop", path, noticehub.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,18 +67,18 @@ func sendingThrough(t *testing.T, config string, route func(n notices.Notices, o
 		set[r.Key] = r.Value
 	}
 	list := features.New([]features.Feature{events.Feature}, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return nil, nil }})
-	if err := events.Attach(list, events.Config{Product: "shop", Thing: "main", Catalog: []string{"shop." + notices.ShownType, "shop." + notices.AskedType}}); err != nil {
+	if err := events.Attach(list, events.Config{Product: "shop", Thing: "main", Catalog: []string{"shop." + noticehub.ShownType, "shop." + noticehub.AskedType}}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	n := notices.Notices{Product: "shop", Settings: func(key string) string { return set[key] }, Events: list}
+	n := noticehub.Notices{Product: "shop", Settings: func(key string) string { return set[key] }, Events: list}
 	h, err := app.Handler(serve.Site{Routes: []serve.Route{route(n, &out)}, Features: list}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return srv.URL + notices.Path, &out
+	return srv.URL + noticehub.Path, &out
 }
 
 // post sends body as the page does, under the trace tp, and answers the status and the answer.
@@ -126,26 +126,26 @@ func told[T any](t *testing.T, a answer, schema string) (events.Event, T) {
 }
 
 func TestAPagesNoticeIsMappedLoggedAndToldAsNoticeShown(t *testing.T) {
-	t.Setenv(settings.Variable("shop", notices.ShowKey(notices.Info)), notices.KindToast)
+	t.Setenv(settings.Variable("shop", noticehub.ShowKey(noticehub.Info)), noticehub.KindToast)
 	url, out := sending(t, "notify.as.success.show: standard\nnotify.as.info.show: standard\n")
 	for i, c := range []struct{ meaning, kind string }{
-		{notices.Success, notices.KindStandard}, // the file
-		{notices.Info, notices.KindToast},       // the environment, over the file
-		{notices.Error, notices.KindStandard},   // the default
+		{noticehub.Success, noticehub.KindStandard}, // the file
+		{noticehub.Info, noticehub.KindToast},       // the environment, over the file
+		{noticehub.Error, noticehub.KindStandard},   // the default
 	} {
 		status, a := post(t, url, `{"text": "Card 12 moved", "meaning": "`+c.meaning+`", "details": {"type": "refused"}}`)
-		if status != http.StatusOK || a.Kind != notices.ShownKind {
+		if status != http.StatusOK || a.Kind != noticehub.ShownKind {
 			t.Fatalf("%s: %d %+v", c.meaning, status, a)
 		}
-		e, s := told[notices.Shown](t, a, "mankit/v5/notice.shown.schema.json")
-		if e.Type != "shop."+notices.ShownType || e.TraceParent != tp || s.Kind != c.kind || s.Meaning != c.meaning || s.Details == nil {
+		e, s := told[noticehub.Shown](t, a, "mankit/v5/notice.shown.schema.json")
+		if e.Type != "shop."+noticehub.ShownType || e.TraceParent != tp || s.Kind != c.kind || s.Meaning != c.meaning || s.Details == nil {
 			t.Fatalf("%s: told %+v %+v, want %s", c.meaning, e, s, c.kind)
 		}
 		recs := lines(t, out)
 		if len(recs) != i+1 {
 			t.Fatalf("%d lines, want one per message", len(recs))
 		}
-		if r := recs[i]; r.Body != "Card 12 moved" || r.Attributes[notices.SenderKey] != notices.SenderPage || r.Attributes[logs.TraceParentKey] != tp || r.Attributes[notices.NoticeKey] == nil {
+		if r := recs[i]; r.Body != "Card 12 moved" || r.Attributes[noticehub.SenderKey] != noticehub.SenderPage || r.Attributes[logs.TraceParentKey] != tp || r.Attributes[noticehub.NoticeKey] == nil {
 			t.Fatalf("line %+v", r)
 		}
 	}
@@ -154,15 +154,15 @@ func TestAPagesNoticeIsMappedLoggedAndToldAsNoticeShown(t *testing.T) {
 func TestAPageQuestionIsToldAsNoticeAsked(t *testing.T) {
 	url, out := sending(t, "notify.question.place: top-center\n")
 	status, a := post(t, url, `{"text": "Leave with unsaved changes?", "meaning": "question", "choices": [{"value": "save", "label": "Save"}, {"value": "discard", "label": "Discard"}]}`)
-	if status != http.StatusOK || a.Kind != notices.AskedKind {
+	if status != http.StatusOK || a.Kind != noticehub.AskedKind {
 		t.Fatalf("%d %+v", status, a)
 	}
-	e, q := told[notices.Asked](t, a, "mankit/v5/notice.asked.schema.json")
-	if e.Type != "shop."+notices.AskedType || e.TraceParent != tp || q.Kind != notices.KindQuestion || q.Place != "top-center" || len(q.Choices) != 2 || q.Choices[1].Value != "discard" {
+	e, q := told[noticehub.Asked](t, a, "mankit/v5/notice.asked.schema.json")
+	if e.Type != "shop."+noticehub.AskedType || e.TraceParent != tp || q.Kind != noticehub.KindQuestion || q.Place != "top-center" || len(q.Choices) != 2 || q.Choices[1].Value != "discard" {
 		t.Fatalf("told %+v %+v", e, q)
 	}
 	recs := lines(t, out)
-	if len(recs) != 1 || recs[0].Body != "Leave with unsaved changes?" || recs[0].Attributes[notices.SenderKey] != notices.SenderPage || recs[0].Attributes[logs.TraceParentKey] != tp {
+	if len(recs) != 1 || recs[0].Body != "Leave with unsaved changes?" || recs[0].Attributes[noticehub.SenderKey] != noticehub.SenderPage || recs[0].Attributes[logs.TraceParentKey] != tp {
 		t.Fatalf("lines %+v", recs)
 	}
 }
@@ -194,7 +194,7 @@ func TestAMessageWithoutAGoodTraceparentStartsATraceOfItsOwn(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("%q: %d %+v", header, status, a)
 		}
-		e, _ := told[notices.Shown](t, a, "mankit/v5/notice.shown.schema.json")
+		e, _ := told[noticehub.Shown](t, a, "mankit/v5/notice.shown.schema.json")
 		recs := lines(t, out)
 		if !trace.Valid(e.TraceParent) || e.TraceParent == tp || len(recs) != 1 || recs[0].Attributes[logs.TraceParentKey] != e.TraceParent {
 			t.Fatalf("%q: event under %q, lines %+v, want one new trace in both", header, e.TraceParent, recs)
@@ -205,8 +205,8 @@ func TestAMessageWithoutAGoodTraceparentStartsATraceOfItsOwn(t *testing.T) {
 func TestAPageQuestionWithNoPlaceSetTakesTheModulesDefault(t *testing.T) {
 	url, _ := sending(t, "")
 	_, a := post(t, url, `{"text": "Leave with unsaved changes?", "meaning": "question", "choices": [{"value": "stay", "label": "Stay"}]}`)
-	k, _ := settings.Find(notices.Keys, notices.PlaceKey(notices.KindQuestion))
-	if _, q := told[notices.Asked](t, a, "mankit/v5/notice.asked.schema.json"); q.Place != k.Default {
+	k, _ := settings.Find(noticehub.Keys, noticehub.PlaceKey(noticehub.KindQuestion))
+	if _, q := told[noticehub.Asked](t, a, "mankit/v5/notice.asked.schema.json"); q.Place != k.Default {
 		t.Fatalf("asked at %q, want the default %q", q.Place, k.Default)
 	}
 }
@@ -225,29 +225,29 @@ func TestABodyOverServesCapIsRefusedTooLarge(t *testing.T) {
 func TestAPagesUndoNoticeTakesTheUndoDisplay(t *testing.T) {
 	url, out := sending(t, "notify.arrange.undo.place: top-center\nnotify.arrange.undo.time: 15s\nnotify.as.undo.show: standard\n")
 	status, a := post(t, url, `{"text": "Arranged 6 boxes", "meaning": "undo"}`)
-	if status != http.StatusOK || a.Kind != notices.ShownKind {
+	if status != http.StatusOK || a.Kind != noticehub.ShownKind {
 		t.Fatalf("%d %+v", status, a)
 	}
-	e, s := told[notices.Shown](t, a, "mankit/v5/notice.shown.schema.json")
-	if e.Type != "shop."+notices.ShownType || e.TraceParent != tp || s.Meaning != notices.MeaningUndo || s.Kind != notices.KindToast || s.Place != "top-center" || s.Time != "15s" {
+	e, s := told[noticehub.Shown](t, a, "mankit/v5/notice.shown.schema.json")
+	if e.Type != "shop."+noticehub.ShownType || e.TraceParent != tp || s.Meaning != noticehub.MeaningUndo || s.Kind != noticehub.KindToast || s.Place != "top-center" || s.Time != "15s" {
 		t.Fatalf("told %+v %+v, want the Undo's toast under the page's trace", e, s)
 	}
-	if recs := lines(t, out); len(recs) != 1 || recs[0].SeverityText != "INFO" || recs[0].Attributes[notices.SenderKey] != notices.SenderPage {
+	if recs := lines(t, out); len(recs) != 1 || recs[0].SeverityText != "INFO" || recs[0].Attributes[noticehub.SenderKey] != noticehub.SenderPage {
 		t.Fatalf("log %+v, want one info line from the page", recs)
 	}
 }
 
 func TestAPagesNoticeReachesTheLogMadeAfterItsRouteWasBuilt(t *testing.T) {
 	var log *slog.Logger
-	url, out := sendingThrough(t, "", func(n notices.Notices, out *bytes.Buffer) serve.Route {
+	url, out := sendingThrough(t, "", func(n noticehub.Notices, out *bytes.Buffer) serve.Route {
 		route := n.Send(func() *slog.Logger { return log })
 		log = logs.New(out, "shop", "1.0.0") // as serve.Site.Logged hands it over, once the routes are built
 		return route
 	})
-	if status, a := post(t, url, `{"text": "Card 12 moved", "meaning": "info"}`); status != http.StatusOK || a.Kind != notices.ShownKind {
+	if status, a := post(t, url, `{"text": "Card 12 moved", "meaning": "info"}`); status != http.StatusOK || a.Kind != noticehub.ShownKind {
 		t.Fatalf("%d %+v", status, a)
 	}
-	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 moved" || recs[0].Attributes[notices.SenderKey] != notices.SenderPage {
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 moved" || recs[0].Attributes[noticehub.SenderKey] != noticehub.SenderPage {
 		t.Fatalf("lines %+v", recs)
 	}
 }
@@ -258,11 +258,11 @@ func TestSendWithNoLoggerToReadLogsToTheModulesOwn(t *testing.T) {
 		"func of no log": func() *slog.Logger { return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
-			url, out := sendingThrough(t, "", func(n notices.Notices, out *bytes.Buffer) serve.Route {
+			url, out := sendingThrough(t, "", func(n noticehub.Notices, out *bytes.Buffer) serve.Route {
 				n.Log = logs.New(out, "shop", "1.0.0")
 				return n.Send(log)
 			})
-			if status, a := post(t, url, `{"text": "Card 12 moved", "meaning": "info"}`); status != http.StatusOK || a.Kind != notices.ShownKind {
+			if status, a := post(t, url, `{"text": "Card 12 moved", "meaning": "info"}`); status != http.StatusOK || a.Kind != noticehub.ShownKind {
 				t.Fatalf("%d %+v", status, a)
 			}
 			if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 moved" {

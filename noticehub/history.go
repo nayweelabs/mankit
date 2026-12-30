@@ -1,4 +1,4 @@
-package notices
+package noticehub
 
 import (
 	"bufio"
