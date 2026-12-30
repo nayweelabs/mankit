@@ -170,6 +170,19 @@ door := settings.Door{Path: func() string { return settings.Path("hubman", "") }
 site.Routes = append(site.Routes, cli.Routes(door)...)
 ```
 
+While the server runs, `door.Watch(changed)`, set as `serve.Site.Running`,
+calls `changed` once per change of the config.yaml: a `config set` or
+`config apply`, a hand edit or the server's own write, and a file created or
+removed. A burst of writes is told once, 250 ms after its last write
+(`settings.WatchQuiet`) or 2 s after its first (`settings.WatchLongest`),
+whichever comes sooner. mankit names no event: the app picks the one
+`changed` sends. A watch that cannot start says so once in the server's log,
+and the server runs on.
+
+```go
+site.Running = door.Watch(sendConfigChanged) // the app's own, which sends hubman.config.changed
+```
+
 `settings/report` keeps what each `config migrate` did, the one record the
 command and the Settings page both show. `report.Write(ctx, app, r, before)`
 saves a `report.Report` in a new folder of the app's data folder,
@@ -793,6 +806,10 @@ decides by its type and reason as a reader of an answer does.
       n.Send(logged),
       n.RouteLogged(func() string { return logPath }, logged))
   ```
+- `serve.Site.Running`, when set, runs beside the server on its own
+  goroutine, just after `Started`, with the same logger and a context that
+  ends when the server stops; serve waits for it to return before it exits.
+  The settings watch (`settings.Door.Watch`) is one.
 - An app that wired the bell's history as `n.Route(func() string { return logPath })` beside
   `n.Send(logged)` logs the history's skip warning to `Notices.Log`, which
   serve's logger never reaches, so the warning is lost. Move it to
