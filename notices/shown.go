@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -189,7 +190,8 @@ type Notices struct {
 // before the checks, so the page and the event carry that word; it is no fallback, so it is logged as one ordinary line at that meaning's level.
 // When the fallback in effect is question, such a note needs a question as every question does, and its refusal names the fallback.
 // The event's source is /<product>/<thing> with the thing ctx names (events.WithThing), such as the project the note is about, else Events' Config.Thing, /<product>/<product> by default; one events does not take is refused (events.ErrNotAThing).
-// It answers the event; a note the contract refuses (empty text, a meaning given that is not of its form, a question given or missing against its meaning) is refused and shown nowhere.
+// It answers the event; a note the contract refuses (empty text, a meaning given that is not of its form, a question given or missing against its meaning)
+// or one whose text starts with a known meaning in brackets (meaningInText) is refused and shown nowhere.
 func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Event, error) {
 	filled := note.Meaning == ""
 	if filled {
@@ -205,6 +207,9 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 	case (note.Meaning == Question) != (len(note.Question) > 0):
 		return events.Event{}, problem.Fail(problem.TypeRefused, "out_of_range", "a notice carries a question exactly when its meaning is question")
 	}
+	if err := n.meaningInText(note.Text, note.Meaning); err != nil {
+		return events.Event{}, err
+	}
 	shown, fell := n.display(note)
 	return n.tell(ctx, sender, note.Text, note.Meaning, fell, ShownType, shown)
 }
@@ -212,9 +217,31 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 // ShowUndo shows the person text from sender with meaning undo, the offer to undo what they just did: Show with MeaningUndo, so it takes the Undo after Arrange's
 // kind, place and time (Undo), never falls back, and goes to the page as <product>.notice.shown, about ctx's thing as Show's is, and to the log as one line under ctx's trace.
 // It serves the page's undo notice, which the page posts through Send under its own traceparent after Arrange, Tidy or a group, holding the Undo button by that trace;
-// the server and the CLI send none. An empty text is refused and shown nowhere.
+// the server and the CLI send none. An empty text, or one starting with a known meaning in brackets (meaningInText), is refused and shown nowhere.
 func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Event, error) {
 	return n.Show(ctx, sender, Note{Text: text, Meaning: MeaningUndo})
+}
+
+// meaningInText refuses text that starts, after any space or invisible format character (zero width, BOM, bidi marks), with a meaning the module knows in brackets,
+// in any case, such as "[warning] Card 12 is blocked" (ADR-N5):
+// a meaning written into the text hides a code in what a person reads, so a sender gives it as the meaning. The one home of the rule: Show checks it, so ShowUndo and Send's notices do, and Send's page question.
+// Known is the five meanings, undo, a word a notify.as.<word>.show sets, the fallback meaning in effect and the message's own meaning: meanings are open words (ADR-N5),
+// so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in the text.
+func (n Notices) meaningInText(text, meaning string) error {
+	rest, ok := strings.CutPrefix(strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }), "[")
+	if !ok {
+		return nil
+	}
+	inner, _, ok := strings.Cut(rest, "]")
+	word := strings.ToLower(strings.TrimSpace(inner))
+	if !ok || !settings.Word(word) {
+		return nil
+	}
+	fallback, _, _ := n.fallback()
+	if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
+		return nil
+	}
+	return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("a notice's text starts with %q: give the meaning as its meaning, not in the text", "["+inner+"]"))
 }
 
 // fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting when it is a word a notify.as.<word>.show maps to a kind,

@@ -53,7 +53,7 @@ type Asked struct {
 // It answers POST Path by default; the app names its own route as its contract does by setting the Pattern of the route Send answers, still a POST under /api/ as serve asks of a Reads route (Designer: POST /api/projects/{project}/notices), and its Config.ThingFor reads the thing from it.
 // Its event names the thing the request is about as a change of it does: the source is /<product>/<thing> with the thing Events' Config.ThingFor reads from the request (events.ThingOf, ADR-S08), else Config.Thing.
 // ThingFor runs once per POST, before the body is checked, so a refused body asks it too; that is accepted, as a bad answer is said once in the log.
-// It answers the event told; a body the contract refuses, or a question naming one choice value twice, is refused and shown nowhere.
+// It answers the event told; a body the contract refuses, a question naming one choice value twice, or a text starting with a known meaning in brackets (meaningInText) is refused and shown nowhere.
 // It asks nothing (Reads): a message changes nothing a person would be asked about.
 // log is read on each request, because serve hands the app its logger only after the routes are built; nil, or a nil logger, means n.Log; see serve.Site.Logged.
 // Only the logger is read so: Events and Settings are the app's before it builds its routes, a pointer and a function read at each message.
@@ -109,6 +109,9 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 			return "", events.Event{}, problem.Fail(problem.TypeRefused, "duplicate", fmt.Sprintf("the question gives the choice %q twice", c.Value))
 		}
 		seen[c.Value] = true
+	}
+	if err := n.meaningInText(q.Text, q.Meaning); err != nil {
+		return "", events.Event{}, err
 	}
 	q.Kind = KindQuestion
 	q.Place, _ = n.look(KindQuestion, PlaceKey(KindQuestion), TimeKey)
