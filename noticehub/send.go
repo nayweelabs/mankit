@@ -50,7 +50,7 @@ type Asked struct {
 }
 
 // Send is the app's notice route, the page telling its own message through the module (contracts mankit/v5 notice-send), so the page holds no map or defaults:
-// a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's traceparent.
+// a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's trace, its traceparent and tracestate as they came in (serve.Trace).
 // It answers POST Path by default; the app names its own route as its contract does by setting the Pattern of the route Send answers, still a POST under /api/ as serve asks of a Reads route (Designer: POST /api/projects/{project}/notices), and its Config.ThingFor reads the thing from it.
 // Its event names the thing the request is about as a change of it does: the source is /<product>/<thing> with the thing Events' Config.ThingFor reads from the request (events.ThingOf, ADR-S08), else Config.Thing.
 // ThingFor runs once per POST, before the body is checked, so a refused body asks it too; that is accepted, as a bad answer is said once in the log.
@@ -71,7 +71,8 @@ func (n Notices) Send(log func() *slog.Logger) serve.Route {
 				m.Log = l
 			}
 		}
-		ctx := events.WithThing(trace.With(r.Context(), r.Header.Get("traceparent")), events.ThingOf(m.Events, r))
+		tp, ts := serve.Trace(r)
+		ctx := events.WithThing(trace.Carry(r.Context(), tp, ts), events.ThingOf(m.Events, r))
 		kind, e, err := m.send(ctx, raw)
 		if err != nil {
 			serve.WriteError(w, r, serve.StatusOf(err), err)
