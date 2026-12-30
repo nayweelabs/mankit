@@ -607,3 +607,44 @@ func TestCLIAndHTTPMigrateAlike(t *testing.T) {
 		t.Fatalf("config migrate -o json with nothing left: %v\n%s", err, out)
 	}
 }
+
+// A page that keeps each old default over several POSTs is asked each key once (D890, D1119): a key a POST kept reads as held at its old default (D1113), and the open run's saved report says it was answered, so the next POST asks the next key;
+// the last answer stamps the file, the values kept, and then nothing is left. The answer shows no mark of the open run, which contracts mankit/v7 migrate-report does not take.
+func TestPostMigrateKeepingOldDefaultsAsksNoKeyTwice(t *testing.T) {
+	held := acmeText("2.41.0", "  size: medium\n  serve:\n    port: 7070\n")
+	s := acmeSite(t, held)
+	h := s.server(nil)
+	asked := map[string]bool{}
+	for range 4 {
+		rec := fromPage(t, h, http.MethodPost, cli.MigratePath, "")
+		if rec.Code == http.StatusOK {
+			if c := configCheck(t, rec); !c.UpToDate {
+				t.Fatalf("nothing asked, yet not up to date: %+v", c)
+			}
+			break
+		}
+		q := choiceAsked(t, rec)
+		if asked[q.Key] {
+			t.Fatalf("%s asked twice; asked before: %v\n%s", q.Key, asked, s.file())
+		}
+		asked[q.Key] = true
+		answer := fromPage(t, h, http.MethodPost, answering(q, "keep-old"), "")
+		if strings.Contains(answer.Body.String(), `"open"`) {
+			t.Fatalf("the answer shows the open mark:\n%s", answer.Body)
+		}
+		if r := migrateReport(t, answer); len(r.Defaults) != 1 || r.Defaults[0].Key != q.Key || r.Defaults[0].Taken {
+			t.Fatalf("the report of %s: %+v", q.Key, r)
+		}
+	}
+	if len(asked) != 2 || !asked["size"] || !asked["serve.port"] {
+		t.Fatalf("asked %v, want size and serve.port once each", asked)
+	}
+	got := s.file()
+	if !strings.Contains(got, "contracts: "+acmeRelease(t)) || !strings.Contains(got, "size: medium") || !strings.Contains(got, "port: 7070") {
+		t.Fatalf("the last answer did not stamp the file with the old values kept:\n%s", got)
+	}
+	list := savedReports(t)
+	if len(list) != 2 || !list[0].Report.Open || list[1].Report.Open {
+		t.Fatalf("the reports kept: the first open, the last finished: %+v", list)
+	}
+}

@@ -43,6 +43,11 @@ type Report struct {
 	From string    `json:"from,omitempty"` // the file's metadata.contracts before; empty when it had none
 	To   string    `json:"to"`             // the contracts version migrate moved the file to
 	At   time.Time `json:"at"`             // when it ran; Write sets it when it is zero
+	// Open is set in report.json, mankit's own file, never in contracts' MigrateReport answer, when the run stopped at a question with no answer yet (M7): the next migrate from From to To of the file it wrote (After) goes on from it, and asks none of the keys the Open reports of its Run answered (D1119).
+	Open bool `json:"open,omitempty"`
+	// Run names the run this report is part of, the same in each report of it: the sum of the file its first report began on. After is the sum of the file this report's migrate wrote, so the next run goes on from an Open report only while the file is still the one it wrote. Both are in report.json only, as Open is.
+	Run   string `json:"run,omitempty"`
+	After string `json:"after,omitempty"`
 
 	Moved         []Moved   `json:"moved"`         // keys moved to their new name, each with its value
 	Defaults      []Default `json:"defaults"`      // changed defaults the file still had the old one of: each kept or taken
@@ -102,6 +107,9 @@ func (r Report) Text() string {
 	fmt.Fprintf(&b, "%s settings: contracts %s → %s\n", r.App, from, r.To)
 	if !r.At.IsZero() {
 		fmt.Fprintf(&b, "at %s\n", r.At.UTC().Format(time.RFC3339))
+	}
+	if r.Open {
+		b.WriteString("not finished: migrate again to answer the rest\n")
 	}
 	section := func(title string, n int, line func(i int)) {
 		if n == 0 {

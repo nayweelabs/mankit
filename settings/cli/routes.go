@@ -64,7 +64,9 @@ func reportOf(rec report.Record) any {
 	if rec.Problem != "" {
 		return unreadableReport{Name: rec.Name, Problem: rec.Problem}
 	}
-	return MigrateReport{Name: rec.Name, Report: rec.Report}
+	r := rec.Report
+	r.Open, r.Run, r.After = false, "", "" // mankit's own marks in report.json (D1119), which contracts mankit/v7 migrate-report does not take; empty, they are left out
+	return MigrateReport{Name: rec.Name, Report: r}
 }
 
 // Routes are the config door on the app's server, which every app adds to its Site's routes with its settings.Door:
@@ -75,7 +77,7 @@ func reportOf(rec report.Record) any {
 // GET CheckPath answers CheckKind, the Check `config check -o json` answers (contracts mankit/v5 and mankit/v7 config-check), for the app the config's folder names (configdoc.IDOf), each of the door's secret Keys and each secret-looking name Hidden; it writes nothing, and a file a newer release moved is refused as the CLI refuses it.
 // POST MigratePath runs config migrate, the one loop the CLI runs (migrating), for the app the config's folder names, a gated change of the config as config apply's PUT is, though not one to the system itself: each question is its own.
 // Each changed default or rename Conflict is asked as a 428 choose Question (migrateChoice), one a POST, answered with confirm=<id>&choice=<option>; a program's yes in one call takes every suggested option, as --yes does.
-// A POST that answered one question writes it and the moves that ask nothing, and answers MigrateReportKind, the report it saved (as config migrate -o json does, migrateAnswer); the page POSTs again for the next question (M7), and the last answer stamps the file.
+// A POST that answered one question writes it and the moves that ask nothing, and answers MigrateReportKind, the report it saved (as config migrate -o json does, migrateAnswer); the page POSTs again for the next question (M7), and the last answer stamps the file. Each POST goes on with the run its file is in (plannedFor), so no key is asked twice in a run, one kept at its old default included (D1119).
 // A POST that asks nothing, only silent renames, removals or the stamp (M5), writes them all the same, unless a question has come up since it came: then nothing is written, refused with reason changed (serve.Unasked).
 // Nothing to do, a door not on config/v1, or a run that saved no report answers CheckKind, the file as config check sees it now; a refusal, such as a file a newer release moved or a build that names no release, is answered as the CLI refuses it.
 // GET ReportsPath answers MigrateReportListKind, the reports config migrate saved for the app the config's folder names (settings/report.List), and GET ReportsPath/{name} answers MigrateReportKind, one of them (report.Read): not_found for none of that name, refused for a name that is not one folder; each value is as migrate saved it, a secret's Hidden.
@@ -193,7 +195,7 @@ func Routes(d settings.Door) []serve.Route {
 				if err == nil && takes {
 					// The gate and the handler run apart: the question answered must still be the first one of the plan migrating runs, read once here, else nothing is written (R17).
 					var p filePlan
-					if p, err = planned(d, planOf(d, id)); err == nil {
+					if p, err = plannedFor(d, id, planOf(d, id)); err == nil {
 						if asked, ok := serve.AskedChoice(r); ok {
 							if now, asks := firstChoice(p, id, secret); !asks || !now.Same(asked) {
 								err = serve.Unasked("the question", nil)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -105,12 +106,21 @@ func checked(d settings.Door, fallback string, secret func(string) bool) (Check,
 	if err != nil {
 		return Check{}, err
 	}
-	m, err := planOf(d, idOf(d, fallback))(doc)
+	id := idOf(d, fallback)
+	m, err := planOf(d, id)(doc)
 	if err != nil {
 		return Check{}, fmt.Errorf("%s: %w", p, err)
 	}
 	if m.Newer {
 		return Check{}, configdoc.NewerFile(p, m.From, m.To)
+	}
+	// What migrate would ask next: not the keys the open run of the file answered (plannedFor).
+	if text, err := os.ReadFile(p); err == nil && !m.UpToDate() {
+		_, done, err := openRun(id, text, m)
+		if err != nil {
+			return Check{}, err
+		}
+		m = without(m, done)
 	}
 	return checkOf(p, m, secret), nil
 }
