@@ -19,6 +19,7 @@ import (
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/store"
 )
 
 // keepOrTake is a choose question as a migrate asks it.
@@ -255,5 +256,53 @@ func TestChosenIsEmptyWithoutAChoice(t *testing.T) {
 	}
 	if w := call(t, h, "POST", "/api/x?confirm=yes", "", nil); w.Code != http.StatusOK || chosen != "" {
 		t.Fatalf("status %d, chosen %q", w.Code, chosen)
+	}
+}
+
+// An answer to a choose question goes through only while ChoiceFor still gives the question it answers: one whose Key, Action.What, options or Suggested changed since writes nothing, records no choice and is refused 409 with reason changed, as serve.Unasked answers.
+func TestAChoiceThatChangedSinceItWasAskedIsRefused(t *testing.T) {
+	labelChanged := keepOrTake
+	labelChanged.Options = []ask.Option{{ID: "keep", Label: "Keep 5173"}, {ID: "take", Label: "Take 5175"}}
+	otherFirst := keepOrTake
+	otherFirst.Key, otherFirst.Action.What = "serve.host", "serve.host: the default changed from localhost to 127.0.0.1"
+	for name, c := range map[string]struct {
+		now   ask.Choice
+		taken bool
+	}{
+		"an option label that changed":             {now: labelChanged},
+		"another question first, the same options": {now: otherFirst},
+		"the same question":                        {now: keepOrTake, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ran []string
+			var remembered []ask.Type
+			now := keepOrTake
+			h, err := serveHandler(t, onV3, choiceSite(func(*http.Request) (ask.Choice, bool) { return now, true }, io.Discard, &ran, &remembered), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v2 := map[string]string{serve.ContractHeader: "v2"}
+			w := call(t, h, "POST", "/api/migrate", "", v2)
+			var q struct{ Data ask.ChoiceQuestion }
+			if w.Code != http.StatusPreconditionRequired || json.Unmarshal(w.Body.Bytes(), &q) != nil {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			now = c.now
+			w = call(t, h, "POST", "/api/migrate?confirm="+q.Data.ID+"&choice=keep", "", v2)
+			if c.taken {
+				if w.Code != http.StatusOK || len(ran) != 1 || ran[0] != "keep" {
+					t.Fatalf("status %d, ran %v: %s", w.Code, ran, w.Body)
+				}
+				return
+			}
+			problemOf(t, w, http.StatusConflict, problem.TypeRefused, "was not asked then")
+			var e serve.Envelope
+			if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Errors[0].Reason != store.ReasonChanged {
+				t.Fatalf("errors %+v (%v), want reason %s", e.Errors, err, store.ReasonChanged)
+			}
+			if len(ran) != 0 || len(remembered) != 0 {
+				t.Fatalf("ran %v, remembered %v, want nothing", ran, remembered)
+			}
+		})
 	}
 }
