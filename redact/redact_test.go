@@ -151,6 +151,12 @@ func TestStringTakesOutAUserinfoWithManyAts(t *testing.T) {
 	if got, want := redact.String(in), "dial postgres://db.invented:5432/shop?sslmode=off now"; got != want {
 		t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
 	}
+	// A URL followed by an @ further on, past a character no URL holds unescaped, keeps its host, and the text after it is kept too.
+	for _, in := range []string{`<https://h.invented>,a@b.invented`, `{"url":"https://h.invented","mail":"a@b.invented"}`} {
+		if got := redact.String(in); got != in {
+			t.Errorf("String(%q)\n got %q\nwant it unchanged", in, got)
+		}
+	}
 }
 
 // A known value that is part of Redacted is hidden where the text holds it, and not inside the Redacted String wrote, so the rest of the text is kept and a second pass changes nothing.

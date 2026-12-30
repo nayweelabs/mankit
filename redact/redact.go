@@ -93,7 +93,8 @@ func SafeVariable(name string) bool {
 }
 
 // urlUser is the user and password of a URL, after its scheme: its userinfo (RFC 3986), up to the last @ before the host, as a password may hold an @ written as it is.
-var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#\s]+)@`)
+// It stops at a character no URL holds unescaped ("<>\^`{|} and space), so a URL in JSON or in angle brackets does not run into the text after it, as an e-mail address there.
+var urlUser = regexp.MustCompile("([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#\\s\"<>\\\\^`{|}]+)@")
 
 // WithoutUser is s with the user and password of every URL in it taken out, and what it took out.
 func WithoutUser(s string) (string, []string) {
