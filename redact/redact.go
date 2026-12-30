@@ -205,8 +205,26 @@ var pairIn = regexp.MustCompile(`([?&]?)([A-Za-z][A-Za-z0-9_.-]*)(\s*=\s*)("(?:[
 // bearerIn is a bearer token anywhere in a text, up to a space, quote or separator.
 var bearerIn = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s"',;]+`)
 
+// maxPasses is the most passes String makes over a text before it hides it whole.
+const maxPasses = 8
+
 // String is s with every known value (Keep), a URL's user and password, the value of every credential header, of every name=value pair whose name is secret and every bearer token written as Redacted: what a log record or an event may hold.
+// It gives what it is given back unchanged (String(String(s)) == String(s)), so a text redacted twice, as an event's data is when it is logged, is no longer than once:
+// a pass can bring a secret to light that it did not hide, as "bearer x =token=a" whose bearer step leaves token=a a pair of its own, so String passes again until a pass changes nothing.
+// Each pass only writes Redacted in place of what it hides, so it never shows what an earlier one hid; past maxPasses, which no real text reaches, the whole text is Redacted, which a pass leaves as it is.
 func String(s string) string {
+	for range maxPasses {
+		next := once(s)
+		if next == s {
+			return s
+		}
+		s = next
+	}
+	return Redacted
+}
+
+// once is one pass of String's rules over s.
+func once(s string) string {
 	known.mu.RLock()
 	s = known.v.Text(s)
 	known.mu.RUnlock()

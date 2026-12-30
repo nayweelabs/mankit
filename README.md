@@ -32,9 +32,11 @@ three, instead of being made three times.
 | `actor` | Who does a thing (G-STACK-20): `actor.Who()`, who runs the process, read once: `NW_ACTOR` when the shell sets it (an agent sets its name once), else git's `user.name`, else the system's user; `actor.With`/`Of`, the actor a request carries, from the `NW-Actor` header of a signed-in request (`header`); a tool call over `/mcp` with that header runs its command with `NW_ACTOR` set to it, its source still `header` (the app's `NW_{APP}_ACTOR_SOURCE=header`, `actor.SourceVariable`, which only ever lowers trust). A name with a control or format character is passed over, from the header, `NW_ACTOR` or git alike (`actor.Name`). The actor is attribution, not authentication: every client of a server holds the same token, so a name is a claim of who did a thing, never a check of who may. Every log record (`actor` and `actorsource`), every store change (`.changes.json`) and, with `events.Config.Actor`, every event carry it |
 | `features` | An app's list of switchable features: each starts on or off, names the values it needs and has a tier, free, pro or enterprise; what closes each, named in the order `List.States` says; it knows no app; `features/cli` is the thing `feature` (see [Features](#features)) |
 | `licenses` | What unlocks an app's pro and enterprise features: Ed25519-signed license files, checked offline against the keys the app's build trusts; a closer for the feature list; `licenses/cli` is the thing `license` (see [Licenses](#licenses)) |
-| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)) |
+| `events` | Live events: CloudEvents 1.0 checked against the app's catalog, sent on `GET /api/events` as Server-Sent Events through `serve`; its feature `streaming-events`, free, gates the stream (see [Events](#events)); `events.Tell` (a handler's, by its request) and `events.TellContext` (work with no request, by its context) send an event no change route causes while the stream is on; `events.TellEvent` tells one the same way and answers the event built, sent or not, such as a notice shown, with no list too; `events.WithThing(ctx, thing)` names the thing told events from that context are about when `Found.Thing` is empty, and `events.ThingOf(list, r)` is the thing `Config.ThingFor` reads from a request, for a handler that tells through another package |
+| `noticehub` | The bell's server parts, the notices a page shows, apart from `notice` so a server links no terminal library. `Notices.Show(ctx, sender, note)` shows a page a sender's message as the `notify.*` settings say (`noticehub.Keys`, their defaults read from the schema `configdoc.MankitSchema` names; a meaning they do not map, or map to no kind, takes `notify.as.fallback`'s display, and the event's `shownAs` names the fallback meaning shown, always a meaning and never a display kind, the sender's word kept in `meaning` and the Technical details; a note that does not fall back carries no `shownAs`; a display of kind question, through the fallback, a `notify.as.<word>.show` or `notify.arrange.undo.kind`, for a note that carries no question is standard, at standard's place, `shownAs` kept, its one log line saying why; `notify.as.fallback: undo` is read as `warning`, each note's own log line saying why, at warn, as `undo` is the offer to undo and never a fallback; the Go `Note` takes an empty meaning (`""`) as none given, as rule-kit/v2's left-out `as`, and `Show` fills in the fallback meaning in effect before the contract's checks, so the shown event always carries a word of the contract's form; a meaning given that is not of its form is refused; `noticehub.Check`, in the app's config door check, refuses a fallback that is not one of the five meanings nor `undo` and that no `notify.as.<word>.show` maps), sends `<product>.notice.shown`, its source `/<product>/<thing>` with the thing the context names (`events.WithThing`, else the events' `Config.Thing`), and writes it as one log line under the context's trace; `Notices.ShowUndo(ctx, sender, text)` shows a message of meaning `undo` (`noticehub.MeaningUndo`), the offer to undo Arrange, Tidy or a group, as `notify.arrange.undo.*` say (`Notices.Undo`), never through `notify.as.undo.show`: it serves the page's undo notice, whose Undo button the page draws itself, and the server and CLI send none; `noticehub.History` and `Notices.Route` (`GET /api/notices`, `NoticeList`) read the bell's history back from the log, `Notices.RouteLogged` the same route for an app whose logger comes from `serve.Site.Logged`, its warning logged there as `Send` reads it, which only a server logging to a file, a detached one, has: a foreground server has no history; `Notices.Send(log)` (contracts `mankit/v5/notice-send`, the body a page sends to its app's notice route: `POST /api/notices` by default, or the app's own route, still a POST under `/api/`, set as the `Pattern` of the route `Send` answers), which reads the app's logger from `log` on each request (a nil `log`, or a nil logger, takes `Notices.Log`; see `serve.Site.Logged`), takes the page's own message from sender `page` under the request's traceparent, its event about the thing the events' `Config.ThingFor` reads from the request (`events.ThingOf`), as a change of it is: a notice is shown as `Show` shows it, an undo notice as `ShowUndo` does, a page question with its own choices is told as `<product>.notice.asked` (each app lists it in its catalog); `settings.Duration` and `settings.Word` are the contracts' duration and word forms |
 | `store/queue` | Shows the change queue and sets its waits: the tickets in a line, `queue.wait` and `queue.limit`, `<app> queue show`, `set` and `unset`. The turns are the store's own (see [Change queue](#change-queue)) |
 | `redact` | The one list of rules that keeps secrets out of the `--diagnose` report, every log record and every event: a name holding a secret word marks its value secret (`redact.Name`; `redact.Rule` says the words, and the report's left-out line is built from it), in a `name=value` pair in a text too; credential headers, bearer tokens, a URL's user and password, and every value known secret (`redact.Keep`): the server's token, the license key, the values of `Secret` settings and the arguments `SecretArgs` marks |
+| `trace` | The W3C trace context a thing is done under (ADR-E6), the one home of a traceparent's check (`trace.Valid`), of a new one (`trace.New`) and of the trace a context carries (`trace.Carry`/`Get`, `trace.With`/`Of`): `serve.WithTrace`, `serve.TraceOf` and `serve.Trace` give a request serve serves its trace through it, and every log record written in a context carries that context's traceparent, the one `serve.TraceOf` answers; a context with no trace logs none |
 | `retention` | Which whole files of a stream go, by age and then by size, oldest first, never the open one (ADR-E10): `retention.Doomed` and `retention.Clean`; each stream lists its files and deletes them its own way |
 | `logs` | What every app logs: records in OpenTelemetry's log shape through `log/slog`, a detached server's rotated file in the logs folder, and the telemetry feature that sends them over OTLP (see [Logs](#logs)) |
 | `problem` | A Problem (contracts problem/v2) and its types, below everything that makes one: the store and serve say what went wrong the same way |
@@ -772,6 +774,25 @@ decides by its type and reason as a reader of an answer does.
   start warnings and before it serves, with the server's own logger, so an
   app's start warning is a record in the same log. serve waits for it before
   it serves, so it must return quickly.
+- `serve.Site.Logged`, when set, is called once just before `Started`, with
+  the same logger and the path of the file serve logs to, the one the
+  server's record names: a detached server's file, named for the address it
+  bound, so the app reads its own log back, such as the bell's history
+  (`Notices.RouteLogged`). A server in the foreground logs to stdout and gets
+  `""`: there is no file, so there is nothing to read back. The logger and
+  the path are known only after the routes are built, so a route reads them
+  on each request, as the page's notices (`Notices.Send`) and the bell's
+  history do:
+
+  ```go
+  var log *slog.Logger
+  var logPath string
+  site.Logged = func(l *slog.Logger, p string) { log, logPath = l, p }
+  logged := func() *slog.Logger { return log }
+  site.Routes = append(site.Routes,
+      n.Send(logged),
+      n.RouteLogged(func() string { return logPath }, logged))
+  ```
 - A person at a terminal reads each record as one plain line,
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
   Problem's detail after it; JSON lines go to anything else: a pipe, a file,
@@ -793,6 +814,16 @@ decides by its type and reason as a reader of an answer does.
 - Every record carries the attribute `actor` (`logs.ActorKey`): who runs the
   process (`actor.Who()`, `NW_ACTOR` first), read when the logger is made, so
   no record waits for git.
+- A record logged with a `…Context` call (`InfoContext`, `WarnContext`,
+  `ErrorContext`, `Log`) carries the attribute `traceparent`
+  (`logs.TraceParentKey`) when its context carries one
+  (`trace.With`, `serve.WithTrace`, or the request serve serves: the one
+  `serve.TraceOf` answers), so a reader finds every line of a trace its
+  events carry. A record logged without a context (`Info`) or under an
+  untraced one carries none: none is made up. So a caller that has a context
+  logs with the `…Context` calls. The key is reserved: on a traced record a
+  caller's own top-level `traceparent` is dropped, so the key is there once
+  and the context's value wins.
 - No record holds a secret (`redact`): every logger `logs.New` makes, the
   telemetry feature's handler too, writes an attribute named like a secret or a
   credential header as `[redacted]`, and takes out of the message and every
@@ -1093,7 +1124,8 @@ change's event: checked against the catalog (`events.ErrNotInCatalog`),
 numbered, kept, sent to every open stream, its data redacted, and a gapped
 event in its place when it cannot be built, which Tell answers as an error. It
 is not tied to a route's cause, so its thing need not be the route's. Its
-source is `Found.Thing`'s, else ThingFor's, else `Thing`'s, and a thing that
+source is `Found.Thing`'s, else the context's (`events.WithThing`), else
+ThingFor's, else `Thing`'s, and a thing that
 would break the event names is refused (`events.ErrNotAThing`); its actor is
 the request's, unless `Found.Actor` names one. While the feature is off it
 sends nothing and answers nil, and a stream that comes back gets the gapped
@@ -1117,10 +1149,14 @@ call Tell. Its trace is `serve.TraceOf(ctx)`'s, else one new trace for that
 call alone: work that sends several events gives `ctx` its trace first with
 `serve.WithTrace`, so they share it. Its actor is `Found.Actor`, else ctx's
 (`actor.Of`, who runs the server when ctx names nobody). Its source is
-`Found.Thing`'s, and an empty Thing is `Config.Thing`'s, as a Source's is:
-there is no request for ThingFor to read. Off, not attached and a bad thing
+`Found.Thing`'s, else the thing `events.WithThing(ctx, thing)` put on ctx,
+checked as `Found.Thing` is; with neither it is `Config.Thing`'s, as a Source's
+is: there is no request for ThingFor to read. Off, not attached and a bad thing
 answer as Tell does, and a nil `ctx` has a trace of its own. `events.Tell` is
 TellContext on `r`'s context with `r`'s trace, its Thing filled by ThingFor.
+A handler that tells through another package, such as noticehub, puts
+`events.ThingOf(list, r)`, the thing `Config.ThingFor` reads from `r`, on the
+context with `WithThing`.
 
 ```go
 ctx = serve.WithTrace(ctx, traceparent, tracestate)
@@ -1132,7 +1168,8 @@ if err := events.TellContext(ctx, list, events.Found{Type: "designer.upgrade.wai
 Which to use: `Config.Causes` when each answered change is one event of one
 type about the thing its route changes; `events.Tell` when a handler sends
 several events, or of another thing, while it answers; `events.TellContext`
-for such events from work with no request; `Config.Source` for a
+for such events from work with no request; `events.TellEvent` when the caller
+keeps the event it told, sent or not, as noticehub does; `Config.Source` for a
 change no request made, such as a file another program wrote.
 
 `events.Feature` is `streaming-events`, free on every tier and on until
@@ -1256,7 +1293,8 @@ user sets `queue.wait` (30s) and `queue.limit` (2m) the same way in each.
 `queue.Settings` refuses a value that is not a duration of at least a second in whole
 seconds, naming the row; `queue.Duration` is that one rule, the one contracts
 mankit/v1 queue-settings states, and `d.String()` (`45s`, `2m0s`) is the form
-written and shown. Each bounds only this process's own waiting and holding, so apps
+written and shown. So `queue.wait` takes `1000ms`, which `notify.toast.time`,
+checked by `settings.Duration` alone, refuses. Each bounds only this process's own waiting and holding, so apps
 sharing a queue may set them apart. `queue.Waits(path)` reads the two rows for
 `queue.Settings`: the variable `NW_<APP>_QUEUE_WAIT` or `NW_<APP>_QUEUE_LIMIT`
 first, then the app's config.yaml, then the default (G-STACK-19).

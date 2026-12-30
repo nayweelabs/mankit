@@ -30,6 +30,7 @@ import (
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/store"
+	"go.naywee.com/mankit/v5/trace"
 )
 
 var app = serve.App{ID: "shop", Version: "1.0.0", Contracts: []serve.Contract{{Version: "v1", Org: "elderlygate"}}}
@@ -1403,5 +1404,79 @@ func TestAPanickingSourceIsSaidAndStartsAgain(t *testing.T) {
 	b.stop()
 	if got := said(); strings.Count(got, "the source panicked with broken") != 1 {
 		t.Fatalf("said %q", got)
+	}
+}
+
+// tellCtx is a context of the W3C sample trace, made by an invented person's request.
+func tellCtx() context.Context {
+	return trace.With(actor.With(context.Background(), actor.Actor{Name: "ann", Source: actor.FromHeader}), "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+}
+
+// same says whether two events are one shape: the same but for their id and time.
+func same(a, b events.Event) bool {
+	a.ID, a.Time, b.ID, b.Time = "", time.Time{}, "", time.Time{}
+	return a.SpecVersion == b.SpecVersion && a.Source == b.Source && a.Type == b.Type && a.Subject == b.Subject && string(a.Data) == string(b.Data) &&
+		a.TraceParent == b.TraceParent && a.Actor == b.Actor && a.ActorSource == b.ActorSource && a.DataContentType == b.DataContentType
+}
+
+// While live events are off, TellEvent sends nothing, yet answers the event as a sent one is: its source, a run-seq id, the actor gated by Config.Actor, the data without a secret.
+func TestTellEventWhileOffAnswersTheEventUnsent(t *testing.T) {
+	for _, withActor := range []bool{true, false} {
+		s := serving(t, true, func(c *events.Config) { c.Actor = withActor })
+		data := map[string]string{"id": "item-9", "note": "pasted " + token + " by mistake"}
+		live, sent, err := events.TellEvent(tellCtx(), s.list, events.Found{Type: "shop.item.added", Subject: "item-9", Data: data})
+		if err != nil || !sent {
+			t.Fatalf("on: sent %v, %v", sent, err)
+		}
+		if err := s.list.Set(events.Feature.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		off, sent, err := events.TellEvent(tellCtx(), s.list, events.Found{Type: "shop.item.added", Subject: "item-9", Data: data})
+		if err != nil || sent {
+			t.Fatalf("off: sent %v, %v", sent, err)
+		}
+		if !same(live, off) || off.Source != "/shop/main" || strings.Contains(string(off.Data), token) || !strings.HasSuffix(off.ID, "-1") || off.ID == live.ID {
+			t.Fatalf("off %+v, live %+v", off, live)
+		}
+		if (off.Actor == "ann") != withActor {
+			t.Fatalf("actor %q with Config.Actor %v", off.Actor, withActor)
+		}
+	}
+}
+
+// With no live events on the list, TellEvent builds the event as a zero Config says: source /<product>/<product>, no actor; a type outside the event names is refused.
+func TestTellEventWithoutLiveEventsAnswersTheEvent(t *testing.T) {
+	list := features.New(nil, features.Store{Off: func() ([]string, error) { return nil, nil }, Keep: func(string, bool) error { return nil }, On: func() ([]string, error) { return nil, nil }})
+	for _, l := range []*features.List{list, nil} {
+		e, sent, err := events.TellEvent(tellCtx(), l, events.Found{Type: "shop.item.added", Subject: "item-9", Data: map[string]string{"note": "pasted " + token}})
+		if err != nil || sent {
+			t.Fatalf("sent %v, %v", sent, err)
+		}
+		if e.Source != "/shop/shop" || e.Actor != "" || e.TraceParent != "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" || strings.Contains(string(e.Data), token) || e.Subject != "item-9" {
+			t.Fatalf("event %+v", e)
+		}
+		if b, _ := json.Marshal(e); contracts.Validate("event/v1/event.schema.json", b) != nil {
+			t.Fatalf("not event/v1: %s", b)
+		}
+	}
+	if _, _, err := events.TellEvent(context.Background(), nil, events.Found{Type: "Shop", Subject: "item-9"}); err == nil {
+		t.Fatal("a type outside the event names was taken")
+	}
+	// No trace in the context starts one.
+	if e, _, _ := events.TellEvent(context.Background(), nil, events.Found{Type: "shop.item.added", Subject: "item-9"}); e.TraceParent == "" {
+		t.Fatal("no traceparent")
+	}
+}
+
+// A type not in the catalog is refused whether live events are on or off, so a wiring error shows before streaming is turned on.
+func TestTellEventRefusesATypeNotInTheCatalogOnOrOff(t *testing.T) {
+	s := serving(t, true)
+	for _, on := range []bool{true, false} {
+		if err := s.list.Set(events.Feature.ID, on); err != nil {
+			t.Fatal(err)
+		}
+		if _, sent, err := events.TellEvent(tellCtx(), s.list, events.Found{Type: "shop.item.sold", Subject: "item-9"}); !errors.Is(err, events.ErrNotInCatalog) || sent {
+			t.Fatalf("on %v: sent %v, %v", on, sent, err)
+		}
 	}
 }
