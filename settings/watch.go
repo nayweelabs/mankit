@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"go.naywee.com/mankit/v5/problem"
@@ -23,12 +25,19 @@ const watchEvery = 50 * time.Millisecond
 
 // Watch tells the app, through changed, of each change of its config.yaml while the server runs (serve.Site.Running), so its page needs no polling.
 func (d Door) Watch(changed func()) func(ctx context.Context, log *slog.Logger) {
+	if d.Path == nil {
+		return func(_ context.Context, log *slog.Logger) {
+			log.Warn("the settings file cannot be watched: the app's config door names no file; the rest serves")
+		}
+	}
+	// The first state is taken here, before serve serves, so a write once it serves is always a change.
+	w, err := d.watcher(changed, WatchQuiet, WatchLongest)
 	return func(ctx context.Context, log *slog.Logger) {
-		w, err := d.watcher(changed, WatchQuiet, WatchLongest)
 		if err != nil {
 			log.Warn("the settings file cannot be watched yet, so a change to it is told only once it can be; the rest serves",
 				"problem", problem.Fail(problem.TypeFailed, "", err.Error()))
 		}
+		w.log = log
 		w.run(ctx, watchEvery)
 	}
 }
@@ -39,7 +48,8 @@ type watcher struct {
 	changed        func()
 	quiet, longest time.Duration
 	seen           fileState
-	first, last    time.Time // zero while no burst waits to be told
+	first, last    time.Time    // zero while no burst waits to be told
+	log            *slog.Logger // where a panic in changed is told; nil tells none
 }
 
 // fileState holds a sum of the text too, so a write of the same size in the same tick of the file's clock is seen.
@@ -106,5 +116,15 @@ func (w *watcher) look(now time.Time) {
 		return
 	}
 	w.first, w.last = time.Time{}, time.Time{}
+	w.tell()
+}
+
+// tell recovers a panic in the app's changed, so one bad call does not end the watch.
+func (w *watcher) tell() {
+	defer func() {
+		if p := recover(); p != nil && w.log != nil {
+			w.log.Error("telling the app of a settings change stopped on a panic; the watch goes on", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+		}
+	}()
 	w.changed()
 }

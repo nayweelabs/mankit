@@ -178,8 +178,9 @@ removed. A burst of writes is told once, 250 ms after its last write
 whichever comes sooner. mankit names no event: the app picks the one
 `changed` sends. The path is read on each look, so a moved file, or a config
 folder that appears late, is followed and told as a change. A watch that
-cannot start says so once in the server's log and keeps looking quietly; the
-server runs on.
+cannot start says so once in the server's log and keeps looking quietly (a
+door with no `Path` at all stops there, as it can never get one); a panic in
+`changed` is logged with its stack and the watch goes on; the server runs on.
 
 ```go
 site.Running = door.Watch(sendConfigChanged) // the app's own, which sends hubman.config.changed

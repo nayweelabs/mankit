@@ -122,7 +122,7 @@ func TestWatchThatCannotStartSaysSoOnceAndKeepsLooking(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Door{}.Watch(func() { t.Error("told a change of no file") })(ctx, log)
+		Door{Path: func() string { return "" }}.Watch(func() { t.Error("told a change of no file") })(ctx, log)
 	}()
 	time.Sleep(4 * watchEvery)
 	select {
@@ -138,6 +138,53 @@ func TestWatchThatCannotStartSaysSoOnceAndKeepsLooking(t *testing.T) {
 	}
 	if lines := strings.Count(out.String(), "\n"); lines != 1 || !strings.Contains(out.String(), `"level":"WARN"`) {
 		t.Fatalf("logged %q, want one warning", out.String())
+	}
+}
+
+// A door that names no path can never get one, so its watch says so once and returns.
+func TestWatchOfADoorWithNoPathSaysSoOnceAndReturns(t *testing.T) {
+	var out bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Door{}.Watch(func() { t.Error("told a change of no file") })(context.Background(), slog.New(slog.NewJSONHandler(&out, nil)))
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch of a door with no path did not return")
+	}
+	if lines := strings.Count(out.String(), "\n"); lines != 1 || !strings.Contains(out.String(), `"level":"WARN"`) {
+		t.Fatalf("logged %q, want one warning", out.String())
+	}
+}
+
+// A panic in the app's callback is logged with its stack, and the next change is still told.
+func TestWatchGoesOnAfterTheCallbackPanics(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	calls := 0
+	w, err := Door{Path: func() string { return path }}.watcher(func() {
+		calls++
+		if calls == 1 {
+			panic("the app broke")
+		}
+	}, WatchQuiet, WatchLongest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	w.log = slog.New(slog.NewJSONHandler(&out, nil))
+	write(t, path, "a: 1\n")
+	w.look(at(0))
+	w.look(at(250))
+	write(t, path, "a: 22\n")
+	w.look(at(1000))
+	w.look(at(1250))
+	if calls != 2 {
+		t.Fatalf("told %d times, want twice: the panic and the next change", calls)
+	}
+	if strings.Count(out.String(), `"level":"ERROR"`) != 1 || !strings.Contains(out.String(), `"stack":"goroutine`) {
+		t.Fatalf("logged %q, want one error with its stack", out.String())
 	}
 }
 
