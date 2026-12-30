@@ -75,7 +75,7 @@ func Migrated(path string, text []byte, m Moves, a Answers, stamp bool) ([]byte,
 		switch {
 		case !answered:
 			continue
-		case !keep && done:
+		case !keep && done && !c.Held:
 			continue // the new default: the file follows it without the key, and the stamped write's Full writes today's value (D480)
 		case !keep:
 			value = c.New

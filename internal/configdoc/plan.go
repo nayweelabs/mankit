@@ -20,9 +20,9 @@ type Moves struct {
 	Newer bool
 	// Unstamped is true when the file names no metadata.contracts and its schema takes one: it is read as the oldest, so it is behind even with nothing else to move, and migrate stamps it (From "", the report's "none").
 	Unstamped bool
-	// Defaults is each key the file never sets whose default changed since From: migrate asks whether to keep the old one (D884, D890).
+	// Defaults is each key the file never sets whose default changed since From, and each it holds at that old default, as it is not set by you (SetByYou, D1113): migrate asks whether to keep the old one (D884, D890).
 	Defaults []Changed
-	// Kept is each key the file sets whose default changed since From: migrate never touches it, and its report lists it as "Kept, you set them" (D901).
+	// Kept is each key set by you (SetByYou: its value differs from its default in From) whose default changed since From: migrate never touches it, and its report lists it as "Kept, you set them" (D901, D1113).
 	Kept []Kept
 	// Asked is each key the file sets whose value a new major's upgrade step would change: migrate asks, the step's suggestion preselected (D904).
 	Asked []Ask
@@ -33,10 +33,12 @@ type Moves struct {
 }
 
 // Changed is a key the file never sets whose default changed: Old is the default it reads as in the file's version (D895), New today's.
+// Held is true when the file holds the key at Old, a value equal to its default, so it is not set by you (D1113): a migrate that takes New writes it, as the file's own Old would hold otherwise.
 type Changed struct {
 	Key      string
 	Path     []string
 	Old, New any
+	Held     bool
 }
 
 // Kept is a key the file sets, at Path, whose default changed since the file's version: Value is the file's, New today's default.
@@ -133,8 +135,18 @@ func Plan(root, id string, doc *yaml.Node) (Moves, error) {
 		if err != nil {
 			return Moves{}, err
 		}
-		if !sameValue(then, now) {
+		if sameValue(then, now) {
+			continue
+		}
+		// Only a key set by you is Kept; one the file holds at its old default is asked about as a key never set is (D1113).
+		mine, err := s.setByYou(id, r, h.path, "")
+		if err != nil {
+			return Moves{}, err
+		}
+		if mine {
 			m.Kept = append(m.Kept, Kept{Key: name, Path: h.path, Value: v, New: now})
+		} else {
+			m.Defaults = append(m.Defaults, Changed{Key: name, Path: h.path, Old: then, New: now, Held: true})
 		}
 	}
 	// Asked: filled by a new major's upgrade step (CT-RULE-3); config/v1 has none.

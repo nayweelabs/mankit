@@ -45,10 +45,10 @@ func TestPlanAsksAboutEachChangedDefault(t *testing.T) {
 	}
 }
 
-// A key the file sets is never asked about, whatever its version, not even set to an old default (D901); in config/v1 no step changes a set value either. The file is behind only as it names no metadata.contracts.
-func TestPlanNeverAsksAboutASetKey(t *testing.T) {
+// A key the file sets to a value other than its version's default is never asked about, whatever its version (D901); in config/v1 no step changes a set value either. The file is behind only as it names no metadata.contracts.
+func TestPlanNeverAsksAboutAKeySetByYou(t *testing.T) {
 	release2440(t)
-	for _, text := range []string{resource("", "  size: small\n  serve:\n    port: 7070\n"), resource("", "  size: small\n  serve.port: 7070\n")} {
+	for _, text := range []string{resource("", "  size: medium\n  serve:\n    port: 9090\n"), resource("", "  size: medium\n  serve.port: 9090\n")} {
 		m, err := Plan(acme(t), "acme", docOf(t, text))
 		if err != nil {
 			t.Fatal(err)
@@ -59,19 +59,19 @@ func TestPlanNeverAsksAboutASetKey(t *testing.T) {
 	}
 }
 
-// A set key whose default changed since the file's version is Kept, with the file's value and today's default (D901, M8); one whose default did not change, or whose version has today's, is not.
+// A set key whose value differs from its version's default, and whose default changed since that version, is Kept, with the file's value and today's default (D901, M8, D1113); one whose default did not change, or whose version has today's, is not.
 func TestPlanKeepsASetKeyWhoseDefaultChanged(t *testing.T) {
 	release2440(t)
 	root := acme(t)
-	size := Kept{Key: "size", Path: []string{"size"}, Value: "small", New: "large"}
-	port := Kept{Key: "serve.port", Path: []string{"serve", "port"}, Value: 7070, New: json.Number("8080")}
+	size := Kept{Key: "size", Path: []string{"size"}, Value: "medium", New: "large"}
+	port := Kept{Key: "serve.port", Path: []string{"serve", "port"}, Value: 9090, New: json.Number("8080")}
 	for _, c := range []struct {
 		name, text string
 		want       []Kept
 	}{
-		{"nested", resource("", "  size: small\n  shape: round\n  serve:\n    port: 7070\n"), []Kept{port, size}},
-		{"flat", resource("", "  size: small\n  serve.port: 7070\n"), []Kept{port, size}},
-		{"the version after port's change", resource("2.43.0", "  size: small\n  serve:\n    port: 7070\n"), []Kept{size}},
+		{"nested", resource("", "  size: medium\n  shape: round\n  serve:\n    port: 9090\n"), []Kept{port, size}},
+		{"flat", resource("", "  size: medium\n  serve.port: 9090\n"), []Kept{port, size}},
+		{"the version after port's change", resource("2.43.0", "  size: small\n  serve:\n    port: 7070\n"), []Kept{{Key: "size", Path: []string{"size"}, Value: "small", New: "large"}}},
 		{"the version with today's defaults", resource("2.44.1", "  size: small\n"), nil},
 	} {
 		m, err := Plan(root, "acme", docOf(t, c.text))
@@ -80,6 +80,29 @@ func TestPlanKeepsASetKeyWhoseDefaultChanged(t *testing.T) {
 		}
 		if !reflect.DeepEqual(m.Kept, c.want) {
 			t.Errorf("%s: kept %#v, want %#v", c.name, m.Kept, c.want)
+		}
+	}
+}
+
+// A key the file holds at its version's old default is not set by you, so migrate keeps it only as a key never set: it is asked about in Defaults, Held, and not Kept (D1113), in either form of the file.
+func TestPlanAsksAboutAKeyHeldAtItsOldDefault(t *testing.T) {
+	release2440(t)
+	want := []Changed{
+		{Key: "serve.port", Path: []string{"serve", "port"}, Old: 7070, New: json.Number("8080"), Held: true},
+		{Key: "size", Path: []string{"size"}, Old: "small", New: "large", Held: true},
+	}
+	for _, text := range []string{resource("", "  size: small\n  serve:\n    port: 7070\n"), resource("", "  size: small\n  serve.port: 7070\n")} {
+		m, err := Plan(acme(t), "acme", docOf(t, text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Kept) != 0 || len(m.Defaults) != 2 || m.UpToDate() {
+			t.Fatalf("%q: %+v", text, m)
+		}
+		for i, c := range m.Defaults {
+			if c.Key != want[i].Key || !reflect.DeepEqual(c.Path, want[i].Path) || !sameValue(c.Old, want[i].Old) || !sameValue(c.New, want[i].New) || !c.Held {
+				t.Errorf("%q: defaults[%d] %#v, want %#v", text, i, c, want[i])
+			}
 		}
 	}
 }
