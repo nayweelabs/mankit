@@ -239,7 +239,7 @@ func Data(app App) (*Scope, error) { return own(app, home.ProductData) }
 func own(app App, where func(string) (string, error)) (*Scope, error) {
 	dir, err := where(app.ID)
 	if err != nil {
-		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s's own folder cannot be found: %v", app.ID, err))
+		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s's own folder cannot be found: %s", app.ID, disk.Says(err)))
 	}
 	return ownAt(app, dir)
 }

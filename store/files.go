@@ -791,7 +791,7 @@ func same(a, b []byte) bool { return (a == nil) == (b == nil) && bytes.Equal(a, 
 func (f *files) journals() (string, error) {
 	data, err := home.ProductDataAsIs(f.s.app.ID) // never the move: a copy the move makes keeps its journal here
 	if err != nil {
-		return "", problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s's data folder cannot be found: %v", f.s.app.ID, err))
+		return "", problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s's data folder cannot be found: %s", f.s.app.ID, disk.Says(err)))
 	}
 	sum := sha256.Sum256([]byte(hostname()))
 	dir := filepath.Join(data, ".store", hex.EncodeToString(sum[:4]))
