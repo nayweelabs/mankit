@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
 	"go.naywee.com/mankit/v5/settings/report"
@@ -567,5 +568,24 @@ func TestMigrateChoiceIsTheNextQuestion(t *testing.T) {
 	}
 	if file(t, path) != text {
 		t.Fatalf("migrateChoice wrote %q", file(t, path))
+	}
+}
+
+// The one migrate loop refuses an app with no product ID before anything is written, so the CLI and POST MigratePath alike never keep a report without one (R10).
+func TestMigrateRefusesAnAppWithNoProductID(t *testing.T) {
+	text := "notify:\n  toast:\n    time: 5s\n"
+	path := configAt(t, text)
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	plan := func(*yaml.Node) (configdoc.Moves, error) {
+		return configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, nil
+	}
+	choose := func(c ask.Choice) (string, error) { return c.Suggested, nil }
+	res, err := migrating(t.Context(), choose, true, store.App{}, d, secrets(migrateKeys, d.Keys), true, plan)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeFailed || !strings.Contains(p.Detail, "names no app") || len(p.At) != 1 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, path) {
+		t.Fatalf("err %#v", err)
+	}
+	if res.Wrote || res.Folder != "" || file(t, path) != text {
+		t.Fatalf("migrate wrote: %+v\n%s", res, file(t, path))
 	}
 }

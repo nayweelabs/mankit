@@ -39,8 +39,8 @@ const (
 	newKey = "new-key"
 )
 
-// byYes is why a value --yes chose is in the report's "Changed for you, check" (D905, M4).
-const byYes = "--yes took the suggested option"
+// byYes is why a value --yes, or a program's yes in one call, chose is in the report's "Changed for you, check" (D905, M4), the same words for the CLI and HTTP.
+const byYes = "a yes in one call took the suggested option"
 
 // migrateConfig is `config migrate`, through d: it moves config.yaml to this build's contracts release, as configdoc.Plan plans it for d's Schema, asking about each changed default (ask.Choose), and keeps a report (settings/report), each secret's value, as keys and d.Keys mark it or by its name, shown settings.Hidden as config check shows it (secrets); short is the -o shorthand, "" for none.
 // With -o json or yaml it answers what POST MigratePath answers (migrateAnswer): MigrateReportKind, the report it saved, else CheckKind, the file as config check sees it now; a question with no answer is the *ask.Asked refusal, exit 3, as every command gives it.
@@ -72,7 +72,7 @@ func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, short stri
 				return err
 			}
 			return out.Print(cmd.OutOrStdout(), "", CheckKind, check, func(io.Writer) {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s: these settings are not on config/v1 yet, so there is nothing to migrate\n", path)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s: these settings are not on config/v1 yet, so there is nothing to migrate\n", check.File)
 			})
 		}
 		res, err := migrate(cmd, store.App{ID: id, Command: a.Command, Version: a.Version}, d, secret, true, planOf(d, id))
@@ -151,11 +151,14 @@ type migrated struct {
 // else each question answered through choose (ask.Choose, or the option a request picked), yes set for a --yes or a program's yes in one call, the file written once through d (d.Edit, so every writer rule holds), and the report kept with the text before. It prints nothing: the caller says what it did.
 // The questions are the asking (M5): silent renames and removals write without one, and the report lists them.
 // A question choose cannot answer yet (*ask.Asked) ends the asking: the answers given so far are written and Next is that question (M7), so each run answers one more; a run given no answer writes nothing and fails with it, as with any other error of choose.
-// A report that cannot be kept after the write fails, with Wrote and Next still set.
+// A report that cannot be kept after the write fails, with Wrote and Next still set. An app with no product ID is refused before anything is asked or written, as its report would have no app to be kept for (R10).
 func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes bool, app store.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) (migrated, error) {
 	path, before, m, done, err := planned(d, plan)
 	if err != nil || done {
 		return migrated{}, err
+	}
+	if app.ID == "" {
+		return migrated{}, noProductID(path)
 	}
 	answers, r, next := answer(choose, yes, app.ID, secret, m)
 	var asked *ask.Asked
@@ -177,14 +180,21 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 	}
 	res := migrated{Wrote: true, Report: r, Next: next}
 	if res.Folder, err = report.Write(ctx, app, r, before); err != nil {
-		return res, fmt.Errorf("%s was migrated, but its report was not kept: %w", path, err)
+		return res, fmt.Errorf("%s was migrated, but its report was not kept: %w", filepath.Base(path), err)
 	}
 	return res, nil
 }
 
-// changedWhileAsked is the refusal of a migrate whose file, or whose question, changed while it asked: nothing was written.
+// changedWhileAsked is the refusal of a migrate whose file, or whose question, changed while it asked: nothing was written. One wording for the CLI and HTTP, the file named by its name only (R9).
 func changedWhileAsked(path string) error {
-	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, filepath.Base(path), fmt.Sprintf("%s changed while migrate asked, so nothing was written; run config migrate again", path))
+	name := filepath.Base(path)
+	return problem.FailAt(problem.TypeRefused, store.ReasonChanged, name, fmt.Sprintf("%s changed while migrate asked, so nothing was written; migrate again", name))
+}
+
+// noProductID is the refusal of a migrate of the config.yaml at path for an app with no product ID, such as one whose config folder names none: nothing was written, as no report can be kept without one.
+func noProductID(path string) error {
+	name := filepath.Base(path)
+	return problem.FailAt(problem.TypeFailed, "", name, fmt.Sprintf("nothing was written: %s is in a folder that names no app, so migrate has no product ID to keep its report under", name))
 }
 
 // planned is d's config.yaml as migrate finds it, the text before and plan's Moves of it; done is set when there is nothing to ask or write: no file, an empty one, or a file up to date. A file the plan refuses is refused (Moves.Refusal).
@@ -204,10 +214,10 @@ func planned(d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) (p
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(before, &doc); err != nil {
-		return path, before, m, false, fmt.Errorf("%s: %w", path, err)
+		return path, before, m, false, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	if m, err = plan(&doc); err != nil {
-		return path, before, m, false, fmt.Errorf("%s: %w", path, err)
+		return path, before, m, false, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	if err := m.Refusal(path); err != nil {
 		return path, before, m, false, err // before UpToDate: a build with no release cannot tell whether the file is up to date

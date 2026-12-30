@@ -242,7 +242,7 @@ func TestPostMigrateAnswersForAll(t *testing.T) {
 			}
 			switch c.taken {
 			case "--yes":
-				if len(r.Defaults) != 0 || len(r.ChangedForYou) != 2 || !strings.Contains(r.ChangedForYou[0].Why, "--yes") {
+				if len(r.Defaults) != 0 || len(r.ChangedForYou) != 2 || r.ChangedForYou[0].Why != "a yes in one call took the suggested option" {
 					t.Fatalf("report %+v", r)
 				}
 			default:
@@ -298,6 +298,39 @@ func TestPostMigrateHidesSecretsAsCheck(t *testing.T) {
 	}
 	if read := call(t, h, http.MethodGet, cli.ReportsPath+"/"+r.Name, ""); strings.Contains(read.Body.String(), "invented") {
 		t.Fatalf("the report read back shows the secret:\n%s", read.Body)
+	}
+}
+
+// A secret on a changed default, serve.port Secret in the door's Keys, is shown settings.Hidden in its question and in the report the POST answers and the one GET reads back; its old and new defaults, 7070 and 8080, are never shown.
+func TestPostMigrateHidesASecretChangedDefault(t *testing.T) {
+	s := acmeSite(t, twoAsked, settings.Key{Name: "serve.port", Secret: true})
+	h := s.server(nil)
+	shows := func(texts ...string) bool {
+		for _, text := range texts {
+			if strings.Contains(text, "7070") || strings.Contains(text, "8080") {
+				return true
+			}
+		}
+		return false
+	}
+	q := choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
+	if q.Key != "serve.port" {
+		migrateReport(t, fromPage(t, h, http.MethodPost, answering(q, "keep-old"), ""))
+		q = choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
+	}
+	labels := make([]string, len(q.Options))
+	for i, o := range q.Options {
+		labels[i] = o.Label
+	}
+	if q.Key != "serve.port" || strings.Count(q.Detail, settings.Hidden) != 2 || shows(append(labels, q.Detail)...) {
+		t.Fatalf("question %+v", q)
+	}
+	r := migrateReport(t, fromPage(t, h, http.MethodPost, answering(q, "take-new"), ""))
+	read := migrateReport(t, call(t, h, http.MethodGet, cli.ReportsPath+"/"+r.Name, ""))
+	for _, got := range []cli.MigrateReport{r, read} {
+		if len(got.Defaults) != 1 || got.Defaults[0].Key != "serve.port" || got.Defaults[0].Old != settings.Hidden || got.Defaults[0].New != settings.Hidden {
+			t.Fatalf("report %+v", got)
+		}
 	}
 }
 
@@ -369,10 +402,45 @@ func TestPostMigrateOfAQuestionThatCameUpSinceWritesNothing(t *testing.T) {
 		}
 	}
 	p := onV4(t, fromPage(t, s.server(nil), http.MethodPost, cli.MigratePath, ""), http.StatusConflict)
-	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged {
+	// serve.Unasked's refusal, not changedWhileAsked's: the request asked nothing, so its answer is no answer.
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || !strings.Contains(p.Detail, "was not asked then") {
 		t.Fatalf("problem %#v", p)
 	}
 	if s.file() != twoAsked || len(savedReports(t)) != 0 {
+		t.Fatalf("written: %q", s.file())
+	}
+}
+
+// An answer whose question is no longer the first one when migrate runs, as the file changed after serve took the answer, is refused 409 changed as changedWhileAsked says it, the file named only by its name, and nothing is written or kept:
+// the option picked, keep-old, is not one of the rename conflict's that is asked now.
+func TestPostMigrateOfAnOptionNoLongerAskedWritesNothing(t *testing.T) {
+	s := acmeSite(t, twoAsked)
+	h := s.server(nil)
+	q := choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
+	s.between = func() {
+		if err := os.WriteFile(s.path, []byte(conflict), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := onV4(t, fromPage(t, h, http.MethodPost, answering(q, "keep-old"), ""), http.StatusConflict)
+	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || p.Detail != "config.yaml changed while migrate asked, so nothing was written; migrate again" ||
+		len(p.At) != 1 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, s.path) {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != conflict || len(savedReports(t)) != 0 {
+		t.Fatalf("written: %q", s.file())
+	}
+}
+
+// A failure a migrate route answers names the file only by its name, never by the path it is at: a config.yaml that is not YAML.
+func TestPostMigrateFailureNamesTheFileOnly(t *testing.T) {
+	text := "spec: [size\n"
+	s := acmeSite(t, text)
+	p := onV4(t, fromPage(t, s.server(nil), http.MethodPost, cli.MigratePath, ""), http.StatusInternalServerError)
+	if p.Type != problem.TypeFailed || !strings.HasPrefix(p.Detail, "config.yaml: ") || strings.Contains(p.Detail, s.path) || strings.Contains(p.Detail, filepath.Dir(s.path)) {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != text || len(savedReports(t)) != 0 {
 		t.Fatalf("written: %q", s.file())
 	}
 }
