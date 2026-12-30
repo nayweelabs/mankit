@@ -497,6 +497,7 @@ func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "~"}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): `""`}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): "~"}, "harvest", false},
+		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): `""`}, "harvest", false},
 		{map[string]string{noticehub.FallbackKey: "~"}, fallback.Default, true},
 	} {
 		// The file as written, and the settings an app reads from it, where a null or empty value is unset.
