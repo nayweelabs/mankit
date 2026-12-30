@@ -211,8 +211,11 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 		return events.Event{}, err
 	}
 	shown, fell := n.display(note)
-	if fell == nil && undo {
-		fell = &fallen{undo: true}
+	if undo {
+		if fell == nil {
+			fell = &fallen{}
+		}
+		fell.undo = true
 	}
 	return n.tell(ctx, sender, note.Text, note.Meaning, fell, ShownType, shown)
 }
@@ -279,9 +282,13 @@ func (n Notices) fallbackSetting() (string, bool) {
 // undoWhy is what a note's log line says when notify.as.fallback is undo, read as warning (fallbackSetting).
 const undoWhy = "notify.as.fallback is 'undo', which is the offer to undo and never a fallback"
 
+// noQuestionWhy is what a note's log line says when its display would be a question but it carries none, so it is drawn as standard (display, D1045).
+const noQuestionWhy = "shown as standard: the question kind needs a question"
+
 // tell sends data to the page as <product>.<typ> and writes it to the log as one line from sender, after a warn line saying why when the fallback maps to no kind,
 // both under ctx's trace, or a new one: the one home of a message's event and log lines, a notice's and a page question's alike.
 // When the fallback is undo read as warning, the note's own line says so at warn, with the why of a fallback mapped to no kind when there is one: one line per note.
+// So does a note drawn as standard because its display would be a question it does not carry (fallen.noQuestion).
 func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *fallen, typ string, data any) (events.Event, error) {
 	if trace.Of(ctx) == "" {
 		ctx = trace.With(ctx, trace.New())
@@ -314,13 +321,18 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 	case meaning == Error:
 		level = slog.LevelError
 	}
-	if fell != nil && fell.undo {
+	if fell != nil && (fell.undo || fell.noQuestion) {
 		if fell.meaning == "" {
 			attrs = append(attrs, slog.String(TextKey, text))
 		}
-		body += "; " + undoWhy
-		if why != "" {
-			body += "; " + why
+		if fell.undo {
+			body += "; " + undoWhy
+			if why != "" {
+				body += "; " + why
+			}
+		}
+		if fell.noQuestion {
+			body += "; " + noQuestionWhy
 		}
 		level = max(level, slog.LevelWarn)
 	}
@@ -331,17 +343,19 @@ func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *f
 // fallen is how a message's display was read from the fallback: meaning, the fallback meaning a note the settings do not map takes (ShownAs), "" for a note
 // with no meaning, which takes it as its own; shown, what the log says it is shown as, that meaning, or standard when it maps to no kind; the key whose value the
 // why names when the fallback maps to no kind: notify.as.fallback, a word no notify.as.<word>.show maps, or that word's notify.as.<word>.show, set to no kind;
-// and undo, whether notify.as.fallback is undo read as warning.
+// undo, whether notify.as.fallback is undo read as warning; and noQuestion, whether the display would be a question the note does not carry, so it is standard.
 type fallen struct {
-	meaning string
-	shown   string
-	key     string
-	value   string
-	undo    bool
+	meaning    string
+	shown      string
+	key        string
+	value      string
+	undo       bool
+	noQuestion bool
 }
 
 // display is note shown as the settings say, and, when they do not map its meaning, how it fell back: to the fallback meaning's kind,
 // else, when the fallback maps to no kind, to its default's, else standard, the fallback meaning named in ShownAs either way. A note of meaning undo takes Undo's display and never falls back.
+// A display of kind question for a note that carries no question, through the fallback or a notify.as.<word>.show, is standard, at standard's place, ShownAs kept (D1045, D1047).
 func (n Notices) display(note Note) (Shown, *fallen) {
 	if note.Meaning == MeaningUndo {
 		shown := Shown{Note: note}
@@ -364,6 +378,13 @@ func (n Notices) display(note Note) (Shown, *fallen) {
 				fell.key, fell.value = ShowKey(v), s
 			}
 		}
+	}
+	if kind == KindQuestion && len(note.Question) == 0 {
+		kind = KindStandard
+		if fell == nil {
+			fell = &fallen{}
+		}
+		fell.noQuestion = true
 	}
 	shown := Shown{Note: note, Kind: kind}
 	if fell != nil {
