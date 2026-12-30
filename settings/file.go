@@ -74,13 +74,13 @@ func (d Door) path() (string, error) {
 	return d.Path(), nil
 }
 
-// Values is the door's config.yaml and one row per key of it, as Load reads them: the variables of the app its folder names, then the file, then each default; a failure on a system without a config folder.
+// Values is the door's config.yaml and one row per key of it, as Rows reads them: the variables of the app its folder names, then the file, then each default; a failure on a system without a config folder.
 func (d Door) Values() (string, []Row, error) {
 	path, err := d.path()
 	if err != nil {
 		return "", nil, err
 	}
-	rows, err := Load(path, d.Keys)
+	rows, err := d.Rows(configdoc.IDOf(path), d.Keys)
 	return path, rows, err
 }
 
