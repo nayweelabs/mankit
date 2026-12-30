@@ -249,7 +249,7 @@ func (files) change(ctx context.Context, q Queue, change string, write, readBack
 	reading, done := context.WithTimeout(ctx, readBackFor)
 	defer done()
 	if err := readBack(reading); err != nil {
-		return problem.Fail(problem.TypeFailed, ReasonNotReadBack, fmt.Sprintf("%s was written but could not be read back: %v", change, err))
+		return problem.Fail(problem.TypeFailed, ReasonNotReadBack, fmt.Sprintf("%s was written but could not be read back: %s", change, disk.Says(err)))
 	}
 	return nil
 }
@@ -349,16 +349,18 @@ func (q Queue) holderSays() string {
 }
 
 // unusable is unusable_queue, each place in args Named and each error said with disk.Says, as every store failure names them (R21).
+// It says them in a copy, so the caller's args are left as they were given.
 func unusable(format string, args ...any) error {
-	for i, a := range args {
+	said := slices.Clone(args)
+	for i, a := range said {
 		switch v := a.(type) {
 		case string:
-			args[i] = disk.Named(v)
+			said[i] = disk.Named(v)
 		case error:
-			args[i] = disk.Says(v)
+			said[i] = disk.Says(v)
 		}
 	}
-	return problem.Fail(problem.TypeFailed, ReasonUnusable, "the change queue "+fmt.Sprintf(format, args...))
+	return problem.Fail(problem.TypeFailed, ReasonUnusable, "the change queue "+fmt.Sprintf(format, said...))
 }
 
 // retry calls try until it succeeds, fails or ctx ends, pausing longer each time up to longest.
