@@ -187,7 +187,7 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 	}
 	written, err := os.ReadFile(path) // as the door wrote it, which may be more than text (a full write, G-CODE-9)
 	if err != nil {
-		return migrated{}, err
+		return migrated{Wrote: true}, reportNotKept(path, err)
 	}
 	r.Open, r.Run, r.After = next != nil, p.run, sum(written)
 	if r.Run == "" {
