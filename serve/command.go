@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -376,7 +377,7 @@ func running(ctx context.Context, fn func(context.Context, *slog.Logger), log *s
 		defer close(done)
 		defer func() {
 			if p := recover(); p != nil {
-				log.Error("what runs beside the server stopped on a panic; the rest serves", "panic", fmt.Sprint(p))
+				log.Error("what runs beside the server stopped on a panic; the rest serves", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
 			}
 		}()
 		fn(ctx, log)
