@@ -1002,6 +1002,14 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		{name: "a display kind is no meaning", text: "[standard] x", meaning: noticehub.Info},
 		{name: "an empty bracket", text: "[]", meaning: noticehub.Info},
 		{name: "an unclosed bracket", text: "[warning x", meaning: noticehub.Info},
+		{name: "full-width brackets", text: "［warning］ Card is blocked", meaning: noticehub.Info, refused: "［warning］"},
+		{name: "a full-width bracket closed by an ASCII one", text: "［warning] x", meaning: noticehub.Info, refused: "［warning]"},
+		{name: "a format character in the word", text: "[war\u200bning] x", meaning: noticehub.Info, refused: `[war\u200bning]`}, // %q writes a format character escaped
+		{name: "a bidi mark before the word", text: "[\u200ewarning] x", meaning: noticehub.Info, refused: `[\u200ewarning]`},
+		{name: "a later line", text: "Card 12 moved\n[warning] it is blocked", meaning: noticehub.Info, refused: "[warning]"},
+		{name: "a later line after CRLF and a space", text: "Card 12 moved\r\n [error] x", meaning: noticehub.Info, refused: "[error]"},
+		{name: "a line after a line separator", text: "Card 12 moved\u2028[warning] x", meaning: noticehub.Info, refused: "[warning]"},
+		{name: "brackets later in a later line", text: "Card 12 moved\nit is [warning] x", meaning: noticehub.Info},
 	} {
 		if c.set == nil {
 			c.set = set

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -236,27 +237,59 @@ func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Even
 	return n.Show(ctx, sender, Note{Text: text, Meaning: MeaningUndo})
 }
 
-// meaningInText refuses text that starts, after any space or invisible format character (zero width, BOM, bidi marks), with a meaning the module knows in brackets,
+// meaningInText refuses text that starts, or one of whose lines starts, after any space or invisible format character (zero width, BOM, bidi marks), with a meaning the module knows in brackets,
 // in any case, such as "[warning] Card 12 is blocked" (ADR-N5):
 // a meaning written into the text hides a code in what a person reads, so a sender gives it as the meaning. The one home of the rule: Show checks it, so ShowUndo and Send's notices do, and Send's page question.
+// A bracket is the ASCII one or the full-width one (［warning］), and the word in it is read without its format characters and the spaces around it ("[war\u200bning]"), as a person reads both the same.
 // Known is the five meanings, undo, a word a notify.as.<word>.show sets, the fallback meaning in effect and the message's own meaning: meanings are open words (ADR-N5),
-// so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in the text.
+// so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in a line.
 // Known asks only whether a word is set, not whether it maps to a kind: it is not the maps-to-kind rule (mapsToKind).
 func (n Notices) meaningInText(text, meaning string) error {
-	rest, ok := strings.CutPrefix(strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }), "[")
-	if !ok {
-		return nil
+	for _, line := range strings.FieldsFunc(text, lineBreak) {
+		bracket, word, ok := bracketAtStart(line)
+		if !ok || !settings.Word(word) {
+			continue
+		}
+		fallback, _, _, _ := n.fallback()
+		if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
+			continue
+		}
+		where := "a notice's text"
+		if !strings.HasPrefix(text, line) {
+			where = "a line of a notice's text"
+		}
+		return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("%s starts with %q: give the meaning as its meaning, not in the text", where, bracket))
 	}
-	inner, _, ok := strings.Cut(rest, "]")
-	word := strings.ToLower(strings.TrimSpace(inner))
-	if !ok || !settings.Word(word) {
-		return nil
+	return nil
+}
+
+// lineBreak is a rune that ends a line of a notice's text as a page shows it.
+func lineBreak(r rune) bool {
+	return r == '\n' || r == '\r' || r == '\v' || r == '\f' || r == '\u0085' || r == '\u2028' || r == '\u2029'
+}
+
+// bracketAtStart is the bracket line starts with, after any space or format character, as written, and the word in it in lowercase, without its format characters and the spaces around it;
+// ok is false when line starts with none closed. Either bracket opens and either closes, ASCII or full-width.
+func bracketAtStart(line string) (bracket, word string, ok bool) {
+	line = strings.TrimLeftFunc(line, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) })
+	var rest string
+	if rest, ok = strings.CutPrefix(line, "["); !ok {
+		if rest, ok = strings.CutPrefix(line, "［"); !ok {
+			return "", "", false
+		}
 	}
-	fallback, _, _, _ := n.fallback()
-	if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
-		return nil
+	end := strings.IndexAny(rest, "]］")
+	if end < 0 {
+		return "", "", false
 	}
-	return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("a notice's text starts with %q: give the meaning as its meaning, not in the text", "["+inner+"]"))
+	_, size := utf8.DecodeRuneInString(rest[end:])
+	inner := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, rest[:end])
+	return line[:len(line)-len(rest)+end+size], strings.ToLower(strings.TrimSpace(inner)), true
 }
 
 // fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting (fallbackSetting) when it is a word that maps to a kind (mapsToKind),
