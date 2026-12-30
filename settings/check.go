@@ -9,7 +9,7 @@ import (
 )
 
 // CheckText refuses text, a whole config.yaml about to be written at path, in either form, where one of keys holds a value Set would refuse, or more than one value, naming the line; a key the text leaves out or empties takes its default.
-// Its errors open with the line, not path: the door puts the file in the place it names (refusedAt), so a detail never shows the absolute path.
+// Its errors name the file by its name, or open with the line, never its path: the door puts the file in the place it names (refusedAt), so a detail never shows the absolute path.
 // An app's config door check (Door.Check) calls it on mankit's keys it uses, such as the queue's, beside ask.LoadText for confirm: and the features store's Check, before it checks its own keys.
 func CheckText(path string, text []byte, keys []Key) error {
 	doc, err := configdoc.Parse(fileOf(path), text)
