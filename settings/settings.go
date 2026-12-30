@@ -47,15 +47,15 @@ type Row struct {
 	Key   string `json:"key" yaml:"key"`
 	Value string `json:"value" yaml:"value"`
 	Set   bool   `json:"set" yaml:"set"` // in the file, whichever source is in use
-	// Source, Redacted and SetByYou are answered only in the mankit set that has them (settings/cli's List.ForMankit), so a released answer keeps its shape.
+	// Source, Redacted and IsDefault are answered only in the mankit set that has them (settings/cli's List.ForMankit), so a released answer keeps its shape.
 	Source   string `json:"-" yaml:"-"` // where Value came from, one of the Source words
 	Redacted bool   `json:"-" yaml:"-"` // the key is secret or named like one (diagnose's rule): an answer that has the field leaves Value out
-	// SetByYou is true when the file holds the key with a value that differs from its default in the file's version (configdoc.SetByYou, D1113); one equal to it reads as default, even after a full write. Set still says only that the file holds it.
-	SetByYou bool     `json:"-" yaml:"-"`
-	Default  string   `json:"default" yaml:"default"`
-	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
-	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
-	Help     string   `json:"help" yaml:"help"`
+	// IsDefault is true when the file does not hold the key, or holds it at its default in the file's version, even after a full write put it there (configdoc.IsDefault, D1113, D1135); false when it is set by you. Set still says only that the file holds it.
+	IsDefault bool     `json:"-" yaml:"-"`
+	Default   string   `json:"default" yaml:"default"`
+	Values    []string `json:"values,omitempty" yaml:"values,omitempty"`
+	ReadOnly  bool     `json:"readOnly" yaml:"readOnly"`
+	Help      string   `json:"help" yaml:"help"`
 }
 
 // Where a row's value came from, strongest first as G-STACK-19 orders them; contracts mankit/v5 config-list says what each means.
@@ -152,10 +152,10 @@ func Find(keys []Key, name string) (Key, bool) {
 func Load(path string, keys []Key) ([]Row, error) { return LoadFor(configdoc.IDOf(path), path, keys) }
 
 // LoadFor is Load for the app with product id, for a caller that knows it, such as theme's Resolve; id "" reads no variable.
-// Each row's SetByYou is read with mankit's schema, each key the schema does not name by its own Default; a door reads it with its Schema (Door.Rows).
+// Each row's IsDefault is read with mankit's schema, each key the schema does not name by its own Default; a door reads it with its Schema (Door.Rows).
 func LoadFor(id, path string, keys []Key) ([]Row, error) { return load("", id, path, keys) }
 
-// Rows is keys as LoadFor reads them from the door's config.yaml for the app with product id, each row's SetByYou read with the door's Schema; ErrNoConfigDir without a config folder.
+// Rows is keys as LoadFor reads them from the door's config.yaml for the app with product id, each row's IsDefault read with the door's Schema; ErrNoConfigDir without a config folder.
 func (d Door) Rows(id string, keys []Key) ([]Row, error) {
 	if d.Path == nil || d.Path() == "" {
 		return nil, ErrNoConfigDir
@@ -163,7 +163,7 @@ func (d Door) Rows(id string, keys []Key) ([]Row, error) {
 	return load(d.Schema, id, d.Path(), keys)
 }
 
-// load is LoadFor, each row's SetByYou read with the schema at root ("" is mankit's).
+// load is LoadFor, each row's IsDefault read with the schema at root ("" is mankit's).
 func load(root, id, path string, keys []Key) ([]Row, error) {
 	doc, err := read(path)
 	if err != nil {
@@ -176,7 +176,7 @@ func load(root, id, path string, keys []Key) ([]Row, error) {
 	}
 	rows := make([]Row, 0, len(keys))
 	for _, k := range keys {
-		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Redacted: k.Secret || redact.Name(k.Name), Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
+		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, IsDefault: true, Redacted: k.Secret || redact.Name(k.Name), Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
 		if v := configdoc.Text(filled[k.Name]); v != "" && !k.ReadOnly {
 			r.Value = v
 		}
@@ -196,7 +196,7 @@ func load(root, id, path string, keys []Key) ([]Row, error) {
 		}
 		if r.Set {
 			r.Source = SourceFile
-			if r.SetByYou, err = configdoc.SetByYou(root, id, doc, keyPath(k.Name), k.Default); err != nil {
+			if r.IsDefault, err = configdoc.IsDefault(root, id, doc, keyPath(k.Name), k.Default); err != nil {
 				return nil, fmt.Errorf("%s: %w", fileOf(path), err)
 			}
 		}

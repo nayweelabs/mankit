@@ -8,7 +8,7 @@ import (
 	"go.naywee.com/mankit/v5/settings"
 )
 
-// A set through a door on mankit's schema writes the file in full (G-CODE-9): each key it adds holds its default, so it is in the file (Set) and yet reads as default, not set by you; the key that was set to another value is set by you (D1113).
+// A set through a door on mankit's schema writes the file in full (G-CODE-9): each key it adds holds its default, so it is in the file (Set) and yet reads as default, not set by you; the key that was set to another value is set by you (D1113, D1135).
 func TestAKeyAtItsDefaultReadsDefaultAfterAFullWrite(t *testing.T) {
 	path := inExample(t, "")
 	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys("example"), Schema: configdoc.MankitSchema}
@@ -23,11 +23,11 @@ func TestAKeyAtItsDefaultReadsDefaultAfterAFullWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := rowOf(t, rows, "background"); !r.Set || r.SetByYou || r.Value != r.Default {
-		t.Errorf("background at its default after a full write: %+v, want set and not set by you", r)
+	if r := rowOf(t, rows, "background"); !r.Set || !r.IsDefault || r.Value != r.Default {
+		t.Errorf("background at its default after a full write: %+v, want set and default", r)
 	}
-	if r := rowOf(t, rows, "theme"); !r.Set || !r.SetByYou {
-		t.Errorf("theme changed: %+v, want set by you", r)
+	if r := rowOf(t, rows, "theme"); !r.Set || r.IsDefault {
+		t.Errorf("theme changed: %+v, want set by you, not default", r)
 	}
 	// Put back to its default by hand, the same value reads default again.
 	if err := d.Set(d.Keys, "theme", ""); err != nil {
@@ -36,8 +36,8 @@ func TestAKeyAtItsDefaultReadsDefaultAfterAFullWrite(t *testing.T) {
 	if rows, err = d.Rows("example", d.Keys); err != nil {
 		t.Fatal(err)
 	}
-	if r := rowOf(t, rows, "theme"); r.SetByYou {
-		t.Errorf("theme reset: %+v, want not set by you", r)
+	if r := rowOf(t, rows, "theme"); !r.IsDefault {
+		t.Errorf("theme reset: %+v, want default", r)
 	}
 }
 
@@ -49,10 +49,10 @@ func TestAnAppsKeyComparesWithItsOwnDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := rowOf(t, rows, "colour"); !r.Set || r.SetByYou {
+	if r := rowOf(t, rows, "colour"); !r.Set || !r.IsDefault {
 		t.Errorf("colour at its default: %+v", r)
 	}
-	if r := rowOf(t, rows, "size"); !r.Set || !r.SetByYou {
+	if r := rowOf(t, rows, "size"); !r.Set || r.IsDefault {
 		t.Errorf("size changed: %+v", r)
 	}
 }

@@ -15,7 +15,7 @@ import (
 type valueRow struct {
 	Key, Source, Default string
 	Set                  bool
-	SetByYou             *bool
+	IsDefault            *bool
 }
 
 // valueRows is the rows of a 200 ConfigList answer.
@@ -34,8 +34,8 @@ func valueRows(t *testing.T, body []byte) (string, []valueRow) {
 	return e.Data.File, e.Data.Rows
 }
 
-// GET /api/config/values on mankit/v7 says of each row whether it is set by you: theme, which the file holds at another value than its default, is; background, which it does not hold, is not.
-func TestGetValuesOnMankitV7SaysWhichKeysAreSetByYou(t *testing.T) {
+// GET /api/config/values on mankit/v7 says of each row whether it is default (isDefault, D1135), false as well as true: background, which the file does not hold, is; theme, which it holds at another value than its default, is not, as it is set by you.
+func TestGetValuesOnMankitV7SaysWhichKeysAreDefault(t *testing.T) {
 	s := newSite(t)
 	h := onV7(s)
 	rec := call(t, h, http.MethodGet, cli.ValuesPath, "")
@@ -45,13 +45,13 @@ func TestGetValuesOnMankitV7SaysWhichKeysAreSetByYou(t *testing.T) {
 	_, rows := valueRows(t, rec.Body.Bytes())
 	got := map[string]bool{}
 	for _, r := range rows {
-		if r.SetByYou == nil {
-			t.Fatalf("%s has no setByYou:\n%s", r.Key, rec.Body)
+		if r.IsDefault == nil {
+			t.Fatalf("%s has no isDefault:\n%s", r.Key, rec.Body)
 		}
-		got[r.Key] = *r.SetByYou
+		got[r.Key] = *r.IsDefault
 	}
-	if !got["theme"] || got["background"] {
-		t.Errorf("set by you %v, want theme and not background", got)
+	if got["theme"] || !got["background"] {
+		t.Errorf("is default %v, want background and not theme", got)
 	}
 }
 
@@ -73,7 +73,7 @@ func TestResetAsksThenPutsTheKeyBackToItsDefault(t *testing.T) {
 			t.Fatalf("%s: status %d:\n%s", method, rec.Code, rec.Body)
 		}
 		file, rows := valueRows(t, rec.Body.Bytes())
-		if file != s.path || len(rows) != 1 || rows[0].Key != "theme" || rows[0].Set || rows[0].SetByYou == nil || *rows[0].SetByYou || rows[0].Source != "default" {
+		if file != s.path || len(rows) != 1 || rows[0].Key != "theme" || rows[0].Set || rows[0].IsDefault == nil || !*rows[0].IsDefault || rows[0].Source != "default" {
 			t.Fatalf("%s: answer %+v from %s", method, rows, file)
 		}
 		if got := s.file(); strings.Contains(got, "theme") || !strings.Contains(got, "token: abc") {

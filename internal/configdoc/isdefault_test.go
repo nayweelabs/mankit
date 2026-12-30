@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-// A key is set by you only when the file holds it with a value that differs from the default of the file's version: its history entry for that version, else the schema's; a key the schema does not name compares with the app's own default (D1113).
-func TestSetByYouComparesWithTheVersionsDefault(t *testing.T) {
+// A key reads as default unless the file holds it with a value that differs from the default of the file's version: its history entry for that version, else the schema's; a key the schema does not name compares with the app's own default (D1113, D1135).
+func TestIsDefaultComparesWithTheVersionsDefault(t *testing.T) {
 	root := acme(t)
 	for _, c := range []struct {
 		name, text, key, own string
-		want                 bool
+		setByYou             bool // the flip of IsDefault
 	}{
 		{"the oldest file at its old default", resource("", "  size: small\n"), "size", "", false},
 		{"the oldest file at today's default", resource("", "  size: large\n"), "size", "", true},
@@ -26,9 +26,9 @@ func TestSetByYouComparesWithTheVersionsDefault(t *testing.T) {
 		{"a key the schema does not name, at the app's default", resource("2.44.1", "  colour: blue\n"), "colour", "blue", false},
 		{"a key the schema does not name, changed", resource("2.44.1", "  colour: red\n"), "colour", "blue", true},
 	} {
-		got, err := SetByYou(root, "acme", docOf(t, c.text), strings.Split(c.key, "."), c.own)
-		if err != nil || got != c.want {
-			t.Errorf("%s: set by you %v, %v; want %v", c.name, got, err, c.want)
+		got, err := IsDefault(root, "acme", docOf(t, c.text), strings.Split(c.key, "."), c.own)
+		if err != nil || got != !c.setByYou {
+			t.Errorf("%s: is default %v, %v; want %v", c.name, got, err, !c.setByYou)
 		}
 	}
 }

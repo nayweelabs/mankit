@@ -6,10 +6,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// SetByYou reports whether the config doc of the app id, a document node (nil for no file), read with the schema at root ("" is MankitSchema), holds the key at path with a value that differs from the default of the file's version (D1113): the one compare of "set by you", which config list, the values route and config migrate's Kept all ask.
+// IsDefault reports whether the key at path of the config doc of the app id, a document node (nil for no file), read with the schema at root ("" is MankitSchema), reads as its default: the doc does not hold it, holds it empty, or holds the default of the file's version (D1113, D1135).
+// It is the flip of "set by you", the one compare that config list, the values route (isDefault) and config migrate's Kept (setByYou) all ask.
 // That default is the key's x-nw-default-history entry for the file's metadata.contracts (was, D884, D895), else the schema's today; own, the key's default as the app gives it, such as settings.Key.Default, stands in when the schema gives none, such as for an app's key mankit's schema does not name.
-// A value equal to that default reads as default, even when a full write put it there (G-CODE-9); a key the file does not hold, or holds empty, is never set by you.
-func SetByYou(root, id string, doc *yaml.Node, path []string, own string) (bool, error) {
+// A value equal to that default reads as default, even when a full write put it there (G-CODE-9).
+func IsDefault(root, id string, doc *yaml.Node, path []string, own string) (bool, error) {
 	s, err := schemaOf(root)
 	if err != nil {
 		return false, err
@@ -20,10 +21,11 @@ func SetByYou(root, id string, doc *yaml.Node, path []string, own string) (bool,
 	if err != nil {
 		return false, err
 	}
-	return s.setByYou(id, r, path, own)
+	mine, err := s.setByYou(id, r, path, own)
+	return !mine, err
 }
 
-// setByYou is SetByYou on r, read already, for a caller that holds s.mu, such as Plan.
+// setByYou is the flip of IsDefault on r, read already, for a caller that holds s.mu, such as Plan: the file holds the key at another value than its version's default.
 func (s *schema) setByYou(id string, r reading, path []string, own string) (bool, error) {
 	v, set := valueIn(r.spec, path)
 	if !set || v == "" {

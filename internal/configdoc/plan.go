@@ -20,9 +20,9 @@ type Moves struct {
 	Newer bool
 	// Unstamped is true when the file names no metadata.contracts and its schema takes one: it is read as the oldest, so it is behind even with nothing else to move, and migrate stamps it (From "", the report's "none").
 	Unstamped bool
-	// Defaults is each key the file never sets whose default changed since From, and each it holds at that old default, as it is not set by you (SetByYou, D1113): migrate asks whether to keep the old one (D884, D890).
+	// Defaults is each key the file never sets whose default changed since From, and each it holds at that old default, as it is not set by you (not IsDefault, D1113): migrate asks whether to keep the old one (D884, D890).
 	Defaults []Changed
-	// Kept is each key set by you (SetByYou: its value differs from its default in From) whose default changed since From: migrate never touches it, and its report lists it as "Kept, you set them" (D901, D1113).
+	// Kept is each key set by you (not IsDefault: its value differs from its default in From) whose default changed since From: migrate never touches it, and its report lists it as "Kept, you set them" (D901, D1113).
 	Kept []Kept
 	// Asked is each key the file sets whose value a new major's upgrade step would change: migrate asks, the step's suggestion preselected (D904).
 	Asked []Ask
