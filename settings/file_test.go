@@ -593,7 +593,7 @@ const newerFile = "apiVersion: naywee/app/config/v1\nkind: Config\nmetadata:\n  
 func TestAWholeWriteWritesNothingToANewerFile(t *testing.T) {
 	path := configAt(t, newerFile)
 	err := door(path).Write(context.Background(), []byte("theme: dracula\n"), settings.AnyVersion)
-	if !problem.Is(err, problem.TypeRefused) || !strings.Contains(err.Error(), "newer release") {
+	if !problem.Is(err, problem.TypeRefused) || !strings.Contains(err.Error(), "your settings were moved by a newer") {
 		t.Fatalf("write = %v, want refused as newer", err)
 	}
 	if got := content(t, path); got != newerFile {

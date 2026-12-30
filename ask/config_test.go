@@ -133,7 +133,7 @@ func TestSetAllWritesNothingToANewerFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(newer), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ask.SetAll(path, []ask.Pick{{Type: ask.Delete, Style: ask.Never}}); err == nil || !strings.Contains(err.Error(), "newer release") {
+	if err := ask.SetAll(path, []ask.Pick{{Type: ask.Delete, Style: ask.Never}}); err == nil || !strings.Contains(err.Error(), "your settings were moved by a newer") {
 		t.Fatalf("SetAll = %v, want refused as newer", err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != newer {

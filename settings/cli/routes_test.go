@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/ask"
@@ -601,4 +603,70 @@ func inForm(t *testing.T, bare string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// GET /api/config/check answers what `config check -o json` answers (contracts mankit/v5 and mankit/v7 config-check), each secret Hidden as check hides it, and writes nothing;
+// a file a newer release moved is refused, 400, in the sentence the CLI gives, naming the app by the folder's product ID.
+func TestGetCheckAnswersTheConfigCheck(t *testing.T) {
+	for _, on := range []struct{ mankit, envelope string }{{"v5", "v3"}, {"v7", "v4"}} {
+		t.Run(on.mankit, func(t *testing.T) {
+			s := newSite(t)
+			s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: on.envelope, Mankit: on.mankit}}
+			cli.PlanAs(t, configdoc.Moves{From: "2.43.1", To: "2.45.0",
+				Defaults: []configdoc.Changed{{Key: "serve.port", Old: json.Number("5173"), New: json.Number("5174")}},
+				Renames: []configdoc.Rename{
+					{Key: "token", By: "sync.token", Value: "tok-invented-x1", ByValue: "tok-invented-x2", Conflict: true},
+					{Key: "hook.password", By: "hook.secret", Value: "pw-invented-x3"},
+				},
+			})
+			rec := call(t, s.server(nil), http.MethodGet, cli.CheckPath, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+			}
+			schema := "mankit/" + on.mankit + "/config-check.schema.json"
+			if err := contracts.Validate(schema, rec.Body.Bytes()); err != nil {
+				t.Fatalf("not a %s ConfigCheck: %v\n%s", schema, err, rec.Body)
+			}
+			if body := rec.Body.String(); strings.Contains(body, "invented") {
+				t.Fatalf("a secret shows:\n%s", body)
+			}
+			var got struct {
+				Kind string
+				Data json.RawMessage
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Kind != cli.CheckKind {
+				t.Fatalf("not a ConfigCheck: %v\n%s", err, rec.Body)
+			}
+
+			root := &cobra.Command{Use: "app"}
+			cli.AddTo(root, serve.App{ID: "app", Version: "1.0.0", Contracts: s.contracts}, s.door.Keys, func() string { return s.path })
+			out, err := run(t, root, "config", "check", "-o", "json")
+			if err != nil {
+				t.Fatalf("config check: %v\n%s", err, out)
+			}
+			var cliAnswer struct{ Data json.RawMessage }
+			if err := json.Unmarshal([]byte(out), &cliAnswer); err != nil {
+				t.Fatal(err)
+			}
+			if string(got.Data) != string(cliAnswer.Data) {
+				t.Fatalf("GET answers\n%s\nconfig check -o json answers\n%s", got.Data, cliAnswer.Data)
+			}
+			if s.file() != original {
+				t.Fatalf("check wrote %q", s.file())
+			}
+		})
+	}
+
+	s := newSite(t)
+	newer := "apiVersion: naywee/app/config/v1\nkind: Config\nmetadata:\n  id: app\n  contracts: 99.0.0\nspec:\n  theme: nord\n"
+	if err := os.WriteFile(s.path, []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := onV2(t, call(t, s.server(nil), http.MethodGet, cli.CheckPath, ""), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || !strings.HasPrefix(p.Detail, "your settings were moved by a newer app (contracts 99.0.0;") || !strings.HasSuffix(p.Detail, "update the app first; nothing was changed") {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != newer {
+		t.Fatalf("check wrote %q", s.file())
+	}
 }

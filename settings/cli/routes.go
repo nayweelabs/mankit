@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
@@ -21,11 +22,15 @@ const ConfigPath = "/api/config"
 // ValuesPath is the values in use of the app's keys over HTTP, the read-only part of Settings that says where each came from.
 const ValuesPath = ConfigPath + "/values"
 
+// CheckPath is what config migrate would do to the app's config.yaml over HTTP, the answer `config check -o json` gives.
+const CheckPath = ConfigPath + "/check"
+
 // Routes are the config door on the app's server, which every app adds to its Site's routes with its settings.Door:
 // GET ConfigPath answers ConfigFile, the file's text with each secret Hidden and its version; PUT ConfigPath takes {"text", "version"} and writes the text, whole, through the door's Write, the one the app's `config apply` takes too, and answers ConfigFile again.
 // A PUT is checked before it is asked: one the door refuses (not a config it takes, the app's check, a Hidden with no value to keep) is answered 400 at its line, one sent on a file that changed since it was read 409 with reason changed, so a page offers to reload, and one that fails otherwise with its failure; none is asked, and nothing is written.
 // Every other PUT asks, as a change to the system itself: serve asks it whatever the user's styles say, even never, and never remembers the answer, because the config holds those styles itself. It is Gated, so an app whose Styles say Never still has it asked.
 // A request answered without a question writes nothing, refused with reason changed when it would now go through.
+// GET CheckPath answers CheckKind, the Check `config check -o json` answers (contracts mankit/v5 and mankit/v7 config-check), for the app the config's folder names (configdoc.IDOf), each of the door's secret Keys and each secret-looking name Hidden; it writes nothing, and a file a newer release moved is refused as the CLI refuses it.
 // GET ValuesPath answers ListKind as `config list` does in the app's mankit set (contracts mankit/v5 config-list, mankit/v6 with each row's group): each of the door's Keys with its value, its source and its default, a secret's value left out; the variables read are those of the app the config's folder names (settings.Door.Values), and no flag shows, as the server's own flags are not the config's.
 func Routes(d settings.Door) []serve.Route {
 	fallback := ask.Action{Type: ask.Settings, What: "replace this app's config.yaml with the text sent", Name: "config.yaml"}
@@ -45,6 +50,18 @@ func Routes(d settings.Door) []serve.Route {
 				return
 			}
 			serve.Write(w, r, http.StatusOK, ListKind, List{File: path, Rows: rows})
+		}},
+		{Pattern: http.MethodGet + " " + CheckPath, Handler: func(w http.ResponseWriter, r *http.Request) {
+			path := ""
+			if d.Path != nil {
+				path = d.Path()
+			}
+			c, err := checked(d, configdoc.IDOf(path), secrets(d.Keys))
+			if err != nil {
+				serve.WriteError(w, r, status(err), err)
+				return
+			}
+			serve.Write(w, r, http.StatusOK, CheckKind, c)
 		}},
 		{
 			Pattern: http.MethodPut + " " + ConfigPath,

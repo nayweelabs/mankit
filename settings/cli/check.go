@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.naywee.com/mankit/v5/internal/configdoc"
-	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings"
@@ -83,25 +82,37 @@ func checkConfig(a serve.App, keys []settings.Key, d settings.Door, short string
 		if err := out.Check(); err != nil {
 			return err
 		}
-		p := d.Path()
-		if p == "" {
-			return settings.ErrNoConfigDir
-		}
-		doc, err := settings.Doc(p)
+		check, err := checked(d, a.ID, secrets(keys, d.Keys))
 		if err != nil {
 			return err
 		}
-		m, err := plan(d.Schema, a.ID, doc)
-		if err != nil {
-			return fmt.Errorf("%s: %w", p, err)
-		}
-		app := cmd.Root().Name()
-		if m.Newer {
-			return problem.FailAt(problem.TypeRefused, "", p, fmt.Sprintf("your settings were moved by a newer %s (contracts %s; this one has %s): update the app first; nothing was changed", app, m.From, m.To))
-		}
-		return printCheck(cmd.OutOrStdout(), out, app, checkOf(p, m, secrets(keys, d.Keys)))
+		return printCheck(cmd.OutOrStdout(), out, cmd.Root().Name(), check)
 	}
 	return c
+}
+
+// checked is the Check of d's config.yaml, the one answer `config check` prints and GET CheckPath gives: the migrate plan for the app with product ID id, each value secret names shown settings.Hidden; it writes nothing.
+// A file a newer release moved is refused as every writer refuses it (configdoc.NewerFile).
+func checked(d settings.Door, id string, secret func(string) bool) (Check, error) {
+	p := ""
+	if d.Path != nil {
+		p = d.Path()
+	}
+	if p == "" {
+		return Check{}, settings.ErrNoConfigDir
+	}
+	doc, err := settings.Doc(p)
+	if err != nil {
+		return Check{}, err
+	}
+	m, err := plan(d.Schema, id, doc)
+	if err != nil {
+		return Check{}, fmt.Errorf("%s: %w", p, err)
+	}
+	if m.Newer {
+		return Check{}, configdoc.NewerFile(p, m.From, m.To)
+	}
+	return checkOf(p, m, secret), nil
 }
 
 // secrets reports whether a key, by its dotted name, is shown Hidden: a Secret key of the app's, or one named like a secret, as `config list` hides it.

@@ -80,7 +80,7 @@ func TestConfigCheckRefusesANewerFile(t *testing.T) {
 	before, _ := os.ReadFile(path)
 	out, err := run(t, app(path), "config", "check")
 	var p *problem.Problem
-	if err == nil || !errors.As(err, &p) || p.Type != problem.TypeRefused || !strings.Contains(err.Error(), "your settings were moved by a newer app") || !strings.Contains(err.Error(), "update the app first") {
+	if err == nil || !errors.As(err, &p) || p.Type != problem.TypeRefused || !strings.Contains(err.Error(), "your settings were moved by a newer app (contracts 99.0.0;") || !strings.Contains(err.Error(), "update the app first") {
 		t.Fatalf("%q, %v", out, err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {

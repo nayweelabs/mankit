@@ -514,3 +514,51 @@ func TestMigrateOfNoFileWritesNothing(t *testing.T) {
 		t.Errorf("reports %+v, %v; want none", list, err)
 	}
 }
+
+// migrateChoice gives the question config migrate asks next of the file, from its plan: a changed default's four options, then a rename Conflict's two, take-new and new-key suggested;
+// it asks nothing when there is no question: no file, a file up to date, only moves that ask nothing, a file newer than the app, a build that names no contracts release.
+func TestMigrateChoiceIsTheNextQuestion(t *testing.T) {
+	text := "theme: nord\n"
+	d := func(path string) settings.Door {
+		return settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	}
+	choice := func(path string, m configdoc.Moves) (ask.Choice, bool) {
+		t.Helper()
+		return migrateChoice(d(path), migrateApp.ID, secrets(migrateKeys, nil), func(*yaml.Node) (configdoc.Moves, error) { return m, nil })(nil)
+	}
+	options := func(c ask.Choice) []string {
+		var ids []string
+		for _, o := range c.Options {
+			ids = append(ids, o.ID)
+		}
+		return ids
+	}
+
+	conflict := configdoc.Rename{Key: "relay.code", By: "relay.key", Value: "code-invented-1", ByValue: "code-invented-2", Conflict: true}
+	path := configAt(t, text)
+	c, asks := choice(path, configdoc.Moves{From: "2.43.0", To: "2.44.0", Defaults: []configdoc.Changed{toastTime, queueWait}, Renames: []configdoc.Rename{conflict}})
+	if !asks || c.Key != toastTime.Key || c.Suggested != takeNew || strings.Join(options(c), " ") != "keep-old take-new keep-old-all take-new-all" || c.Action.Type != ask.Settings {
+		t.Fatalf("a changed default: %+v, %v", c, asks)
+	}
+	c, asks = choice(path, configdoc.Moves{From: "2.43.0", To: "2.44.0", Renames: []configdoc.Rename{conflict}})
+	if !asks || c.Key != conflict.By || c.Suggested != newKey || strings.Join(options(c), " ") != "old-key new-key" || strings.Contains(c.Options[0].Label+c.Options[1].Label, "invented") {
+		t.Fatalf("a rename Conflict, its secret values hidden: %+v, %v", c, asks)
+	}
+
+	for name, m := range map[string]configdoc.Moves{
+		"up to date":   {From: "2.44.0", To: "2.44.0"},
+		"silent moves": {From: "2.43.0", To: "2.44.0", Renames: []configdoc.Rename{{Key: "relay.host", By: "relay.addr", Value: "example.invalid"}}, Removals: []configdoc.Removed{{Key: "queue.depth", By: "queue.wait", In: "config/v2", Value: 4}}},
+		"newer":        {From: "9.0.0", To: "2.44.0", Newer: true},
+		"no release":   {Defaults: []configdoc.Changed{toastTime}},
+	} {
+		if c, asks := choice(path, m); asks {
+			t.Errorf("%s: asks %+v", name, c)
+		}
+	}
+	if c, asks := choice(filepath.Join(t.TempDir(), migrateApp.ID, "config.yaml"), configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}); asks {
+		t.Errorf("no file: asks %+v", c)
+	}
+	if file(t, path) != text {
+		t.Fatalf("migrateChoice wrote %q", file(t, path))
+	}
+}

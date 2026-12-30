@@ -26,14 +26,19 @@ func (m Moves) Refusal(path string) error {
 		return problem.FailAt(problem.TypeRefused, "", path, "this build names no contracts release, so it cannot migrate; use a released build")
 	}
 	if m.Newer {
-		return newerFile(path, m.From, m.To)
+		return NewerFile(path, m.From, m.To)
 	}
 	return nil
 }
 
-// newerFile is the refusal of a write to path, a config.yaml written by a newer release of the app (contracts file; this build has app): the one line Unchanged and migrate both give.
-func newerFile(path, file, app string) error {
-	return problem.FailAt(problem.TypeRefused, "", path, fmt.Sprintf("%s was written by a newer release of the app (contracts %s; this one has %s), so nothing is written to it: update the app first", path, file, app))
+// NewerFile is the refusal of path, a config.yaml written by a newer release of its app (contracts file; this build has app): the one line Unchanged, migrate and config check give, on the CLI and over HTTP alike.
+// It names the app by the product ID its folder names (IDOf), "the app" when the folder names none.
+func NewerFile(path, file, app string) error {
+	name := IDOf(path)
+	if name == "" {
+		name = "the app"
+	}
+	return problem.FailAt(problem.TypeRefused, "", path, fmt.Sprintf("your settings were moved by a newer %s (contracts %s; this one has %s): update the app first; nothing was changed", name, file, app))
 }
 
 // Migrated is text, the config.yaml at path, moved as m plans with a's answers, for config migrate to write once: each kept old default written as a set value, each renamed key moved to its By with its value (a Conflict's value as a says) and dropped,

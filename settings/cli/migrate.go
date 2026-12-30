@@ -3,9 +3,12 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,35 +73,22 @@ func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, _ string) 
 // The questions are the asking (M5): silent renames and removals write without one, and the report lists them.
 // With no terminal, a run writes the answers it was given and then refuses with the next question (M7), so each run answers one more; a run given no answer writes nothing.
 func migrate(cmd *cobra.Command, a serve.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) error {
-	path := d.Path()
-	if path == "" {
-		return settings.ErrNoConfigDir
-	}
-	out := cmd.OutOrStdout()
-	before, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	choose := func(c ask.Choice) (string, error) { return ask.Choose(cmd, c) }
+	yes := cmd.Flag("yes").Value.String() == "true" // as ask.Choose reads it, so a --yes the app has already counts
+	return migrating(cmd.Context(), cmd.OutOrStdout(), choose, yes, a, d, secret, stamp, plan)
+}
+
+// migrating is migrate on any door, the one loop the CLI and HTTP run: choose answers each question (ask.Choose, or the option a request picked), yes is a --yes or a program's yes in one call, and out takes what the run prints.
+func migrating(ctx context.Context, out io.Writer, choose func(ask.Choice) (string, error), yes bool, a serve.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) error {
+	path, before, m, done, err := planned(d, plan)
+	if err != nil {
 		return err
 	}
-	if len(bytes.TrimSpace(before)) == 0 {
-		fmt.Fprintln(out, UpToDate) // no file, or an empty one, reads today's defaults
-		return nil
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(before, &doc); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	m, err := plan(&doc)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	if err := m.Refusal(path); err != nil {
-		return err // before UpToDate: a build with no release cannot tell whether the file is up to date
-	}
-	if m.UpToDate() {
+	if done {
 		fmt.Fprintln(out, UpToDate)
 		return nil
 	}
-	answers, r, next := answer(cmd, a, secret, m)
+	answers, r, next := answer(choose, yes, a.ID, secret, m)
 	var asked *ask.Asked
 	if next != nil && (!errors.As(next, &asked) || len(answers.Keep)+len(answers.OldKey) == 0) {
 		return next
@@ -116,7 +106,7 @@ func migrate(cmd *cobra.Command, a serve.App, d settings.Door, secret func(strin
 	if err != nil {
 		return err
 	}
-	folder, err := report.Write(cmd.Context(), store.App{ID: a.ID, Command: a.Command, Version: a.Version}, r, before)
+	folder, err := report.Write(ctx, store.App{ID: a.ID, Command: a.Command, Version: a.Version}, r, before)
 	if err != nil {
 		return errors.Join(fmt.Errorf("%s was migrated, but its report was not kept: %w", path, err), next) // next, a partial run's question, is kept
 	}
@@ -127,12 +117,55 @@ func migrate(cmd *cobra.Command, a serve.App, d settings.Door, secret func(strin
 	return next
 }
 
-// answer asks m's questions, one key at a time, and gives the answers and the report of what migrate does with them: a person's answer, "for all" too, in Defaults or Moved; a --yes pick in ChangedForYou (M4); a removal in ChangedForYou, with what takes its place and in which major; each Kept key in SetByYou (M8).
+// planned is d's config.yaml as migrate finds it, the text before and plan's Moves of it; done is set when there is nothing to ask or write: no file, an empty one, or a file up to date. A file the plan refuses is refused (Moves.Refusal).
+func planned(d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) (path string, before []byte, m configdoc.Moves, done bool, err error) {
+	path = d.Path()
+	if path == "" {
+		return "", nil, m, false, settings.ErrNoConfigDir
+	}
+	before, err = os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return path, nil, m, false, err
+	}
+	if len(bytes.TrimSpace(before)) == 0 {
+		return path, before, m, true, nil // no file, or an empty one, reads today's defaults
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(before, &doc); err != nil {
+		return path, before, m, false, fmt.Errorf("%s: %w", path, err)
+	}
+	if m, err = plan(&doc); err != nil {
+		return path, before, m, false, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := m.Refusal(path); err != nil {
+		return path, before, m, false, err // before UpToDate: a build with no release cannot tell whether the file is up to date
+	}
+	return path, before, m, m.UpToDate(), nil
+}
+
+// migrateChoice is the Route.ChoiceFor of a POST of config migrate on d's file, for the app with product ID id: the next question migrate asks of it, from the same plan and the same questions (answer), as the page answers one question a POST and each run answers one more (M7).
+// asks is false when there is none: no file, nothing to do, a file the plan refuses, or only moves that ask nothing (M5).
+func migrateChoice(d settings.Door, id string, secret func(string) bool, plan func(*yaml.Node) (configdoc.Moves, error)) func(*http.Request) (ask.Choice, bool) {
+	return func(*http.Request) (ask.Choice, bool) {
+		_, _, m, done, err := planned(d, plan)
+		if err != nil || done {
+			return ask.Choice{}, false
+		}
+		var next ask.Choice
+		asks := false
+		answer(func(c ask.Choice) (string, error) {
+			next, asks = c, true
+			return "", errors.New("the first question is the one asked") // ends answer at it
+		}, false, id, secret, m)
+		return next, asks
+	}
+}
+
+// answer asks m's questions through choose, one key at a time, yes set when each takes its suggested option, and gives the answers and the report of what migrate does with them: a person's answer, "for all" too, in Defaults or Moved; a --yes pick in ChangedForYou (M4); a removal in ChangedForYou, with what takes its place and in which major; each Kept key in SetByYou (M8).
 // A question with no answer yet (*ask.Asked, M7) ends the asking: the answers so far are given with it, and the report holds only them, as only they are written.
-func answer(cmd *cobra.Command, a serve.App, secret func(string) bool, m configdoc.Moves) (configdoc.Answers, report.Report, error) {
-	yes := cmd.Flag("yes").Value.String() == "true" // as ask.Choose reads it, so a --yes the app has already counts
+func answer(choose func(ask.Choice) (string, error), yes bool, id string, secret func(string) bool, m configdoc.Moves) (configdoc.Answers, report.Report, error) {
 	answers := configdoc.Answers{Keep: map[string]bool{}, OldKey: map[string]bool{}}
-	r := report.Report{App: a.ID, From: m.From, To: m.To}
+	r := report.Report{App: id, From: m.From, To: m.To}
 	shown := func(hide bool, v any) string {
 		if hide {
 			return settings.Hidden
@@ -148,7 +181,7 @@ func answer(cmd *cobra.Command, a serve.App, secret func(string) bool, m configd
 		old, now := shown(secret(c.Key), c.Old), shown(secret(c.Key), c.New)
 		pick := all
 		if pick == "" {
-			id, err := ask.Choose(cmd, ask.Choice{
+			id, err := choose(ask.Choice{
 				Action:    ask.Action{Type: ask.Settings, What: fmt.Sprintf("%s: its default changed from %s to %s", c.Key, old, now)},
 				Key:       c.Key,
 				Options:   []ask.Option{{ID: keepOld, Label: "Keep old"}, {ID: takeNew, Label: "Take new"}, {ID: keepOldAll, Label: "Keep old for all"}, {ID: takeNewAll, Label: "Take new for all"}},
@@ -179,7 +212,7 @@ func answer(cmd *cobra.Command, a serve.App, secret func(string) bool, m configd
 			continue
 		}
 		byValue := shown(hide, n.ByValue)
-		id, err := ask.Choose(cmd, ask.Choice{
+		id, err := choose(ask.Choice{
 			Action:    ask.Action{Type: ask.Settings, What: fmt.Sprintf("%s is now %s, and the file sets both to other values", n.Key, n.By)},
 			Key:       n.By,
 			Options:   []ask.Option{{ID: oldKey, Label: fmt.Sprintf("Keep %s: %s", n.Key, value)}, {ID: newKey, Label: fmt.Sprintf("Keep %s: %s", n.By, byValue)}},

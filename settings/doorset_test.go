@@ -100,7 +100,7 @@ func TestTheDoorsSetWritesNothingToANewerFile(t *testing.T) {
 	const newer = "apiVersion: naywee/example/config/v1\nkind: Config\nmetadata:\n  id: example\n  contracts: 99.0.0\nspec:\n  theme: nord\n"
 	path := inExample(t, newer)
 	err := settings.Door{Path: func() string { return path }}.Set(settings.Keys("example"), "background", "dark")
-	if !problem.Is(err, problem.TypeRefused) || !strings.Contains(err.Error(), "newer release") {
+	if !problem.Is(err, problem.TypeRefused) || !strings.Contains(err.Error(), "your settings were moved by a newer") {
 		t.Errorf("set = %v, want refused as newer", err)
 	}
 	if got := text(t, path); got != newer {
