@@ -92,8 +92,8 @@ func lines(t *testing.T, out *bytes.Buffer) []record {
 func TestAnUnknownMeaningFallsBackToWarning(t *testing.T) {
 	n, out := shop(nil)
 	s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
-	if s.Meaning != "blabla" || s.Kind != noticehub.KindStandard || s.Place != "bottom-right" || s.Time != "" {
-		t.Fatalf("shown as %+v, want the sender's meaning with warning's display", s)
+	if s.Meaning != "blabla" || s.ShownAs != noticehub.Warning || s.Kind != noticehub.KindStandard || s.Place != "bottom-right" || s.Time != "" {
+		t.Fatalf("shown as %+v, want the sender's meaning shown as warning", s)
 	}
 	r := lines(t, out)[0]
 	if r.SeverityText != "WARN" || r.Body != "no mapping for 'blabla' from rule tell-when-blocked, shown as warning" {
@@ -159,11 +159,21 @@ func TestShowGivesNoMeaningAndAQuestionTheQuestionFallback(t *testing.T) {
 func TestAMeaningMappedToNoKindFallsBackAsAnUnknownOne(t *testing.T) {
 	n, out := shop(map[string]string{noticehub.ShowKey(noticehub.Success): "popup", noticehub.FallbackKey: noticehub.Info})
 	s := show(t, n, noticehub.Note{Text: "Card 12 moved", Meaning: noticehub.Success})
-	if s.Kind != noticehub.KindToast || s.Time != "10s" {
+	if s.ShownAs != noticehub.Info || s.Kind != noticehub.KindToast || s.Time != "10s" {
 		t.Fatalf("shown as %+v, want info's display, the fallback's", s)
 	}
 	if r := lines(t, out)[0]; r.Body != "no mapping for 'success' from rule tell-when-blocked, shown as info" {
 		t.Fatalf("log line %q", r.Body)
+	}
+	// When the fallback meaning and the default map to no kind either, the display is standard and shownAs still names the meaning, never the kind.
+	n, out = shop(map[string]string{noticehub.ShowKey(noticehub.Success): "popup", noticehub.FallbackKey: noticehub.Info,
+		noticehub.ShowKey(noticehub.Info): "popup", noticehub.ShowKey(noticehub.Warning): "popup"})
+	s = show(t, n, noticehub.Note{Text: "Card 12 moved", Meaning: noticehub.Success})
+	if s.ShownAs != noticehub.Info || s.Kind != noticehub.KindStandard {
+		t.Fatalf("shown as %+v, want shownAs info with the standard display", s)
+	}
+	if recs := lines(t, out); len(recs) != 2 || recs[1].Body != "no mapping for 'success' from rule tell-when-blocked, shown as standard" {
+		t.Fatalf("lines %+v", recs)
 	}
 }
 
@@ -658,31 +668,82 @@ func TestAnUndoWithNoTextIsShownNowhere(t *testing.T) {
 	}
 }
 
-func TestUndoIsNeverTheFallback(t *testing.T) {
+func TestAnUndoFallbackIsReadAsWarning(t *testing.T) {
+	const why = "; notify.as.fallback is 'undo', which is the offer to undo and never a fallback"
 	k, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
-	if err := k.Check(k, noticehub.MeaningUndo); err == nil {
-		t.Fatal("notify.as.fallback: undo taken")
+	if err := k.Check(k, noticehub.MeaningUndo); err != nil {
+		t.Fatalf("notify.as.fallback: undo refused: %v", err)
 	}
-	// Were it in effect all the same, a note with no meaning or an unmapped one takes the default fallback, never the Undo's display.
-	set := map[string]string{noticehub.FallbackKey: noticehub.MeaningUndo, noticehub.ShowKey(noticehub.MeaningUndo): noticehub.KindToast, noticehub.UndoPlaceKey: "top-center"}
-	for _, meaning := range []string{"", "blabla"} {
-		n, out := shop(set)
-		s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: meaning})
-		if s.Meaning == noticehub.MeaningUndo || s.Kind != noticehub.KindStandard || s.Place != "bottom-right" {
-			t.Errorf("%q: shown as %+v, want warning's display", meaning, s)
-		}
-		if meaning == "" {
-			if recs := lines(t, out); len(recs) != 1 || recs[0].Body != "Card 12 is blocked" {
-				t.Errorf("no meaning: logged %+v, want the one line and no fallback warn", recs)
-			}
-			continue
-		}
-		if r := lines(t, out)[0]; r.Body != "notify.as.fallback is 'undo', which is no fallback; shown as warning" {
-			t.Errorf("%q: first line %q", meaning, r.Body)
+	if err := noticehub.Check("config.yaml", []byte("notify.as.fallback: undo\nnotify.as.undo.show: toast\n")); err != nil {
+		t.Fatalf("a config.yaml with notify.as.fallback: undo refused: %v", err)
+	}
+	// warning's display, never the Undo's: notify.as.undo.show and notify.arrange.undo.* do not reach an unmapped note.
+	set := map[string]string{noticehub.FallbackKey: noticehub.MeaningUndo, noticehub.ShowKey(noticehub.Warning): noticehub.KindStandard,
+		noticehub.ShowKey(noticehub.MeaningUndo): noticehub.KindToast, noticehub.UndoPlaceKey: "top-center"}
+	n, out := shop(set)
+	for _, text := range []string{"Card 12 is blocked", "Card 14 is blocked"} {
+		s := show(t, n, noticehub.Note{Text: text, Meaning: "blabla"})
+		if s.Meaning != "blabla" || s.ShownAs != noticehub.Warning || s.Kind != noticehub.KindStandard || s.Place != "bottom-right" {
+			t.Errorf("%s: shown as %+v, want blabla shown as warning", text, s)
 		}
 	}
-	if err := noticehub.Check("config.yaml", []byte("notify.as.fallback: undo\nnotify.as.undo.show: toast\n")); err == nil {
-		t.Fatal("a config.yaml with notify.as.fallback: undo taken")
+	// A note with no meaning takes warning as its own, with no shownAs.
+	if s := show(t, n, noticehub.Note{Text: "Card 16 is blocked"}); s.Meaning != noticehub.Warning || s.ShownAs != "" {
+		t.Fatalf("no meaning: shown as %+v, want warning as its own", s)
+	}
+	// Each note is one line under its trace, at warn, that carries the why, with no state between notes.
+	recs := lines(t, out)
+	unmapped := "no mapping for 'blabla' from rule tell-when-blocked, shown as warning" + why
+	want := []string{unmapped, unmapped, "Card 16 is blocked" + why}
+	if len(recs) != len(want) {
+		t.Fatalf("log %+v, want %d lines", recs, len(want))
+	}
+	for i, r := range recs {
+		if r.Body != want[i] || r.SeverityText != "WARN" || r.Attributes[logs.TraceParentKey] != tp {
+			t.Errorf("line %d %s %q (trace %v), want WARN %q under %s", i, r.SeverityText, r.Body, r.Attributes[logs.TraceParentKey], want[i], tp)
+		}
+	}
+	// With warning mapped to no kind as well, the one line says both whys.
+	set[noticehub.ShowKey(noticehub.Warning)] = "popup"
+	n, out = shop(set)
+	if s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: "blabla"}); s.ShownAs != noticehub.Warning || s.Kind != noticehub.KindStandard {
+		t.Fatalf("shown as %+v, want shownAs warning with the standard display", s)
+	}
+	both := "no mapping for 'blabla' from rule tell-when-blocked, shown as standard" + why + "; notify.as.warning.show is 'popup', which is no display kind"
+	if recs := lines(t, out); len(recs) != 1 || recs[0].Body != both || recs[0].SeverityText != "WARN" {
+		t.Fatalf("log %+v, want one WARN line %q", recs, both)
+	}
+}
+
+func TestAnUnmappedWordNamesTheMeaningShown(t *testing.T) {
+	n, out := shop(map[string]string{noticehub.FallbackKey: noticehub.Info})
+	details := &noticehub.Details{Type: "blocked", Detail: "Card 12 waits on card 9"}
+	s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: "reminder", Details: details})
+	if s.ShownAs != noticehub.Info || s.Meaning != "reminder" || s.Kind != noticehub.KindToast || !reflect.DeepEqual(s.Details, details) {
+		t.Fatalf("shown as %+v, want reminder kept with its details, shown as info", s)
+	}
+	if r := lines(t, out)[0]; r.Body != "no mapping for 'reminder' from rule tell-when-blocked, shown as info" {
+		t.Fatalf("log line %q", r.Body)
+	}
+	// A mapped meaning and a note with no meaning do not fall back, so they carry no shownAs.
+	for _, meaning := range []string{noticehub.Warning, ""} {
+		if s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: meaning}); s.ShownAs != "" {
+			t.Errorf("%q: shown as %+v, want no shownAs", meaning, s)
+		}
+	}
+}
+
+func TestAnUnmappedWordIsTheContractsShownAsSample(t *testing.T) {
+	// The data of contracts testdata/good/mankit/v5/notice.shown/an-unmapped-word-names-the-meaning-shown.json, which contracts does not embed.
+	want := `{"text":"Card Login page is blocked","meaning":"reminder","shownAs":"warning","kind":"standard","place":"bottom-right"}`
+	n, _ := shop(nil)
+	e, err := n.Show(context.Background(), sender, noticehub.Note{Text: "Card Login page is blocked", Meaning: "reminder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shownOf(t, e)
+	if string(e.Data) != want {
+		t.Fatalf("data %s, want %s", e.Data, want)
 	}
 }
 
@@ -705,7 +766,8 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		{name: "only the bracket", text: "[warning]", meaning: noticehub.Info, refused: "[warning]"},
 		{name: "spaces in the bracket", text: "[ warning ] x", meaning: noticehub.Info, refused: "[ warning ]"},
 		{name: "after a zero width space", text: "\u200b[warning] x", meaning: noticehub.Info, refused: "[warning]"},
-		{name: "the fallback in effect, standard when nothing maps the fallback", text: "[standard] x", meaning: noticehub.Info, set: map[string]string{noticehub.ShowKey(noticehub.Warning): "nowhere"}, refused: "[standard]"},
+		{name: "the fallback in effect, the setting's word when nothing maps it", text: "[deploy] x", meaning: noticehub.Info, set: map[string]string{noticehub.ShowKey(noticehub.Warning): "nowhere", noticehub.FallbackKey: "deploy"}, refused: "[deploy]"},
+		{name: "a display kind is no meaning", text: "[standard] x", meaning: noticehub.Info},
 		{name: "an empty bracket", text: "[]", meaning: noticehub.Info},
 		{name: "an unclosed bracket", text: "[warning x", meaning: noticehub.Info},
 	} {
