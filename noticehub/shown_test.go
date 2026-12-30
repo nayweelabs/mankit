@@ -477,6 +477,48 @@ func TestAFallbackNoShowKeyMapsIsRefusedAndTheLastGoodKept(t *testing.T) {
 	}
 }
 
+func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
+	fallback, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
+	// Each config: Check's verdict on the file, and the fallback Show takes from the same settings; a word Check takes is the fallback, read as takes, with no line saying it maps to no kind.
+	for _, c := range []struct {
+		set   map[string]string
+		takes string
+		ok    bool
+	}{
+		{map[string]string{noticehub.FallbackKey: noticehub.Question}, noticehub.Question, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Success}, noticehub.Success, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Info}, noticehub.Info, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Warning}, noticehub.Warning, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Error}, noticehub.Error, true},
+		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): noticehub.KindToast}, "harvest", true},
+		{map[string]string{noticehub.FallbackKey: "harvest"}, "harvest", false},
+		{map[string]string{noticehub.FallbackKey: noticehub.MeaningUndo}, noticehub.Warning, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "~"}, noticehub.Question, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): `""`}, noticehub.Question, true},
+		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): "~"}, "harvest", false},
+		{map[string]string{noticehub.FallbackKey: "~"}, fallback.Default, true},
+	} {
+		// The file as written, and the settings an app reads from it, where a null or empty value is unset.
+		var text strings.Builder
+		loaded := map[string]string{}
+		for _, k := range []string{noticehub.FallbackKey, noticehub.ShowKey(noticehub.Question), noticehub.ShowKey("harvest")} {
+			if v, ok := c.set[k]; ok {
+				fmt.Fprintf(&text, "%s: %s\n", k, v)
+				if v != "~" && v != `""` {
+					loaded[k] = v
+				}
+			}
+		}
+		err := noticehub.Check("config.yaml", []byte(text.String()))
+		n, out := shop(loaded)
+		s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
+		taken := s.ShownAs == c.takes && len(lines(t, out)) == 1
+		if (err == nil) != c.ok || taken != c.ok {
+			t.Errorf("%q: Check %v, fallback shown as %+v, want both to say %v", text.String(), err, s, c.ok)
+		}
+	}
+}
+
 func TestTheUndoAfterArrangeTakesItsKindsPlaceAndTheToastTime(t *testing.T) {
 	for _, name := range []string{noticehub.UndoKindKey, noticehub.UndoPlaceKey, noticehub.UndoTimeKey} {
 		if _, ok := settings.Find(noticehub.Keys, name); !ok {
