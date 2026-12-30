@@ -245,22 +245,20 @@ func plannedFor(d settings.Door, id string, plan func(*yaml.Node) (configdoc.Mov
 		return p, err
 	}
 	var done map[string]bool
-	if p.run, done, err = openRun(id, p.before, p.moves); err != nil {
-		return p, err
-	}
+	p.run, done = openRun(id, p.before, p.moves)
 	p.moves = without(p.moves, done)
 	p.done = p.moves.UpToDate()
 	return p, nil
 }
 
 // openRun is app id's open run whose last report's After is before's sum, from m.From to m.To, and the keys its reports answered; "" and none when there is no such run.
-func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bool, error) {
+func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bool) {
 	if id == "" {
-		return "", nil, nil
+		return "", nil
 	}
 	recs, err := report.List(id)
 	if err != nil {
-		return "", nil, err
+		return "", nil // no report folder to list is no open run: migrate goes on, and report.Write fails as R22 says
 	}
 	now, run := sum(before), ""
 	for i := len(recs) - 1; i >= 0 && run == ""; i-- {
@@ -269,7 +267,7 @@ func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bo
 		}
 	}
 	if run == "" {
-		return "", nil, nil
+		return "", nil
 	}
 	done := map[string]bool{}
 	for _, rec := range recs {
@@ -279,7 +277,7 @@ func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bo
 			}
 		}
 	}
-	return run, done, nil
+	return run, done
 }
 
 // without is m less the changed defaults and kept keys named in done.
