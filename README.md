@@ -150,7 +150,9 @@ schema's, or the one its default history gives that version), false when the
 key is not in the file or holds that default, even after a full write put it
 there. `set` still says only that the file holds the key. `config migrate`
 keeps the old value only of a key set by you; a key held at its old default is
-asked about like one never set.
+asked about like one never set. A run answered one question a POST asks each key
+once: its saved reports (report.json, mankit's own file) mark it open until the
+last answer stamps the file, and the next POST skips the keys it answered.
 
 `PUT` or `DELETE /api/config/values/{key}` puts one key back to its default,
 the same as `config set <key> ""`: it asks first, as a change to the system
