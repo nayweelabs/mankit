@@ -306,7 +306,7 @@ func TellContext(ctx context.Context, list *features.List, f Found) error {
 // TellEvent tells the catalog event f as TellContext does, traced by ctx, and answers the event built as a sent one is, and whether it was sent,
 // for a caller that keeps the event it told, such as noticehub's log line. While the feature is off or broken nobody is told, yet the event is answered all the same, with sent false and no error,
 // so the caller keeps one shape. A nil list, or one events was not attached to, tells nobody and builds the event too: f.Type needs only the event names' form, <product>.<thing>.<verb>,
-// the source is /<product>/<product> unless f.Thing or ctx's thing (WithThing) names one, and the event names ctx's actor unless f.Actor names one, as a zero Config says.
+// the source is /<product>/<product> unless f.Thing or ctx's thing (WithThing) names one, and the event names no actor, neither ctx's nor f.Actor's, as a zero Config (Actor false) says.
 func TellEvent(ctx context.Context, list *features.List, f Found) (e Event, sent bool, err error) {
 	b := brokerOf(list)
 	if b == nil {

@@ -48,7 +48,7 @@ var (
 	places   = []string{"center", "top-center", "top-right", "bottom-right", "bottom-left"}
 )
 
-// Keys are the notify settings every app adds to its own, their defaults read from the mankit/v7 schema (configdoc.MankitSchema), their one home; notify.as.<word>.show for a new word is read by its name alone, as no list can hold every word.
+// Keys are the notify settings every app adds to its own, their defaults read from the schema configdoc.MankitSchema names, their one home; notify.as.<word>.show for a new word is read by its name alone, as no list can hold every word.
 // The Undo after Arrange's place and time default to its kind's place and to notify.toast.time, which Undo resolves: the schema names those x-defaults (notify-undo-place-by-kind, notify-undo-time-from-toast) and gives no value.
 var Keys = []settings.Key{
 	showKey(Question),
