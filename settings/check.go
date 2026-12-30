@@ -9,14 +9,15 @@ import (
 )
 
 // CheckText refuses text, a whole config.yaml about to be written at path, in either form, where one of keys holds a value Set would refuse, or more than one value, naming the line; a key the text leaves out or empties takes its default.
+// Its errors open with the line, not path: the door puts the file in the place it names (refusedAt), so a detail never shows the absolute path.
 // An app's config door check (Door.Check) calls it on mankit's keys it uses, such as the queue's, beside ask.LoadText for confirm: and the features store's Check, before it checks its own keys.
 func CheckText(path string, text []byte, keys []Key) error {
-	doc, err := configdoc.Parse(path, text)
+	doc, err := configdoc.Parse(fileOf(path), text)
 	if err != nil {
 		return err
 	}
 	if err := configdoc.CheckSpec(doc.Content[0]); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return err
 	}
 	m := configdoc.Keys(doc.Content[0])
 	if m == nil {
@@ -28,10 +29,10 @@ func CheckText(path string, text []byte, keys []Key) error {
 		switch {
 		case configdoc.Unset(v) || k.ReadOnly:
 		case v.Kind != yaml.ScalarNode:
-			return fmt.Errorf("%s: line %d: %s is not a single value", path, v.Line, k.Name)
+			return fmt.Errorf("line %d: %s is not a single value", v.Line, k.Name)
 		default:
 			if err := check(k, v.Value); err != nil {
-				return fmt.Errorf("%s: line %d: %w", path, v.Line, err)
+				return fmt.Errorf("line %d: %w", v.Line, err)
 			}
 		}
 	}

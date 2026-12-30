@@ -162,6 +162,20 @@ func TestWriteRefusesBadYAMLAtItsLine(t *testing.T) {
 }
 
 // The app's Check sees the text as it would be written, secrets kept; its refusal is answered at the line its message names, or as its own Problem.
+// A value CheckText refuses, as the app's Check gives it, is refused at its line with the bare reason: CheckText names no path, so the page's detail holds no absolute one.
+func TestAWriteCheckTextRefusesNamesNoPath(t *testing.T) {
+	path := configAt(t, withSecret)
+	d := door(path)
+	keys := []settings.Key{{Name: "theme", Values: []string{"nord", "dracula"}}}
+	d.Check = func(path string, text []byte) error { return settings.CheckText(path, text, keys) }
+	f, _ := d.Read()
+	err := d.Write(context.Background(), []byte(strings.Replace(f.Text, "theme: nord", "theme: solar", 1)), f.Version)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Detail != `theme: "solar" is not one of nord, dracula` || len(p.At) != 1 || p.At[0].File != "config.yaml" || p.At[0].Line == 0 || strings.Contains(err.Error(), filepath.Dir(path)) {
+		t.Fatalf("want refused at a line of config.yaml with the bare reason, got %#v (%v)", p, err)
+	}
+}
+
 func TestWriteAsksTheAppsCheck(t *testing.T) {
 	path := configAt(t, withSecret)
 	d := door(path)
