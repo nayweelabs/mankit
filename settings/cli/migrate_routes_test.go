@@ -394,6 +394,34 @@ func TestPostMigrateOfSilentMovesWrites(t *testing.T) {
 	}
 }
 
+// A renamed key's value that the key in its place refuses by its type is never moved: the migrate is refused, 400, at the line the value would take (the old key's) and the new key's path, in the reader's words, pinned here; it writes nothing and keeps no report.
+// The narrow acme takes serve.open as a whole number too, which serve.browser, a name or true or false, refuses.
+func TestPostMigrateOfARenameTheNewTypeRefusesWritesNothing(t *testing.T) {
+	text := acmeText("2.44.0", "  size: small\n  serve:\n    port: 7070\n    open: 3\n")
+	s := acmeSite(t, text)
+	schema, err := os.ReadFile(filepath.Join("..", "..", "internal", "configdoc", "testdata", "acme-config.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wide := strings.Replace(string(schema), `"open": {
+              "type": "boolean",`, `"open": {
+              "type": ["boolean", "integer"],`, 1)
+	if wide == string(schema) {
+		t.Fatal("the test's schema did not change")
+	}
+	if err := configdoc.Register(acmeSchema, []byte(wide)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = configdoc.Register(acmeSchema, schema) })
+	p := onV4(t, fromPage(t, s.server(nil), http.MethodPost, cli.MigratePath, ""), http.StatusBadRequest)
+	if p.Type != problem.TypeRefused || p.Detail != "got number, want boolean or string" || len(p.At) != 1 || p.At[0] != (problem.Place{File: "config.yaml", Line: 10, Path: "/spec/serve/browser"}) {
+		t.Fatalf("problem %#v", p)
+	}
+	if s.file() != text || len(savedReports(t)) != 0 {
+		t.Fatalf("written: %q", s.file())
+	}
+}
+
 // A POST that asked nothing when it came, but whose file has a question by the time its handler runs, writes nothing and keeps no report: refused, 409, reason changed (serve.Unasked, R8).
 func TestPostMigrateOfAQuestionThatCameUpSinceWritesNothing(t *testing.T) {
 	s := acmeSite(t, silentOnly)
