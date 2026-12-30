@@ -511,6 +511,7 @@ func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 		{map[string]string{noticehub.FallbackKey: noticehub.MeaningUndo}, noticehub.Warning, true},
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "~"}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): `""`}, noticehub.Question, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "null"}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): "~"}, "harvest", false},
 		{map[string]string{noticehub.FallbackKey: "~"}, fallback.Default, true},
 	} {
@@ -520,7 +521,7 @@ func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 		for _, k := range []string{noticehub.FallbackKey, noticehub.ShowKey(noticehub.Question), noticehub.ShowKey("harvest")} {
 			if v, ok := c.set[k]; ok {
 				fmt.Fprintf(&text, "%s: %s\n", k, v)
-				if v != "~" && v != `""` {
+				if v != "~" && v != "null" && v != `""` {
 					loaded[k] = v
 				}
 			}
