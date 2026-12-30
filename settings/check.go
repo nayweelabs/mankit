@@ -26,7 +26,7 @@ func CheckText(path string, text []byte, keys []Key) error {
 		v := configdoc.Lookup(m, k.Name)
 		// A ReadOnly key is skipped, not compared with the file on disk: the door sends the whole file, so the key comes back as it was read, and its own command (such as `command edit` for commands) is what checks and changes it.
 		switch {
-		case v == nil || k.ReadOnly || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == ""):
+		case configdoc.Unset(v) || k.ReadOnly:
 		case v.Kind != yaml.ScalarNode:
 			return fmt.Errorf("%s: line %d: %s is not a single value", path, v.Line, k.Name)
 		default:

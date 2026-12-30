@@ -167,7 +167,7 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 			r.Value = v
 		}
 		v := value(doc, k.Name)
-		empty := v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
+		empty := configdoc.Unset(v)
 		switch {
 		case k.ReadOnly:
 			r.Set = !empty
@@ -321,7 +321,7 @@ func written(doc *yaml.Node, key string) bool {
 		return false
 	}
 	v := configwrite.At(configdoc.Keys(doc.Content[0]), key)
-	return v != nil && !(v.Kind == yaml.ScalarNode && (v.Value == "" || v.Tag == "!!null"))
+	return !configdoc.Unset(v)
 }
 
 // atoi is value as a whole number, -1 when it is none.

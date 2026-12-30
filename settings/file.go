@@ -494,7 +494,7 @@ func atLine(n int, detail string) error {
 
 // secretValue is the value node of a set secret: a scalar that is not empty; nil when the key is not set.
 func secretValue(v *yaml.Node) *yaml.Node {
-	if v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "") {
+	if configdoc.Unset(v) {
 		return nil
 	}
 	return v
