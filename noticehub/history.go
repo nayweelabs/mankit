@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,7 +30,8 @@ const (
 var noticeAttr = []byte(`"` + NoticeKey + `":`)
 
 // maxLine is the most bytes of one log line History holds: a longer line is no message it can show, so it is skipped and reading goes on,
-// and Send refuses a page's message whose line would be longer (lineFits), so the bell never logs a message it cannot read back.
+// and Send refuses a page's message whose line would be longer (lineFits). Only a page's message is guarded so: a message the server shows itself (Show, ShowUndo) is logged
+// whatever its length, so a longer one is logged and never read back.
 const maxLine = 4 * 1024 * 1024
 
 // History is every message the app's server showed, newest first, read back from the log at path and the files rotated from it (logs.Files):
@@ -109,20 +111,33 @@ func noticeOf(line []byte, product string) (events.Event, bool) {
 	return *rec.Attributes.Notice, true
 }
 
-// Route is GET Path, the bell's history as a NoticeList, which a page with live events off reads when the bell opens.
+// Route is GET Path, the bell's history as a NoticeList, which a page with live events off reads when the bell opens: RouteLogged with n.Log as its logger.
 // No command names it: a person reads the history on the page, and the log itself on the CLI.
-// A log line over maxLine is skipped, the messages around it still answered, and said in one warning on n.Log per request (none when n.Log is nil).
-// logPath is read on each request, because serve knows its log's path only once it has bound, after the routes are built: serve.Site.Logged hands it over,
-// as in `var logPath string; site.Logged = func(_ *slog.Logger, p string) { logPath = p }; site.Routes = append(site.Routes, n.Route(func() string { return logPath }))`.
+// The serve logger reaches an app only after the routes are built, so an app that gives it to Send gives it to RouteLogged too, with the same log func; see RouteLogged.
 func (n Notices) Route(logPath func() string) serve.Route {
+	return n.RouteLogged(logPath, func() *slog.Logger { return n.Log })
+}
+
+// RouteLogged is Route with its warning logged by the logger log hands over, read on each request as Send reads it; nil, or a nil logger, means n.Log.
+// A log line over maxLine is skipped, the messages around it still answered, and said in one warning per request (none when there is no logger).
+// logPath and log are read on each request, because serve knows its log's path and logger only once it has bound, after the routes are built: serve.Site.Logged hands them over,
+// as in `var log *slog.Logger; var logPath string; site.Logged = func(l *slog.Logger, p string) { log, logPath = l, p }; logged := func() *slog.Logger { return log }`, then
+// `site.Routes = append(site.Routes, n.Send(logged), n.RouteLogged(func() string { return logPath }, logged))`.
+func (n Notices) RouteLogged(logPath func() string, log func() *slog.Logger) serve.Route {
 	return serve.Route{Pattern: http.MethodGet + " " + Path, Handler: func(w http.ResponseWriter, r *http.Request) {
 		list, skipped, err := history(logPath(), n.Product)
 		if err != nil {
 			serve.WriteError(w, r, http.StatusInternalServerError, unreadable(err))
 			return
 		}
-		if skipped > 0 && n.Log != nil {
-			n.Log.WarnContext(r.Context(), fmt.Sprintf("the bell's history skipped %d log lines over %d bytes, which hold no message it can show", skipped, maxLine))
+		l := n.Log
+		if log != nil {
+			if got := log(); got != nil {
+				l = got
+			}
+		}
+		if skipped > 0 && l != nil {
+			l.WarnContext(r.Context(), fmt.Sprintf("the bell's history skipped %d log lines over %d bytes, which hold no message it can show", skipped, maxLine))
 		}
 		serve.Write(w, r, http.StatusOK, Kind, list)
 	}}

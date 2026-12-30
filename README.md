@@ -777,7 +777,7 @@ decides by its type and reason as a reader of an answer does.
 - `serve.Site.Logged`, when set, is called once just before `Started`, with
   the same logger and the path of the file serve logs to, the one the
   server's record names: a detached server's file, named for the address it
-  bound, so the app reads its own log back, such as the bell's history (`Notices.Route`). A
+  bound, so the app reads its own log back, such as the bell's history (`Notices.RouteLogged`). A
   server in the foreground logs to stdout and gets `""`: there is no file, so
   there is nothing to read back. The logger and the path are known only after
   the routes are built, so a route reads them on each request, as the page's
@@ -787,9 +787,10 @@ decides by its type and reason as a reader of an answer does.
   var log *slog.Logger
   var logPath string
   site.Logged = func(l *slog.Logger, p string) { log, logPath = l, p }
+  logged := func() *slog.Logger { return log }
   site.Routes = append(site.Routes,
-      n.Send(func() *slog.Logger { return log }),
-      n.Route(func() string { return logPath }))
+      n.Send(logged),
+      n.RouteLogged(func() string { return logPath }, logged))
   ```
 - A person at a terminal reads each record as one plain line,
   `designer: serving on 127.0.0.1:5174`, warnings and errors marked and a
