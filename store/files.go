@@ -922,7 +922,7 @@ func (f *files) blocked(t *turns, key Key) error {
 		}
 		for _, m := range marks {
 			if key == "" && m.Spec.Folder {
-				return f.refuse(m, "the folder "+f.s.root)
+				return f.refuse(m, "the folder "+disk.Named(f.s.root))
 			}
 			for _, k := range m.Spec.Keys {
 				if key != "" && overlaps(key, k) {
