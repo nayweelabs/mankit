@@ -18,10 +18,10 @@ import (
 func Own(app App, dir string) (*Scope, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be found: %v", dir, err))
+		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be found: %s", disk.Named(dir), disk.Says(err)))
 	}
 	if err := disk.Mine(abs); err != nil {
-		return nil, diskFail(err, "", fmt.Sprintf("the folder %s", abs))
+		return nil, diskFail(err, "", "the folder "+disk.Named(abs))
 	}
 	return open(app, abs, true, func(Key) string { return abs })
 }
@@ -42,12 +42,12 @@ func EditFile(path string, edit func(body []byte, there bool) ([]byte, error)) e
 	}
 	dir, err := filepath.Abs(filepath.Dir(path))
 	if err != nil {
-		return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder of %s cannot be found: %v", path, err))
+		return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder of %s cannot be found: %s", disk.Named(path), disk.Says(err)))
 	}
 	// Called inside a change that holds this folder's turn, such as settings.Set in that change's fn: the write joins that change, made with it or not at all.
 	if x := heldHere(dir); x != nil {
 		if !x.s.private || x.s.root != dir {
-			return problem.FailAt(problem.TypeRefused, "", path, fmt.Sprintf("%s is in a folder whose turn a change of this process holds, so it cannot be written apart from that change; write it through that change's Tx", path))
+			return problem.FailAt(problem.TypeRefused, "", disk.Named(path), fmt.Sprintf("%s is in a folder whose turn a change of this process holds, so it cannot be written apart from that change; write it through that change's Tx", disk.Named(path)))
 		}
 		return editIn(x, key, edit)
 	}

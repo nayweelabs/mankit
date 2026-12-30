@@ -8,7 +8,6 @@ package report
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -179,7 +178,7 @@ func Write(ctx context.Context, app store.App, r Report, before []byte) (string,
 	r.At = r.At.UTC()
 	scope, err := store.Data(app)
 	if err != nil {
-		return "", unkept(err)
+		return "", err
 	}
 	defer scope.Close()
 	var name string
@@ -214,38 +213,13 @@ func Write(ctx context.Context, app store.App, r Report, before []byte) (string,
 		return nil
 	})
 	if err != nil {
-		return "", unkept(err)
+		return "", err
 	}
 	dir, err := home.ProductData(app.ID)
 	if err != nil {
-		return "", unkept(err)
+		return "", err
 	}
 	return filepath.Join(dir, Folder, name), nil
-}
-
-// unkept is err, why Write kept no report, with the data folder's path cut from what it says: a place under it is named relative to it, and the folder itself as "the data folder", so a failure never shows where this user's data is (R14). A Problem keeps its type and reason.
-func unkept(err error) error {
-	root, rerr := home.Data()
-	if rerr != nil || root == "" {
-		return err
-	}
-	relative := func(s string) string {
-		return strings.ReplaceAll(strings.ReplaceAll(s, root+string(filepath.Separator), ""), root, "the data folder")
-	}
-	var p *problem.Problem
-	if !errors.As(err, &p) {
-		return errors.New(relative(err.Error()))
-	}
-	out := *p
-	out.Title, out.Detail = relative(p.Title), relative(p.Detail)
-	if err != error(p) {
-		out.Detail = relative(err.Error()) // what wraps p may name the place too
-	}
-	out.At = slices.Clone(p.At)
-	for i := range out.At {
-		out.At[i].File = relative(out.At[i].File)
-	}
-	return &out
 }
 
 // filled is r with every group a list, never null, so a reader of report.json finds each one.

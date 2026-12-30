@@ -16,6 +16,7 @@ import (
 	"go.naywee.com/contracts/v2"
 
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
@@ -468,6 +469,31 @@ func TestPostMigrateFailureNamesTheFileOnly(t *testing.T) {
 	}
 	if s.file() != text || len(savedReports(t)) != 0 {
 		t.Fatalf("written: %q", s.file())
+	}
+}
+
+// A POST migrate whose report is not kept, as acme's data folder is a link the store refuses, says so on the page without the data folder's path: the store names the folder relative to it (R21).
+func TestPostMigrateWhoseReportIsNotKeptNamesNoDataPath(t *testing.T) {
+	s := acmeSite(t, silentOnly)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root, err := home.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, home.Folder("acme"))); err != nil {
+		t.Fatal(err)
+	}
+	p := onV4(t, fromPage(t, s.server(nil), http.MethodPost, cli.MigratePath, ""), http.StatusInternalServerError)
+	if p.Type != problem.TypeFailed || strings.Contains(p.Title, root) || strings.Contains(p.Detail, root) || !strings.Contains(p.Detail, home.Folder("acme")) {
+		t.Fatalf("problem %#v", p)
+	}
+	for _, at := range p.At {
+		if strings.Contains(at.File, root) {
+			t.Fatalf("place %+v", at)
+		}
 	}
 }
 

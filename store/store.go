@@ -225,7 +225,7 @@ type Scope struct {
 func Served(app App, root string, line func(thing Key) string) (*Scope, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be found: %v", root, err))
+		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be found: %s", disk.Named(root), disk.Says(err)))
 	}
 	return open(app, abs, false, line)
 }
@@ -256,7 +256,7 @@ func ownAt(app App, dir string) (*Scope, error) {
 		tightened = append(tightened, inside...)
 	}
 	if err != nil {
-		return nil, diskFail(err, "", fmt.Sprintf("%s's own folder %s", app.ID, dir))
+		return nil, diskFail(err, "", fmt.Sprintf("%s's own folder %s", app.ID, disk.Named(dir)))
 	}
 	for _, p := range tightened {
 		fmt.Fprintf(logOf(app), "store: %s was open to other users; it is now this user's alone\n", p)
@@ -745,22 +745,22 @@ func unmet(at Key, want Want, there, folder bool, body []byte) error {
 	return problem.FailAt(problem.TypeRefused, ReasonChanged, string(at), fmt.Sprintf("%s holds %s, not %s as the writer read; read it again before trying again", at, now, want))
 }
 
-// diskFail says what the safety core refused, with the store's reason for it; anything else is the disk failing.
+// diskFail says what the safety core refused, with the store's reason for it; anything else is the disk failing. what names its place with disk.Named, and what the system says is told with disk.Says.
 func diskFail(err error, key, what string) error {
 	var p *problem.Problem
 	switch {
 	case errors.As(err, &p):
 		return err
 	case errors.Is(err, disk.ErrLink):
-		return problem.FailAt(problem.TypeRefused, ReasonOutside, key, fmt.Sprintf("%s leads through a link, so it is not read or written: %v", what, err))
+		return problem.FailAt(problem.TypeRefused, ReasonOutside, key, fmt.Sprintf("%s leads through a link, so it is not read or written: %s", what, disk.Says(err)))
 	case errors.Is(err, disk.ErrNotOwned):
-		return problem.FailAt(problem.TypeFailed, ReasonNotOwned, key, fmt.Sprintf("%s is not this user's own, or others can read or write it, so it is not used: %v", what, err))
+		return problem.FailAt(problem.TypeFailed, ReasonNotOwned, key, fmt.Sprintf("%s is not this user's own, or others can read or write it, so it is not used: %s", what, disk.Says(err)))
 	case errors.Is(err, disk.ErrNotFile):
 		return problem.FailAt(problem.TypeRefused, "", key, fmt.Sprintf("%s is not a regular file, so it is not read or written", what))
 	case escapes(err):
 		return problem.FailAt(problem.TypeRefused, ReasonOutside, key, fmt.Sprintf("%s leads out of the scope, so it is not read or written", what))
 	}
-	return problem.FailAt(problem.TypeFailed, "", key, fmt.Sprintf("%s: %v", what, err))
+	return problem.FailAt(problem.TypeFailed, "", key, fmt.Sprintf("%s: %s", what, disk.Says(err)))
 }
 
 // escapes says whether an open folder refused a name for leading out of it.

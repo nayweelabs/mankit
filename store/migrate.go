@@ -10,6 +10,7 @@ import (
 
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/store/internal/disk"
 )
 
 // Migrate copies each named file the app kept before in the system's config folder (<config dir>/<id>/<name>) to home.File(id, name), once per file:
@@ -76,7 +77,7 @@ func copyOnce(from, to, id string) (bool, error) {
 		case err != nil:
 			return err
 		case d.Type()&fs.ModeSymlink != 0:
-			return problem.FailAt(problem.TypeRefused, ReasonOutside, p, fmt.Sprintf("%s is a link, and the store writes no link, so %s is not copied", p, from))
+			return problem.FailAt(problem.TypeRefused, ReasonOutside, disk.Named(p), fmt.Sprintf("%s is a link, and the store writes no link, so %s is not copied", disk.Named(p), disk.Named(from)))
 		case d.IsDir() && p != from && reserved[d.Name()]:
 			return fs.SkipDir // the store's own folder, never copied
 		case d.IsDir():

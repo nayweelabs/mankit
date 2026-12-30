@@ -33,7 +33,7 @@ type files struct {
 func openFiles(s *Scope) (adapter, error) {
 	r, err := os.OpenRoot(s.root)
 	if err != nil {
-		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be opened: %v", s.root, err))
+		return nil, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be opened: %s", disk.Named(s.root), disk.Says(err)))
 	}
 	return &files{s: s, r: r}, nil
 }
@@ -523,7 +523,7 @@ func (f *files) commit(t *turns, ops []op) error {
 			return errors.Join(cause, f.stuck(done[:left], err, journal))
 		}
 		if err := jr.Remove(name); err != nil {
-			return errors.Join(cause, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the change was put back, but its journal %s could not be removed: %v", journal, err)))
+			return errors.Join(cause, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the change was put back, but its journal %s could not be removed: %s", disk.Named(journal), disk.Says(err))))
 		}
 		f.syncJournals(jr, journal)
 		removeMarks(marks, id)
@@ -547,7 +547,7 @@ func (f *files) commit(t *turns, ops []op) error {
 				return undo(err)
 			}
 			if err := disk.Append(jr, name, text); err != nil {
-				return undo(problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the journal %s cannot be written: %v", journal, err)))
+				return undo(problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the journal %s cannot be written: %s", disk.Named(journal), disk.Says(err))))
 			}
 			if err := step(); err != nil {
 				return err
@@ -579,7 +579,7 @@ func (f *files) commit(t *turns, ops []op) error {
 		return undo(err)
 	}
 	if err := jr.Remove(name); err != nil {
-		return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the change was made, but its journal %s could not be removed, so the next run puts it back: %v", journal, err))
+		return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the change was made, but its journal %s could not be removed, so the next run puts it back: %s", disk.Named(journal), disk.Says(err)))
 	}
 	f.syncJournals(jr, journal)
 	if err := step(); err != nil {
@@ -587,7 +587,7 @@ func (f *files) commit(t *turns, ops []op) error {
 	}
 	for _, dir := range marks {
 		if err := os.Remove(markPath(dir, id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the change was made, but its mark %s could not be removed: %v", markPath(dir, id), err))
+			return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the change was made, but its mark %s could not be removed: %s", disk.Named(markPath(dir, id)), disk.Says(err)))
 		}
 		if err := step(); err != nil {
 			return err
@@ -599,10 +599,10 @@ func (f *files) commit(t *turns, ops []op) error {
 // stuck is a change that could not all be put back: its journal and marks stay, so nothing else changes the thing until it is.
 func (f *files) stuck(left []line, err error, journal string) error {
 	if err != nil {
-		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("putting the change back stopped: %v; what was there before is kept in %s", err, journal))
+		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("putting the change back stopped: %s; what was there before is kept in %s", disk.Says(err), disk.Named(journal)))
 	}
 	last := left[len(left)-1].Key
-	return problem.FailAt(problem.TypeFailed, ReasonUnfinished, string(last), fmt.Sprintf("putting the change back stopped at %s, which was changed since, so it and what came before it were left as they are; what was there before is kept in %s", last, journal))
+	return problem.FailAt(problem.TypeFailed, ReasonUnfinished, string(last), fmt.Sprintf("putting the change back stopped at %s, which was changed since, so it and what came before it were left as they are; what was there before is kept in %s", last, disk.Named(journal)))
 }
 
 // readBack checks the disk holds what the lines left, each key where and as the last line touching it leaves it: a folder moved takes what was written inside it along, and what was there under its new name before is gone.
@@ -797,7 +797,7 @@ func (f *files) journals() (string, error) {
 	dir := filepath.Join(data, ".store", hex.EncodeToString(sum[:4]))
 	tightened, err := disk.Private(dir)
 	if err != nil {
-		return "", diskFail(err, "", "the journal folder "+dir)
+		return "", diskFail(err, "", "the journal folder "+disk.Named(dir))
 	}
 	for _, p := range tightened {
 		fmt.Fprintf(f.log(), "store: %s was open to other users; it is now this user's alone\n", p)
@@ -813,7 +813,7 @@ func (f *files) startJournal(id string, lines []byte) (*os.Root, string, error) 
 	}
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, "", diskFail(err, "", "the journal folder "+dir)
+		return nil, "", diskFail(err, "", "the journal folder "+disk.Named(dir))
 	}
 	name := id + journalExt
 	head, err := encodeHead(id, f.s.app.ID, f.s.root)
@@ -822,7 +822,7 @@ func (f *files) startJournal(id string, lines []byte) (*os.Root, string, error) 
 	}
 	if err != nil {
 		r.Close()
-		return nil, "", problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the journal %s cannot be written: %v", filepath.Join(dir, name), err))
+		return nil, "", problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the journal %s cannot be written: %s", disk.Named(filepath.Join(dir, name)), disk.Says(err)))
 	}
 	return r, name, nil
 }
@@ -841,7 +841,7 @@ func writeMark(dir string, m mark) error {
 		}
 	}
 	if err != nil {
-		return problem.FailAt(problem.TypeFailed, queue.ReasonUnusable, "", fmt.Sprintf("the change's mark cannot be written in %s: %v", dir, err))
+		return problem.FailAt(problem.TypeFailed, queue.ReasonUnusable, "", fmt.Sprintf("the change's mark cannot be written in %s: %s", disk.Named(dir), disk.Says(err)))
 	}
 	return nil
 }
@@ -860,7 +860,7 @@ func marksIn(dir string) ([]mark, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, problem.FailAt(problem.TypeFailed, queue.ReasonUnusable, "", fmt.Sprintf("the change queue %s cannot be read: %v", dir, err))
+		return nil, problem.FailAt(problem.TypeFailed, queue.ReasonUnusable, "", fmt.Sprintf("the change queue %s cannot be read: %s", disk.Named(dir), disk.Says(err)))
 	}
 	var out []mark
 	for _, e := range entries {
@@ -880,16 +880,16 @@ func marksIn(dir string) ([]mark, error) {
 func readMarkFile(dir, name, id string) (mark, error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return mark{}, problem.FailAt(problem.TypeFailed, queue.ReasonUnusable, "", fmt.Sprintf("the change queue %s cannot be read: %v", dir, err))
+		return mark{}, problem.FailAt(problem.TypeFailed, queue.ReasonUnusable, "", fmt.Sprintf("the change queue %s cannot be read: %s", disk.Named(dir), disk.Says(err)))
 	}
 	defer r.Close()
 	data, _, err := disk.Read(r, name)
 	if err != nil {
-		return mark{}, problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the mark of a change cut short, %s, cannot be read, so nothing it may hold back is changed: %v", filepath.Join(dir, name), err))
+		return mark{}, problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the mark of a change cut short, %s, cannot be read, so nothing it may hold back is changed: %s", disk.Named(filepath.Join(dir, name)), disk.Says(err)))
 	}
 	m, err := readMark(data, id)
 	if err != nil {
-		return mark{}, problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the mark of a change cut short, %s, %v, so nothing it may hold back is changed", filepath.Join(dir, name), err))
+		return mark{}, problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the mark of a change cut short, %s, %v, so nothing it may hold back is changed", disk.Named(filepath.Join(dir, name)), err))
 	}
 	return m, nil
 }
@@ -951,7 +951,7 @@ func (f *files) settle(ctx context.Context, thing Key) error {
 		things = nil
 		entries, err := os.ReadDir(f.s.root)
 		if err != nil {
-			return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be read: %v", f.s.root, err))
+			return problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("the folder %s cannot be read: %s", disk.Named(f.s.root), disk.Says(err)))
 		}
 		for _, e := range entries {
 			if !reserved[e.Name()] && !disk.IsTemp(e.Name()) {
@@ -1034,7 +1034,7 @@ func (f *files) putBack(m mark) error {
 	}
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return diskFail(err, "", "the journal folder "+dir)
+		return diskFail(err, "", "the journal folder "+disk.Named(dir))
 	}
 	defer r.Close()
 	name := m.Spec.Journal + journalExt
@@ -1044,25 +1044,25 @@ func (f *files) putBack(m mark) error {
 	case errors.Is(err, fs.ErrNotExist):
 		return f.dropMarks(m)
 	case errors.Is(err, disk.ErrLink):
-		return problem.FailAt(problem.TypeFailed, ReasonNotOwned, "", fmt.Sprintf("the journal %s is a link, so it is not put back and nothing it holds back is changed", journal))
+		return problem.FailAt(problem.TypeFailed, ReasonNotOwned, "", fmt.Sprintf("the journal %s is a link, so it is not put back and nothing it holds back is changed", disk.Named(journal)))
 	case err != nil:
-		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s cannot be read, so nothing is put back and nothing it holds back is changed: %v", journal, err))
+		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s cannot be read, so nothing is put back and nothing it holds back is changed: %s", disk.Named(journal), disk.Says(err)))
 	}
 	if err := disk.OwnFile(info, journal); err != nil {
-		return problem.FailAt(problem.TypeFailed, ReasonNotOwned, "", fmt.Sprintf("the journal %s is not this user's own, or others can write it, so it is not put back", journal))
+		return problem.FailAt(problem.TypeFailed, ReasonNotOwned, "", fmt.Sprintf("the journal %s is not this user's own, or others can write it, so it is not put back", disk.Named(journal)))
 	}
 	head, lines, err := parseJournal(raw)
 	if err != nil {
-		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s %v, so nothing is put back and nothing it holds back is changed", journal, err))
+		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s %v, so nothing is put back and nothing it holds back is changed", disk.Named(journal), err))
 	}
 	if head.Metadata.Host == hostname() && head.Metadata.PID != os.Getpid() && alive(head.Metadata.PID) {
-		return problem.FailAt(problem.TypeRefused, ReasonUnfinished, string(m.Spec.Keys[0]), fmt.Sprintf("the journal %s belongs to process %d, which still runs on this machine, so it is not put back; wait for it to end", journal, head.Metadata.PID))
+		return problem.FailAt(problem.TypeRefused, ReasonUnfinished, string(m.Spec.Keys[0]), fmt.Sprintf("the journal %s belongs to process %d, which still runs on this machine, so it is not put back; wait for it to end", disk.Named(journal), head.Metadata.PID))
 	}
 	if head.Metadata.ID != m.Spec.Journal || head.Spec.Mark != m.Metadata.ID {
-		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s is %s with the mark %s, not the journal the mark %s names, so it is not put back", journal, head.Metadata.ID, head.Spec.Mark, m.Metadata.ID))
+		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s is %s with the mark %s, not the journal the mark %s names, so it is not put back", disk.Named(journal), head.Metadata.ID, head.Spec.Mark, m.Metadata.ID))
 	}
 	if !sameFolder(head.Spec.Scope, f.s.root) {
-		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s names the folder %s, not %s, so it is not put back here", journal, head.Spec.Scope, f.s.root))
+		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the journal %s names the folder %s, not %s, so it is not put back here", disk.Named(journal), disk.Named(head.Spec.Scope), disk.Named(f.s.root)))
 	}
 	left, err := f.undo(lines)
 	if left > 0 || err != nil {
@@ -1077,7 +1077,7 @@ func (f *files) putBack(m mark) error {
 	}
 	fmt.Fprintf(f.log(), "store: a change %s cut short in %s was put back (journal %s)\n", head.Metadata.App, f.s.root, journal)
 	if err := r.Remove(name); err != nil {
-		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the change in %s was put back, but its journal could not be removed: %v", journal, err))
+		return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the change in %s was put back, but its journal could not be removed: %s", disk.Named(journal), disk.Says(err)))
 	}
 	f.syncJournals(r, journal)
 	return f.dropMarks(m)
@@ -1105,7 +1105,7 @@ func (f *files) dropMarks(m mark) error {
 	for _, l := range f.markLines(m) {
 		p := markPath(f.s.queueFor(l).Dir(), m.Metadata.ID)
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the mark %s cannot be removed: %v", p, err))
+			return problem.FailAt(problem.TypeFailed, ReasonUnfinished, "", fmt.Sprintf("the mark %s cannot be removed: %s", disk.Named(p), disk.Says(err)))
 		}
 	}
 	return nil
@@ -1159,12 +1159,12 @@ func (f *files) leftJournals(thing Key) ([]Unfinished, error) {
 	}
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, diskFail(err, "", "the journal folder "+dir)
+		return nil, diskFail(err, "", "the journal folder "+disk.Named(dir))
 	}
 	defer r.Close()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, diskFail(err, "", "the journal folder "+dir)
+		return nil, diskFail(err, "", "the journal folder "+disk.Named(dir))
 	}
 	var out []Unfinished
 	for _, e := range entries {

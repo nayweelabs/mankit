@@ -88,7 +88,7 @@ func readChanges(path string) (changesFile, error) {
 		err = json.Unmarshal(configdoc.Fill(changesSchema, data), &f)
 	}
 	if err != nil || f.APIVersion != forms.Changes || f.Kind != ChangesKind {
-		return changesFile{}, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s is not a readable %s %s (%v)", path, forms.Changes, ChangesKind, err))
+		return changesFile{}, problem.FailAt(problem.TypeFailed, "", "", fmt.Sprintf("%s is not a readable %s %s (%s)", disk.Named(path), forms.Changes, ChangesKind, disk.Says(err)))
 	}
 	return f, nil
 }

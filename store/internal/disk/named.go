@@ -1,0 +1,40 @@
+package disk
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"go.naywee.com/mankit/v5/home"
+)
+
+// Named is the place at as every store failure names it, the one home of that rule (R21): a place inside the data folder relative to it, as "<id>/…", the data folder itself as "the data folder", and any other place as it is given. So a failure never shows where this user's data is; location list does.
+func Named(at string) string {
+	root, err := home.Data()
+	if err != nil || root == "" || !filepath.IsAbs(at) {
+		return at
+	}
+	rel, err := filepath.Rel(root, filepath.Clean(at))
+	switch {
+	case err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)):
+		return at
+	case rel == ".":
+		return "the data folder"
+	}
+	return filepath.ToSlash(rel)
+}
+
+// Says is err as a store failure says it: the places of a path or link error are Named, so what the system says names no data folder path either.
+func Says(err error) string {
+	switch e := err.(type) {
+	case nil:
+		return fmt.Sprint(err)
+	case *fs.PathError:
+		return e.Op + " " + Named(e.Path) + ": " + e.Err.Error()
+	case *os.LinkError:
+		return e.Op + " " + Named(e.Old) + " " + Named(e.New) + ": " + e.Err.Error()
+	}
+	return err.Error()
+}
