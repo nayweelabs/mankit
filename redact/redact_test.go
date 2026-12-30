@@ -151,10 +151,22 @@ func TestStringTakesOutAUserinfoWithManyAts(t *testing.T) {
 	if got, want := redact.String(in), "dial postgres://db.invented:5432/shop?sslmode=off now"; got != want {
 		t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
 	}
-	// A URL followed by an @ further on, past a character no URL holds unescaped, keeps its host, and the text after it is kept too.
-	for _, in := range []string{`<https://h.invented>,a@b.invented`, `{"url":"https://h.invented","mail":"a@b.invented"}`} {
-		if got := redact.String(in); got != in {
-			t.Errorf("String(%q)\n got %q\nwant it unchanged", in, got)
+	// A URL followed by an @ further on loses its host and the text up to that @: String errs towards hiding too much, and nothing before the @ is left.
+	for in, want := range map[string]string{
+		`<https://h.invented>,a@b.invented`:                  `<https://b.invented`,
+		`{"url":"https://h.invented","mail":"a@b.invented"}`: `{"url":"https://b.invented"}`,
+	} {
+		got := redact.String(in)
+		if got != want || strings.Contains(got, "a@b") || strings.Contains(got, "pass") {
+			t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+	// A password holding a character no URL holds unescaped is taken out with its user all the same.
+	for _, c := range []string{`"`, `{`, `}`, `|`, `\`, `<`, `>`, `^`, "`"} {
+		in := "postgres://u-invented:p" + c + "w-invented@db.invented/shop"
+		got := redact.String(in)
+		if got != "postgres://db.invented/shop" || strings.Contains(got, "u-invented") || strings.Contains(got, "w-invented") {
+			t.Errorf("String(%q)\n got %q\nwant postgres://db.invented/shop", in, got)
 		}
 	}
 }
