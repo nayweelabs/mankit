@@ -250,6 +250,19 @@ func TestANoticeWhoseRedactedLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T
 	}
 }
 
+// A text whose redaction a second pass would make longer is measured as logged: the event's data is redacted, then the log record again,
+// and "bearer x =token=a;" (18 bytes) is written "bearer [redacted] =token=[redacted];" (36), so an Undo notice of it under serve's cap would log a line over the bell's.
+func TestANoticeWhoseTwiceRedactedLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	url, out := sending(t, "notify.arrange.undo.kind: question\n")
+	status, a := post(t, url, `{"text": "`+strings.Repeat("bearer x =token=a;", 51_000)+`", "meaning": "undo"}`)
+	if status != http.StatusRequestEntityTooLarge || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != serve.ReasonTooLarge {
+		t.Fatalf("%d %+v, want 413 refused too_large", status, a)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused message was logged: %d bytes", out.Len())
+	}
+}
+
 func TestAPagesUndoNoticeTakesTheUndoDisplay(t *testing.T) {
 	url, out := sending(t, "notify.arrange.undo.place: top-center\nnotify.arrange.undo.time: 15s\nnotify.as.undo.show: standard\n")
 	status, a := post(t, url, `{"text": "Arranged 6 boxes", "meaning": "undo"}`)
