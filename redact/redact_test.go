@@ -144,3 +144,24 @@ func TestRuleNamesWhatNameHides(t *testing.T) {
 		}
 	}
 }
+
+// A URL's userinfo runs to the last @ before its host (RFC 3986), so a password with many @ in it is taken out in one pass, and the host and what follows are kept.
+func TestStringTakesOutAUserinfoWithManyAts(t *testing.T) {
+	in := "dial postgres://u-invented:" + strings.Repeat("p@", 10) + "w@db.invented:5432/shop?sslmode=off now"
+	if got, want := redact.String(in), "dial postgres://db.invented:5432/shop?sslmode=off now"; got != want {
+		t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
+	}
+}
+
+// A known value that is part of Redacted is hidden where the text holds it, and not inside the Redacted String wrote, so the rest of the text is kept and a second pass changes nothing.
+func TestStringKeepsAValueInsideRedactedApart(t *testing.T) {
+	redact.Keep("edact")
+	in := "password=pw-invented-0065 then edact"
+	once := redact.String(in)
+	if want := "password=[redacted] then [redacted]"; once != want {
+		t.Errorf("String(%q)\n got %q\nwant %q", in, once, want)
+	}
+	if twice := redact.String(once); twice != once {
+		t.Errorf("String twice\n once  %q\n twice %q", once, twice)
+	}
+}

@@ -92,8 +92,8 @@ func SafeVariable(name string) bool {
 	return name == "NW_ACTOR" || strings.HasSuffix(name, "_DEBUG") || strings.HasSuffix(name, "_THEME") || strings.HasSuffix(name, "_BACKGROUND")
 }
 
-// urlUser is the user and password of a URL, after its scheme.
-var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#@\s]+)@`)
+// urlUser is the user and password of a URL, after its scheme: its userinfo (RFC 3986), up to the last @ before the host, as a password may hold an @ written as it is.
+var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/?#\s]+)@`)
 
 // WithoutUser is s with the user and password of every URL in it taken out, and what it took out.
 func WithoutUser(s string) (string, []string) {
@@ -166,12 +166,25 @@ func (v Values) Text(s string) string {
 			}
 			continue
 		}
-		s = strings.ReplaceAll(s, val, Redacted)
+		s = outsideRedacted(s, val)
 		if sv := short(val); sv != val && len(sv) >= minSecret {
-			s = strings.ReplaceAll(s, sv, Redacted)
+			s = outsideRedacted(s, sv)
 		}
 	}
 	return s
+}
+
+// outsideRedacted is s with val written as Redacted, but not inside a Redacted already there when val is part of it, such as "dact":
+// the text it stood for is gone, so nothing is hidden less, and a Redacted is never written into another, so Text, run again, changes nothing.
+func outsideRedacted(s, val string) string {
+	if !strings.Contains(Redacted, val) {
+		return strings.ReplaceAll(s, val, Redacted)
+	}
+	parts := strings.Split(s, Redacted)
+	for i := range parts {
+		parts[i] = strings.ReplaceAll(parts[i], val, Redacted)
+	}
+	return strings.Join(parts, Redacted)
 }
 
 // known is every value this process knows to be secret, for the logs and the events.
@@ -208,10 +221,12 @@ var bearerIn = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s"',;]+`)
 // maxPasses is the most passes String makes over a text before it hides it whole.
 const maxPasses = 8
 
-// String is s with every known value (Keep), a URL's user and password, the value of every credential header, of every name=value pair whose name is secret and every bearer token written as Redacted: what a log record or an event may hold.
-// It gives what it is given back unchanged (String(String(s)) == String(s)), so a text redacted twice, as an event's data is when it is logged, is no longer than once:
+// String is s with every known value (Keep), the value of every credential header, of every name=value pair whose name is secret and every bearer token written as Redacted,
+// and a URL's user and password taken out: what a log record or an event may hold.
+// Its result, given to it again, comes back unchanged (String(String(s)) == String(s)), so a text redacted twice, as an event's data is when it is logged, is no longer than once:
 // a pass can bring a secret to light that it did not hide, as "bearer x =token=a" whose bearer step leaves token=a a pair of its own, so String passes again until a pass changes nothing.
-// Each pass only writes Redacted in place of what it hides, so it never shows what an earlier one hid; past maxPasses, which no real text reaches, the whole text is Redacted, which a pass leaves as it is.
+// A pass writes Redacted in place of what it hides, or takes a URL's user out, and never writes into a Redacted already there (a known value that is part of it, as "dact", is left there),
+// so it never shows what an earlier one hid. A text that still changes after maxPasses, such as a long chain of pairs each hiding the next, is Redacted whole, which a pass leaves as it is.
 func String(s string) string {
 	for range maxPasses {
 		next := once(s)
