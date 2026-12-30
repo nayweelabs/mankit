@@ -267,6 +267,31 @@ func TestMigrateKeepsTheReport(t *testing.T) {
 	}
 }
 
+// A migrate that wrote config.yaml but kept no report is always failed, so no program reads it as "nothing was written" (R24): a refused cause gives failed with no reason, a failed cause keeps its reason, and an error that is no Problem gives failed with no reason; each names config.yaml as its place, and its detail says the file was migrated.
+func TestReportNotKeptIsAlwaysFailed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, c := range []struct {
+		name, reason string
+		cause        error
+	}{
+		{"a refused cause", "", problem.Fail(problem.TypeRefused, store.ReasonChanged, "acme/reports changed")},
+		{"a failed cause", "invented_reason", problem.Fail(problem.TypeFailed, "invented_reason", "acme/reports cannot be written")},
+		{"no Problem", "", errors.New("acme/reports cannot be written")},
+	} {
+		var p *problem.Problem
+		if !errors.As(reportNotKept(path, c.cause), &p) {
+			t.Fatalf("%s: no Problem", c.name)
+		}
+		if p.Type != problem.TypeFailed || p.Reason != c.reason || len(p.At) != 1 || p.At[0].File != "config.yaml" ||
+			!strings.HasPrefix(p.Detail, "config.yaml was migrated, but its report was not kept: ") || !strings.Contains(p.Detail, "acme/reports") {
+			t.Errorf("%s: %#v, want failed, reason %q, at config.yaml", c.name, p, c.reason)
+		}
+		if got := status(p); got != http.StatusInternalServerError {
+			t.Errorf("%s: status %d, want 500", c.name, got)
+		}
+	}
+}
+
 // A partial run whose report cannot be kept still says the next question: the error is an *ask.Asked, and says the report was not kept.
 func TestMigrateAsksOnWhenTheReportIsNotKept(t *testing.T) {
 	text := "theme: nord\n"

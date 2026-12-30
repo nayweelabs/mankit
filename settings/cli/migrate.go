@@ -185,20 +185,21 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 	}
 	res := migrated{Wrote: true, Report: r, Next: next}
 	if res.Folder, err = report.Write(ctx, app, r, before); err != nil {
-		return res, unkept(path, err)
+		return res, reportNotKept(path, err)
 	}
 	return res, nil
 }
 
-// unkept is the failure of a migrate that wrote path but kept no report, for err, report.Write's: one Problem whose own detail says both, so the page says the file was migrated too (R22). It keeps err's type and reason, failed for an error that is no Problem, and names the file by its name, as its place too, as changedWhileAsked does.
-func unkept(path string, err error) error {
-	typ, reason := problem.TypeFailed, ""
+// reportNotKept is the failure of a migrate that wrote path but kept no report, for err, report.Write's: one Problem whose own detail says both, so the page says the file was migrated too (R22).
+// It is always failed, as the file was written: a refused cause would read as "nothing was written" (R24). It keeps err's reason only when err is a failed Problem, and names the file by its name, as its place too, as changedWhileAsked does.
+func reportNotKept(path string, err error) error {
+	reason := ""
 	var p *problem.Problem
-	if errors.As(err, &p) {
-		typ, reason = p.Type, p.Reason
+	if errors.As(err, &p) && p.Type == problem.TypeFailed {
+		reason = p.Reason
 	}
 	name := filepath.Base(path)
-	return problem.FailAt(typ, reason, name, fmt.Sprintf("%s was migrated, but its report was not kept: %v", name, err))
+	return problem.FailAt(problem.TypeFailed, reason, name, fmt.Sprintf("%s was migrated, but its report was not kept: %v", name, err))
 }
 
 // changedWhileAsked is the refusal of a migrate whose file, or whose question, changed while it asked: nothing was written. One wording for the CLI and HTTP, the file named by its name only (R9).
