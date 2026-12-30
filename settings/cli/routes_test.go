@@ -740,8 +740,18 @@ func TestReportsAreListedAndRead(t *testing.T) {
 	if list.Data.Items[0]["name"] != first || list.Data.Items[1]["name"] != second || list.Data.Items[1]["to"] != "2.47.0" {
 		t.Fatalf("not oldest first by name:\n%s", rec.Body)
 	}
-	if body := rec.Body.String(); strings.Contains(body, "invented") || !strings.Contains(body, settings.Hidden) {
-		t.Fatalf("a secret shows, or the file before is served:\n%s", body)
+	if strings.Contains(rec.Body.String(), "invented") {
+		t.Fatalf("the file before is served:\n%s", rec.Body)
+	}
+	// The JSON escapes Hidden's angle brackets, so its value is read decoded.
+	for _, item := range list.Data.Items {
+		moved, _ := item["moved"].([]any)
+		if len(moved) != 1 {
+			t.Fatalf("moved %v", item["moved"])
+		}
+		if m, _ := moved[0].(map[string]any); m["value"] != settings.Hidden {
+			t.Fatalf("a secret shows: %v", item["moved"])
+		}
 	}
 
 	rec = call(t, h, http.MethodGet, cli.ReportsPath+"/"+second, "")
