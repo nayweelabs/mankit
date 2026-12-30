@@ -132,11 +132,15 @@ func printMigrated(w io.Writer, res migrated) {
 	}
 }
 
-// migrate is config migrate of d's file for app with plan, each value secret names shown settings.Hidden, stamping metadata.contracts when stamp is set; each question is asked through ask.Choose, --yes taking each suggested option (migrating).
+// migrate is config migrate of d's file for app with plan, each value secret names shown settings.Hidden, stamping metadata.contracts when stamp is set; each question is asked through ask.Choose, --yes taking each suggested option (migrating), on the one plan planned makes.
 func migrate(cmd *cobra.Command, app store.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) (migrated, error) {
 	choose := func(c ask.Choice) (string, error) { return ask.Choose(cmd, c) }
 	yes := cmd.Flag("yes").Value.String() == "true" // as ask.Choose reads it, so a --yes the app has already counts
-	return migrating(cmd.Context(), choose, yes, app, d, secret, stamp, plan)
+	p, err := planned(d, plan)
+	if err != nil {
+		return migrated{}, err
+	}
+	return migrating(cmd.Context(), choose, yes, app, d, secret, stamp, p)
 }
 
 // migrated is what one run of migrating did: Wrote is set when it wrote the file, Report is what it wrote, and Folder where report.Write kept it, "" for none; Next is the question a run that answered only some asks next (*ask.Asked, M7), nil when none is left.
@@ -147,15 +151,16 @@ type migrated struct {
 	Next   error
 }
 
-// migrating is config migrate of d's file, the one loop the CLI and POST MigratePath run, for app, whose ID the plan and the report take: "settings up to date", nothing written, when there is no file or nothing to do; refused as the plan's Refusal says;
+// migrating is config migrate of d's file as p planned it, the one loop the CLI and POST MigratePath run, for app, whose ID the plan and the report take: "settings up to date", nothing written, when there is no file or nothing to do; refused as the plan's Refusal says;
 // else each question answered through choose (ask.Choose, or the option a request picked), yes set for a --yes or a program's yes in one call, the file written once through d (d.Edit, so every writer rule holds), and the report kept with the text before. It prints nothing: the caller says what it did.
 // The questions are the asking (M5): silent renames and removals write without one, and the report lists them.
 // A question choose cannot answer yet (*ask.Asked) ends the asking: the answers given so far are written and Next is that question (M7), so each run answers one more; a run given no answer writes nothing and fails with it, as with any other error of choose.
 // A report that cannot be kept after the write fails, with Wrote and Next still set. An app with no product ID is refused before anything is asked or written, as its report would have no app to be kept for (R10).
-func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes bool, app store.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) (migrated, error) {
-	path, before, m, done, err := planned(d, plan)
-	if err != nil || done {
-		return migrated{}, err
+// p is read once, by the caller, and never again (R17): the write takes the text p read only while the file still holds it, else nothing is written (changedWhileAsked), so a file changed at any time after p was read, a check of the question asked included, is never written over.
+func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes bool, app store.App, d settings.Door, secret func(string) bool, stamp bool, p filePlan) (migrated, error) {
+	path, before, m := p.path, p.before, p.moves
+	if p.done {
+		return migrated{}, nil
 	}
 	if err := noProductID(app.ID, path); err != nil {
 		return migrated{}, err
@@ -192,7 +197,7 @@ func changedWhileAsked(path string) error {
 }
 
 // noProductID is the refusal of a migrate of the config.yaml at path for an app whose product ID id is empty, such as one whose config folder names none, else nil: nothing was written, as no report can be kept without one.
-// It is the one check migrating and migrateChoice make, so POST MigratePath asks no question it would refuse the answer to.
+// It is the one check migrating and firstChoice make, so POST MigratePath asks no question it would refuse the answer to.
 func noProductID(id, path string) error {
 	if id != "" {
 		return nil
@@ -201,50 +206,70 @@ func noProductID(id, path string) error {
 	return problem.FailAt(problem.TypeFailed, "", name, fmt.Sprintf("nothing was written: %s is in a folder that names no app, so migrate has no product ID to keep its report under", name))
 }
 
+// filePlan is d's config.yaml as planned read it once: its path, the text before, plan's Moves of it, and done when there is nothing to ask or write.
+type filePlan struct {
+	path   string
+	before []byte
+	moves  configdoc.Moves
+	done   bool
+}
+
 // planned is d's config.yaml as migrate finds it, the text before and plan's Moves of it; done is set when there is nothing to ask or write: no file, an empty one, or a file up to date. A file the plan refuses is refused (Moves.Refusal).
-func planned(d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) (path string, before []byte, m configdoc.Moves, done bool, err error) {
+func planned(d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) (filePlan, error) {
+	var p filePlan
 	if d.Path != nil {
-		path = d.Path()
+		p.path = d.Path()
 	}
-	if path == "" {
-		return "", nil, m, false, settings.ErrNoConfigDir
+	if p.path == "" {
+		return p, settings.ErrNoConfigDir
 	}
-	before, err = os.ReadFile(path)
+	before, err := os.ReadFile(p.path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return path, nil, m, false, err
+		return p, err
 	}
+	p.before = before
 	if len(bytes.TrimSpace(before)) == 0 {
-		return path, before, m, true, nil // no file, or an empty one, reads today's defaults
+		p.done = true // no file, or an empty one, reads today's defaults
+		return p, nil
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(before, &doc); err != nil {
-		return path, before, m, false, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return p, fmt.Errorf("%s: %w", filepath.Base(p.path), err)
 	}
-	if m, err = plan(&doc); err != nil {
-		return path, before, m, false, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	if p.moves, err = plan(&doc); err != nil {
+		return p, fmt.Errorf("%s: %w", filepath.Base(p.path), err)
 	}
-	if err := m.Refusal(path); err != nil {
-		return path, before, m, false, err // before UpToDate: a build with no release cannot tell whether the file is up to date
+	if err := p.moves.Refusal(p.path); err != nil {
+		return p, err // before UpToDate: a build with no release cannot tell whether the file is up to date
 	}
-	return path, before, m, m.UpToDate(), nil
+	p.done = p.moves.UpToDate()
+	return p, nil
 }
 
 // migrateChoice is the Route.ChoiceFor of a POST of config migrate on d's file, for the app with product ID id: the next question migrate asks of it, from the same plan and the same questions (answer), as the page answers one question a POST and each run answers one more (M7).
 // asks is false when there is none: no file, nothing to do, a file the plan refuses, an app with no product ID (noProductID), which the handler then refuses, or only moves that ask nothing (M5).
 func migrateChoice(d settings.Door, id string, secret func(string) bool, plan func(*yaml.Node) (configdoc.Moves, error)) func(*http.Request) (ask.Choice, bool) {
 	return func(*http.Request) (ask.Choice, bool) {
-		path, _, m, done, err := planned(d, plan)
-		if err != nil || done || noProductID(id, path) != nil {
+		p, err := planned(d, plan)
+		if err != nil {
 			return ask.Choice{}, false
 		}
-		var next ask.Choice
-		asks := false
-		answer(func(c ask.Choice) (string, error) {
-			next, asks = c, true
-			return "", errors.New("the first question is the one asked") // ends answer at it
-		}, false, id, secret, m)
-		return next, asks
+		return firstChoice(p, id, secret)
 	}
+}
+
+// firstChoice is the first question migrating asks of p for the app with product ID id, and whether it asks one: the one migrateChoice gives and the POST handler checks the answer against, on the plan migrating then runs.
+func firstChoice(p filePlan, id string, secret func(string) bool) (ask.Choice, bool) {
+	if p.done || noProductID(id, p.path) != nil {
+		return ask.Choice{}, false
+	}
+	var next ask.Choice
+	asks := false
+	answer(func(c ask.Choice) (string, error) {
+		next, asks = c, true
+		return "", errors.New("the first question is the one asked") // ends answer at it
+	}, false, id, secret, p.moves)
+	return next, asks
 }
 
 // answer asks m's questions through choose, one key at a time, yes set when each takes its suggested option, and gives the answers and the report of what migrate does with them: a person's answer, "for all" too, in Defaults or Moved; a --yes pick in ChangedForYou (M4); a removal in ChangedForYou, with what takes its place and in which major; each Kept key in SetByYou (M8).

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
@@ -587,12 +590,98 @@ func TestMigrateRefusesAnAppWithNoProductID(t *testing.T) {
 		t.Fatal("no question is asked for the app")
 	}
 	choose := func(c ask.Choice) (string, error) { return c.Suggested, nil }
-	res, err := migrating(t.Context(), choose, true, store.App{}, d, secrets(migrateKeys, d.Keys), true, plan)
+	planOnce, err := planned(d, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := migrating(t.Context(), choose, true, store.App{}, d, secrets(migrateKeys, d.Keys), true, planOnce)
 	var p *problem.Problem
 	if !errors.As(err, &p) || p.Type != problem.TypeFailed || !strings.Contains(p.Detail, "names no app") || len(p.At) != 1 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, path) {
 		t.Fatalf("err %#v", err)
 	}
 	if res.Wrote || res.Folder != "" || file(t, path) != text {
 		t.Fatalf("migrate wrote: %+v\n%s", res, file(t, path))
+	}
+}
+
+// A file changed after migrate planned it, at any time before the write, is never written over: migrating runs on the one plan it is given, and the write takes it only while the file still holds the text that plan read (R17).
+// It is refused as changedWhileAsked says it, the file named only by its name, and nothing is written or kept.
+func TestMigrateOfAFileChangedSincePlannedWritesNothing(t *testing.T) {
+	path := configAt(t, "notify:\n  toast:\n    time: 5s\n")
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	p, err := planned(d, func(*yaml.Node) (configdoc.Moves, error) {
+		return configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, nil
+	})
+	if err != nil || p.done {
+		t.Fatalf("plan %+v, %v", p, err)
+	}
+	since := "notify:\n  toast:\n    time: 7s\n"
+	if err := os.WriteFile(path, []byte(since), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	choose := func(c ask.Choice) (string, error) { return c.Suggested, nil }
+	res, err := migrating(t.Context(), choose, true, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(migrateKeys, d.Keys), false, p)
+	var refused *problem.Problem
+	if !errors.As(err, &refused) || refused.Type != problem.TypeRefused || refused.Reason != store.ReasonChanged ||
+		refused.Detail != "config.yaml changed while migrate asked, so nothing was written; migrate again" ||
+		len(refused.At) != 1 || refused.At[0].File != "config.yaml" || strings.Contains(refused.Detail, filepath.Dir(path)) {
+		t.Fatalf("err %#v", err)
+	}
+	if res.Wrote || res.Folder != "" || file(t, path) != since {
+		t.Fatalf("migrate wrote: %+v\n%s", res, file(t, path))
+	}
+}
+
+// chosen's option check is the backstop serve's gate leaves (R17): given a question that has not the option the request picked, as when the question migrate asks is not the one answered, it picks nothing and refuses as changedWhileAsked says it.
+// Its request comes through serve's gate, which alone marks one asked and answered: a choose question with keep-old answered, while chosen is given a rename conflict's question.
+func TestChosenRefusesAnOptionItsQuestionHasNot(t *testing.T) {
+	path := configAt(t, "theme: nord\n")
+	d := settings.Door{Path: func() string { return path }}
+	asked := ask.Choice{Action: ask.Action{Type: ask.Settings, What: "queue.wait: its default changed from 10s to 30s"}, Key: queueWait.Key,
+		Options: []ask.Option{{ID: keepOld, Label: "Keep old"}, {ID: takeNew, Label: "Take new"}}, Suggested: takeNew}
+	now := ask.Choice{Action: ask.Action{Type: ask.Settings, What: "old.name moves to new.name"}, Key: "new.name",
+		Options: []ask.Option{{ID: oldKey, Label: "Keep old.name: a"}, {ID: newKey, Label: "Keep new.name: b"}}, Suggested: newKey}
+	const token = "token-invented-9560"
+	app := serve.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version, Contracts: []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v4", Mankit: "v7"}}}
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	tokens := filepath.Join(data, home.Org, home.Folder(app.ID), "servers")
+	if err := os.MkdirAll(tokens, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokens, "token"), []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var picked []string
+	var errs []error
+	h, err := app.Handler(serve.Site{Routes: []serve.Route{{Pattern: http.MethodPost + " " + MigratePath, Action: ask.Action{Type: ask.Settings},
+		ChoiceFor: func(*http.Request) (ask.Choice, bool) { return asked, true },
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			option, err := chosen(d, r)(now)
+			picked, errs = append(picked, option), append(errs, err)
+			w.WriteHeader(http.StatusOK)
+		}}}, Remember: func(ask.Type) error { return nil }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7480"+target, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := send(MigratePath)
+	var q struct{ Data ask.ChoiceQuestion }
+	if rec.Code != http.StatusPreconditionRequired || json.Unmarshal(rec.Body.Bytes(), &q) != nil || q.Data.ID == "" {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if rec := send(MigratePath + "?" + serve.ConfirmParam + "=" + q.Data.ID + "&" + serve.ChoiceParam + "=" + keepOld); rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var refused *problem.Problem
+	if len(errs) != 1 || picked[0] != "" || !errors.As(errs[0], &refused) || refused.Type != problem.TypeRefused || refused.Reason != store.ReasonChanged ||
+		refused.Detail != "config.yaml changed while migrate asked, so nothing was written; migrate again" || len(refused.At) != 1 || refused.At[0].File != "config.yaml" {
+		t.Fatalf("picked %q, errs %v", picked, errs)
 	}
 }

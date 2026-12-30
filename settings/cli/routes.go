@@ -148,14 +148,17 @@ func Routes(d settings.Door) []serve.Route {
 				takes, err := configdoc.TakesContracts(d.Schema)
 				var res migrated
 				if err == nil && takes {
-					// The gate and the handler run apart: the question answered must still be the first one migrate asks now, else nothing is written.
-					if asked, ok := serve.AskedChoice(r); ok {
-						if now, asks := migrateChoice(d, id, secret, planOf(d, id))(r); !asks || !now.Same(asked) {
-							err = serve.Unasked("the question", nil)
+					// The gate and the handler run apart: the question answered must still be the first one of the plan migrating runs, read once here, else nothing is written (R17).
+					var p filePlan
+					if p, err = planned(d, planOf(d, id)); err == nil {
+						if asked, ok := serve.AskedChoice(r); ok {
+							if now, asks := firstChoice(p, id, secret); !asks || !now.Same(asked) {
+								err = serve.Unasked("the question", nil)
+							}
 						}
 					}
 					if err == nil {
-						res, err = migrating(r.Context(), chosen(d, r), serve.Asked(r) && serve.YesInOneCall(r), store.App{ID: id}, d, secret, true, planOf(d, id))
+						res, err = migrating(r.Context(), chosen(d, r), serve.Asked(r) && serve.YesInOneCall(r), store.App{ID: id}, d, secret, true, p)
 					}
 				}
 				kind, data := "", any(nil)

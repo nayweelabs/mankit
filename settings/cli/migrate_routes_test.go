@@ -411,26 +411,6 @@ func TestPostMigrateOfAQuestionThatCameUpSinceWritesNothing(t *testing.T) {
 	}
 }
 
-// An answer whose question is no longer the first one when the handler plans again, as the file changed after serve's gate took the answer, is refused 409 changed (serve.Unasked), and nothing is written or kept:
-// the option picked, keep-old, is not one of the rename conflict's that is asked now.
-func TestPostMigrateOfAnOptionNoLongerAskedWritesNothing(t *testing.T) {
-	s := acmeSite(t, twoAsked)
-	h := s.server(nil)
-	q := choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
-	s.between = func() {
-		if err := os.WriteFile(s.path, []byte(conflict), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	p := onV4(t, fromPage(t, h, http.MethodPost, answering(q, "keep-old"), ""), http.StatusConflict)
-	if p.Type != problem.TypeRefused || p.Reason != store.ReasonChanged || !strings.Contains(p.Detail, "was not asked then") || strings.Contains(p.Detail, s.path) {
-		t.Fatalf("problem %#v", p)
-	}
-	if s.file() != conflict || len(savedReports(t)) != 0 {
-		t.Fatalf("written: %q", s.file())
-	}
-}
-
 // An answer whose question is no longer the first one when the handler plans again, as the file changed after serve's gate took it, is refused 409 changed (serve.Unasked) and nothing is written or kept,
 // even when the question asked now has the same options: another changed default, as the one answered is set since, which keep-old would otherwise answer.
 func TestPostMigrateOfAnotherQuestionWithTheSameOptionsWritesNothing(t *testing.T) {
