@@ -12,6 +12,7 @@ import (
 
 	"go.naywee.com/mankit/v5/events"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/redact"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/trace"
 )
@@ -129,14 +130,16 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 const lineSlack = 4 * 1024
 
 // lineFits refuses a page's message whose log line would be over maxLine, which History could not read back.
-// The line is measured as logs writes it, JSON-encoded with its escaping (json.Marshal writes '<' as \u003c, six bytes): the text as the record's body and once more as
-// its text attribute, which a message that falls back carries, the data as the event's, and lineSlack for the rest.
+// The line is measured as logs writes it, after its redaction, which can make a text longer ("key:a" is written "key:[redacted]"), so with the same redact.String and redact.JSONIn,
+// and JSON-encoded with its escaping (json.Marshal writes '<' as \u003c, six bytes): the text as the record's body and once more as
+// its text attribute, which a message that falls back carries, the data as the event's (under its "data" key), and lineSlack for the rest.
 func lineFits(text string, data any) error {
 	d, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	t, err := json.Marshal(text)
+	d = redact.JSONIn("data", d)
+	t, err := json.Marshal(redact.String(text))
 	if err != nil {
 		return err
 	}

@@ -234,6 +234,22 @@ func TestANoticeWhoseLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
 	}
 }
 
+// A text that fits before redaction but not after it is refused: logs writes "key:a" (5 bytes) as "key:[redacted]" (14), so a body of "key:a;" under serve's cap would log a line over the bell's.
+func TestANoticeWhoseRedactedLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	url, out := sending(t, "")
+	body := `{"text": "` + strings.Repeat("key:a;", 174_729) + `", "meaning": "info"}`
+	if len(body) != 1_048_405 {
+		t.Fatalf("body is %d bytes, want 1048405", len(body))
+	}
+	status, a := post(t, url, body)
+	if status != http.StatusRequestEntityTooLarge || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != serve.ReasonTooLarge {
+		t.Fatalf("%d %+v, want 413 refused too_large", status, a)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused message was logged: %d bytes", out.Len())
+	}
+}
+
 func TestAPagesUndoNoticeTakesTheUndoDisplay(t *testing.T) {
 	url, out := sending(t, "notify.arrange.undo.place: top-center\nnotify.arrange.undo.time: 15s\nnotify.as.undo.show: standard\n")
 	status, a := post(t, url, `{"text": "Arranged 6 boxes", "meaning": "undo"}`)
