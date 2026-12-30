@@ -185,6 +185,9 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 	if err != nil {
 		return migrated{}, err
 	}
+	if p.listErr != nil {
+		return migrated{Wrote: true, Next: next}, reportNotKept(path, p.listErr)
+	}
 	written, err := os.ReadFile(path) // as the door wrote it, which may be more than text (a full write, G-CODE-9)
 	if err != nil {
 		return migrated{Wrote: true, Next: next}, reportNotKept(path, err)
@@ -231,11 +234,12 @@ func noProductID(id, path string) error {
 
 // filePlan is d's config.yaml as planned read it once: path, text before, plan's Moves, done when nothing is left, and the open run ("" for a fresh one).
 type filePlan struct {
-	path   string
-	before []byte
-	moves  configdoc.Moves
-	done   bool
-	run    string
+	path    string
+	before  []byte
+	moves   configdoc.Moves
+	done    bool
+	run     string
+	listErr error // report.List's failure: migrate still asks and writes, then fails as reportNotKept (R22)
 }
 
 // plannedFor is planned for app id going on with its open run (openRun), without the keys that run answered, so none is asked twice (D1113, D1119).
@@ -245,20 +249,20 @@ func plannedFor(d settings.Door, id string, plan func(*yaml.Node) (configdoc.Mov
 		return p, err
 	}
 	var done map[string]bool
-	p.run, done = openRun(id, p.before, p.moves)
+	p.run, done, p.listErr = openRun(id, p.before, p.moves)
 	p.moves = without(p.moves, done)
 	p.done = p.moves.UpToDate()
 	return p, nil
 }
 
 // openRun is app id's open run whose last report's After is before's sum, from m.From to m.To, and the keys its reports answered; "" and none when there is no such run.
-func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bool) {
+func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bool, error) {
 	if id == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	recs, err := report.List(id)
 	if err != nil {
-		return "", nil // no report folder to list is no open run: migrate goes on, and report.Write fails as R22 says
+		return "", nil, err // a folder that cannot be listed is never "no open run"; a missing one lists empty (store.Data makes it)
 	}
 	now, run := sum(before), ""
 	for i := len(recs) - 1; i >= 0 && run == ""; i-- {
@@ -267,7 +271,7 @@ func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bo
 		}
 	}
 	if run == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	done := map[string]bool{}
 	for _, rec := range recs {
@@ -277,7 +281,7 @@ func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bo
 			}
 		}
 	}
-	return run, done
+	return run, done, nil
 }
 
 // without is m less the changed defaults and kept keys named in done.
