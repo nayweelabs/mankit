@@ -1,10 +1,12 @@
 package serve
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +41,33 @@ func TestLogLimitsComeFromTheConfigAndTheEnvironment(t *testing.T) {
 	t.Setenv("NW_ACME_RETENTION_LOGS_DAYS", "0")
 	if _, err := a.LogLimits(); !problem.Is(err, problem.TypeFailed) {
 		t.Fatalf("a day count the key refuses: %v, want the config that cannot be read", err)
+	}
+}
+
+// A config.yaml the limits cannot read is the config_unreadable Problem, its detail naming the file by its name, never by its absolute path: a value that is not a single one, and a file that cannot be read.
+func TestAnUnreadableConfigNamesNoAbsolutePath(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	a := App{ID: "acme"}
+	path := settings.Path(a.ID, "")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, plant := range map[string]func() error{
+		"a list":      func() error { return os.WriteFile(path, []byte("retention.logs.days: [7]\n"), 0o600) },
+		"a directory": func() error { return os.Mkdir(path, 0o700) },
+	} {
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := plant(); err != nil {
+			t.Fatal(err)
+		}
+		_, err := a.LogLimits()
+		var p *problem.Problem
+		if !errors.As(err, &p) || p.Reason != ReasonConfigUnreadable || !strings.HasPrefix(p.Detail, "config.yaml") && !strings.Contains(p.Detail, " config.yaml: ") || strings.Contains(p.Detail, filepath.Dir(path)) {
+			t.Errorf("%s: %#v (%v), want config_unreadable naming config.yaml and no folder", name, p, err)
+		}
 	}
 }
 

@@ -192,6 +192,7 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 
 // reportNotKept is the failure of a migrate that wrote path but kept no report, for err, report.Write's: one Problem whose own detail says both, so the page says the file was migrated too (R22).
 // It is always failed, as the file was written: a refused cause would read as "nothing was written" (R24). It keeps err's reason only when err is a failed Problem, and names the file by its name, as its place too, as changedWhileAsked does.
+// A failed cause with reason feature_needs_values would be answered 503 (serve.StatusOf), not 500; report.Write never fails with it, so the reason is passed on as it comes.
 func reportNotKept(path string, err error) error {
 	reason := ""
 	var p *problem.Problem

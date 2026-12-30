@@ -154,3 +154,19 @@ func TestWritableTakesAnEmptySpecAndRefusesAnyOther(t *testing.T) {
 		}
 	}
 }
+
+// A key left out, or written null (~, null) or empty, is unset; any other value, a "null" in quotes, a zero or a list among them, sets the key.
+func TestUnsetIsAMissingNullOrEmptyValue(t *testing.T) {
+	for text, unset := range map[string]bool{
+		"other: 1\n": true, "theme:\n": true, "theme: ~\n": true, "theme: null\n": true, "theme: ''\n": true,
+		"theme: \"null\"\n": false, "theme: 0\n": false, "theme: dark\n": false, "theme: [dark]\n": false, "theme: {}\n": false,
+	} {
+		doc, err := Parse("config.yaml", []byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Unset(Lookup(doc.Content[0], "theme")); got != unset {
+			t.Errorf("%q: Unset = %v, want %v", text, got, unset)
+		}
+	}
+}

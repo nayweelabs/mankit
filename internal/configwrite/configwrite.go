@@ -348,7 +348,7 @@ func Full(root, path string, old, out []byte) ([]byte, error) {
 		}
 		if before != nil {
 			// A flat lookup is enough: configdoc.Full gives only top-level spec keys.
-			if v := configdoc.Lookup(before, f.Key); v != nil && !(v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")) {
+			if !configdoc.Unset(configdoc.Lookup(before, f.Key)) {
 				continue // taken out by the edit
 			}
 		}

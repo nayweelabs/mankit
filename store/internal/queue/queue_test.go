@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/gofrs/flock"
 	contracts "go.naywee.com/contracts/v2"
 
+	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/store/internal/queue"
@@ -554,6 +556,21 @@ func TestABadTicketNeverReplacesOneAlreadyInBad(t *testing.T) {
 	l, err := q.List(context.Background())
 	if err != nil || len(l.Bad) != 2 {
 		t.Fatalf("bad %v, %v; want both kept", l.Bad, err)
+	}
+}
+
+// A read back that fails on a place in the data folder names it inside the folder, as every store failure does (R21), never the folder's own path.
+func TestAReadBackFailureNamesNoDataFolderPath(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root, err := home.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _ := newQueue(t)
+	missing := &fs.PathError{Op: "open", Path: filepath.Join(root, "shop", "items", "1.json"), Err: fs.ErrNotExist}
+	err = q.Change(context.Background(), "add item", nothing, func(context.Context) error { return missing })
+	if code(err) != queue.ReasonNotReadBack || !strings.Contains(err.Error(), "open shop/items/1.json: ") || strings.Contains(err.Error(), root) {
+		t.Fatalf("got %v, want %s naming shop/items/1.json and not %s", err, queue.ReasonNotReadBack, root)
 	}
 }
 

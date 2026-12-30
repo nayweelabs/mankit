@@ -81,7 +81,7 @@ func fileContracts(doc *yaml.Node) (r release, has bool, err error) {
 		return release{}, false, nil
 	}
 	v := Lookup(meta, "contracts")
-	if v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "") {
+	if Unset(v) {
 		return release{}, false, nil
 	}
 	if r, ok := parseRelease(v.Value); ok && v.Kind == yaml.ScalarNode && !strings.HasPrefix(v.Value, "v") {

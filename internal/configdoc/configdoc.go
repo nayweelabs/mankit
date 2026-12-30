@@ -338,6 +338,11 @@ func Lookup(m *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
+// Unset reports whether v, a key's value node, sets nothing: missing (nil), or a scalar written null (~, null) or empty, which reads as the key's default.
+func Unset(v *yaml.Node) bool {
+	return v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
+}
+
 // lineIn finds the line a YAML or app message names.
 var lineIn = regexp.MustCompile(`\bline (\d+)\b`)
 

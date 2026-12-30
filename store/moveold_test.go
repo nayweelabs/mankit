@@ -81,6 +81,22 @@ func TestMoveOldMovesEachFolderOnceAndSaysSo(t *testing.T) {
 	}
 }
 
+// A folder that cannot move is named as its move is said, whole: the error reaches only the warning line on stderr, beside the moves said (moved <from> to <to>).
+func TestAFolderThatCannotMoveIsNamedAsItsMoveIsSaid(t *testing.T) {
+	olds(t)
+	moves, _ := home.Moves("acme")
+	data := moves[1]
+	putFile(t, filepath.Join(data.From, "file"), "kept")
+	putFile(t, filepath.Dir(data.To), "a file where the data folder goes")
+	err := store.MoveOld(&bytes.Buffer{}, "acme")
+	if err == nil || !strings.Contains(err.Error(), data.From+" is not moved to "+data.To+": ") {
+		t.Fatalf("got %v, want %s and %s named whole", err, data.From, data.To)
+	}
+	if read(t, filepath.Join(data.From, "file")) != "kept" {
+		t.Fatal("the old data folder changed")
+	}
+}
+
 // A folder already in its new place is never written over: the old one stays as it was, and a warning names both.
 func TestMoveOldKeepsAFolderAlreadyInItsNewPlace(t *testing.T) {
 	olds(t)

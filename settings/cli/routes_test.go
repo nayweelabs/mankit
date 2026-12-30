@@ -689,6 +689,7 @@ func onV7(s *site) http.Handler {
 }
 
 // saved is a report migrate kept for the app "app", its name, with a secret's value shown Hidden as migrate keeps it.
+// The report routes serve each value as it was kept: hiding a secret is migrate's, which TestPostMigrateHidesSecretsAsCheck checks from the POST to the GET that reads the report back.
 func saved(t *testing.T, to string) string {
 	t.Helper()
 	r := report.Report{App: "app", To: to,
@@ -704,7 +705,7 @@ func saved(t *testing.T, to string) string {
 }
 
 // GET /api/config/reports lists every saved report oldest first and GET /api/config/reports/{name} reads one, each in the contract's flat shape (contracts mankit/v7 migrate-report-list and migrate-report);
-// a secret shows only Hidden, and the file before the migrate is never served.
+// each value comes back as it was kept, and the file before the migrate is never served.
 func TestReportsAreListedAndRead(t *testing.T) {
 	s := newSite(t)
 	h := onV7(s)
@@ -743,14 +744,14 @@ func TestReportsAreListedAndRead(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "invented") {
 		t.Fatalf("the file before is served:\n%s", rec.Body)
 	}
-	// The JSON escapes Hidden's angle brackets, so its value is read decoded.
+	// The value as it was kept, Hidden here (see saved); the JSON escapes Hidden's angle brackets, so it is read decoded.
 	for _, item := range list.Data.Items {
 		moved, _ := item["moved"].([]any)
 		if len(moved) != 1 {
 			t.Fatalf("moved %v", item["moved"])
 		}
 		if m, _ := moved[0].(map[string]any); m["value"] != settings.Hidden {
-			t.Fatalf("a secret shows: %v", item["moved"])
+			t.Fatalf("moved is not served as kept: %v", item["moved"])
 		}
 	}
 

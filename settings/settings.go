@@ -158,7 +158,7 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 	// The file as the shared contracts reader reads it, each missing key of mankit's given its default (G-CODE-9).
 	filled, err := configdoc.Filled("", id, doc)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", fileOf(path), err)
 	}
 	rows := make([]Row, 0, len(keys))
 	for _, k := range keys {
@@ -167,14 +167,14 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 			r.Value = v
 		}
 		v := value(doc, k.Name)
-		empty := v == nil || v.Kind == yaml.ScalarNode && (v.Tag == "!!null" || v.Value == "")
+		empty := configdoc.Unset(v)
 		switch {
 		case k.ReadOnly:
 			r.Set = !empty
 			r.Value = fmt.Sprintf("%d %s", count(v), k.Name)
 		case empty:
 		case v.Kind != yaml.ScalarNode:
-			return nil, fmt.Errorf("%s: %s is not a single value", path, k.Name)
+			return nil, fmt.Errorf("%s: %s is not a single value", fileOf(path), k.Name)
 		case k.Secret:
 			r.Value, r.Set = Hidden, true
 		default:
@@ -271,7 +271,7 @@ func (d Door) Set(keys []Key, key, value string) error {
 			err = configwrite.Verify(b, out, key, value)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, fmt.Errorf("%s: %w", fileOf(path), err)
 		}
 		if !there && len(out) == 0 {
 			return nil, nil // removing a key from a missing file
@@ -303,7 +303,7 @@ func (d Door) unlessSame(path, key, value string, number bool, edit func([]byte,
 		}
 		changes, err := configdoc.Changes(d.Schema, configdoc.IDOf(path), &doc, keyPath(key), to)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, fmt.Errorf("%s: %w", fileOf(path), err)
 		}
 		if changes {
 			return edit(b, there)
@@ -321,7 +321,7 @@ func written(doc *yaml.Node, key string) bool {
 		return false
 	}
 	v := configwrite.At(configdoc.Keys(doc.Content[0]), key)
-	return v != nil && !(v.Kind == yaml.ScalarNode && (v.Value == "" || v.Tag == "!!null"))
+	return !configdoc.Unset(v)
 }
 
 // atoi is value as a whole number, -1 when it is none.
@@ -379,6 +379,7 @@ func names(keys []Key) []string {
 func Doc(path string) (*yaml.Node, error) { return read(path) }
 
 // read is config.yaml as a node tree, nil for a missing file or one without keys.
+// Its errors name the file as fileOf does, never its absolute path, as they reach a Problem detail too (serve's config_unreadable); the shared namer, disk.Named, is store's own and names only the data folder, so it is not used here.
 func read(path string) (*yaml.Node, error) {
 	if path == "" {
 		return nil, nil
@@ -387,18 +388,22 @@ func read(path string) (*yaml.Node, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = &fs.PathError{Op: pe.Op, Path: fileOf(path), Err: pe.Err}
+	}
 	if err != nil {
 		return nil, err
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", fileOf(path), err)
 	}
 	if len(doc.Content) == 0 {
 		return nil, nil
 	}
 	if doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s: expected keys at the top", path)
+		return nil, fmt.Errorf("%s: expected keys at the top", fileOf(path))
 	}
 	return &doc, nil
 }

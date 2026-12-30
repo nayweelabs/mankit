@@ -41,6 +41,8 @@ func TestNamedAndSays(t *testing.T) {
 		{"a link error with no Err", &os.LinkError{Op: "rename", Old: root, New: filepath.Join(root, "acme")}, "rename the data folder acme: <nil>"},
 		{"another error", fs.ErrNotExist, fs.ErrNotExist.Error()},
 		{"nil", nil, "<nil>"},
+		{"a nil path error", (*fs.PathError)(nil), "<nil>"},
+		{"a nil link error", (*os.LinkError)(nil), "<nil>"},
 	} {
 		if got := Says(c.err); got != c.want {
 			t.Errorf("%s: Says = %q, want %q", c.name, got, c.want)
