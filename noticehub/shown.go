@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -198,7 +199,7 @@ type Notices struct {
 // When the fallback in effect is question, such a note needs a question as every question does, and its refusal names the fallback.
 // The event's source is /<product>/<thing> with the thing ctx names (events.WithThing), such as the project the note is about, else Events' Config.Thing, /<product>/<product> by default; one events does not take is refused (events.ErrNotAThing).
 // It answers the event; a note the contract refuses (empty text, a meaning given that is not of its form, a question given or missing against its meaning)
-// or one whose text starts with a known meaning in brackets (meaningInText) is refused and shown nowhere.
+// or one whose text starts with a known meaning in brackets (meaningInText) is refused and shown nowhere, and so is one whose log line would be over maxLine, too_large (lineFits), as History could not read it back.
 func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Event, error) {
 	filled := note.Meaning == ""
 	var undo bool
@@ -231,32 +232,64 @@ func (n Notices) Show(ctx context.Context, sender string, note Note) (events.Eve
 // ShowUndo shows the person text from sender with meaning undo, the offer to undo what they just did: Show with MeaningUndo, so it takes the Undo after Arrange's
 // kind, place and time (Undo), standard when that kind is question as it carries no question (noQuestion), never falls back, and goes to the page as <product>.notice.shown, about ctx's thing as Show's is, and to the log as one line under ctx's trace.
 // It serves the page's undo notice, which the page posts through Send under its own traceparent after Arrange, Tidy or a group, holding the Undo button by that trace;
-// the server and the CLI send none. An empty text, or one starting with a known meaning in brackets (meaningInText), is refused and shown nowhere.
+// the server and the CLI send none. An empty text, one starting with a known meaning in brackets (meaningInText), or one whose log line would be over maxLine (lineFits) is refused and shown nowhere.
 func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Event, error) {
 	return n.Show(ctx, sender, Note{Text: text, Meaning: MeaningUndo})
 }
 
-// meaningInText refuses text that starts, after any space or invisible format character (zero width, BOM, bidi marks), with a meaning the module knows in brackets,
+// meaningInText refuses text that starts, or one of whose lines starts, after any space or invisible format character (zero width, BOM, bidi marks), with a meaning the module knows in brackets,
 // in any case, such as "[warning] Card 12 is blocked" (ADR-N5):
 // a meaning written into the text hides a code in what a person reads, so a sender gives it as the meaning. The one home of the rule: Show checks it, so ShowUndo and Send's notices do, and Send's page question.
+// A bracket is the ASCII one or the full-width one (［warning］), and the word in it is read without its format characters and the spaces around it ("[war\u200bning]"), as a person reads both the same.
 // Known is the five meanings, undo, a word a notify.as.<word>.show sets, the fallback meaning in effect and the message's own meaning: meanings are open words (ADR-N5),
-// so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in the text.
+// so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in a line.
 // Known asks only whether a word is set, not whether it maps to a kind: it is not the maps-to-kind rule (mapsToKind).
 func (n Notices) meaningInText(text, meaning string) error {
-	rest, ok := strings.CutPrefix(strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }), "[")
-	if !ok {
-		return nil
+	for i, line := range strings.FieldsFunc(text, lineBreak) {
+		bracket, word, ok := bracketAtStart(line)
+		if !ok || !settings.Word(word) {
+			continue
+		}
+		fallback, _, _, _ := n.fallback()
+		if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
+			continue
+		}
+		where := "a notice's text" // its first line, line breaks before it or not
+		if i > 0 {
+			where = "a line of a notice's text"
+		}
+		return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("%s starts with %q: give the meaning as its meaning, not in the text", where, bracket))
 	}
-	inner, _, ok := strings.Cut(rest, "]")
-	word := strings.ToLower(strings.TrimSpace(inner))
-	if !ok || !settings.Word(word) {
-		return nil
+	return nil
+}
+
+// lineBreak is a rune that ends a line of a notice's text as a page shows it.
+func lineBreak(r rune) bool {
+	return r == '\n' || r == '\r' || r == '\v' || r == '\f' || r == '\u0085' || r == '\u2028' || r == '\u2029'
+}
+
+// bracketAtStart is the bracket line starts with, after any space or format character, as written, and the word in it in lowercase, without its format characters and the spaces around it;
+// ok is false when line starts with none closed. Either bracket opens and either closes, ASCII or full-width.
+func bracketAtStart(line string) (bracket, word string, ok bool) {
+	line = strings.TrimLeftFunc(line, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) })
+	var rest string
+	if rest, ok = strings.CutPrefix(line, "["); !ok {
+		if rest, ok = strings.CutPrefix(line, "［"); !ok {
+			return "", "", false
+		}
 	}
-	fallback, _, _, _ := n.fallback()
-	if !slices.Contains(meanings, word) && word != MeaningUndo && word != fallback && word != meaning && n.setting(ShowKey(word)) == "" {
-		return nil
+	end := strings.IndexAny(rest, "]］")
+	if end < 0 {
+		return "", "", false
 	}
-	return problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("a notice's text starts with %q: give the meaning as its meaning, not in the text", "["+inner+"]"))
+	_, size := utf8.DecodeRuneInString(rest[end:])
+	inner := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, rest[:end])
+	return line[:len(line)-len(rest)+end+size], strings.ToLower(strings.TrimSpace(inner)), true
 }
 
 // fallback is the one home of the fallback meaning in effect and its kind: FallbackKey's setting (fallbackSetting) when it is a word that maps to a kind (mapsToKind),
@@ -298,7 +331,11 @@ const noQuestionWhy = "shown as standard: the question kind needs a question"
 // both under ctx's trace, or a new one: the one home of a message's event and log lines, a notice's and a page question's alike.
 // When the fallback is undo read as warning, the note's own line says so at warn, with the why of a fallback mapped to no kind when there is one: one line per note.
 // So does a note drawn as standard because its display would be a question it does not carry (fallen.noQuestion).
+// A message whose log line would be over maxLine is refused too_large (lineFits) and neither told nor logged.
 func (n Notices) tell(ctx context.Context, sender, text, meaning string, fell *fallen, typ string, data any) (events.Event, error) {
+	if err := lineFits(data); err != nil {
+		return events.Event{}, err
+	}
 	if trace.Of(ctx) == "" {
 		ctx = trace.With(ctx, trace.New())
 	}

@@ -50,7 +50,7 @@ type Asked struct {
 }
 
 // Send is the app's notice route, the page telling its own message through the module (contracts mankit/v5 notice-send), so the page holds no map or defaults:
-// a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's traceparent.
+// a notice is shown as Show shows a sender's, an undo notice (MeaningUndo) as ShowUndo shows it, a page question is told as <product>.notice.asked, both from SenderPage under the request's trace, its traceparent and tracestate as they came in (serve.Trace).
 // It answers POST Path by default; the app names its own route as its contract does by setting the Pattern of the route Send answers, still a POST under /api/ as serve asks of a Reads route (Designer: POST /api/projects/{project}/notices), and its Config.ThingFor reads the thing from it.
 // Its event names the thing the request is about as a change of it does: the source is /<product>/<thing> with the thing Events' Config.ThingFor reads from the request (events.ThingOf, ADR-S08), else Config.Thing.
 // ThingFor runs once per POST, before the body is checked, so a refused body asks it too; that is accepted, as a bad answer is said once in the log.
@@ -71,7 +71,8 @@ func (n Notices) Send(log func() *slog.Logger) serve.Route {
 				m.Log = l
 			}
 		}
-		ctx := events.WithThing(trace.With(r.Context(), r.Header.Get("traceparent")), events.ThingOf(m.Events, r))
+		tp, ts := serve.Trace(r)
+		ctx := events.WithThing(trace.Carry(r.Context(), tp, ts), events.ThingOf(m.Events, r))
 		kind, e, err := m.send(ctx, raw)
 		if err != nil {
 			serve.WriteError(w, r, serve.StatusOf(err), err)
@@ -101,9 +102,6 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 		if err := json.Unmarshal(raw, &note); err != nil {
 			return "", events.Event{}, err
 		}
-		if err := lineFits(note.Text, note); err != nil {
-			return "", events.Event{}, err
-		}
 		e, err := n.Show(ctx, SenderPage, note)
 		return ShownKind, e, err
 	}
@@ -119,9 +117,6 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 	}
 	q.Kind = KindQuestion
 	q.Place, _ = n.look(KindQuestion, PlaceKey(KindQuestion), TimeKey)
-	if err := lineFits(q.Text, q); err != nil {
-		return "", events.Event{}, err
-	}
 	e, err := n.tell(ctx, SenderPage, q.Text, q.Meaning, nil, AskedType, q)
 	return AskedKind, e, err
 }
@@ -129,21 +124,25 @@ func (n Notices) send(ctx context.Context, raw []byte) (string, events.Event, er
 // lineSlack is what a message's log line holds besides its text and data: the record's time, severity and resource, and the event's id, source, type, trace and actor.
 const lineSlack = 4 * 1024
 
-// lineFits refuses a page's message whose log line would be over maxLine, which History could not read back.
-// The line is measured as logs writes it, after its redaction, which can make a text longer ("key:a" is written "key:[redacted]"), so with the same redact.String and redact.JSONIn,
-// and JSON-encoded with its escaping (json.Marshal writes '<' as \u003c, six bytes): the text as the record's body and once more as
-// its text attribute, which a message that falls back carries, the data as the event's (under its "data" key), and lineSlack for the rest.
-func lineFits(text string, data any) error {
+// lineFits refuses a message whose log line would be over maxLine, which History could not read back: tell, the one home of a message's lines, asks it of every message,
+// a page's (Send) and one the server shows itself (Show, ShowUndo) alike (ADR-N3), before anything is logged or told.
+// The line is measured as logs writes it, after its redaction, which can make a text longer ("key:a" is written "key:[redacted]"), so with the same redact.JSONIn,
+// and JSON-encoded with its escaping (json.Marshal writes '<' as \u003c, six bytes): the data as the event's (under its "data" key), the text, which the data holds under "text",
+// as the record's body and once more as its text attribute, which a message that falls back carries, and lineSlack for the rest.
+// The data is redacted once: its text is read back from the redacted data, which redact.String, a fixpoint, gives as the logs write it, so the text is not redacted a second time to be measured.
+func lineFits(data any) error {
 	d, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
 	d = redact.JSONIn("data", d)
-	t, err := json.Marshal(redact.String(text))
-	if err != nil {
+	var t struct {
+		Text json.RawMessage `json:"text"`
+	}
+	if err := json.Unmarshal(d, &t); err != nil {
 		return err
 	}
-	if size := len(d) + 2*len(t) + lineSlack; size > maxLine {
+	if size := len(d) + 2*len(t.Text) + lineSlack; size > maxLine {
 		return problem.Fail(problem.TypeRefused, serve.ReasonTooLarge, fmt.Sprintf("the message is not shown: its log line would be about %d bytes, over the %d bytes a log line of the bell may hold; send a shorter text", size, maxLine))
 	}
 	return nil

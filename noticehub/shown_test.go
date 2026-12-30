@@ -417,6 +417,21 @@ func TestNoLogYetIsAnEmptyHistory(t *testing.T) {
 	}
 }
 
+// A foreground server's log path is "", which is no log: the history is empty, and no file of the working folder is read as one rotated from it.
+func TestNoLogPathIsAnEmptyHistory(t *testing.T) {
+	dir := t.TempDir()
+	f := writeLog(t, filepath.Join(dir, "..1"))
+	n := noticehub.Notices{Product: "shop", Log: logs.New(f, "shop", "1.0.0")}
+	if _, err := n.Show(context.Background(), sender, noticehub.Note{Text: "Card 12 moved", Meaning: noticehub.Info}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	list, err := noticehub.History("", "shop")
+	if err != nil || list == nil || len(list) != 0 {
+		t.Fatalf("history %v (%v), want empty", list, err)
+	}
+}
+
 func TestAFallbackANewWordMapsIsTakenAndABadOneIsSaid(t *testing.T) {
 	k, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
 	if k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
@@ -496,6 +511,7 @@ func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 		{map[string]string{noticehub.FallbackKey: noticehub.MeaningUndo}, noticehub.Warning, true},
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "~"}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): `""`}, noticehub.Question, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "null"}, noticehub.Question, true},
 		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): "~"}, "harvest", false},
 		{map[string]string{noticehub.FallbackKey: "~"}, fallback.Default, true},
 	} {
@@ -505,7 +521,7 @@ func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 		for _, k := range []string{noticehub.FallbackKey, noticehub.ShowKey(noticehub.Question), noticehub.ShowKey("harvest")} {
 			if v, ok := c.set[k]; ok {
 				fmt.Fprintf(&text, "%s: %s\n", k, v)
-				if v != "~" && v != `""` {
+				if v != "~" && v != "null" && v != `""` {
 					loaded[k] = v
 				}
 			}
@@ -861,6 +877,30 @@ func TestAnUndoWithNoTextIsShownNowhere(t *testing.T) {
 	}
 }
 
+// A message the server shows itself whose log line, '<' escaped as six bytes, would be over the bell's line cap is refused as a page's is, so it is never logged unread (ADR-N3).
+func TestAShowOrUndoWhoseLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	text := strings.Repeat("<", 700_000)
+	for name, send := range map[string]func(n noticehub.Notices) error{
+		"Show": func(n noticehub.Notices) error {
+			_, err := n.Show(context.Background(), sender, noticehub.Note{Text: text, Meaning: noticehub.Info})
+			return err
+		},
+		"ShowUndo": func(n noticehub.Notices) error {
+			_, err := n.ShowUndo(context.Background(), sender, text)
+			return err
+		},
+	} {
+		n, out := shop(nil)
+		var p *problem.Problem
+		if err := send(n); !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != serve.ReasonTooLarge {
+			t.Fatalf("%s: %v, want refused too_large", name, err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("%s: a refused message was logged: %d bytes", name, out.Len())
+		}
+	}
+}
+
 func TestAnUndoFallbackIsReadAsWarning(t *testing.T) {
 	const why = "; notify.as.fallback is 'undo', which is the offer to undo and never a fallback"
 	k, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
@@ -944,6 +984,7 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 	set := map[string]string{noticehub.ShowKey("blocked"): noticehub.KindToast}
 	for _, c := range []struct {
 		name, text, meaning, refused string // refused is the bracket the refusal names, "" when the note passes
+		where                        string // what the refusal says starts with it, when the row checks it
 		undo                         bool
 		set                          map[string]string // the settings, set when nil
 	}{
@@ -963,6 +1004,15 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		{name: "a display kind is no meaning", text: "[standard] x", meaning: noticehub.Info},
 		{name: "an empty bracket", text: "[]", meaning: noticehub.Info},
 		{name: "an unclosed bracket", text: "[warning x", meaning: noticehub.Info},
+		{name: "full-width brackets", text: "［warning］ Card is blocked", meaning: noticehub.Info, refused: "［warning］"},
+		{name: "a full-width bracket closed by an ASCII one", text: "［warning] x", meaning: noticehub.Info, refused: "［warning]"},
+		{name: "a format character in the word", text: "[war\u200bning] x", meaning: noticehub.Info, refused: `[war\u200bning]`}, // %q writes a format character escaped
+		{name: "a bidi mark before the word", text: "[\u200ewarning] x", meaning: noticehub.Info, refused: `[\u200ewarning]`},
+		{name: "a later line", text: "Card 12 moved\n[warning] it is blocked", meaning: noticehub.Info, refused: "[warning]", where: "a line of a notice's text"},
+		{name: "the first line after a line break", text: "\n[warning] Card 12 is blocked", meaning: noticehub.Info, refused: "[warning]", where: "a notice's text"},
+		{name: "a later line after CRLF and a space", text: "Card 12 moved\r\n [error] x", meaning: noticehub.Info, refused: "[error]"},
+		{name: "a line after a line separator", text: "Card 12 moved\u2028[warning] x", meaning: noticehub.Info, refused: "[warning]"},
+		{name: "brackets later in a later line", text: "Card 12 moved\nit is [warning] x", meaning: noticehub.Info},
 	} {
 		if c.set == nil {
 			c.set = set
@@ -983,6 +1033,9 @@ func TestAMeaningInTheTextIsRefused(t *testing.T) {
 		var p *problem.Problem
 		if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != "out_of_range" || !strings.Contains(p.Detail, `starts with "`+c.refused+`"`) {
 			t.Errorf("%s: %v, want refused out_of_range naming %s", c.name, err, c.refused)
+		}
+		if c.where != "" && p != nil && !strings.HasPrefix(p.Detail, c.where+" starts with") {
+			t.Errorf("%s: %q, want it to name %s", c.name, p.Detail, c.where)
 		}
 		if out.Len() != 0 {
 			t.Errorf("%s: logged %s", c.name, out)

@@ -144,3 +144,42 @@ func TestRuleNamesWhatNameHides(t *testing.T) {
 		}
 	}
 }
+
+// A URL's userinfo runs to the last @ before its host (RFC 3986), so a password with many @ in it is taken out in one pass, and the host and what follows are kept.
+func TestStringTakesOutAUserinfoWithManyAts(t *testing.T) {
+	in := "dial postgres://u-invented:" + strings.Repeat("p@", 10) + "w@db.invented:5432/shop?sslmode=off now"
+	if got, want := redact.String(in), "dial postgres://db.invented:5432/shop?sslmode=off now"; got != want {
+		t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
+	}
+	// A URL followed by an @ further on loses its host and the text up to that @: String errs towards hiding too much, and nothing before the @ is left.
+	for in, want := range map[string]string{
+		`<https://h.invented>,a@b.invented`:                  `<https://b.invented`,
+		`{"url":"https://h.invented","mail":"a@b.invented"}`: `{"url":"https://b.invented"}`,
+	} {
+		got := redact.String(in)
+		if got != want || strings.Contains(got, "a@b") || strings.Contains(got, "pass") {
+			t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+	// A password holding a character no URL holds unescaped is taken out with its user all the same.
+	for _, c := range []string{`"`, `{`, `}`, `|`, `\`, `<`, `>`, `^`, "`"} {
+		in := "postgres://u-invented:p" + c + "w-invented@db.invented/shop"
+		got := redact.String(in)
+		if got != "postgres://db.invented/shop" || strings.Contains(got, "u-invented") || strings.Contains(got, "w-invented") {
+			t.Errorf("String(%q)\n got %q\nwant postgres://db.invented/shop", in, got)
+		}
+	}
+}
+
+// A known value that is part of Redacted is hidden where the text holds it, and not inside the Redacted String wrote, so the rest of the text is kept and a second pass changes nothing.
+func TestStringKeepsAValueInsideRedactedApart(t *testing.T) {
+	redact.Keep("edact")
+	in := "password=pw-invented-0065 then edact"
+	once := redact.String(in)
+	if want := "password=[redacted] then [redacted]"; once != want {
+		t.Errorf("String(%q)\n got %q\nwant %q", in, once, want)
+	}
+	if twice := redact.String(once); twice != once {
+		t.Errorf("String twice\n once  %q\n twice %q", once, twice)
+	}
+}

@@ -30,15 +30,14 @@ const (
 var noticeAttr = []byte(`"` + NoticeKey + `":`)
 
 // maxLine is the most bytes of one log line History holds: a longer line is no message it can show, so it is skipped and reading goes on,
-// and Send refuses a page's message whose line would be longer (lineFits). Only a page's message is guarded so: a message the server shows itself (Show, ShowUndo) is logged
-// whatever its length, so a longer one is logged and never read back.
+// and a message whose line would be longer is refused (lineFits), a page's (Send) and one the server shows itself (Show, ShowUndo) alike, so the bell never logs a message it cannot read back.
 const maxLine = 4 * 1024 * 1024
 
 // History is every message the app's server showed, newest first, read back from the log at path and the files rotated from it (logs.Files):
 // each is the notice.shown event its log line keeps under NoticeKey, so the bell outlasts a restart and the log is the history's one home.
 // It holds shown messages only: a page question (notice.asked) is logged but answered on the page, and notice-list takes notice.shown alone.
 // A line that is no record, or no message of product, is skipped, one without "notice": before it is decoded, one over maxLine unread; a log not written yet is no message at all.
-// The log is only a file a server logs to, a detached one's; a server in the foreground logs to its terminal, so it has no history after a restart.
+// The log is only a file a server logs to, a detached one's; a server in the foreground logs to its terminal, so it has no history after a restart: its path is "" (serve.Site.Logged), which is an empty history.
 // A rotation while History reads can move a file between its list (logs.Files) and its opening: a message read twice is kept once, by its event id, and a file moved away is skipped, so a message can be missed then.
 func History(path, product string) ([]events.Event, error) {
 	list, _, err := history(path, product)
@@ -48,6 +47,9 @@ func History(path, product string) ([]events.Event, error) {
 // history is History and the number of lines it skipped as over maxLine, which Route logs.
 func history(path, product string) ([]events.Event, int, error) {
 	out := []events.Event{}
+	if path == "" {
+		return out, 0, nil // no log file, so no files rotated from it either: the working folder is never read
+	}
 	skipped := 0
 	seen := map[string]bool{}
 	for _, p := range logs.Files(path) {

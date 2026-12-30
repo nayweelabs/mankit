@@ -202,6 +202,27 @@ func TestAMessageWithoutAGoodTraceparentStartsATraceOfItsOwn(t *testing.T) {
 	}
 }
 
+func TestAMessageKeepsTheTracestateItCameWith(t *testing.T) {
+	url, _ := sending(t, "")
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"text": "Card 12 moved", "meaning": "info"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("traceparent", tp)
+	req.Header.Set("tracestate", "shop=invented")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var a answer
+	if err := json.NewDecoder(resp.Body).Decode(&a); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("%d %+v (%v)", resp.StatusCode, a, err)
+	}
+	if e, _ := told[noticehub.Shown](t, a, "mankit/v5/notice.shown.schema.json"); e.TraceParent != tp || e.TraceState != "shop=invented" {
+		t.Fatalf("event under %q %q, want the request's traceparent and tracestate", e.TraceParent, e.TraceState)
+	}
+}
+
 func TestAPageQuestionWithNoPlaceSetTakesTheModulesDefault(t *testing.T) {
 	url, _ := sending(t, "")
 	_, a := post(t, url, `{"text": "Leave with unsaved changes?", "meaning": "question", "choices": [{"value": "stay", "label": "Stay"}]}`)

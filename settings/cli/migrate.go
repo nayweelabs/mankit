@@ -42,7 +42,7 @@ const (
 // byYes is why a value --yes, or a program's yes in one call, chose is in the report's "Changed for you, check" (D905, M4), the same words for the CLI and HTTP.
 const byYes = "a yes in one call took the suggested option"
 
-// migrateConfig is `config migrate`, through d: it moves config.yaml to this build's contracts release, as configdoc.Plan plans it for d's Schema, asking about each changed default (ask.Choose), and keeps a report (settings/report), each secret's value, as keys and d.Keys mark it or by its name, shown settings.Hidden as config check shows it (secrets); short is the -o shorthand, "" for none.
+// migrateConfig is `config migrate`, through d: it moves config.yaml to this build's contracts release, as configdoc.Plan plans it for d's Schema, asking about each changed default (ask.Choose), and keeps a report (settings/report), each secret's value, as d.Keys marks it or by its name, shown settings.Hidden as config check shows it (secrets); short is the -o shorthand, "" for none.
 // With -o json or yaml it answers what POST MigratePath answers (migrateAnswer): MigrateReportKind, the report it saved, else CheckKind, the file as config check sees it now; a question with no answer is the *ask.Asked refusal, exit 3, as every command gives it.
 func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, short string) *cobra.Command {
 	c := &cobra.Command{
@@ -60,7 +60,7 @@ func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, short stri
 		if path == "" {
 			return settings.ErrNoConfigDir
 		}
-		id, secret := idOf(d, a.ID), secrets(keys, d.Keys)
+		id, secret := idOf(d, a.ID), secrets(d.Keys)
 		takes, err := configdoc.TakesContracts(d.Schema)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)

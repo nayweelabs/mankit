@@ -82,7 +82,7 @@ func checkConfig(a serve.App, keys []settings.Key, d settings.Door, short string
 		if err := out.Check(); err != nil {
 			return err
 		}
-		check, err := checked(d, a.ID, secrets(keys, d.Keys))
+		check, err := checked(d, a.ID, secrets(d.Keys))
 		if err != nil {
 			return err
 		}
@@ -115,14 +115,12 @@ func checked(d settings.Door, fallback string, secret func(string) bool) (Check,
 	return checkOf(p, m, secret), nil
 }
 
-// secrets reports whether a key, by its dotted name, is shown Hidden: a Secret key of the app's, or one named like a secret, as `config list` hides it.
-func secrets(lists ...[]settings.Key) func(string) bool {
+// secrets reports whether a key, by its dotted name, is shown Hidden: a Secret key of keys, the door's Keys, the one home of Secret, or one named like a secret, as `config list` hides it.
+func secrets(keys []settings.Key) func(string) bool {
 	return func(name string) bool {
-		for _, keys := range lists {
-			for _, k := range keys {
-				if k.Name == name && k.Secret {
-					return true
-				}
+		for _, k := range keys {
+			if k.Name == name && k.Secret {
+				return true
 			}
 		}
 		return redact.Name(name)
