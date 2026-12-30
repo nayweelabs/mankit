@@ -17,17 +17,24 @@ import (
 
 // AddTo is AddToE that never fails (keeps an existing `config list`, `config set`, `config check` or `config migrate`, drops a taken -o); call it after the app defines its flags.
 func AddTo(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) {
-	_ = add(root, a, keys, settings.Door{Path: path}, false)
+	_ = add(root, a, keys, settings.Door{Path: path, Keys: keys}, false)
 }
 
 // AddDoorTo is AddTo over the app's config door, whose Path is the config.yaml: `config set` writes through the door's Set, so a file its Schema or Check refuses is refused, type refused, and nothing is written.
+// The door's Keys are the one home of Secret, which `config check` and `config migrate` read as the config routes do: a Secret key of keys the door's Keys do not hold Secret is a wiring
+// mistake that would show its value in those commands and on the page, so AddDoorTo panics, naming it, and adds nothing.
 func AddDoorTo(root *cobra.Command, a serve.App, keys []settings.Key, d settings.Door) {
+	for _, k := range keys {
+		if k.Secret && !slices.ContainsFunc(d.Keys, func(dk settings.Key) bool { return dk.Name == k.Name && dk.Secret }) {
+			panic(fmt.Sprintf("settings/cli: AddDoorTo: %s is Secret, but the door's Keys, the one home of Secret, do not hold it Secret", k.Name))
+		}
+	}
 	_ = add(root, a, keys, d, false)
 }
 
 // AddToE adds `config list` and `config set`, each answering ListKind, `config check`, answering CheckKind, and `config migrate` under root's config (made when missing), after the app's flags, through a's Printer; a clash adds nothing.
 func AddToE(root *cobra.Command, a serve.App, keys []settings.Key, path func() string) error {
-	return add(root, a, keys, settings.Door{Path: path}, true)
+	return add(root, a, keys, settings.Door{Path: path, Keys: keys}, true)
 }
 
 // add puts list, set, check and migrate under the thing config; strict refuses clashes, else it works around them.

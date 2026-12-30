@@ -29,7 +29,7 @@ import (
 // migrateApp is the invented app the migrate tests answer as.
 var migrateApp = serve.App{ID: "app", Command: "app", Version: "1.0.0"}
 
-// migrateKeys is the invented app's own keys, as config migrate is given them: relay.code is Secret only here, not in d.Keys.
+// migrateKeys is the invented app's own keys beside mankit's: relay.code is Secret, and the door's Keys, the one home of Secret, hold it.
 var migrateKeys = []settings.Key{{Name: "relay.code", Secret: true}}
 
 // The invented changed defaults the tests plan: what the file reads as at its version, and today's.
@@ -49,9 +49,9 @@ func migrateAs(t *testing.T, path string, stamp bool, m configdoc.Moves, args ..
 	t.Helper()
 	c := &cobra.Command{Use: "migrate", Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true}
 	ask.ChooseFlags(c)
-	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID, migrateKeys...)}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
-		res, err := migrate(cmd, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(migrateKeys, d.Keys), stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
+		res, err := migrate(cmd, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(d.Keys), stamp, func(*yaml.Node) (configdoc.Moves, error) { return m, nil })
 		if err != nil {
 			return errors.Join(err, res.Next)
 		}
@@ -604,7 +604,7 @@ func TestMigrateChoiceIsTheNextQuestion(t *testing.T) {
 func TestMigrateRefusesAnAppWithNoProductID(t *testing.T) {
 	text := "notify:\n  toast:\n    time: 5s\n"
 	path := configAt(t, text)
-	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID, migrateKeys...)}
 	plan := func(*yaml.Node) (configdoc.Moves, error) {
 		return configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, nil
 	}
@@ -619,7 +619,7 @@ func TestMigrateRefusesAnAppWithNoProductID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := migrating(t.Context(), choose, true, store.App{}, d, secrets(migrateKeys, d.Keys), true, planOnce)
+	res, err := migrating(t.Context(), choose, true, store.App{}, d, secrets(d.Keys), true, planOnce)
 	var p *problem.Problem
 	if !errors.As(err, &p) || p.Type != problem.TypeFailed || !strings.Contains(p.Detail, "names no app") || len(p.At) != 1 || p.At[0].File != "config.yaml" || strings.Contains(p.Detail, path) {
 		t.Fatalf("err %#v", err)
@@ -633,7 +633,7 @@ func TestMigrateRefusesAnAppWithNoProductID(t *testing.T) {
 // It is refused as changedWhileAsked says it, the file named only by its name, and nothing is written or kept.
 func TestMigrateOfAFileChangedSincePlannedWritesNothing(t *testing.T) {
 	path := configAt(t, "notify:\n  toast:\n    time: 5s\n")
-	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID)}
+	d := settings.Door{Path: func() string { return path }, Keys: settings.Keys(migrateApp.ID, migrateKeys...)}
 	p, err := planned(d, func(*yaml.Node) (configdoc.Moves, error) {
 		return configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}}, nil
 	})
@@ -645,7 +645,7 @@ func TestMigrateOfAFileChangedSincePlannedWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	choose := func(c ask.Choice) (string, error) { return c.Suggested, nil }
-	res, err := migrating(t.Context(), choose, true, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(migrateKeys, d.Keys), false, p)
+	res, err := migrating(t.Context(), choose, true, store.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: migrateApp.Version}, d, secrets(d.Keys), false, p)
 	var refused *problem.Problem
 	if !errors.As(err, &refused) || refused.Type != problem.TypeRefused || refused.Reason != store.ReasonChanged ||
 		refused.Detail != "config.yaml changed while migrate asked, so nothing was written; migrate again" ||

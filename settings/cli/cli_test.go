@@ -307,3 +307,23 @@ func TestSetConfigOverADoorIsCheckedByIt(t *testing.T) {
 		t.Fatalf("a file was written: %v", err)
 	}
 }
+
+// The door's Keys are the one home of Secret: AddDoorTo given a Secret key the door does not hold Secret panics, naming it, as `config check` and `config migrate` would show its value;
+// with the door holding it Secret, it adds the config commands.
+func TestAddDoorToRefusesASecretTheDoorLacks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	keys := settings.Keys("app", settings.Key{Name: "sync-token", Secret: true})
+	func() {
+		defer func() {
+			if r := recover(); r == nil || !strings.Contains(r.(string), "sync-token") {
+				t.Errorf("AddDoorTo with the secret off the door: recover = %v, want a panic naming sync-token", r)
+			}
+		}()
+		cli.AddDoorTo(&cobra.Command{Use: "app"}, testApp, keys, settings.Door{Path: func() string { return path }, Keys: settings.Keys("app")})
+	}()
+	root := &cobra.Command{Use: "app"}
+	cli.AddDoorTo(root, testApp, keys, settings.Door{Path: func() string { return path }, Keys: keys})
+	if c, _, err := root.Find([]string{"config", "check"}); err != nil || c.Name() != "check" {
+		t.Errorf("config check = %v, %v, want it added", c, err)
+	}
+}

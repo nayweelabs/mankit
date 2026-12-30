@@ -60,7 +60,7 @@ func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, short stri
 		if path == "" {
 			return settings.ErrNoConfigDir
 		}
-		id, secret := idOf(d, a.ID), secrets(keys, d.Keys)
+		id, secret := idOf(d, a.ID), secrets(d.Keys)
 		takes, err := configdoc.TakesContracts(d.Schema)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
