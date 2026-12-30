@@ -273,9 +273,13 @@ func TestConfigListOnMankitV6NamesEachRowsGroup(t *testing.T) {
 		t.Fatalf("rows %v, want %v", got, want)
 	}
 
+	if strings.Contains(out, `"isDefault"`) {
+		t.Fatalf("mankit/v6 rows say isDefault, which only mankit/v7 gives:\n%s", out)
+	}
+
 	out = list("v5")
-	if err := contracts.Validate("mankit/v5/config-list.schema.json", []byte(out)); err != nil || strings.Contains(out, `"group"`) {
-		t.Fatalf("not the mankit/v5 ConfigList, with no group: %v\n%s", err, out)
+	if err := contracts.Validate("mankit/v5/config-list.schema.json", []byte(out)); err != nil || strings.Contains(out, `"group"`) || strings.Contains(out, `"isDefault"`) {
+		t.Fatalf("not the mankit/v5 ConfigList, with no group and no isDefault: %v\n%s", err, out)
 	}
 }
 
