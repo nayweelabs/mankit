@@ -27,7 +27,7 @@ import (
 type answer struct {
 	Kind   string
 	Data   json.RawMessage
-	Errors []struct{ Type, Reason string }
+	Errors []struct{ Type, Reason, Detail string }
 }
 
 // sending is a shop whose settings in effect are read from config, its file, and the environment, serving Send behind serve's guard and logging to the buffer it answers.
@@ -219,6 +219,47 @@ func TestABodyOverServesCapIsRefusedTooLarge(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatalf("a refused body was logged: %s", out)
+	}
+}
+
+// A text under serve's body cap whose log line, '<' escaped as six bytes, would be over the bell's line cap is refused before anything is logged.
+func TestANoticeWhoseLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	url, out := sending(t, "")
+	status, a := post(t, url, `{"text": "`+strings.Repeat("<", 700_000)+`", "meaning": "info"}`)
+	if status != http.StatusRequestEntityTooLarge || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != serve.ReasonTooLarge || !strings.Contains(a.Errors[0].Detail, "4194304 bytes") {
+		t.Fatalf("%d %+v, want 413 refused too_large naming the cap", status, a)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused message was logged: %s", out)
+	}
+}
+
+// A text that fits before redaction but not after it is refused: logs writes "key:a" (5 bytes) as "key:[redacted]" (14), so a body of "key:a;" under serve's cap would log a line over the bell's.
+func TestANoticeWhoseRedactedLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	url, out := sending(t, "")
+	body := `{"text": "` + strings.Repeat("key:a;", 174_729) + `", "meaning": "info"}`
+	if len(body) != 1_048_405 {
+		t.Fatalf("body is %d bytes, want 1048405", len(body))
+	}
+	status, a := post(t, url, body)
+	if status != http.StatusRequestEntityTooLarge || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != serve.ReasonTooLarge {
+		t.Fatalf("%d %+v, want 413 refused too_large", status, a)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused message was logged: %d bytes", out.Len())
+	}
+}
+
+// A text whose redaction a second pass would make longer is measured as logged: the event's data is redacted, then the log record again,
+// and "bearer x =token=a;" (18 bytes) is written "bearer [redacted] =token=[redacted];" (36), so an Undo notice of it under serve's cap would log a line over the bell's.
+func TestANoticeWhoseTwiceRedactedLogLineWouldBeTooLongIsRefusedTooLarge(t *testing.T) {
+	url, out := sending(t, "notify.arrange.undo.kind: question\n")
+	status, a := post(t, url, `{"text": "`+strings.Repeat("bearer x =token=a;", 51_000)+`", "meaning": "undo"}`)
+	if status != http.StatusRequestEntityTooLarge || len(a.Errors) != 1 || a.Errors[0].Type != "refused" || a.Errors[0].Reason != serve.ReasonTooLarge {
+		t.Fatalf("%d %+v, want 413 refused too_large", status, a)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("a refused message was logged: %d bytes", out.Len())
 	}
 }
 

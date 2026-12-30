@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -656,6 +657,156 @@ func TestTheHistoryReadsAMessageAfterRedaction(t *testing.T) {
 	}
 	if s := shownOf(t, list[0]); s.Details == nil || s.Details.Detail != "https://shop.example/cards/12" {
 		t.Fatalf("read back as %+v", s)
+	}
+}
+
+// A log line over the most History holds is skipped, said in one warning, and the messages before and after it are still answered:
+// through Route, warned on n.Log, and through RouteLogged, warned on the logger its log func hands over, with no n.Log, as a documented app wires it (serve.Site.Logged).
+func TestTheHistorySkipsALineOverTheCap(t *testing.T) {
+	for name, route := range map[string]func(n noticehub.Notices, path string, log *slog.Logger) serve.Route{
+		"Route on n.Log": func(n noticehub.Notices, path string, log *slog.Logger) serve.Route {
+			n.Log = log
+			return n.Route(func() string { return path })
+		},
+		"RouteLogged with no n.Log": func(n noticehub.Notices, path string, log *slog.Logger) serve.Route {
+			n.Log = nil
+			return n.RouteLogged(func() string { return path }, func() *slog.Logger { return log })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "shop.log")
+			f := writeLog(t, path)
+			log := logs.New(f, "shop", "1.0.0")
+			n := noticehub.Notices{Product: "shop", Log: log}
+			first, err := n.Show(context.Background(), sender, noticehub.Note{Text: "Card 12 moved", Meaning: noticehub.Info})
+			if err != nil {
+				t.Fatal(err)
+			}
+			long := `{"attributes":{"notice":{"text":"` + strings.Repeat("<", 5*1024*1024) + `"}}}` + "\n"
+			if _, err := f.WriteString(long); err != nil {
+				t.Fatal(err)
+			}
+			second, err := n.Show(context.Background(), sender, noticehub.Note{Text: "Card 12 is blocked", Meaning: noticehub.Info})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			route(n, path, log).Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, noticehub.Path, nil))
+			var answer struct{ Data []events.Event }
+			if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK {
+				t.Fatalf("answer %d (%v)", w.Code, err)
+			}
+			if list := answer.Data; len(list) != 2 || list[0].ID != second.ID || list[1].ID != first.ID {
+				t.Fatalf("history %+v, want the two messages newest first", list)
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var warned []string
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, "skipped 1 log lines over") && strings.Contains(line, `"severityText":"WARN"`) {
+					warned = append(warned, line)
+				}
+			}
+			if len(warned) != 1 {
+				t.Fatalf("warned %q, want one warning", warned)
+			}
+		})
+	}
+}
+
+// A long line that ends the log with no newline after it is skipped too, and the messages before it are kept.
+func TestTheHistorySkipsALongLastLineWithNoNewline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop.log")
+	f := writeLog(t, path)
+	n := noticehub.Notices{Product: "shop", Log: logs.New(f, "shop", "1.0.0")}
+	var shown []events.Event
+	for _, text := range []string{"Card 12 moved", "Card 12 is blocked"} {
+		e, err := n.Show(context.Background(), sender, noticehub.Note{Text: text, Meaning: noticehub.Info})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown = append(shown, e)
+	}
+	if _, err := f.WriteString(`{"attributes":{"notice":{"text":"` + strings.Repeat("<", 5*1024*1024) + `"}}}`); err != nil {
+		t.Fatal(err)
+	}
+	list, err := noticehub.History(path, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].ID != shown[1].ID || list[1].ID != shown[0].ID {
+		t.Fatalf("history %+v, want the two messages before the long line, newest first", list)
+	}
+}
+
+// A message's line of exactly the most History holds, 4 MiB without its newline, is read back; one byte more and it is skipped.
+func TestTheHistoryKeepsALineOfExactlyTheCap(t *testing.T) {
+	const most = 4 * 1024 * 1024
+	for _, extra := range []int{0, 1} {
+		t.Run(fmt.Sprintf("cap+%d", extra), func(t *testing.T) {
+			var out bytes.Buffer
+			e, err := noticehub.Notices{Product: "shop", Log: logs.New(&out, "shop", "1.0.0")}.Show(context.Background(), sender, noticehub.Note{Text: "Card 12 moved", Meaning: noticehub.Info})
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+			if bytes.Count(line, []byte("\n")) != 0 || line[0] != '{' {
+				t.Fatalf("logged %q, want one JSON line", line)
+			}
+			// A padding attribute History does not read, put before the line's own fields (line[1:] drops its opening brace), makes the line the size wanted.
+			head := `{"pad":"`
+			pad := most + extra - (len(line) - 1) - len(head) - len(`",`)
+			padded := head + strings.Repeat("a", pad) + `",` + string(line[1:]) + "\n"
+			if len(padded) != most+extra+1 {
+				t.Fatalf("line is %d bytes, want %d", len(padded)-1, most+extra)
+			}
+			path := filepath.Join(t.TempDir(), "shop.log")
+			if err := os.WriteFile(path, []byte(padded), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			list, err := noticehub.History(path, "shop")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if extra == 0 && (len(list) != 1 || list[0].ID != e.ID) {
+				t.Fatalf("history %+v, want the message on a line of exactly the cap", list)
+			}
+			if extra == 1 && len(list) != 0 {
+				t.Fatalf("history %+v, want the line over the cap skipped", list)
+			}
+		})
+	}
+}
+
+// A log the route cannot read is answered without the log's absolute path.
+func TestTheRoutesFailureNamesNoAbsolutePath(t *testing.T) {
+	n, _, _ := serving(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shop.log")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h, err := app.Handler(serve.Site{Routes: []serve.Route{n.Route(func() string { return path })}, Features: n.Events}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+noticehub.Path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body bytes.Buffer
+	if _, err := body.ReadFrom(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusInternalServerError || bytes.Contains(body.Bytes(), []byte(dir)) || !bytes.Contains(body.Bytes(), []byte("shop.log")) {
+		t.Fatalf("answer %d %s, want 500 naming shop.log and not %s", resp.StatusCode, body.Bytes(), dir)
 	}
 }
 
