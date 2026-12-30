@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/trace"
 )
 
 const validTP = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
@@ -81,6 +82,23 @@ func TestTraceOfMatchesTraceInOneRequest(t *testing.T) {
 		}
 		if header != "" && (tp != header || ts != "shop=1") {
 			t.Fatalf("trace %q %q, want the header's", tp, ts)
+		}
+	}
+}
+
+// A served request's trace is the one its log records carry (trace.Of, which logs writes), made by serve when the request names none.
+func TestALogRecordInARequestCarriesItsTrace(t *testing.T) {
+	for _, header := range []string{"", validTP} {
+		var of, logged string
+		h := traceSite(t, func(r *http.Request) {
+			of, _, _ = serve.TraceOf(r.Context())
+			logged = trace.Of(r.Context())
+		})
+		if w := call(t, h, http.MethodGet, "/api/trace", "", map[string]string{"traceparent": header}); w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		if !isTrace(of) || logged != of {
+			t.Fatalf("header %q: TraceOf %q, logged %q; want one trace", header, of, logged)
 		}
 	}
 }

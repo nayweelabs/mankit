@@ -1,6 +1,7 @@
 package events_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -409,5 +410,67 @@ func TestTellRunsThingForOnlyForAnEventItSends(t *testing.T) {
 	}
 	if e, _ := live.next(t); e.Source != "/shop/p1" || calls.Load() != opened+1 {
 		t.Fatalf("event %+v after %d ThingFor calls, want /shop/p1 after 1", e, calls.Load()-opened)
+	}
+}
+
+// ThingFor runs before Tell takes the broker's lock: an event a ThingFor tells, which takes that lock, is sent while ThingFor waits for it.
+func TestTellRunsThingForOutsideTheLock(t *testing.T) {
+	var list *features.List
+	var underLock atomic.Bool
+	s, told := telling(t, tellAll(step("1")), func(c *events.Config) {
+		c.ThingFor = func(r *http.Request) string {
+			if r.URL.Path == "/api/steps" {
+				inner := make(chan struct{})
+				go func() {
+					_ = events.TellContext(context.Background(), list, events.Found{Type: "shop.item.added", Thing: "p0", Subject: "inner"})
+					close(inner)
+				}()
+				select {
+				case <-inner:
+				case <-time.After(2 * time.Second):
+					underLock.Store(true)
+				}
+			}
+			return "p1"
+		}
+	})
+	list = s.list
+	if err := s.read(t, told, nil); err != nil {
+		t.Fatal(err)
+	}
+	if underLock.Load() {
+		t.Fatal("ThingFor ran under the broker's lock: the event it told waited for Tell")
+	}
+}
+
+func TestAThingSetWinsOverTheContextsThing(t *testing.T) {
+	ctx := events.WithThing(context.Background(), "garden")
+	e, _, err := events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Thing: "yard", Subject: "1"})
+	if err != nil || e.Source != "/shop/yard" {
+		t.Fatalf("%q %v", e.Source, err)
+	}
+	e, _, err = events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Subject: "1"})
+	if err != nil || e.Source != "/shop/garden" {
+		t.Fatalf("%q %v", e.Source, err)
+	}
+}
+
+func TestAnEmptyThingKeepsTheOuterOne(t *testing.T) {
+	ctx := events.WithThing(events.WithThing(context.Background(), "garden"), "")
+	e, _, err := events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Subject: "1"})
+	if err != nil || e.Source != "/shop/garden" {
+		t.Fatalf("%q %v", e.Source, err)
+	}
+}
+
+func TestWithThingTakesANilContext(t *testing.T) {
+	//nolint:staticcheck // a nil context is what this test gives
+	ctx := events.WithThing(nil, "garden")
+	if ctx == nil {
+		t.Fatal("a nil context")
+	}
+	e, _, err := events.TellEvent(ctx, nil, events.Found{Type: "shop.item.added", Subject: "1"})
+	if err != nil || e.Source != "/shop/garden" {
+		t.Fatalf("%q %v", e.Source, err)
 	}
 }

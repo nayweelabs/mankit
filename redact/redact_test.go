@@ -70,26 +70,63 @@ func TestJSONHidesAKeyUnderItsParent(t *testing.T) {
 	}
 }
 
+// secretPairs are texts holding name=value pairs and what String writes of each.
+var secretPairs = map[string]string{
+	"GET /items?token=tok-invented-0050&page=2":                                   "GET /items?token=[redacted]&page=2",
+	"host=db.example user=ann password=pw-invented-0051 sslmode=verify":           "host=db.example user=ann password=[redacted] sslmode=verify",
+	"host=db.example password = pw-invented-0054 port=5432":                       "host=db.example password = [redacted] port=5432",
+	`host=db.example password="pw invented 0055" port=5432`:                       `host=db.example password="[redacted]" port=5432`,
+	"host=db.example password='pw invented 0056' port=5432":                       "host=db.example password='[redacted]' port=5432",
+	"dial failed: api_key=k-invented-0052, sessionId=s-invented-0053":             "dial failed: api_key=[redacted], sessionId=[redacted]",
+	`password="a\"b c" port=5432`:                                                 `password="[redacted]" port=5432`,
+	`password='a\'b c' port=5432`:                                                 `password='[redacted]' port=5432`,
+	"GET /maps?key=k-invented-0061&zoom=3":                                        "GET /maps?key=[redacted]&zoom=3",
+	"GET /maps?zoom=3&key=k-invented-0062":                                        "GET /maps?zoom=3&key=[redacted]",
+	"PGPASSWORD=pw-invented-0057 psql":                                            "PGPASSWORD=[redacted] psql",
+	"accesstoken=t-invented-0058":                                                 "accesstoken=[redacted]",
+	"hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub": "hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub",
+}
+
 // A name=value pair whose name is secret, in a query or a DSN, loses its value, quoted or not and with spaces around the =; any other pair stays.
 func TestStringTakesOutASecretPair(t *testing.T) {
-	for in, want := range map[string]string{
-		"GET /items?token=tok-invented-0050&page=2":                                   "GET /items?token=[redacted]&page=2",
-		"host=db.example user=ann password=pw-invented-0051 sslmode=verify":           "host=db.example user=ann password=[redacted] sslmode=verify",
-		"host=db.example password = pw-invented-0054 port=5432":                       "host=db.example password = [redacted] port=5432",
-		`host=db.example password="pw invented 0055" port=5432`:                       `host=db.example password="[redacted]" port=5432`,
-		"host=db.example password='pw invented 0056' port=5432":                       "host=db.example password='[redacted]' port=5432",
-		"dial failed: api_key=k-invented-0052, sessionId=s-invented-0053":             "dial failed: api_key=[redacted], sessionId=[redacted]",
-		`password="a\"b c" port=5432`:                                                 `password="[redacted]" port=5432`,
-		`password='a\'b c' port=5432`:                                                 `password='[redacted]' port=5432`,
-		"GET /maps?key=k-invented-0061&zoom=3":                                        "GET /maps?key=[redacted]&zoom=3",
-		"GET /maps?zoom=3&key=k-invented-0062":                                        "GET /maps?zoom=3&key=[redacted]",
-		"PGPASSWORD=pw-invented-0057 psql":                                            "PGPASSWORD=[redacted] psql",
-		"accesstoken=t-invented-0058":                                                 "accesstoken=[redacted]",
-		"hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub": "hotkey=ctrl+k theme=dark page=2 author=ann tokens=3 key=b publicKey=ssh-pub",
-	} {
+	for in, want := range secretPairs {
 		if got := redact.String(in); got != want {
 			t.Errorf("String(%q)\n got %q\nwant %q", in, got, want)
 		}
+	}
+}
+
+// String gives its own result back unchanged, so a text redacted twice, as an event's data is when it is logged, is no longer than once;
+// "bearer x =token=a;" is the text whose bearer step once left token=a a pair a second pass hid.
+func TestStringTwiceChangesNothing(t *testing.T) {
+	ins := []string{"bearer x =token=a;", strings.Repeat("bearer x =token=a;", 3)}
+	for in := range secretPairs {
+		ins = append(ins, in)
+	}
+	for _, in := range ins {
+		once := redact.String(in)
+		if twice := redact.String(once); twice != once {
+			t.Errorf("String(%q)\n once  %q\n twice %q", in, once, twice)
+		}
+	}
+	if got := redact.String("bearer x =token=a;"); got != "bearer [redacted] =token=[redacted];" {
+		t.Errorf("String = %q, want the bearer token and the token pair hidden", got)
+	}
+}
+
+// JSON and JSONIn each give their own result back unchanged too, as they apply String.
+func TestJSONTwiceChangesNothing(t *testing.T) {
+	in := []byte(`{"text":"bearer x =token=a;","api":{"key":"k-invented-0063"},"key":"b","list":["a=1","password=pw-invented-0064"]}`)
+	once := redact.JSON(in, true)
+	if twice := redact.JSON(once, true); string(twice) != string(once) {
+		t.Errorf("JSON\n once  %s\n twice %s", once, twice)
+	}
+	onceIn := redact.JSONIn("data", in)
+	if twice := redact.JSONIn("data", onceIn); string(twice) != string(onceIn) {
+		t.Errorf("JSONIn\n once  %s\n twice %s", onceIn, twice)
+	}
+	if want := `{"api":{"key":"[redacted]"},"key":"b","list":["a=1","password=[redacted]"],"text":"bearer [redacted] =token=[redacted];"}`; string(once) != want {
+		t.Errorf("JSON = %s\nwant %s", once, want)
 	}
 }
 
