@@ -21,6 +21,7 @@ import (
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/serve"
+	"go.naywee.com/mankit/v5/settings"
 )
 
 // The serve command: in the foreground, or detached with --detach.
@@ -185,6 +186,39 @@ func TestServeWithoutStartedLogsServingOnFirst(t *testing.T) {
 	lines, calls := startedRecords(t, site(nil))
 	if calls != 0 || servingAt(lines[0]) == "" {
 		t.Fatalf("Started ran %d times; the first record %q, want serving on", calls, lines[0])
+	}
+}
+
+// A settings watch that cannot start, here with no config folder, says so once in the server's log, and the server serves on.
+func TestServeRunsOnWhenTheSettingsWatchCannotStart(t *testing.T) {
+	s := site(nil)
+	s.Running = settings.Door{}.Watch(func() { t.Error("told a change of no file") })
+	lines, _ := startedRecords(t, s)
+	warned, serving := 0, false
+	for _, line := range lines {
+		var r startedRecord
+		if json.Unmarshal([]byte(line), &r) == nil && r.SeverityText == "WARN" && strings.HasPrefix(r.Body, "the settings file is not watched") {
+			warned++
+		}
+		serving = serving || servingAt(line) != ""
+	}
+	if warned != 1 || !serving {
+		t.Fatalf("warned %d times, serving %v, want once and serving:\n%s", warned, serving, strings.Join(lines, "\n"))
+	}
+}
+
+// Running runs once beside the server, and serve waits for it to stop before it returns, so nothing is left running.
+func TestServeStopsRunningBeforeItReturns(t *testing.T) {
+	s := site(nil)
+	calls, stopped := 0, false
+	s.Running = func(ctx context.Context, _ *slog.Logger) {
+		calls++
+		<-ctx.Done()
+		stopped = true
+	}
+	startedRecords(t, s)
+	if calls != 1 || !stopped {
+		t.Fatalf("Running ran %d times, stopped %v, want once and stopped", calls, stopped)
 	}
 }
 

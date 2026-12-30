@@ -253,6 +253,7 @@ command a tool runs, and no tool can change them.`,
 		if site.Started != nil {
 			site.Started(log)
 		}
+		defer running(cmd.Context(), site.Running, log)()
 		// Every server leaves a record, in the foreground too (ADR-S12); a crash leaves it behind, which is why nothing believes one without asking its address.
 		rec := record{
 			APIVersion: recordAPIVersion(), Kind: recordKind,
@@ -356,6 +357,26 @@ func (a App) logger(cmd *cobra.Command, site Site, child bool, logPath, servers 
 			file.Close()
 		}
 	}, nil
+}
+
+// running starts fn beside the server, nil starting nothing; the stop it gives ends fn's context and waits for fn to return.
+func running(ctx context.Context, fn func(context.Context, *slog.Logger), log *slog.Logger) (stop func()) {
+	if fn == nil {
+		return func() {}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn(ctx, log)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // run serves on ln until ctx ends or a signal comes, then runs before and shuts down gracefully so no write is cut off.
