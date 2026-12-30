@@ -404,13 +404,23 @@ func TestAnotherUsersUnfinishedChangeHoldsItsKeysUntilCleared(t *testing.T) {
 	}
 }
 
+// The folder is served inside the data folder, so the refusal names it inside that folder and never says where the data folder is (R25).
 func TestAnUnfinishedChangeToTheFolderHoldsTheFolder(t *testing.T) {
-	dir := fresh(t)
-	s := served(t, dir)
-	root := filepath.Join(dir, "served")
+	fresh(t)
+	data, err := home.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := served(t, data)
+	root := filepath.Join(data, "served")
 	markOf(t, lines(root)(""), "alice", "elsewhere", true, "shop")
-	if err := put(t, s, "other/a.yml", "a"); reason(err) != store.ReasonUnfinished {
+	err = put(t, s, "other/a.yml", "a")
+	if reason(err) != store.ReasonUnfinished {
 		t.Fatalf("a change in the folder's turn = %v, want unfinished_change", err)
+	}
+	var p *problem.Problem
+	if !errors.As(err, &p) || !strings.HasPrefix(p.Detail, "the folder served is not changed") || strings.Contains(p.Detail, data) {
+		t.Fatalf("refused with %v, want the folder named served and no %s", err, data)
 	}
 }
 
