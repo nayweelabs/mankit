@@ -417,6 +417,21 @@ func TestNoLogYetIsAnEmptyHistory(t *testing.T) {
 	}
 }
 
+// A foreground server's log path is "", which is no log: the history is empty, and no file of the working folder is read as one rotated from it.
+func TestNoLogPathIsAnEmptyHistory(t *testing.T) {
+	dir := t.TempDir()
+	f := writeLog(t, filepath.Join(dir, "..1"))
+	n := noticehub.Notices{Product: "shop", Log: logs.New(f, "shop", "1.0.0")}
+	if _, err := n.Show(context.Background(), sender, noticehub.Note{Text: "Card 12 moved", Meaning: noticehub.Info}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	list, err := noticehub.History("", "shop")
+	if err != nil || list == nil || len(list) != 0 {
+		t.Fatalf("history %v (%v), want empty", list, err)
+	}
+}
+
 func TestAFallbackANewWordMapsIsTakenAndABadOneIsSaid(t *testing.T) {
 	k, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
 	if k.Check(k, "harvest") != nil || k.Check(k, "Not A Word") == nil {
