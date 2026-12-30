@@ -151,8 +151,7 @@ func Find(keys []Key, name string) (Key, bool) {
 // A flag is stronger still, which only the command knows: it gives the rows to Flags. LoadFor names the app itself.
 func Load(path string, keys []Key) ([]Row, error) { return LoadFor(configdoc.IDOf(path), path, keys) }
 
-// LoadFor is Load for the app with product id, for a caller that knows it, such as theme's Resolve; id "" reads no variable.
-// Each row's IsDefault is read with mankit's schema, each key the schema does not name by its own Default; a door reads it with its Schema (Door.Rows).
+// LoadFor is Load for the app with product id, for a caller that knows it, such as theme's Resolve; id "" reads no variable; IsDefault is read with mankit's schema (Door.Rows uses the door's).
 func LoadFor(id, path string, keys []Key) ([]Row, error) { return load("", id, path, keys) }
 
 // Rows is keys as LoadFor reads them from the door's config.yaml for the app with product id, each row's IsDefault read with the door's Schema; ErrNoConfigDir without a config folder.

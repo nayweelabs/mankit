@@ -6,10 +6,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// IsDefault reports whether the key at path of the config doc of the app id, a document node (nil for no file), read with the schema at root ("" is MankitSchema), reads as its default: the doc does not hold it, holds it empty, or holds the default of the file's version (D1113, D1135).
-// It is the flip of "set by you", the one compare that config list, the values route (isDefault) and config migrate's Kept (setByYou) all ask.
-// That default is the key's x-nw-default-history entry for the file's metadata.contracts (was, D884, D895), else the schema's today; own, the key's default as the app gives it, such as settings.Key.Default, stands in when the schema gives none, such as for an app's key mankit's schema does not name.
-// A value equal to that default reads as default, even when a full write put it there (G-CODE-9).
+// IsDefault reports whether the key at path of app id's doc (nil for no file, schema at root, "" is MankitSchema) is unset, empty, or holds its version's default, else own (D884, D1113, D1135).
 func IsDefault(root, id string, doc *yaml.Node, path []string, own string) (bool, error) {
 	s, err := schemaOf(root)
 	if err != nil {

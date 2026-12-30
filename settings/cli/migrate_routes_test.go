@@ -608,8 +608,7 @@ func TestCLIAndHTTPMigrateAlike(t *testing.T) {
 	}
 }
 
-// A page that keeps each old default over several POSTs is asked each key once (D890, D1119): a key a POST kept reads as held at its old default (D1113), and the open run's saved report says it was answered, so the next POST asks the next key;
-// the last answer stamps the file, the values kept, and then nothing is left. The answer shows no mark of the open run, which contracts mankit/v7 migrate-report does not take.
+// A page that keeps each old default over several POSTs is asked each key once, the last answer stamps the file, and no answer shows the open run (D1119).
 func TestPostMigrateKeepingOldDefaultsAsksNoKeyTwice(t *testing.T) {
 	held := acmeText("2.41.0", "  size: medium\n  serve:\n    port: 7070\n")
 	s := acmeSite(t, held)

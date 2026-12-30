@@ -32,8 +32,7 @@ type Moves struct {
 	Removals []Removed
 }
 
-// Changed is a key the file never sets whose default changed: Old is the default it reads as in the file's version (D895), New today's.
-// Held is true when the file holds the key at Old, a value equal to its default, so it is not set by you (D1113): a migrate that takes New writes it, as the file's own Old would hold otherwise.
+// Changed is a key the file never sets whose default changed: Old is the default it reads as in the file's version (D895), New today's; Held is true when the file holds it at Old, so taking New writes it (D1113).
 type Changed struct {
 	Key      string
 	Path     []string
