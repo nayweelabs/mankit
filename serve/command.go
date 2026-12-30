@@ -359,7 +359,10 @@ func (a App) logger(cmd *cobra.Command, site Site, child bool, logPath, servers 
 	}, nil
 }
 
-// running starts fn beside the server, nil starting nothing; the stop it gives ends fn's context and waits for fn to return.
+// runningStopFor is how long serve waits at its stop for Site.Running to return, so one that never returns cannot hold the server open.
+const runningStopFor = 5 * time.Second
+
+// running starts fn beside the server, nil starting nothing, a panic in it logged so the rest serves; the stop it gives ends fn's context and waits up to runningStopFor for fn to return.
 func running(ctx context.Context, fn func(context.Context, *slog.Logger), log *slog.Logger) (stop func()) {
 	if fn == nil {
 		return func() {}
@@ -371,11 +374,20 @@ func running(ctx context.Context, fn func(context.Context, *slog.Logger), log *s
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer func() {
+			if p := recover(); p != nil {
+				log.Error("what runs beside the server stopped on a panic; the rest serves", "panic", fmt.Sprint(p))
+			}
+		}()
 		fn(ctx, log)
 	}()
 	return func() {
 		cancel()
-		<-done
+		select {
+		case <-done:
+		case <-time.After(runningStopFor):
+			log.Warn("what runs beside the server did not return within " + runningStopFor.String() + " of the stop; the server stops without it")
+		}
 	}
 }
 
