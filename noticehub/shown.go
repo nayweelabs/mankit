@@ -126,8 +126,9 @@ func Check(path string, text []byte) error {
 	if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" || v.Value == MeaningUndo {
 		return nil
 	}
+	// A null show (~, null) is unset and takes its default, as settings.CheckText and Load read it (settings/check.go, settings/settings.go).
 	inText := Notices{Settings: func(key string) string {
-		if show := configdoc.Lookup(m, key); show != nil && show.Kind == yaml.ScalarNode {
+		if show := configdoc.Lookup(m, key); show != nil && show.Kind == yaml.ScalarNode && show.Tag != "!!null" {
 			return show.Value
 		}
 		return ""
@@ -239,6 +240,7 @@ func (n Notices) ShowUndo(ctx context.Context, sender, text string) (events.Even
 // a meaning written into the text hides a code in what a person reads, so a sender gives it as the meaning. The one home of the rule: Show checks it, so ShowUndo and Send's notices do, and Send's page question.
 // Known is the five meanings, undo, a word a notify.as.<word>.show sets, the fallback meaning in effect and the message's own meaning: meanings are open words (ADR-N5),
 // so a bracket no setting knows, such as "[draft-7]", is the person's text and passes, as do brackets later in the text.
+// Known asks only whether a word is set, not whether it maps to a kind: it is not the maps-to-kind rule (mapsToKind).
 func (n Notices) meaningInText(text, meaning string) error {
 	rest, ok := strings.CutPrefix(strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }), "[")
 	if !ok {

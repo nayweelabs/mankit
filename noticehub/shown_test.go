@@ -492,15 +492,23 @@ func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): noticehub.KindToast}, "harvest", true},
 		{map[string]string{noticehub.FallbackKey: "harvest"}, "harvest", false},
 		{map[string]string{noticehub.FallbackKey: noticehub.MeaningUndo}, noticehub.Warning, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): "~"}, noticehub.Question, true},
+		{map[string]string{noticehub.FallbackKey: noticehub.Question, noticehub.ShowKey(noticehub.Question): `""`}, noticehub.Question, true},
+		{map[string]string{noticehub.FallbackKey: "harvest", noticehub.ShowKey("harvest"): "~"}, "harvest", false},
 	} {
+		// The file as written, and the settings an app reads from it, where a null or empty value is unset.
 		var text strings.Builder
-		for _, k := range []string{noticehub.FallbackKey, noticehub.ShowKey("harvest")} {
+		loaded := map[string]string{}
+		for _, k := range []string{noticehub.FallbackKey, noticehub.ShowKey(noticehub.Question), noticehub.ShowKey("harvest")} {
 			if v, ok := c.set[k]; ok {
 				fmt.Fprintf(&text, "%s: %s\n", k, v)
+				if v != "~" && v != `""` {
+					loaded[k] = v
+				}
 			}
 		}
 		err := noticehub.Check("config.yaml", []byte(text.String()))
-		n, out := shop(c.set)
+		n, out := shop(loaded)
 		s := show(t, n, noticehub.Note{Text: "Card 12 is blocked", Meaning: "blabla"})
 		taken := s.ShownAs == c.takes && len(lines(t, out)) == 1
 		if (err == nil) != c.ok || taken != c.ok {
