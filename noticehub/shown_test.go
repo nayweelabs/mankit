@@ -493,6 +493,18 @@ func TestAFallbackNoShowKeyMapsIsRefusedAndTheLastGoodKept(t *testing.T) {
 	}
 }
 
+// Check refuses a fallback no notify.as.<word>.show maps as a Problem at its line, refused out_of_range, so a caller reads its reason and place; its text is the same.
+func TestCheckRefusesAnUnmappedFallbackAsAProblemAtItsLine(t *testing.T) {
+	err := noticehub.Check("config.yaml", []byte("notify.as.info.show: toast\nnotify.as.fallback: harvest\n"))
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != "out_of_range" || len(p.At) != 1 || p.At[0].Line != 2 {
+		t.Fatalf("want refused out_of_range at line 2, got %#v (%v)", p, err)
+	}
+	if want := `config.yaml: line 2: notify.as.fallback is "harvest", which is not one of question, success, info, warning, error and which no notify.as.harvest.show maps to one of question, toast, standard`; err.Error() != want {
+		t.Fatalf("text %q, want %q", err, want)
+	}
+}
+
 func TestCheckAndTheFallbackAgreeOnWhichWordMapsToAKind(t *testing.T) {
 	fallback, _ := settings.Find(noticehub.Keys, noticehub.FallbackKey)
 	// Each config: Check's verdict on the file, and the fallback Show takes from the same settings; a word Check takes is the fallback, read as takes, with no line saying it maps to no kind.
