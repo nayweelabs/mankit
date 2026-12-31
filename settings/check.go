@@ -6,6 +6,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.naywee.com/mankit/v5/internal/configdoc"
+	"go.naywee.com/mankit/v5/problem"
 )
 
 // CheckText refuses text, a whole config.yaml about to be written at path, in either form, where one of keys holds a value Set would refuse, or more than one value, naming the line; a key the text leaves out or empties takes its default.
@@ -31,7 +32,14 @@ func CheckText(path string, text []byte, keys []Key) error {
 		case v.Kind != yaml.ScalarNode:
 			return fmt.Errorf("line %d: %s is not a single value", v.Line, k.Name)
 		default:
-			if err := check(k, v.Value); err != nil {
+			err := check(k, v.Value)
+			// A key's own Problem with no place takes the line in its place, a copy, so its type and reason stay readable and its text is the same.
+			if p, ok := err.(*problem.Problem); ok && len(p.At) == 0 {
+				at := *p
+				at.At = []problem.Place{{Line: v.Line}}
+				return &at
+			}
+			if err != nil {
 				return fmt.Errorf("line %d: %w", v.Line, err)
 			}
 		}
