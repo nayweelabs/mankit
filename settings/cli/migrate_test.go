@@ -39,6 +39,20 @@ func TestMigrateOfSettingsNotOnConfigV1(t *testing.T) {
 	}
 }
 
+// The help of config migrate names the case above: not on config/v1 is nothing to migrate and exit 0, and a newer file or a non-release build is refused only on config/v1.
+func TestMigrateHelpNamesTheNoSchemaCase(t *testing.T) {
+	out, err := run(t, app(filepath.Join(t.TempDir(), "app", "config.yaml")), "config", "migrate", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	help := strings.Join(strings.Fields(out), " ") // as the help may wrap its lines
+	for _, want := range []string{"not on config/v1", "nothing to migrate", "exit 0", "newer release", "build that is no release", "only once"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help does not say %q:\n%s", want, out)
+		}
+	}
+}
+
 // No file, and a file with nothing to ask, migrate to nothing: "settings up to date", and the file stays byte-for-byte the same, metadata.contracts too.
 func TestMigrateWithNothingToDoWritesNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app", "config.yaml")
