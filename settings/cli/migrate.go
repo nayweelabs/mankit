@@ -78,8 +78,12 @@ func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, short stri
 			})
 		}
 		res, err := migrate(cmd, store.App{ID: id, Command: a.Command, Version: a.Version}, d, secret, true, planOf(d, id))
+		if err != nil && res.Next != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), err) // a partial run's lost report on its own line first, then its question, exit 3
+			return res.Next
+		}
 		if err != nil {
-			return errors.Join(err, res.Next) // a partial run's question is kept when its report is not
+			return err
 		}
 		kind, data, err := migrateAnswer(d, id, secret, res.Folder)
 		if err != nil {
