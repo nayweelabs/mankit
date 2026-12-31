@@ -1,6 +1,7 @@
 package settings_test
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"go.naywee.com/mankit/v5/problem"
 	"go.naywee.com/mankit/v5/settings"
 )
 
@@ -53,6 +55,21 @@ func TestFormWritesTheAppsResource(t *testing.T) {
 	}
 	if _, err := settings.Form(path, []byte("apiVersion: naywee/other/config/v1\nkind: Config\nmetadata:\n  id: other\nspec: {}\n")); err == nil {
 		t.Fatal("another app's Resource was taken")
+	}
+}
+
+// A key's own Problem that CheckText refuses keeps its type and reason and carries its line in its place, its text the same; the key's Problem itself is left as it was.
+func TestCheckTextKeepsAKeysProblemAtItsLine(t *testing.T) {
+	own := problem.Fail(problem.TypeRefused, "wrong_type", "wait takes 1s")
+	keys := []settings.Key{{Name: "wait", Check: func(settings.Key, string) error { return own }}}
+	text := "apiVersion: naywee/acme/config/v1\nkind: Config\nmetadata:\n  id: acme\nspec:\n  wait: 2s\n"
+	err := settings.CheckText(filepath.Join(t.TempDir(), "config.yaml"), []byte(text), keys)
+	var p *problem.Problem
+	if !errors.As(err, &p) || p.Type != problem.TypeRefused || p.Reason != "wrong_type" || len(p.At) != 1 || p.At[0].Line != 6 {
+		t.Fatalf("want refused wrong_type at line 6, got %#v (%v)", p, err)
+	}
+	if err.Error() != "line 6: wait takes 1s" || len(own.At) != 0 {
+		t.Fatalf("text %q, key's Problem %#v", err, own)
 	}
 }
 
