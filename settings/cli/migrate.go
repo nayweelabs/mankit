@@ -51,10 +51,10 @@ func migrateConfig(a serve.App, keys []settings.Key, d settings.Door, short stri
 		Use:   "migrate",
 		Short: "Move config.yaml to this release: ask about each changed default, move renamed keys and drop removed ones",
 		Long: "Move config.yaml to this release: ask about each changed default, move renamed\n" +
-			"keys and drop removed ones, then keep a report of what it did.\n" +
+			"keys and drop removed ones, and keep a report when it changes the file.\n" +
 			"An app whose settings are not on config/v1 yet has nothing to migrate: it says\n" +
-			"so and writes nothing (exit 0). A file a newer release of the app moved, and a\n" +
-			"build that is no release, are refused only once the app is on config/v1.",
+			"so and writes nothing (exit 0). A file moved by a newer release of the app, and\n" +
+			"a build that is no release, are refused only once the app is on config/v1.",
 		Args: cobra.NoArgs,
 	}
 	ask.ChooseFlags(c)
