@@ -109,7 +109,7 @@ func checkWord(k settings.Key, value string) error {
 }
 
 // Check refuses text, a whole config.yaml about to be written at path, in either form, where a notify key holds a value Set would refuse (settings.CheckText),
-// or notify.as.fallback is a meaning the app cannot show: neither undo, which fallback reads as warning, nor a word that maps to a kind (mapsToKind) by text's notify.as.<word>.show or its default (contracts mankit/v5 app-config), naming the line.
+// or notify.as.fallback is a meaning the app cannot show: neither undo, which fallback reads as warning, nor a word that maps to a kind (mapsToKind) by text's notify.as.<word>.show or its default (contracts mankit/v5 app-config), refused out_of_range as a Problem at its line.
 // An app's config door check (settings.Door.Check) calls it, as it does settings.CheckText, so a write it refuses writes nothing and the last good value stays in effect.
 func Check(path string, text []byte) error {
 	if err := settings.CheckText(path, text, Keys); err != nil {
@@ -138,8 +138,10 @@ func Check(path string, text []byte) error {
 	if _, ok := mapsToKind(v.Value, inText.setting); ok {
 		return nil
 	}
-	return fmt.Errorf("%s: line %d: %s is %q, which is not one of %s and which no %s maps to one of %s",
-		path, v.Line, FallbackKey, v.Value, strings.Join(meanings, ", "), ShowKey(v.Value), strings.Join(kinds, ", "))
+	p := problem.Fail(problem.TypeRefused, "out_of_range", fmt.Sprintf("%s is %q, which is not one of %s and which no %s maps to one of %s",
+		FallbackKey, v.Value, strings.Join(meanings, ", "), ShowKey(v.Value), strings.Join(kinds, ", ")))
+	p.At = []problem.Place{{Line: v.Line}}
+	return fmt.Errorf("%s: %w", path, p)
 }
 
 // Note is what a sender hands the module: plain text, a meaning and, when it has any, technical details; its trace comes with the sender's context.
