@@ -107,7 +107,7 @@ type List struct {
 }
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list),
-// in mankit/v6 and v7 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list),
+// in mankit/v6 and v7 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list), and in mankit/v7 whether it reads as its default (settings.Row.IsDefault, D1135),
 // the sets before v5 as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
 func (l List) ForMankit(set string) any {
 	if !mankitset.HasV5(set) {
@@ -124,6 +124,9 @@ func (l List) ForMankit(set string) any {
 		out.Rows[i] = rowV5{Key: r.Key, Redacted: r.Redacted, Set: r.Set, Source: r.Source, Default: r.Default, Values: r.Values, ReadOnly: r.ReadOnly, Help: r.Help}
 		if !r.Redacted {
 			out.Rows[i].Value = &l.Rows[i].Value
+		}
+		if mankitset.HasV7(set) {
+			out.Rows[i].IsDefault = &l.Rows[i].IsDefault
 		}
 	}
 	if !mankitset.HasV6(set) {
@@ -152,18 +155,19 @@ type listV5 struct {
 	Rows []rowV5 `json:"rows" yaml:"rows"`
 }
 
-// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it; mankit/v6 adds its Group.
+// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it; mankit/v6 adds its Group, and mankit/v7 IsDefault, sent false as well as true (a non-nil pointer), only there.
 type rowV5 struct {
-	Key      string   `json:"key" yaml:"key"`
-	Group    string   `json:"group,omitempty" yaml:"group,omitempty"`
-	Value    *string  `json:"value,omitempty" yaml:"value,omitempty"`
-	Redacted bool     `json:"redacted" yaml:"redacted"`
-	Set      bool     `json:"set" yaml:"set"`
-	Source   string   `json:"source" yaml:"source"`
-	Default  string   `json:"default" yaml:"default"`
-	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
-	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
-	Help     string   `json:"help" yaml:"help"`
+	Key       string   `json:"key" yaml:"key"`
+	Group     string   `json:"group,omitempty" yaml:"group,omitempty"`
+	Value     *string  `json:"value,omitempty" yaml:"value,omitempty"`
+	Redacted  bool     `json:"redacted" yaml:"redacted"`
+	Set       bool     `json:"set" yaml:"set"`
+	IsDefault *bool    `json:"isDefault,omitempty" yaml:"isDefault,omitempty"`
+	Source    string   `json:"source" yaml:"source"`
+	Default   string   `json:"default" yaml:"default"`
+	Values    []string `json:"values,omitempty" yaml:"values,omitempty"`
+	ReadOnly  bool     `json:"readOnly" yaml:"readOnly"`
+	Help      string   `json:"help" yaml:"help"`
 }
 
 // listConfig is `config list`; short is the -o shorthand, "" for none.
@@ -182,7 +186,7 @@ func listConfig(a serve.App, keys []settings.Key, d settings.Door, short string)
 		if p == "" {
 			return settings.ErrNoConfigDir
 		}
-		rows, err := settings.LoadFor(a.ID, p, keys)
+		rows, err := d.Rows(a.ID, keys)
 		if err != nil {
 			return err
 		}
@@ -208,7 +212,7 @@ func setConfig(a serve.App, keys []settings.Key, d settings.Door, short string) 
 			return err
 		}
 		k, _ := settings.Find(keys, args[0])
-		rows, err := settings.LoadFor(a.ID, p, []settings.Key{k})
+		rows, err := d.Rows(a.ID, []settings.Key{k})
 		if err != nil {
 			return err
 		}

@@ -448,7 +448,7 @@ func TestPostMigrateOfAnotherQuestionWithTheSameOptionsWritesNothing(t *testing.
 	q := choiceAsked(t, fromPage(t, h, http.MethodPost, cli.MigratePath, ""))
 	since := map[string]string{
 		"size":       acmeText("2.41.0", "  size: small\n  serve:\n    open: true\n"),
-		"serve.port": acmeText("2.41.0", "  serve:\n    port: 7070\n    open: true\n"),
+		"serve.port": acmeText("2.41.0", "  serve:\n    port: 7071\n    open: true\n"),
 	}[q.Key]
 	if since == "" {
 		t.Fatalf("the first question: %+v", q)
@@ -605,5 +605,45 @@ func TestCLIAndHTTPMigrateAlike(t *testing.T) {
 	}
 	if err := contracts.Validate("mankit/v7/config-check.schema.json", []byte(out)); err != nil || json.Unmarshal([]byte(out), &done) != nil || done.Kind != cli.CheckKind || !done.Data.UpToDate {
 		t.Fatalf("config migrate -o json with nothing left: %v\n%s", err, out)
+	}
+}
+
+// A page that keeps each old default over several POSTs is asked each key once, the last answer stamps the file, and no answer shows the open run (D1119).
+func TestPostMigrateKeepingOldDefaultsAsksNoKeyTwice(t *testing.T) {
+	held := acmeText("2.41.0", "  size: medium\n  serve:\n    port: 7070\n")
+	s := acmeSite(t, held)
+	h := s.server(nil)
+	asked := map[string]bool{}
+	for range 4 {
+		rec := fromPage(t, h, http.MethodPost, cli.MigratePath, "")
+		if rec.Code == http.StatusOK {
+			if c := configCheck(t, rec); !c.UpToDate {
+				t.Fatalf("nothing asked, yet not up to date: %+v", c)
+			}
+			break
+		}
+		q := choiceAsked(t, rec)
+		if asked[q.Key] {
+			t.Fatalf("%s asked twice; asked before: %v\n%s", q.Key, asked, s.file())
+		}
+		asked[q.Key] = true
+		answer := fromPage(t, h, http.MethodPost, answering(q, "keep-old"), "")
+		if strings.Contains(answer.Body.String(), `"open"`) {
+			t.Fatalf("the answer shows the open mark:\n%s", answer.Body)
+		}
+		if r := migrateReport(t, answer); len(r.Defaults) != 1 || r.Defaults[0].Key != q.Key || r.Defaults[0].Taken {
+			t.Fatalf("the report of %s: %+v", q.Key, r)
+		}
+	}
+	if len(asked) != 2 || !asked["size"] || !asked["serve.port"] {
+		t.Fatalf("asked %v, want size and serve.port once each", asked)
+	}
+	got := s.file()
+	if !strings.Contains(got, "contracts: "+acmeRelease(t)) || !strings.Contains(got, "size: medium") || !strings.Contains(got, "port: 7070") {
+		t.Fatalf("the last answer did not stamp the file with the old values kept:\n%s", got)
+	}
+	list := savedReports(t)
+	if len(list) != 2 || !list[0].Report.Open || list[1].Report.Open {
+		t.Fatalf("the reports kept: the first open, the last finished: %+v", list)
 	}
 }

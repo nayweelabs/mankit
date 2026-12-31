@@ -110,6 +110,25 @@ func TestConfigCheckListsAChangedDefault(t *testing.T) {
 	}
 }
 
+// A data folder that cannot be used fails check with the reason, as what migrate would ask then is not known; check writes nothing.
+func TestConfigCheckFailsWhenTheReportsCannotBeListed(t *testing.T) {
+	cli.PlanAs(t, configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{{Key: "serve.port", Path: []string{"serve", "port"}, Old: json.Number("5173"), New: json.Number("5174")}}})
+	text := appConfig("", "  theme: nord\n")
+	path := configFile(t, text)
+	blocked := filepath.Join(t.TempDir(), "data")
+	if err := os.WriteFile(blocked, []byte("not a folder\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", blocked) // a file where the data folder goes, so the reports cannot be listed
+	out, err := run(t, app(path), "config", "check")
+	if err == nil || !strings.Contains(err.Error(), "own folder") || !strings.Contains(err.Error(), "not a directory") || strings.Contains(out, "serve.port") {
+		t.Fatalf("check: %q, %v", out, err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != text {
+		t.Fatalf("file changed: %q, %v", b, err)
+	}
+}
+
 // A renamed key moves with its value kept; one whose new key is set to another value too is said to be a conflict migrate asks about.
 func TestConfigCheckListsARename(t *testing.T) {
 	for _, c := range []struct {

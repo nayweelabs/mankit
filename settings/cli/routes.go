@@ -24,6 +24,9 @@ const ConfigPath = "/api/config"
 // ValuesPath is the values in use of the app's keys over HTTP, the read-only part of Settings that says where each came from.
 const ValuesPath = ConfigPath + "/values"
 
+// ResetPath is one key of the app's config over HTTP, ValuesPath/{key}: a PUT or a DELETE puts it back to its default, as `config set <key> ""` does.
+const ResetPath = ValuesPath + "/{key}"
+
 // CheckPath is what config migrate would do to the app's config.yaml over HTTP, the answer `config check -o json` gives.
 const CheckPath = ConfigPath + "/check"
 
@@ -61,7 +64,9 @@ func reportOf(rec report.Record) any {
 	if rec.Problem != "" {
 		return unreadableReport{Name: rec.Name, Problem: rec.Problem}
 	}
-	return MigrateReport{Name: rec.Name, Report: rec.Report}
+	r := rec.Report
+	r.Open, r.Run, r.After = false, "", "" // mankit's own marks in report.json (D1119), which contracts mankit/v7 migrate-report does not take; empty, they are left out
+	return MigrateReport{Name: rec.Name, Report: r}
 }
 
 // Routes are the config door on the app's server, which every app adds to its Site's routes with its settings.Door:
@@ -72,15 +77,54 @@ func reportOf(rec report.Record) any {
 // GET CheckPath answers CheckKind, the Check `config check -o json` answers (contracts mankit/v5 and mankit/v7 config-check), for the app the config's folder names (configdoc.IDOf), each of the door's secret Keys and each secret-looking name Hidden; it writes nothing, and a file a newer release moved is refused as the CLI refuses it.
 // POST MigratePath runs config migrate, the one loop the CLI runs (migrating), for the app the config's folder names, a gated change of the config as config apply's PUT is, though not one to the system itself: each question is its own.
 // Each changed default or rename Conflict is asked as a 428 choose Question (migrateChoice), one a POST, answered with confirm=<id>&choice=<option>; a program's yes in one call takes every suggested option, as --yes does.
-// A POST that answered one question writes it and the moves that ask nothing, and answers MigrateReportKind, the report it saved (as config migrate -o json does, migrateAnswer); the page POSTs again for the next question (M7), and the last answer stamps the file.
+// A POST that answered one question writes it and the moves that ask nothing, and answers MigrateReportKind, the report it saved (as config migrate -o json does, migrateAnswer); the page POSTs again for the next question (M7), and the last answer stamps the file. Each POST goes on with the run its file is in (plannedFor), so no key is asked twice in a run, one kept at its old default included (D1119).
 // A POST that asks nothing, only silent renames, removals or the stamp (M5), writes them all the same, unless a question has come up since it came: then nothing is written, refused with reason changed (serve.Unasked).
 // Nothing to do, a door not on config/v1, or a run that saved no report answers CheckKind, the file as config check sees it now; a refusal, such as a file a newer release moved or a build that names no release, is answered as the CLI refuses it.
 // GET ReportsPath answers MigrateReportListKind, the reports config migrate saved for the app the config's folder names (settings/report.List), and GET ReportsPath/{name} answers MigrateReportKind, one of them (report.Read): not_found for none of that name, refused for a name that is not one folder; each value is as migrate saved it, a secret's Hidden.
 // GET ValuesPath answers ListKind as `config list` does in the app's mankit set (contracts mankit/v5 config-list, mankit/v6 with each row's group): each of the door's Keys with its value, its source and its default, a secret's value left out; the variables read are those of the app the config's folder names (settings.Door.Values), and no flag shows, as the server's own flags are not the config's.
+// PUT or DELETE ResetPath writes "" to one key through the door's Set, gated as config apply's PUT (not_found or refused first), and answers ListKind with its row.
 func Routes(d settings.Door) []serve.Route {
 	fallback := ask.Action{Type: ask.Settings, What: "replace this app's config.yaml with the text sent", Name: "config.yaml"}
 	migration := ask.Action{Type: ask.Settings, What: "migrate this app's config.yaml to this release", Name: "config.yaml"}
-	return []serve.Route{
+	resetting := ask.Action{Type: ask.Settings, What: "put a key of this app's config.yaml back to its default", Name: "config.yaml"}
+	reset := serve.Route{
+		Command: "config set",
+		Machine: true,
+		// Not a change to the system itself here, which would ask even a request for a key the door does not have; ActionFor makes every reset it takes one.
+		Action: resetting,
+		Gated:  true,
+		ActionFor: func(r *http.Request) (ask.Action, bool) {
+			k, err := resetKey(d, r)
+			if err != nil {
+				return resetting, false
+			}
+			a := resetting
+			a.System = true
+			a.What, a.Name = fmt.Sprintf("put %s of this app's config.yaml back to its default", k.Name), k.Name
+			return a, true
+		},
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			k, err := resetKey(d, r)
+			if !serve.Asked(r) {
+				err = serve.Unasked("the config", err)
+			}
+			if err == nil {
+				err = d.Set(d.Keys, k.Name, "")
+			}
+			var rows []settings.Row
+			if err == nil {
+				rows, err = d.Rows(configdoc.IDOf(d.Path()), []settings.Key{k})
+			}
+			if err != nil {
+				serve.WriteError(w, r, status(err), err)
+				return
+			}
+			serve.Write(w, r, http.StatusOK, ListKind, List{File: d.Path(), Rows: rows})
+		},
+	}
+	resetPut, resetDelete := reset, reset
+	resetPut.Pattern, resetDelete.Pattern = http.MethodPut+" "+ResetPath, http.MethodDelete+" "+ResetPath
+	return []serve.Route{resetPut, resetDelete,
 		{Pattern: http.MethodGet + " " + ConfigPath, Handler: func(w http.ResponseWriter, r *http.Request) {
 			f, err := d.Read()
 			if err != nil {
@@ -150,7 +194,7 @@ func Routes(d settings.Door) []serve.Route {
 				if err == nil && takes {
 					// The gate and the handler run apart: the question answered must still be the first one of the plan migrating runs, read once here, else nothing is written (R17).
 					var p filePlan
-					if p, err = planned(d, planOf(d, id)); err == nil {
+					if p, err = plannedFor(d, id, planOf(d, id)); err == nil {
 						if asked, ok := serve.AskedChoice(r); ok {
 							if now, asks := firstChoice(p, id, secret); !asks || !now.Same(asked) {
 								err = serve.Unasked("the question", nil)
@@ -288,4 +332,20 @@ func status(err error) int {
 		return http.StatusConflict
 	}
 	return serve.StatusOf(err)
+}
+
+// resetKey is the key a PUT or DELETE ResetPath names: one of the door's Keys, or confirm.<type> (settings.Find); not_found for none, refused for a read-only one, and the door's own failure without a config folder.
+func resetKey(d settings.Door, r *http.Request) (settings.Key, error) {
+	if d.Path == nil || d.Path() == "" {
+		return settings.Key{}, settings.ErrNoConfigDir
+	}
+	name := r.PathValue("key")
+	k, ok := settings.Find(d.Keys, name)
+	switch {
+	case !ok:
+		return k, problem.Fail(problem.TypeNotFound, "", fmt.Sprintf("nothing was written: the config has no key %q", name))
+	case k.ReadOnly:
+		return k, problem.Fail(problem.TypeRefused, "", fmt.Sprintf("nothing was written: %s cannot be set here: %s", k.Name, k.Help))
+	}
+	return k, nil
 }

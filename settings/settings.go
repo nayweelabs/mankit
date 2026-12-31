@@ -47,13 +47,15 @@ type Row struct {
 	Key   string `json:"key" yaml:"key"`
 	Value string `json:"value" yaml:"value"`
 	Set   bool   `json:"set" yaml:"set"` // in the file, whichever source is in use
-	// Source and Redacted are answered only in the mankit set that has them (settings/cli's List.ForMankit), so a released answer keeps its shape.
-	Source   string   `json:"-" yaml:"-"` // where Value came from, one of the Source words
-	Redacted bool     `json:"-" yaml:"-"` // the key is secret or named like one (diagnose's rule): an answer that has the field leaves Value out
-	Default  string   `json:"default" yaml:"default"`
-	Values   []string `json:"values,omitempty" yaml:"values,omitempty"`
-	ReadOnly bool     `json:"readOnly" yaml:"readOnly"`
-	Help     string   `json:"help" yaml:"help"`
+	// Source, Redacted and IsDefault are answered only in the mankit set that has them (settings/cli's List.ForMankit), so a released answer keeps its shape.
+	Source   string `json:"-" yaml:"-"` // where Value came from, one of the Source words
+	Redacted bool   `json:"-" yaml:"-"` // the key is secret or named like one (diagnose's rule): an answer that has the field leaves Value out
+	// IsDefault is true when the file does not hold the key, or holds it at its default in the file's version, even after a full write put it there (configdoc.IsDefault, D1113, D1135); false when it is set by you. Set still says only that the file holds it.
+	IsDefault bool     `json:"-" yaml:"-"`
+	Default   string   `json:"default" yaml:"default"`
+	Values    []string `json:"values,omitempty" yaml:"values,omitempty"`
+	ReadOnly  bool     `json:"readOnly" yaml:"readOnly"`
+	Help      string   `json:"help" yaml:"help"`
 }
 
 // Where a row's value came from, strongest first as G-STACK-19 orders them; contracts mankit/v5 config-list says what each means.
@@ -149,8 +151,19 @@ func Find(keys []Key, name string) (Key, bool) {
 // A flag is stronger still, which only the command knows: it gives the rows to Flags. LoadFor names the app itself.
 func Load(path string, keys []Key) ([]Row, error) { return LoadFor(configdoc.IDOf(path), path, keys) }
 
-// LoadFor is Load for the app with product id, for a caller that knows it, such as theme's Resolve; id "" reads no variable.
-func LoadFor(id, path string, keys []Key) ([]Row, error) {
+// LoadFor is Load for the app with product id, for a caller that knows it, such as theme's Resolve; id "" reads no variable; IsDefault is read with mankit's schema (Door.Rows uses the door's).
+func LoadFor(id, path string, keys []Key) ([]Row, error) { return load("", id, path, keys) }
+
+// Rows is keys as LoadFor reads them from the door's config.yaml for the app with product id, each row's IsDefault read with the door's Schema; ErrNoConfigDir without a config folder.
+func (d Door) Rows(id string, keys []Key) ([]Row, error) {
+	if d.Path == nil || d.Path() == "" {
+		return nil, ErrNoConfigDir
+	}
+	return load(d.Schema, id, d.Path(), keys)
+}
+
+// load is LoadFor, each row's IsDefault read with the schema at root ("" is mankit's).
+func load(root, id, path string, keys []Key) ([]Row, error) {
 	doc, err := read(path)
 	if err != nil {
 		return nil, err
@@ -162,7 +175,7 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 	}
 	rows := make([]Row, 0, len(keys))
 	for _, k := range keys {
-		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, Redacted: k.Secret || redact.Name(k.Name), Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
+		r := Row{Key: k.Name, Value: k.Default, Source: SourceDefault, IsDefault: true, Redacted: k.Secret || redact.Name(k.Name), Default: k.Default, Values: slices.Clone(k.Values), ReadOnly: k.ReadOnly, Help: k.Help}
 		if v := configdoc.Text(filled[k.Name]); v != "" && !k.ReadOnly {
 			r.Value = v
 		}
@@ -182,6 +195,9 @@ func LoadFor(id, path string, keys []Key) ([]Row, error) {
 		}
 		if r.Set {
 			r.Source = SourceFile
+			if r.IsDefault, err = configdoc.IsDefault(root, id, doc, keyPath(k.Name), k.Default); err != nil {
+				return nil, fmt.Errorf("%s: %w", fileOf(path), err)
+			}
 		}
 		if v := os.Getenv(Variable(id, k.Name)); id != "" && !k.ReadOnly && v != "" {
 			r.Value, r.Source = shown(k, v), SourceEnvironment

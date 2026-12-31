@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -136,7 +138,7 @@ func printMigrated(w io.Writer, res migrated) {
 func migrate(cmd *cobra.Command, app store.App, d settings.Door, secret func(string) bool, stamp bool, plan func(*yaml.Node) (configdoc.Moves, error)) (migrated, error) {
 	choose := func(c ask.Choice) (string, error) { return ask.Choose(cmd, c) }
 	yes := cmd.Flag("yes").Value.String() == "true" // as ask.Choose reads it, so a --yes the app has already counts
-	p, err := planned(d, plan)
+	p, err := plannedFor(d, app.ID, plan)
 	if err != nil {
 		return migrated{}, err
 	}
@@ -183,6 +185,17 @@ func migrating(ctx context.Context, choose func(ask.Choice) (string, error), yes
 	if err != nil {
 		return migrated{}, err
 	}
+	if p.listErr != nil {
+		return migrated{Wrote: true, Next: next}, reportNotKept(path, p.listErr)
+	}
+	written, err := os.ReadFile(path) // as the door wrote it, which may be more than text (a full write, G-CODE-9)
+	if err != nil {
+		return migrated{Wrote: true, Next: next}, reportNotKept(path, err)
+	}
+	r.Open, r.Run, r.After = next != nil, p.run, sum(written)
+	if r.Run == "" {
+		r.Run = sum(before) // this run's first report: the next ones of it carry the same
+	}
 	res := migrated{Wrote: true, Report: r, Next: next}
 	if res.Folder, err = report.Write(ctx, app, r, before); err != nil {
 		return res, reportNotKept(path, err)
@@ -219,12 +232,72 @@ func noProductID(id, path string) error {
 	return problem.FailAt(problem.TypeFailed, "", name, fmt.Sprintf("nothing was written: %s is in a folder that names no app, so migrate has no product ID to keep its report under", name))
 }
 
-// filePlan is d's config.yaml as planned read it once: its path, the text before, plan's Moves of it, and done when there is nothing to ask or write.
+// filePlan is d's config.yaml as planned read it once: path, text before, plan's Moves, done when nothing is left, and the open run ("" for a fresh one).
 type filePlan struct {
-	path   string
-	before []byte
-	moves  configdoc.Moves
-	done   bool
+	path    string
+	before  []byte
+	moves   configdoc.Moves
+	done    bool
+	run     string
+	listErr error // report.List's failure: migrate still asks and writes, then fails as reportNotKept (R22)
+}
+
+// plannedFor is planned for app id going on with its open run (openRun), without the keys that run answered, so none is asked twice (D1113, D1119).
+func plannedFor(d settings.Door, id string, plan func(*yaml.Node) (configdoc.Moves, error)) (filePlan, error) {
+	p, err := planned(d, plan)
+	if err != nil || p.done {
+		return p, err
+	}
+	var done map[string]bool
+	p.run, done, p.listErr = openRun(id, p.before, p.moves)
+	p.moves = without(p.moves, done)
+	p.done = p.moves.UpToDate()
+	return p, nil
+}
+
+// openRun is app id's open run whose last report's After is before's sum, from m.From to m.To, and the keys its reports answered; "" and none when there is no such run.
+func openRun(id string, before []byte, m configdoc.Moves) (string, map[string]bool, error) {
+	if id == "" {
+		return "", nil, nil
+	}
+	recs, err := report.List(id)
+	if err != nil {
+		return "", nil, err // a folder that cannot be listed is never "no open run"; a missing one lists empty (store.Data makes it)
+	}
+	now, run := sum(before), ""
+	for i := len(recs) - 1; i >= 0 && run == ""; i-- {
+		if r := recs[i].Report; recs[i].Problem == "" && r.Open && r.After == now && r.From == m.From && r.To == m.To {
+			run = r.Run
+		}
+	}
+	if run == "" {
+		return "", nil, nil
+	}
+	done := map[string]bool{}
+	for _, rec := range recs {
+		if r := rec.Report; rec.Problem == "" && r.Open && r.Run == run {
+			for _, x := range r.Defaults {
+				done[x.Key] = true
+			}
+		}
+	}
+	return run, done, nil
+}
+
+// without is m less the changed defaults and kept keys named in done.
+func without(m configdoc.Moves, done map[string]bool) configdoc.Moves {
+	if len(done) == 0 {
+		return m
+	}
+	m.Defaults = slices.DeleteFunc(slices.Clone(m.Defaults), func(c configdoc.Changed) bool { return done[c.Key] })
+	m.Kept = slices.DeleteFunc(slices.Clone(m.Kept), func(k configdoc.Kept) bool { return done[k.Key] })
+	return m
+}
+
+// sum is the sha256 of text, in hex: how a report names the file it wrote (report.Report.After) and the file its run began on (Run).
+func sum(text []byte) string {
+	b := sha256.Sum256(text)
+	return hex.EncodeToString(b[:])
 }
 
 // planned is d's config.yaml as migrate finds it, the text before and plan's Moves of it; done is set when there is nothing to ask or write: no file, an empty one, or a file up to date. A file the plan refuses is refused (Moves.Refusal).
@@ -263,7 +336,7 @@ func planned(d settings.Door, plan func(*yaml.Node) (configdoc.Moves, error)) (f
 // asks is false when there is none: no file, nothing to do, a file the plan refuses, an app with no product ID (noProductID), which the handler then refuses, or only moves that ask nothing (M5).
 func migrateChoice(d settings.Door, id string, secret func(string) bool, plan func(*yaml.Node) (configdoc.Moves, error)) func(*http.Request) (ask.Choice, bool) {
 	return func(*http.Request) (ask.Choice, bool) {
-		p, err := planned(d, plan)
+		p, err := plannedFor(d, id, plan)
 		if err != nil {
 			return ask.Choice{}, false
 		}

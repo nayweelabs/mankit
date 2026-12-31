@@ -47,6 +47,31 @@ func TestMigratedKeepsOrTakesEachDefault(t *testing.T) {
 	}
 }
 
+// A key held at its old default is asked about like a never-set one (D1113): taking the new default writes the new value, keeping the old one keeps it, and either way the file is stamped.
+func TestMigratedAsksAboutAKeyHeldAtItsOldDefault(t *testing.T) {
+	release2440(t)
+	text := resource("", "  size: small\n  serve:\n    port: 7070\n")
+	m, err := Plan(acme(t), "acme", docOf(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Kept) != 0 || len(m.Defaults) != 2 {
+		t.Fatalf("plan: kept %+v, defaults %+v", m.Kept, m.Defaults)
+	}
+	for _, c := range []struct {
+		name string
+		keep map[string]bool
+		want string
+	}{
+		{"take new for all", map[string]bool{"size": false, "serve.port": false}, resource("2.44.0", "  size: large\n  serve:\n    port: 8080\n")},
+		{"keep old for all", map[string]bool{"size": true, "serve.port": true}, resource("2.44.0", "  size: small\n  serve:\n    port: 7070\n")},
+	} {
+		if got := migrated(t, acme(t), text, Answers{Keep: c.keep}); got != c.want {
+			t.Errorf("%s:\n%s\nwant:\n%s", c.name, got, c.want)
+		}
+	}
+}
+
 // With a question not answered yet, only the answers are written, a taken new default too, and the file is not stamped, so the next Plan asks the rest and the answer after it finishes it (M7).
 func TestMigratedWritesTheAnswersSoFar(t *testing.T) {
 	release2440(t)
