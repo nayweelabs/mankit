@@ -6,8 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"go.naywee.com/contracts/v2"
+
 	"go.naywee.com/mankit/v5/ask"
 	"go.naywee.com/mankit/v5/problem"
+	"go.naywee.com/mankit/v5/serve"
 	"go.naywee.com/mankit/v5/settings/cli"
 )
 
@@ -41,6 +44,30 @@ func TestGetValuesOnMankitV7SaysWhichKeysAreDefault(t *testing.T) {
 	rec := call(t, h, http.MethodGet, cli.ValuesPath, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	_, rows := valueRows(t, rec.Body.Bytes())
+	got := map[string]bool{}
+	for _, r := range rows {
+		if r.IsDefault == nil {
+			t.Fatalf("%s has no isDefault:\n%s", r.Key, rec.Body)
+		}
+		got[r.Key] = *r.IsDefault
+	}
+	if got["theme"] || !got["background"] {
+		t.Errorf("is default %v, want background and not theme", got)
+	}
+}
+
+// GET /api/config/values on mankit/v6, which Designer's app/v8 and v9 serve, says each row's isDefault as v7 does, false as well as true, and meets contracts mankit/v6 config-list.
+func TestGetValuesOnMankitV6SaysWhichKeysAreDefault(t *testing.T) {
+	s := newSite(t)
+	s.contracts = []serve.Contract{{Version: "v4", Org: "naywee", Envelope: "v3", Mankit: "v6"}}
+	rec := call(t, s.server(nil), http.MethodGet, cli.ValuesPath, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", rec.Code, rec.Body)
+	}
+	if err := contracts.Validate("mankit/v6/config-list.schema.json", rec.Body.Bytes()); err != nil {
+		t.Fatalf("not a mankit/v6 ConfigList: %v\n%s", err, rec.Body)
 	}
 	_, rows := valueRows(t, rec.Body.Bytes())
 	got := map[string]bool{}

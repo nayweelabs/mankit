@@ -107,7 +107,7 @@ type List struct {
 }
 
 // ForMankit is l as the mankit set (serve's Contract.Mankit) answers it: in mankit/v5 each row names its source and leaves a secret's value out (contracts mankit/v5 config-list),
-// in mankit/v6 and v7 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list), and in mankit/v7 whether it reads as its default (settings.Row.IsDefault, D1135),
+// in mankit/v6 and v7 each row also names its group (settings.Group), the rows in the grouped order the table prints them in (settings.Grouped; contracts mankit/v6 config-list), and whether it reads as its default (settings.Row.IsDefault, D1135),
 // the sets before v5 as List is (serve's inMankit), a redacted row's value written as settings.Hidden, as the table writes it, since their value is a string every row has.
 func (l List) ForMankit(set string) any {
 	if !mankitset.HasV5(set) {
@@ -125,7 +125,7 @@ func (l List) ForMankit(set string) any {
 		if !r.Redacted {
 			out.Rows[i].Value = &l.Rows[i].Value
 		}
-		if mankitset.HasV7(set) {
+		if mankitset.HasV6(set) {
 			out.Rows[i].IsDefault = &l.Rows[i].IsDefault
 		}
 	}
@@ -155,7 +155,7 @@ type listV5 struct {
 	Rows []rowV5 `json:"rows" yaml:"rows"`
 }
 
-// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it; mankit/v6 adds its Group, and mankit/v7 IsDefault, sent false as well as true (a non-nil pointer), only there.
+// rowV5 is a row as mankit/v5 answers it: a secret's value left out, as the diagnostics report leaves it; mankit/v6 and v7 add its Group and IsDefault, sent false as well as true (a non-nil pointer).
 type rowV5 struct {
 	Key       string   `json:"key" yaml:"key"`
 	Group     string   `json:"group,omitempty" yaml:"group,omitempty"`
