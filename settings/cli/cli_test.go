@@ -229,7 +229,7 @@ func TestConfigListShowsTheEnvironment(t *testing.T) {
 }
 
 // On a contract on mankit/v6 config list -o json gives each row the group it sits under, as the table heads it (settings.Group), in the grouped order (settings.Grouped):
-// a General key listed after a grouped one comes up with General, and the answer meets contracts mankit/v6 config-list; the same app on mankit/v5 answers as before, with no group.
+// a General key listed after a grouped one comes up with General, and the answer meets contracts mankit/v6 config-list, each row saying isDefault, false for a key the file sets; the same app on mankit/v5 answers as before, with no group and no isDefault.
 func TestConfigListOnMankitV6NamesEachRowsGroup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "acme-app", "config.yaml")
 	keys := settings.Keys("acme-app", settings.Key{Name: "queue.wait", Help: "how long a change waits"}, settings.Key{Name: "sync-token", Secret: true, Help: "the sync token"})
@@ -273,8 +273,31 @@ func TestConfigListOnMankitV6NamesEachRowsGroup(t *testing.T) {
 		t.Fatalf("rows %v, want %v", got, want)
 	}
 
-	if strings.Contains(out, `"isDefault"`) {
-		t.Fatalf("mankit/v6 rows say isDefault, which only mankit/v7 gives:\n%s", out)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("theme: nord\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out = list("v6")
+	var rows struct {
+		Data struct {
+			Rows []struct {
+				Key       string
+				IsDefault *bool
+			}
+		}
+	}
+	if err := contracts.Validate("mankit/v6/config-list.schema.json", []byte(out)); err != nil || json.Unmarshal([]byte(out), &rows) != nil {
+		t.Fatalf("not a mankit/v6 ConfigList: %v\n%s", err, out)
+	}
+	for _, r := range rows.Data.Rows {
+		if r.IsDefault == nil || *r.IsDefault != (r.Key != "theme") {
+			t.Fatalf("%s isDefault %v, want given, false for theme the file sets and true for the rest:\n%s", r.Key, r.IsDefault, out)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
 	}
 
 	out = list("v5")

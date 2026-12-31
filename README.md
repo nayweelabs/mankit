@@ -144,7 +144,7 @@ The same routes add `GET /api/config/values`, read only: the `config list`
 answer (contracts mankit/v5 config-list), each value with where it came from;
 on a mankit v6 contract each row names its group, in the grouped order
 (contracts mankit/v6 config-list).
-On a mankit v7 contract each row also says `isDefault`: true when the key is
+On a mankit v6 or v7 contract each row also says `isDefault`: true when the key is
 not in the file or holds the default of the file's version (the schema's, or
 the one its default history gives that version), even after a full write put
 it there; false when the file holds another value, so the key is set by you.
