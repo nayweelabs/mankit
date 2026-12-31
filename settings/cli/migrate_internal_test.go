@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"go.naywee.com/contracts/v2"
 	"go.naywee.com/mankit/v5/ask"
+	"go.naywee.com/mankit/v5/helpout"
 	"go.naywee.com/mankit/v5/home"
 	"go.naywee.com/mankit/v5/internal/configdoc"
 	"go.naywee.com/mankit/v5/problem"
@@ -312,6 +314,86 @@ func TestMigrateAsksOnWhenTheReportIsNotKept(t *testing.T) {
 	}
 	if got, want := file(t, path), "theme: nord\nnotify.toast.time: 5s\n"; got != want {
 		t.Errorf("the file:\n%s\nwant:\n%s", got, want)
+	}
+	PlanAs(t, both)
+	path = configAt(t, text)
+	_, stderr, code, err := migrateExec(t, path)
+	if !errors.As(err, &asked) || code != 3 || stderr != "" {
+		t.Fatalf("config migrate, no answer: exit %d, %v, stderr %q", code, err, stderr)
+	}
+	stdout, stderr, code, err := migrateExec(t, path, "--confirm", asked.Question.ID, "--choice", keepOld)
+	if !errors.As(err, &asked) || code != 3 || asked.Question.Key != queueWait.Key || strings.Contains(err.Error(), "was not kept") {
+		t.Fatalf("config migrate, the partial run: exit %d, %v", code, err)
+	}
+	if line := "config.yaml was migrated, but its report was not kept: "; !strings.HasPrefix(stderr, line) || strings.Count(stderr, "\n") != 1 || !strings.HasSuffix(stderr, "\n") || stdout != "" {
+		t.Errorf("config migrate, the partial run: stderr %q, want one line %q..., first; stdout %q", stderr, line, stdout)
+	}
+	if got := file(t, path); !strings.HasPrefix(got, "theme: nord\nnotify.toast.time: 5s\n") || strings.Contains(got, "2.44.0") {
+		t.Errorf("config migrate, the file, the answer written and not stamped:\n%s", got)
+	}
+}
+
+// migrateExec is the app's `config migrate` of the config.yaml at path, on mankit/config/v1, run with args as helpout.Execute runs it, no terminal: what it wrote to stdout and stderr, its exit code and the error the app prints after.
+func migrateExec(t *testing.T, path string, args ...string) (string, string, int, error) {
+	t.Helper()
+	a := serve.App{ID: migrateApp.ID, Command: migrateApp.Command, Version: "1.0.0", Contracts: []serve.Contract{{Version: "v3", Org: "elderlygate", Envelope: "v2"}}}
+	root := &cobra.Command{Use: a.Command}
+	AddDoorTo(root, a, settings.Keys(a.ID), settings.Door{Path: func() string { return path }, Schema: configdoc.MankitSchema})
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetIn(strings.NewReader(""))
+	root.SetArgs(append([]string{"config", "migrate"}, args...))
+	code, err := helpout.Execute(context.Background(), root)
+	return stdout.String(), stderr.String(), code, err
+}
+
+// blockReports puts a file where the data folder goes, so the reports can be neither listed nor written.
+func blockReports(t *testing.T) {
+	t.Helper()
+	blocked := filepath.Join(t.TempDir(), "data")
+	if err := os.WriteFile(blocked, []byte("not a folder\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", blocked)
+}
+
+// With -o json, a partial run whose report is not kept gives stdout what it gives with no lost report to say, and the report error on stderr only; the question is still the *ask.Asked refusal, exit 3.
+func TestMigratePartialRunLostReportJSON(t *testing.T) {
+	blockReports(t)
+	PlanAs(t, configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime, queueWait}})
+	path := configAt(t, "theme: nord\n")
+	_, _, _, err := migrateExec(t, path, "-o", "json")
+	var asked *ask.Asked
+	if !errors.As(err, &asked) {
+		t.Fatalf("no answer: %v", err)
+	}
+	stdout, stderr, code, err := migrateExec(t, path, "-o", "json", "--confirm", asked.Question.ID, "--choice", keepOld)
+	if !errors.As(err, &asked) || code != 3 || asked.Question.Key != queueWait.Key || strings.Contains(err.Error(), "was not kept") {
+		t.Fatalf("the partial run: exit %d, %v", code, err)
+	}
+	if stdout != "" {
+		t.Errorf("stdout: %q, want what the partial run gives without the failure", stdout)
+	}
+	if !strings.HasPrefix(stderr, "config.yaml was migrated, but its report was not kept: ") || strings.Count(stderr, "\n") != 1 {
+		t.Errorf("stderr: %q, want the report error on its own line", stderr)
+	}
+}
+
+// A final run, no question left, whose report is not kept still writes the file, and fails, exit 1, saying the file was migrated.
+func TestMigrateKeepsTheFileWhenTheReportFails(t *testing.T) {
+	blockReports(t)
+	PlanAs(t, configdoc.Moves{To: "2.44.0", Defaults: []configdoc.Changed{toastTime}})
+	path := configAt(t, "theme: nord\n")
+	stdout, stderr, code, err := migrateExec(t, path, "--yes")
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "config.yaml was migrated, but its report was not kept: ") || errors.Is(err, ask.ErrRefused) {
+		t.Fatalf("the final run: exit %d, %v", code, err)
+	}
+	if stdout != "" || stderr != "" {
+		t.Errorf("stdout %q, stderr %q: the error is the app's to print, once", stdout, stderr)
+	}
+	if got := file(t, path); got == "theme: nord\n" || !strings.Contains(got, "2.44.0") || !strings.Contains(got, "theme: nord") {
+		t.Errorf("the file was not migrated:\n%s", got)
 	}
 }
 
